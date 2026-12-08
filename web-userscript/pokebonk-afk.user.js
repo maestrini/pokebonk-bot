@@ -1230,11 +1230,9 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         var rarName = pickRar ? pickRar.textContent : (rcTier ? ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary'][+rcTier] || '' : '');
         pbToastOnce('pick' + Math.floor(performance.now() / 1000), 900,
           'Auto-pick: ' + (rarName || 'Reward') + ' · ' + (pickName ? pickName.textContent : 'Unknown'), pickColor.trim());
-      } else if (pickRetry === 2) {
+      } else if (pickRetry === 2 || pickRetry === 3) {
         try { if (cards[target] && cards[target].click) cards[target].click(); } catch (e) {}
-      } else if (pickRetry >= 3) {
-        try { if (cards[target] && cards[target].click) cards[target].click(); } catch (e) {}
-      } else if (pickRetry >= 3) {
+      } else if (pickRetry >= 4) {
         fire(KEY.esc, 'keydown'); fire(KEY.esc, 'keyup'); // Final fallback: Esc
         pickRetry = 0;
         // Unpickable E modal -> double E backoff up to 60s

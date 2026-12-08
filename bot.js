@@ -656,12 +656,16 @@
             // canFuse is a getter that may depend on internal fuseOn state -> check incense >= 3 directly
             const wantFused = incense >= 3;
             try {
-              rf.use(wantFused);          // 0.11.5: use() only creates the tear entrance; approach & press E to start
+              if (typeof rf.use === 'function') rf.use(wantFused); // 0.11.5: use() only creates the tear entrance; approach & press E to start
+              else tapKey(input, wantFused ? 'x' : 'c', wantFused ? 'KeyX' : 'KeyC', wantFused ? 88 : 67);
               state.lastRift = now;
               // entrance is created synchronously on the same frame -> pass coordinates to navigation
               if (rf.entrance) state.wantRift = { x: rf.entrance.x, z: rf.entrance.z, at: now };
               log(wantFused ? `Opened Fused Rift tear (${incense} incense)` : `Opened Normal Rift tear (${incense} incense)`);
-            } catch (e) { state.lastRift = now - 15000; }  // Retry after 5s on error
+            } catch (e) {
+              tapKey(input, wantFused ? 'x' : 'c', wantFused ? 'KeyX' : 'KeyC', wantFused ? 88 : 67);
+              state.lastRift = now - 15000;
+            }  // Retry after 5s on error
           }
         }
       }
@@ -673,7 +677,10 @@
           (info.near10 >= cfg.ultMin || info.bossNear || (hpR < 0.3 && info.near10 >= 5) ||
            (info.diving && info.near10 >= 5 && (info.diveD < 4 || now - state.diveSince > 3500)))) { // Ult dive: fire once inside cluster or after 3.5s
         state.lastUlt = now;
-        try { u.fire(); log(`Cast Ultimate (${info.near10} nearby${info.bossNear ? ', boss nearby' : ''})`); } catch {}
+        let fired = false;
+        if (typeof u.fire === 'function') { try { u.fire(); fired = true; } catch {} }
+        if (!fired) tapKey(input, 'r', 'KeyR', 82);
+        log(`Cast Ultimate (${info.near10} nearby${info.bossNear ? ', boss nearby' : ''})`);
         if (cfg.ultDive && !info.bossNear) {     // After casting Ult: retreat away from cluster for 3s
           const pp = run.player.pos, nb = info.diveFrom || [pp.x - (dir?.[0] || 0), pp.z - (dir?.[1] || 0)];
           state.escapeFrom = { x: nb[0], z: nb[1], until: now + 3000, label: 'Retreating after Ult' };
@@ -684,14 +691,17 @@
       // --- Forma Máxima / Dynamax (F): transform during boss fights when charged ---
       // Verified in 0.11.1 source (dexmoves Ol class):
       //   get ready() = charges>0 && !on && !player.dead && !locked; fire() transforms directly without checking ready.
-      //   Check ready ourselves and call forms.fire() directly (more reliable than simulating keystrokes).
+      //   Check ready ourselves and call forms.fire() directly (with KeyF fallback if obfuscated).
       // Condition: cfg.autoForm enabled + forms.ready + boss alive + 4s cooldown.
       const fm = run.forms;
       const formBossIdx = run.boss?.alive ? run.boss.bossIndex : -1;
       const formBossAlive = formBossIdx >= 0 && run.enemies?.alive?.[formBossIdx];
       if (cfg.autoForm && fm && fm.ready && now - state.lastForm > 4000 && formBossAlive) {
         state.lastForm = now;
-        try { fm.fire(); log('Forma Máxima (boss fight, charges: ' + fm.charges + ')'); } catch {}
+        let transformed = false;
+        if (typeof fm.fire === 'function') { try { fm.fire(); transformed = true; } catch {} }
+        if (!transformed) tapKey(input, 'f', 'KeyF', 70);
+        log('Forma Máxima (boss fight, charges: ' + fm.charges + ')');
       }
 
       // --- Catch Pokémon: throw ball when weakened Pokémon is within 9m ---
@@ -909,15 +919,46 @@
     } catch {}
   }
 
+  // DOM-based card rarity score helper (fallback when breakpoint hooks miss or item info is unavailable)
+  function domCardScore(el, usePlan) {
+    let s = 0;
+    const rarTxt = (el.querySelector('.top .rar')?.textContent || el.querySelector('.top')?.textContent || '').toLowerCase();
+    if (/mythic|mítico|神话|神話/i.test(rarTxt)) s = 5;
+    else if (/legendary|legendario|传说|傳說/i.test(rarTxt)) s = 4;
+    else if (/epic|épico|史诗|史詩/i.test(rarTxt)) s = 3;
+    else if (/special|especial|特殊|活动限定/i.test(rarTxt)) s = 2.5;
+    else if (/rare|raro|稀有/i.test(rarTxt)) s = 2;
+    else if (/uncommon|poco común|insólito|少见|少見|非凡/i.test(rarTxt)) s = 1.5;
+    else if (/common|común|普通/i.test(rarTxt)) s = 1;
+    else {
+      const mRC = (el.style.getPropertyValue('--rc') || '').match(/--r(\d)/);
+      if (mRC) s = +mRC[1] + 1;
+    }
+    if (usePlan) {
+      if (el.classList.contains('bp-on') || el.querySelector('.bp-badge, .fh-line.planned')) s += 20000;
+      if (el.querySelector('.bp-badge.fav')) s = Math.max(s, 10000) + 500;
+    }
+    return s;
+  }
+
   function itemChoice(run, items, info) {        // Poké Ball / item choice: highest rarity, tie-broken by XP/gold
     try {
       const [ok] = checkAllowed(run);            // Ranked check
       if (!ok || !cfg.autoItem || !items?.length) return;
-      // 2026-12-04 fix: do not blindly pick index 0 if info is missing or length mismatches
-      if (!info || !Array.isArray(info) || info.length !== items.length) return;
-      const best = pickBest(info, (d, i) => (itemInPlan(run, items[i]) ? 5000 : 0) + (d?.rarity ?? 0) * 100 + tier(d?.stats)); // Planned items first
-      log(`Picked item #${best + 1}`);
-      setTimeout(() => clickCard('.cards button.card', best), 400);
+      if (info && Array.isArray(info) && info.length === items.length) {
+        const best = pickBest(info, (d, i) => (itemInPlan(run, items[i]) ? 5000 : 0) + (d?.rarity ?? 0) * 100 + tier(d?.stats)); // Planned items first
+        log(`Picked item #${best + 1}`);
+        setTimeout(() => clickCard('.cards button.card, .cards .card:not(.offer)', best), 400);
+      } else {
+        // Fallback if item metadata hook missed: pick highest rarity directly from DOM
+        setTimeout(() => {
+          const cards = [...document.querySelectorAll('.modal .cards button.card, .modal .cards .card:not(.offer)')].filter((b) => !b.disabled && b.style.opacity !== '0.45');
+          if (!cards.length) return;
+          const best = pickBest(cards, (el) => domCardScore(el, cfg.usePlan));
+          cards[best].click();
+          log(`Picked item #${best + 1} (DOM fallback)`);
+        }, 500);
+      }
     } catch {}
   }
 
@@ -1009,9 +1050,43 @@
     if (!m || m.classList.contains('sm-modal')) {
       state.modalEl = m || null; if (!m) state.modalOurs = false; return;
     }
-    if (m.querySelector('.card.offer')) return;  // Level-up modal handled by levelUp()
+    if (m.querySelector('.card.offer')) {
+      // Normally handled immediately by levelUp() hook; fallback to DOM picking if hook missed and modal sits >3.5s
+      if (cfg.autoPick) {
+        if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }
+        if (now - state.modalSeen > 3500) {
+          const offersDom = [...m.querySelectorAll('.cards .card.offer')].filter((b) => !b.disabled && b.style.opacity !== '0.45');
+          if (offersDom.length) {
+            const best = pickBest(offersDom, (el) => domCardScore(el, cfg.usePlan));
+            state.modalSeen = now;
+            offersDom[best].click();
+            log(`Level-up pick #${best + 1} (DOM fallback)`);
+          }
+        }
+      }
+      return;
+    }
     if (m.querySelector('.pz-end')) return;      // Pause menu: never touch
     const visible = (b) => !b.disabled && b.style.opacity !== '0.45';  // Skip disabled/greyed-out buttons (unaffordable/maxed)
+    // Seal Challenge modal (before boss awakening): pick 1 seal (or 0 seals fallback) so boss HP stays killable.
+    // Must run BEFORE `take`, otherwise `take` clicks the big green button and awakens with all seals.
+    const modalHeadTxt = (m.textContent || '').slice(0, 600);
+    if (/挑战封印|唤醒|seal|sello|awaken|despertar/i.test(modalHeadTxt)) {
+      const sbtns = [...m.querySelectorAll('button')].filter(visible);
+      const oneSeal = sbtns.find((b) => /带着\s*[1一]\s*个封印唤醒|despertar con\s*1\s*sello|awaken with\s*1\s*seal/i.test((b.textContent || '').trim()));
+      const noSeal = sbtns.find((b) => /不加封印唤醒|despertar sin sellos?|awaken without seals?/i.test((b.textContent || '').trim()));
+      const laterSeal = sbtns.find((b) => /以后再说|más tarde|later|esc$/i.test((b.textContent || '').trim()));
+      const pickSeal = oneSeal || noSeal || laterSeal;
+      if (pickSeal) {
+        if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }
+        if (now - state.modalSeen > 600) {
+          state.modalSeen = now;
+          pickSeal.click();
+          log(oneSeal ? 'Seal Challenge: awakening with 1 seal' : noSeal ? 'Seal Challenge: awakening with 0 seals' : 'Seal Challenge: skipped');
+        }
+        return;
+      }
+    }
     const isShop = !!m.querySelector('.price'), isSlots = !!m.querySelector('.sl-msg');
     // Single item drop (from free Poké Ball / Great Ball): "Take" (big green button) vs "Sell" -> always take, never sell
     const take = !isSlots && !m.querySelector('.cards') && m.querySelector('.actions button.btn.green.big');
@@ -1026,7 +1101,7 @@
       if (now - state.modalSeen < 1200) return;
       state.billModal = m;
       const rows = [...m.querySelectorAll('.bm-row:not(.off)')];  // All fusible move pairs
-      const isMissingNo = () => /missings*no/i.test(m.querySelector('.bm-detail')?.textContent || ''); // Skip pairs that produce MissingNo.
+      const isMissingNo = () => /missing\s*no/i.test(m.querySelector('.bm-detail')?.textContent || ''); // Skip pairs that produce MissingNo.
       const close = (why) => { [...m.querySelectorAll('button.btn.ghost')].pop()?.click(); log(why); };
       if (!rows.length) { close('Fusion Machine: no fusible moves yet'); return; }
       const tryRow = (k) => {                    // Test each pair: select -> verify not MissingNo. -> fuse
@@ -1174,7 +1249,7 @@
           ['button.mm-item.play', null],                 // Play
           ['.mh-pill', /经典模式|clásico|classic/i],     // Classic Mode (unranked)
           ['button.ls-go', null],                        // Confirm starter Pokémon
-          ['button.btn.big.red', /^(出发|empezar|start)/i], // Start run
+          ['button.btn.big.red', /出发|empezar|start|launch|begin|go/i], // Start run
         ];
         for (const [sel, re] of flow) {
           const el = [...document.querySelectorAll(sel)].find((b) => !re || re.test((b.innerText || '').replace(/\n/g, '')));
@@ -1182,6 +1257,11 @@
         }
       }
 
+      // Save recovery prompt (.season-modal with green Continue button after crash/reload)
+      if (!run && cfg.autoRestart && now - (state.autoStartAt || 0) > 800) {
+        const contBtn = document.querySelector('.season-modal .btn.green, .season-modal .btn.green.big');
+        if (contBtn && !document.querySelector('.season-modal .cl-mbtns')) { contBtn.click(); state.autoStartAt = now; log('Save recovery: clicked Continue'); }
+      }
       // Offline confirmation prompt when server is unreachable after clicking Play Again -> pick "Play Offline"
       if (now - state.restartAt < 20000) {
         const btns = document.querySelectorAll('.season-modal .cl-mbtns button'); // Order: Cancel / Play Offline / Retry
@@ -1189,7 +1269,7 @@
       }
       if (!cfg.autoRestart || !run || run.state !== 'over' || state.restartTimer) return;
       if (!state.runAllowed) return;             // Previous run was not allowed (e.g. ranked) -> do not auto-restart
-      const again = document.querySelector('.sm-modal button.btn.green.big'); // "Play Again" button on summary modal
+      const again = document.querySelector('.sm-modal button.btn.green.big, .sm-modal button.btn.green'); // "Play Again" / "End Run" button on summary modal
       if (!again) return;
       if (cfg.maxRuns > 0 && state.runsDone >= cfg.maxRuns) { cfg.autoRestart = false; save(); log('Max runs reached, stopping'); return; }
       state.runsDone++;
@@ -1197,7 +1277,7 @@
       log(`Run #${state.runsDone} finished, starting next in ${cfg.restartDelay}s`);
       state.restartTimer = setTimeout(() => {
         state.restartTimer = null;
-        const btn = document.querySelector('.sm-modal button.btn.green.big');
+        const btn = document.querySelector('.sm-modal button.btn.green.big, .sm-modal button.btn.green');
         if (cfg.autoRestart && btn) { state.restartAt = performance.now(); state.run = null; btn.click(); }
       }, cfg.restartDelay * 1000);
     } catch {}
