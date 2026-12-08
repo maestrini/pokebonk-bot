@@ -751,32 +751,32 @@
     }
   }
 
-  // ==================== 自动选择 ====================
-  const FARM = { xpGain: 6, gold: 6, luck: 4, pickupRange: 2 };        // 刷奖励：经验、金钱优先，其次幸运、拾取范围
-  const BAD = { difficulty: -30, eliteSpawn: -20, enemyAmount: -30, eliteDamage: -10 }; // 让游戏变难的属性卡：大幅扣分，基本不会选
-  const DPS = { damage: 5, attackSpeed: 5, area: 3, projectiles: 4, critChance: 3, critDamage: 2, special: 3, physical: 3, maxHp: 2, armor: 2 }; // 输出和保命属性的加分
+  // ==================== Auto-Selection ====================
+  const FARM = { xpGain: 6, gold: 6, luck: 4, pickupRange: 2 };        // Farm strategy: prioritize XP & gold, then luck & pickup range
+  const BAD = { difficulty: -30, eliteSpawn: -20, enemyAmount: -30, eliteDamage: -10 }; // Difficulty-increasing stats: heavy penalty so they are avoided
+  const DPS = { damage: 5, attackSpeed: 5, area: 3, projectiles: 4, critChance: 3, critDamage: 2, special: 3, physical: 3, maxHp: 2, armor: 2 }; // Bonus for offense and survivability stats
   const farmBonus = (stats) => Math.max(0, ...(stats || []).map((s) => FARM[s] || 0));
 
-  // 选卡优先级（farm 模式）：学新技能 3000 > 金钱/经验 1000 > 稀有度每星 100 > 伤害类 50 > 速度 20 > 保命 10；变难的卡 -2000
+  // Card priority (farm mode): new move 3000 > gold/XP 1000 > rarity*100 > damage 50 > speed 20 > survival 10; difficulty-increasing -2000
   const ECO = new Set(['gold', 'xpGain']);
   const DMG = new Set(['damage', 'attackSpeed', 'critChance', 'critDamage', 'area', 'projectiles', 'special', 'physical', 'duration', 'statusChance', 'pierce', 'cooldown']);
   const SPD = new Set(['moveSpeed', 'speed']);
   const LIVE = new Set(['maxHp', 'armor', 'regen', 'shieldMax', 'overheal', 'lifesteal', 'evasion', 'heal']);
-  function tier(stats, noBad = false) {          // noBad = true：不扣“变难”的分（祭坛祝福用）                         // 一组属性里最好的那一档
+  function tier(stats, noBad = false) {          // noBad = true: do not penalize difficulty stats (used for altar blessings)
     let t = 0;
     for (const st of stats || []) t = Math.max(t, ECO.has(st) ? 1000 : DMG.has(st) ? 50 : SPD.has(st) ? 20 : LIVE.has(st) ? 10 : st === 'luck' || st === 'pickupRange' ? 5 : 0);
     if (!noBad && (stats || []).some((st) => BAD[st])) t -= 2000;
     return t;
   }
-  function score(o, stat) {                      // 升级卡打分；stat = 属性卡加的属性
+  function score(o, stat) {                      // Score a level-up card; stat = vitamin stat boosted
     const r = (o.rarity ?? 0);
     const move = o.kind === 'newMove' || o.kind === 'upMove';
     const isStat = o.kind === 'newVit' || o.kind === 'upVit';
-    if (cfg.prefer === 'farm') {                 // 刷奖励（也要打得过）：输出 > 稀有度 > 经验/金钱
+    if (cfg.prefer === 'farm') {                 // Farm rewards while staying strong
       const pl = state.run?.player;
-      const freeSlot = pl ? pl.moves.filter((m, i) => i < (pl.moveSlots ?? pl.moves.length) && !m).length > 0 : true; // 还有空的招式槽
-      let s = r * 100 + tier([stat]);            // 金钱/经验 > 稀有度 > 伤害 > 速度 > 保命
-      if (o.kind === 'newMove') s += freeSlot ? 3000 : 0;        // 学新技能：最优先（有空招式槽时），压过金钱/经验
+      const freeSlot = pl ? pl.moves.filter((m, i) => i < (pl.moveSlots ?? pl.moves.length) && !m).length > 0 : true; // Open move slot available
+      let s = r * 100 + tier([stat]);            // Gold/XP > rarity > damage > speed > survival
+      if (o.kind === 'newMove') s += freeSlot ? 3000 : 0;        // Learn new move: top priority when an empty slot exists
       if (o.kind === 'upMove') s += 50;
       return s;
     }
@@ -785,162 +785,160 @@
     return r * 10 + (o.kind === 'upMove' ? 3 : 0) + (o.kind === 'newMove' ? 2 : 0);
   }
 
-  function clickCard(selector, index, tries = 20) { // 点击弹窗里的第 index 张卡；还没渲染出来就重试
+  function clickCard(selector, index, tries = 20) { // Click card at index inside modal; retry while DOM renders
     const cards = document.querySelectorAll(selector);
     if (cards[index]) { cards[index].click(); return; }
     if (tries > 0) setTimeout(() => clickCard(selector, index, tries - 1), 100);
   }
   const pickBest = (arr, f) => { let b = 0, bs = -Infinity; arr.forEach((x, i) => { const s = f(x, i); if (s > bs) { bs = s; b = i; } }); return b; };
 
-  // ---- 方案（游戏里的“配置计划”）：方案里的招式 / 维生素 / 道具最优先 ----
-  // 和游戏自己判断“这张卡在你的方案里”的规则一样：run.planSnap = { moves, vits, items }
+  // ---- Build Plan: moves / vitamins / items in the user's Build Plan get top priority ----
+  // Matches the game's own check: run.planSnap = { moves, vits, items }
   function getPlan(run) {
     try { if (!run.planSnap && typeof run.snapPlan === 'function') run.snapPlan(); } catch {}
     return run.planSnap || null;
   }
-  function inPlan(run, o) {                      // 升级卡是不是在方案里
+  function inPlan(run, o) {                      // Whether level-up offer is in the Build Plan
     const plan = getPlan(run);
     if (!plan || !cfg.usePlan) return false;
     if (o.kind === 'newVit' || o.kind === 'upVit') return !!plan.vits?.includes(o.vit);
     const id = o.kind === 'newMove' ? o.id : run.player?.moves?.[o.slot]?.def?.id;
-    // 收藏招式已独立成层（见 isFav），不再混进方案层，保证「方案 > 收藏 > 品质」顺序
+    // Favorite moves are in their own tier (see isFav) to preserve Plan > Favorite > Rarity order
     return id != null && !!plan.moves?.includes(id);
   }
-  // 收藏标识：favs 里的招式 id（新招式 o.id / 升级招式取当前槽位的 def.id）
+  // Favorite check: move id in run.favs (newMove uses o.id; upMove uses current slot's def.id)
   function isFav(run, o) {
     const favs = run?.favs;
     if (!Array.isArray(favs) || !favs.length) return false;
     const id = o.kind === 'newMove' ? o.id : o.kind === 'upMove' ? run.player?.moves?.[o.slot]?.def?.id : null;
     return id != null && favs.some((f) => (f?.id ?? f) === id);
   }
-  const itemInPlan = (run, id) => cfg.usePlan && !!getPlan(run)?.items?.includes(id); // 道具是不是在方案里
+  const itemInPlan = (run, id) => cfg.usePlan && !!getPlan(run)?.items?.includes(id); // Whether item is in the Build Plan
 
-  // 垃圾卡：普通稀有度、加的属性对刷奖励没用的属性卡（招式卡永远不算垃圾）
-  const isJunk = (o, stat, run) => (o.kind === 'newVit' || o.kind === 'upVit') && (o.rarity ?? 0) === 0 && farmBonus([stat]) === 0 && !(run && inPlan(run, o)); // 方案里的卡永远不算垃圾
-  const seenOffers = new WeakMap();              // 每局：卡的 key → 出现过几次
+  // Junk card: common-rarity vitamin card whose stat has no farm value (move cards and planned cards are never junk)
+  const isJunk = (o, stat, run) => (o.kind === 'newVit' || o.kind === 'upVit') && (o.rarity ?? 0) === 0 && farmBonus([stat]) === 0 && !(run && inPlan(run, o));
+  const seenOffers = new WeakMap();              // Per-run map: card key -> times seen
 
-  function levelUp(run, offers, stats, cb) {     // 升级界面；cb = 游戏的选择回调，能“重抽 / 放逐”
+  function levelUp(run, offers, stats, cb) {     // Level-up modal; cb = game choice callback supporting 'reroll' / 'banish'
     try {
-      const [ok] = checkAllowed(run);            // 排名检测
+      const [ok] = checkAllowed(run);            // Ranked check
       if (!ok || !cfg.autoPick || !offers?.length) return;
       if (!seenOffers.has(run)) seenOffers.set(run, new Map());
       const seen = seenOffers.get(run);
-      offers.forEach((o) => o.key && seen.set(o.key, (seen.get(o.key) || 0) + 1)); // 记录每张卡出现的次数
+      offers.forEach((o) => o.key && seen.set(o.key, (seen.get(o.key) || 0) + 1)); // Count occurrences per card
 
       if (typeof cb === 'function') {
-        // 放逐：同一张垃圾卡已经出现 3 次以上，而且还有放逐次数（留 cfg.keepBanish 次不用）→ 放逐它，这局不再出现
+        // Banish: if the same junk card has appeared >= 3 times and we have spare banishes (> keepBanish) -> banish it
         const bi = offers.findIndex((o, i) => o.key && isJunk(o, stats?.[i], run) && seen.get(o.key) >= 3);
         if (cfg.autoBanish && bi >= 0 && (run.banishes || 0) > cfg.keepBanish) {
-          log(`放逐第 ${bi + 1} 张（总是出现的垃圾卡）`);
-          setTimeout(() => cb(offers[bi], 'banish'), 400);   // 游戏会马上给一组新卡，这个函数会被再调用一次
+          log(`Banished card #${bi + 1} (recurring junk)`);
+          setTimeout(() => cb(offers[bi], 'banish'), 400);   // Game deals a new set and invokes levelUp again
           return;
         }
-        // 重抽：三张全是垃圾卡，而且还有重抽次数 → 换一批
+        // Reroll: if all 3 cards are junk and we have spare rerolls -> reroll
         if (cfg.autoReroll && (run.rerolls || 0) > cfg.keepReroll && offers.every((o, i) => isJunk(o, stats?.[i], run))) {
-          log('三张都不好，重抽');
+          log('All 3 cards are junk, rerolling');
           setTimeout(() => cb(null, 'reroll'), 400);
           return;
         }
       }
-      // 选卡三层优先级：方案内(20000) > 收藏(10000) > 品质(score 里 rarity×100 + 属性档位)
-      //   层级间距拉大到 10000，确保压过 score 内部的 newMove+3000 等差异，不串层。
+      // Three-tier priority: In Plan (20000) > Favorite (10000) > Quality (rarity*100 + stat tier)
+      //   10000-point gaps prevent internal score bonuses (like newMove +3000) from crossing tiers.
       const best = pickBest(offers, (o, i) => {
         let bonus = 0;
-        if (inPlan(run, o)) bonus = 20000;            // 第一层：方案（配置计划）内的卡
-        else if (isFav(run, o)) bonus = 10000;        // 第二层：收藏标识的招式
-        return score(o, stats?.[i]) + bonus;          // 第三层：品质（稀有度 + 属性档位）
+        if (inPlan(run, o)) bonus = 20000;            // Tier 1: Build Plan card
+        else if (isFav(run, o)) bonus = 10000;        // Tier 2: Favorite move
+        return score(o, stats?.[i]) + bonus;          // Tier 3: Quality (rarity + stat tier)
       });
-      log(`升级选第 ${best + 1} 张：` + offers.map((o, i) => `${o.kind}${o.rarity ? '★' + o.rarity : ''}${stats?.[i] ? '/' + stats[i] : ''}${inPlan(run, o) ? '[方案]' : isFav(run, o) ? '[收藏]' : ''}`).join(' '));
+      log(`Level-up pick #${best + 1}: ` + offers.map((o, i) => `${o.kind}${o.rarity ? '★' + o.rarity : ''}${stats?.[i] ? '/' + stats[i] : ''}${inPlan(run, o) ? '[Plan]' : isFav(run, o) ? '[Fav]' : ''}`).join(' '));
       setTimeout(() => clickCard('.cards .card.offer', best), 400);
     } catch {}
   }
 
-  function itemChoice(run, items, info) {        // 精灵球/道具选择：最稀有的，同稀有度时经验/金钱优先
+  function itemChoice(run, items, info) {        // Poké Ball / item choice: highest rarity, tie-broken by XP/gold
     try {
-      const [ok] = checkAllowed(run);            // 排名检测
+      const [ok] = checkAllowed(run);            // Ranked check
       if (!ok || !cfg.autoItem || !items?.length) return;
-      // 2026-12-04 修复：info 缺失/长度不匹配时不再盲选第一个（可能选错道具）
+      // 2026-12-04 fix: do not blindly pick index 0 if info is missing or length mismatches
       if (!info || !Array.isArray(info) || info.length !== items.length) return;
-      const best = pickBest(info, (d, i) => (itemInPlan(run, items[i]) ? 5000 : 0) + (d?.rarity ?? 0) * 100 + tier(d?.stats)); // 方案里的道具最优先
-      log(`道具选第 ${best + 1} 个`);
+      const best = pickBest(info, (d, i) => (itemInPlan(run, items[i]) ? 5000 : 0) + (d?.rarity ?? 0) * 100 + tier(d?.stats)); // Planned items first
+      log(`Picked item #${best + 1}`);
       setTimeout(() => clickCard('.cards button.card', best), 400);
     } catch {}
   }
 
-  function blessing(run, opts) {                 // 祭坛祝福：选最稀有的
+  function blessing(run, opts) {                 // Altar blessing: highest rarity + best stat tier
     try {
-      const [ok] = checkAllowed(run);            // 排名检测
+      const [ok] = checkAllowed(run);            // Ranked check
       if (!ok || !cfg.autoBless || !opts?.length) return;
-      // 2026-12-04：mods 结构兜底 stat/mod.stat/裸字符串，避免版本变化后全部同分变固定选第一张
-      const best = pickBest(opts, (o) => (o?.rarity ?? 0) * 100 + tier((o?.mods || []).map((m) => m?.stat ?? m?.mod?.stat ?? m), true)); // 和升级卡同样的优先级，但不排除变难的祝福
-      log(`祝福选第 ${best + 1} 个`);
+      // 2026-12-04: support stat / mod.stat / bare string in mods to guard against schema drift
+      const best = pickBest(opts, (o) => (o?.rarity ?? 0) * 100 + tier((o?.mods || []).map((m) => m?.stat ?? m?.mod?.stat ?? m), true)); // Same priority as level-up, without penalizing difficulty blessings
+      log(`Picked blessing #${best + 1}`);
       setTimeout(() => clickCard('.cards button.card', best), 400);
     } catch {}
   }
 
-  // ==================== 其它弹窗：最简单的处理方式 ====================
-  // 第 1 步（弹窗出现 2.5 秒后）：选第一个能选的——
-  //   商店：第一个买得起的；老虎机：转一次；其它卡片弹窗（遗物、百变怪、多边兽、道场、契约…）：第一张能点的卡。
-  //   催眠貘不选（选了会忘掉招式）。
-  // 第 2 步（再过 2.5 秒还开着）：点退出按钮（完成 / 离开 / 现在不要）。只关脚本自己互动打开的弹窗，你自己打开的不关。
+  // ==================== Other Modals: Simple Auto-Handling ====================
+  // Step 1 (after 2.5s): pick the first valid option —
+  //   Shop: first affordable item; Slots: max/x10/single spin; other card modals (relics, Ditto, Porygon, dojo, pacts...): first clickable card.
+  //   Hypno: never pick (would forget a move).
+  // Step 2 (after another 2.5s if still open): click exit button (Done / Leave / Not now). Only closes modals opened by the bot.
   function handleModal(run, now) {
-    const m = document.querySelector('.modal');  // 游戏所有弹窗都用 .modal 外壳
-    if (state.modalEl && state.modalEl !== m && state.modalOurs) state.oursGoneAt = now; // 脚本打开的弹窗刚消失（商店买完会马上换一个新的）
-    if (!m || !run || run.state === 'over' || m.classList.contains('sm-modal') || !checkAllowed(run)[0]) { // 排名检测
+    const m = document.querySelector('.modal');  // All game modals use .modal
+    if (state.modalEl && state.modalEl !== m && state.modalOurs) state.oursGoneAt = now; // Bot-opened modal just closed (e.g. shop refreshes after purchase)
+    if (!m || !run || run.state === 'over' || m.classList.contains('sm-modal') || !checkAllowed(run)[0]) { // Ranked check
       state.modalEl = m || null; if (!m) state.modalOurs = false; return;
     }
-    if (m.querySelector('.card.offer')) return;  // 升级弹窗交给 levelUp()
-    if (m.querySelector('.pz-end')) return;      // 暂停菜单：永远不碰
-    // ===== 2026-12-05：裂隙弃牌卡（rc-modal，0.11.5 两段式的第二步）=====
-    //   inspect() 弹出 rc-modal：普通缝=直接"Abrir la grieta"（rc-go 绿钮）；mythic 缝=多个 rc-opt 选项。
-    //   这是脚本自己开的缝（wantRift 流程），必须立刻开（口 30 秒就过期）：
-    //   mythic → 选第一个 .rc-opt（options[0]）→ 点 .rc-go；普通缝直接点 .rc-go。
-    //   "Ahora no"（Esc）永远不点——点了缝就白开了（香已扣）。
+    if (m.querySelector('.card.offer')) return;  // Level-up modal handled by levelUp()
+    if (m.querySelector('.pz-end')) return;      // Pause menu: never touch
+    // ===== 2026-12-05: Rift Card Modal (rc-modal, stage 2 of 0.11.5 two-stage rifts) =====
+    //   inspect() opens rc-modal: normal rift = direct "Open Rift" (.rc-go); mythic rift = multiple .rc-opt affixes.
+    //   Never click "Not now" / Esc (incense is already spent).
     if (m.classList.contains('rc-modal')) {
       if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }
-      if (now - state.modalSeen < 700) return;                     // 等渲染稳定
+      if (now - state.modalSeen < 700) return;                     // Wait for DOM to settle
       const opt = m.querySelector('.rc-opt');
-      if (opt && !opt.classList.contains('on')) { opt.click(); log('裂隙卡：选第 1 个词缀'); return; }
+      if (opt && !opt.classList.contains('on')) { opt.click(); log('Rift card: selected affix #1'); return; }
       const go = m.querySelector('.rc-go');
-      if (go && !go.disabled) { go.click(); log('裂隙卡：当场开场'); }
+      if (go && !go.disabled) { go.click(); log('Rift card: starting field'); }
       return;
     }
-    const visible = (b) => !b.disabled && b.style.opacity !== '0.45';  // 灰掉的（买不起/已满）不点
+    const visible = (b) => !b.disabled && b.style.opacity !== '0.45';  // Skip disabled/greyed-out buttons (unaffordable/maxed)
     const isShop = !!m.querySelector('.price'), isSlots = !!m.querySelector('.sl-msg');
-    // 单件道具（免费球/超级球开出来的）：“拿取”（绿色大按钮）+“出售”。直接拿，绝不出售
+    // Single item drop (from free Poké Ball / Great Ball): "Take" (big green button) vs "Sell" -> always take, never sell
     const take = !isSlots && !m.querySelector('.cards') && m.querySelector('.actions button.btn.green.big');
     if (take) {
-      if (cfg.autoItem && state.modalEl !== m) { state.modalEl = m; setTimeout(() => { if (take.isConnected) { take.click(); log('拿取道具'); } }, 400); }
+      if (cfg.autoItem && state.modalEl !== m) { state.modalEl = m; setTimeout(() => { if (take.isConnected) { take.click(); log('Picked up item'); } }, 400); }
       return;
     }
     if (!cfg.autoModal) return;
-    if (m.classList.contains('bm-modal')) {      // Bill 融合机
+    if (m.classList.contains('bm-modal')) {      // Bill's Fusion Machine
       if (state.billModal === m) return;
       if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }
       if (now - state.modalSeen < 1200) return;
       state.billModal = m;
-      const rows = [...m.querySelectorAll('.bm-row:not(.off)')];  // 所有“已经可以融合”的组合
-      const isMissingNo = () => /missings*no/i.test(m.querySelector('.bm-detail')?.textContent || ''); // 融合结果是 MissingNo. → 不要
+      const rows = [...m.querySelectorAll('.bm-row:not(.off)')];  // All fusible move pairs
+      const isMissingNo = () => /missings*no/i.test(m.querySelector('.bm-detail')?.textContent || ''); // Skip pairs that produce MissingNo.
       const close = (why) => { [...m.querySelectorAll('button.btn.ghost')].pop()?.click(); log(why); };
-      if (!rows.length) { close('融合机：还没有能融合的'); return; }
-      const tryRow = (k) => {                    // 一个一个试：选中组合 → 看结果是不是 MissingNo. → 不是就融合
+      if (!rows.length) { close('Fusion Machine: no fusible moves yet'); return; }
+      const tryRow = (k) => {                    // Test each pair: select -> verify not MissingNo. -> fuse
         if (!m.isConnected) return;
-        if (k >= rows.length) { state.billSkipSig = state.run ? moveSig(state.run) : null; close('融合机：只能融合出 MissingNo.，不融合'); return; }
+        if (k >= rows.length) { state.billSkipSig = state.run ? moveSig(state.run) : null; close('Fusion Machine: only produces MissingNo., skipping'); return; }
         rows[k].click();
         setTimeout(() => {
-          m.querySelector('.bm-tab:not([disabled])')?.click();    // 第一个页签 = 融合（不是“合并”）
+          m.querySelector('.bm-tab:not([disabled])')?.click();    // First tab = Fuse (not Merge)
           setTimeout(() => {
             if (isMissingNo()) { tryRow(k + 1); return; }
-            const go = m.querySelector('.bm-go'); if (go && !go.disabled) { go.click(); log('融合招式'); }
+            const go = m.querySelector('.bm-go'); if (go && !go.disabled) { go.click(); log('Fused moves'); }
           }, 400);
         }, 400);
       };
       tryRow(0);
       return;
     }
-    const ses = state.session;                   // 最近一次脚本互动
-    if (state.modalEl !== m) {                   // 新弹窗：重新开始计时
-      // 算“脚本打开的”：互动后 3 秒内出现，或者紧接着上一个脚本弹窗出现（商店买完重新生成）
+    const ses = state.session;                   // Last bot interaction
+    if (state.modalEl !== m) {                   // New modal: reset timer
+      // Consider it bot-opened if it appeared within 3s of an interaction or 1.5s after a previous bot modal closed (shop refresh)
       const ours = !!ses && (now - ses.start < 3000 || now - (state.oursGoneAt || 0) < 1500);
       state.modalEl = m; state.modalSeen = now; state.modalStep = 0; state.modalOurs = ours; state.exitTry = 0;
     }
@@ -948,51 +946,49 @@
     const age = now - state.modalSeen;
     if (state.modalStep === 0 && age > 2500) {
       state.modalStep = 1;
-      if (ours && ses && (ses.acted || ses.kind === 'hypno')) return;  // 这次互动已经选过一次 / 催眠貘 → 不再选，等着关（ses 可能为空：继发弹窗）
-      if (!ours && (isShop || isSlots)) return;                       // 你自己打开的商店、老虎机不碰
-      if (ours && ses) ses.acted = true;                               // 每次互动只买一样 / 只转一次
+      if (ours && ses && (ses.acted || ses.kind === 'hypno')) return;  // Already acted or Hypno -> skip selecting and wait to close
+      if (!ours && (isShop || isSlots)) return;                       // Never touch user-opened shops or slot machines
+      if (ours && ses) ses.acted = true;                               // Buy once / spin once per interaction
       if (isSlots) {
-        // ===== 2026-12-05 最大赌博（0.11.5 Casino Rocket）：Máximo → ×N → 单次 =====
-        //   0.11.5 弹窗实证：.sl-max（红钮）= 所有钱梭哈，两段确认（点一下 class 加 .armed、
-        //   文案变"¿Gastar X ₽?"，再点才执行）；.sl-x10（蓝钮）= ×N 连拉（r.n<2 时 disabled）；
-        //   button.btn.green.big = 单次 Tirar。价格每拉 +8%，连拉/梭哈是官方摊平涨价的手段，
-        //   保底保险（pity）按次数累计 → 梭哈期望收益最高。
+        // ===== 2026-12-05 Max Bet (0.11.5 Casino Rocket): Máximo -> xN -> single spin =====
+        //   .sl-max (red) = all-in with 2-step confirmation (1st click adds .armed, 2nd executes);
+        //   .sl-x10 (blue) = multi-spin; button.btn.green.big = single spin.
+        //   Price escalates +8% per pull, so multi-spin / all-in maximizes expected value and pity progress.
         const maxBtn = m.querySelector('.sl-max');
         const x10Btn = m.querySelector('.sl-x10');
         if (maxBtn && !maxBtn.disabled && maxBtn.style.display !== 'none') {
           if (!maxBtn.classList.contains('armed')) {
-            maxBtn.click();                                   // 第一段：进入 armed 确认态
-            setTimeout(() => { if (maxBtn.isConnected) { maxBtn.click(); log('老虎机：Máximo 梭哈执行'); } }, 700);
+            maxBtn.click();                                   // Step 1: arm confirmation
+            setTimeout(() => { if (maxBtn.isConnected) { maxBtn.click(); log('Slots: Máximo all-in confirmed'); } }, 700);
           } else {
-            maxBtn.click(); log('老虎机：Máximo 确认（已 armed，补第二下）');
+            maxBtn.click(); log('Slots: Máximo confirmed (already armed)');
           }
           return;
         }
-        if (x10Btn && !x10Btn.disabled) { x10Btn.click(); log('老虎机：×N 连拉'); return; }
+        if (x10Btn && !x10Btn.disabled) { x10Btn.click(); log('Slots: xN multi-spin'); return; }
         const spin = m.querySelector('button.btn.green.big');
-        if (spin) { spin.click(); log('老虎机：钱不够连拉，转一次'); }
+        if (spin) { spin.click(); log('Slots: single spin (not enough for multi)'); }
         return;
       }
-      const ok = m.querySelector('.price.ok');                         // 商店：标着“买得起”的价格
+      const ok = m.querySelector('.price.ok');                         // Shop: affordable price tag
       const cards = [...m.querySelectorAll('.cards button.card')].filter(visible);
-      const fossil = ours && ses.kind === 'fossil' && cards.length >= 2;              // 化石（翼龙）：选第二个选项
-      // ===== 2026-12-04 修复：圣地两个弹窗卡片顺序相反，不能无脑选第二张 =====
-      // 用户口径：打完 boss 后"点离开/结束"，绝不进加时赛（加时=无限刷怪，收益低又拖时间，还会卡循环）。
-      // 0.11.1 源码实证（main-w9TWcdXP）：
-      //   showLeaveSanctuary 标题"不进行加时赛就结束吗？"  cards[0]=ot(开始加时) cards[1]=leave(结束对局) → 选 cards[1]
-      //   showSanctuaryPath  标题"圣坛传送门"              cards[0]=sanct(圣地/打传说) cards[1]=direct(直接加时) → 选 cards[0]
-      // 旧代码无脑选 pathCards[1]，在 showSanctuaryPath 上正好选到"直接加时赛"→ 卡循环。
-      // 改为按标题区分两个弹窗，各自选正确的那张；标题读不到时按卡片文字兜底。
+      const fossil = ours && ses.kind === 'fossil' && cards.length >= 2;              // Fossil (Aerodactyl): pick 2nd option
+      // ===== 2026-12-04 Fix: Sanctuary modals have reversed card order — do not blindly pick card[1] =====
+      // Goal: always leave/end after boss and never enter Overtime (infinite waves, low yield, traps farming loop).
+      // Verified in 0.11.1 source:
+      //   showLeaveSanctuary: cards[0]=overtime, cards[1]=leave -> pick cards[1]
+      //   showSanctuaryPath:  cards[0]=sanctuary/legendary, cards[1]=direct overtime -> pick cards[0]
+      // Distinguish by modal title, with card text fallback.
       const pathCards = cards.filter((c) => c.className.includes('path'));
       const isSanctuaryChoice = pathCards.length === 2;
       const title = m.querySelector('h1')?.textContent || '';
-      let sanctPick = 1;  // 默认按 showLeaveSanctuary：选第二张（结束）
+      let sanctPick = 1;  // Default for showLeaveSanctuary: pick 2nd card (Leave/End)
       if (isSanctuaryChoice) {
-        if (/圣坛传送门|portal del santuario|el legendario/i.test(title)) sanctPick = 0;  // 圣地路线弹窗：选第一张（圣地/打传说），第二张是直接加时
+        if (/sanctuary portal|the legendary|圣坛传送门|portal del santuario|el legendario/i.test(title)) sanctPick = 0;  // Sanctuary path modal: pick 1st card (Sanctuary/Legendary), 2nd is direct overtime
         else {
-          // 标题读不到时按卡片文字判断：含"直接加时/directo"的是错误项，选另一张
+          // Fallback by card text: whichever mentions overtime/direct is wrong -> pick the other
           const txt = pathCards.map((c) => c.textContent || '');
-          const otIdx = txt.findIndex((x) => /直接加时|directo|加时赛|prórroga|prorroga/i.test(x));
+          const otIdx = txt.findIndex((x) => /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x));
           if (otIdx === 1) sanctPick = 0;
           else if (otIdx === 0) sanctPick = 1;
         }
@@ -1003,107 +999,105 @@
         : cards[0];
       if (card) {
         card.click();
-        log(isShop ? '商店买一样' : fossil ? '化石选第二个' : isSanctuaryChoice ? `圣地选择：选第${sanctPick + 1}张（避开加时赛）` : '弹窗选第一个');
+        log(isShop ? 'Bought shop item' : fossil ? 'Fossil: picked option #2' : isSanctuaryChoice ? `Sanctuary: picked card #${sanctPick + 1} (avoiding Overtime)` : 'Modal: picked option #1');
       }
       return;
     }
-    // 还开着、是脚本打开的 → 关掉；每 2 秒试一次（老虎机转动时“离开”点不动），最多试 20 秒
+    // Still open and bot-opened -> close it; retry every 2s for up to 20s (Leave is disabled while slots spin)
     if (state.modalStep >= 1 && age > 5000 && ours && age < 25000 && now - (state.exitTry || 0) > 2000) {
       state.modalStep = 2; state.exitTry = now;
-      const exit = m.querySelector('.shop-exit') ||                    // 商店/催眠貘的“完成”
-        [...m.querySelectorAll('button.btn.ghost')].filter((b) => visible(b) && !/₽/.test(b.textContent)).pop(); // “离开 / 现在不要”；带 ₽ 的是“卖掉换钱”，不点
-      if (exit) { exit.click(); log('关闭弹窗'); }
+      const exit = m.querySelector('.shop-exit') ||                    // Shop / Hypno "Done" button
+        [...m.querySelectorAll('button.btn.ghost')].filter((b) => visible(b) && !/₽/.test(b.textContent)).pop(); // "Leave / Not now"; skip buttons with ₽ (sell for gold)
+      if (exit) { exit.click(); log('Closed modal'); }
     }
   }
 
-  // ==================== 看门狗 ====================
-  // 重开这一局：和暂停菜单里点“重新开始”一样（run.ui 就是游戏的 HUD）。60 秒内最多一次。
+  // ==================== Watchdog ====================
+  // Restart current run (same as clicking "Restart" in pause menu; run.ui is the HUD). Rate-limited to once per 60s.
   function restartRun(run, why) {
     const now = performance.now();
-    if (!cfg.watchdog || now - (state.wdLast || 0) < 60000 || !checkAllowed(run)[0]) return; // 排名检测
+    if (!cfg.watchdog || now - (state.wdLast || 0) < 60000 || !checkAllowed(run)[0]) return; // Ranked check
     state.wdLast = now; state.wdRestarts = (state.wdRestarts || 0) + 1;
-    log(`看门狗：${why}，重开这一局`);
-    try { // 先尽量关掉挡着的弹窗（带 ₽ 的是“卖掉换钱”，不点）
+    log(`Watchdog: ${why}, restarting run`);
+    try { // Try closing any blocking modal first (skip buttons with ₽ which sell items)
       const b = document.querySelector('.modal .shop-exit') || [...document.querySelectorAll('.modal .actions button.btn.ghost')].find((x) => !/₽/.test(x.textContent));
       b?.click();
     } catch {}
     setTimeout(() => { try { run.ui?.onRestart?.(); } catch {} }, 500);
   }
-  // 弹窗卡住：对局停在某个弹窗（不是你按的暂停菜单）超过 watchMin 分钟 → 重开
+  // Stuck modal check: if run is halted on a non-pause modal for > watchMin minutes -> restart
   function watchModal(run, now) {
     const m = document.querySelector('.modal');
     const stuckModal = run && run.state !== 'play' && run.state !== 'over' && !run.__pbDisposed && m && !m.querySelector('.pz-end') && !m.classList.contains('sm-modal');
     if (!stuckModal) { state.wdModalSince = 0; return; }
     if (!state.wdModalSince) state.wdModalSince = now;
-    else if (now - state.wdModalSince > cfg.watchMin * 60000) { state.wdModalSince = 0; restartRun(run, `弹窗卡了 ${cfg.watchMin} 分钟`); }
+    else if (now - state.wdModalSince > cfg.watchMin * 60000) { state.wdModalSince = 0; restartRun(run, `modal stuck for ${cfg.watchMin} min`); }
   }
 
-  // ==================== 定时检查：卡住的弹窗、自动下一局 ====================
+  // ==================== Periodic Checks: Modals & Auto-Restart ====================
   every(() => {
     try {
       const run = state.run, now = performance.now();
-      handleModal(run, now);                     // 其它弹窗：用最简单的方式处理
-      if (run) {                                 // 精灵球抓到了没有：这一局“已抓到”的数量变多 = 抓到了
+      handleModal(run, now);                     // Handle other modals
+      if (run) {                                 // Detect Pokémon catch: captured/shiny count increased or throwing -> done
         const n = (run.stats?.captured?.length || 0) + (run.stats?.shinies?.length || 0);
-        const cs = run.capture?.state, thrownOk = state.capWas === 'throwing' && cs === 'done'; // 扔出去的球 → done = 抓到（逃跑是从别的状态变 done）
+        const cs = run.capture?.state, thrownOk = state.capWas === 'throwing' && cs === 'done'; // throwing -> done = caught (fleeing transitions from another state)
         state.capWas = cs;
-        if (state.catchRun !== run) { state.catchRun = run; state.catchCount = n; }   // 新的一局：记下起始数量
-        else if (n > state.catchCount || thrownOk) {   // 已经在联盟里的宝可梦再抓到不会记数，所以两种判断都用
-          state.catchCount = n; state.caughtN = (state.caughtN || 0) + 1; log('抓到了！');
-          if (cfg.restartOnCatch && !state.catchAt) state.catchAt = now;             // 5 秒后自动重开
+        if (state.catchRun !== run) { state.catchRun = run; state.catchCount = n; }   // New run: record baseline count
+        else if (n > state.catchCount || thrownOk) {   // Duplicates already in dex don't increment count, so check both
+          state.catchCount = n; state.caughtN = (state.caughtN || 0) + 1; log('Caught Pokémon!');
+          if (cfg.restartOnCatch && !state.catchAt) state.catchAt = now;             // Schedule restart in 5s
         }
       }
-      if (state.catchAt && now - state.catchAt > 5000) {                // 抓到 5 秒后：重开这一局
+      if (state.catchAt && now - state.catchAt > 5000) {                // 5s after catch: restart run
         state.catchAt = 0;
-        if (cfg.restartOnCatch && run && checkAllowed(run)[0]) {       // 排名检测
-          log('抓到宝可梦，自动重开这一局'); state.catchRestarts = (state.catchRestarts || 0) + 1;
+        if (cfg.restartOnCatch && run && checkAllowed(run)[0]) {       // Ranked check
+          log('Caught Pokémon, auto-restarting run'); state.catchRestarts = (state.catchRestarts || 0) + 1;
           try { const b = document.querySelector('.modal .shop-exit') || [...document.querySelectorAll('.modal .actions button.btn.ghost')].find((x) => !/₽/.test(x.textContent)); b?.click(); } catch {}
           setTimeout(() => { try { run.ui?.onRestart?.(); } catch {} }, 500);
         }
       }
-      watchModal(run, now);                      // 看门狗：弹窗卡太久就重开
+      watchModal(run, now);                      // Watchdog: restart if stuck on modal
 
-      // 2026-12-05 OBSERVE-MODE（YG 要求）：选人界面出现时按 Esc 关掉，不自动开局——
-      //   留在主菜单/弹窗上让用户肉眼观察断线重连后的真实落点。日志写 localStorage+console。
+      // 2026-12-05 OBSERVE-MODE: close character select with Esc without auto-starting so user can inspect post-reconnect landing state
       if (!run && document.querySelector('.ls-grid, .ls-go, .scr-title')) {
         if (now - (state.obsEscAt || 0) > 1500) {
           state.obsEscAt = now;
           try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true })); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true })); } catch {}
           const t = document.querySelector('.scr-title')?.textContent || '';
-          console.log('[pb-observe] 选人界面出现(' + t.trim().slice(0, 20) + ') → Esc 关闭 ' + new Date().toLocaleTimeString());
+          console.log('[pb-observe] Character select appeared (' + t.trim().slice(0, 20) + ') -> closed with Esc ' + new Date().toLocaleTimeString());
           try { localStorage.setItem('pbObserve.log', ((localStorage.getItem('pbObserve.log') || '') + '\n' + Date.now() + ' esc-select ' + t.trim().slice(0, 20)).slice(-4000)); } catch {}
         }
-        state.autoStartAt = now; // 持续抑制 flow（不点 开始游戏/出发）
+        state.autoStartAt = now; // Suppress auto-start flow while on character select
       }
-      // 2026-12-04：主菜单自动开局。崩溃/重建后页面停在主菜单，没有 run → frame 不会被调用，
-      //   state.run 一直为空。这里用独立定时器检测菜单按钮，按 开始游戏→经典模式→选初始宝可梦→出发
-      //   顺序点进游戏（经典模式=自由不计排名，符合挂机刷日常）。每步 800ms 节流防连点。
+      // 2026-12-04: Main menu auto-start. After a crash/reload on the main menu, frame() is not called and state.run is null.
+      //   Click through Play -> Classic Mode -> Confirm Starter -> Start (800ms throttle per step).
       if (!run && cfg.autoRestart && !state.restartTimer && now - (state.autoStartAt || 0) > 800) {
         const flow = [
-          ['button.mm-item.play', null],                 // 开始游戏
-          ['.mh-pill', /经典模式/],                       // 经典模式（自由，不计排名）
-          ['button.ls-go', null],                        // 我选你了（选初始宝可梦）
-          ['button.btn.big.red', /^出发/],               // 出发
+          ['button.mm-item.play', null],                 // Play
+          ['.mh-pill', /经典模式|clásico|classic/i],     // Classic Mode (unranked)
+          ['button.ls-go', null],                        // Confirm starter Pokémon
+          ['button.btn.big.red', /^(出发|empezar|start)/i], // Start run
         ];
         for (const [sel, re] of flow) {
           const el = [...document.querySelectorAll(sel)].find((b) => !re || re.test((b.innerText || '').replace(/\n/g, '')));
-          if (el) { el.click(); state.autoStartAt = now; log('主菜单自动开局：' + (el.innerText || '').replace(/\n/g, ' ').slice(0, 12)); break; }
+          if (el) { el.click(); state.autoStartAt = now; log('Menu auto-start: ' + (el.innerText || '').replace(/\n/g, ' ').slice(0, 12)); break; }
         }
       }
 
-      // 离线确认框：自动下一局刚点完、服务器连不上时——选“离线游玩（不计）”
+      // Offline confirmation prompt when server is unreachable after clicking Play Again -> pick "Play Offline"
       if (now - state.restartAt < 20000) {
-        const btns = document.querySelectorAll('.season-modal .cl-mbtns button'); // 顺序：取消 / 离线游玩 / 重试
-        if (btns.length === 3) { btns[1].click(); log('离线游玩'); state.restartAt = 0; }
+        const btns = document.querySelectorAll('.season-modal .cl-mbtns button'); // Order: Cancel / Play Offline / Retry
+        if (btns.length === 3) { btns[1].click(); log('Playing offline'); state.restartAt = 0; }
       }
       if (!cfg.autoRestart || !run || run.state !== 'over' || state.restartTimer) return;
-      if (!state.runAllowed) return;             // 刚结束的这局不允许（排名局等）→ 不自动开下一局
-      const again = document.querySelector('.sm-modal button.btn.green.big'); // 结算界面的“再来一局”
+      if (!state.runAllowed) return;             // Previous run was not allowed (e.g. ranked) -> do not auto-restart
+      const again = document.querySelector('.sm-modal button.btn.green.big'); // "Play Again" button on summary modal
       if (!again) return;
-      if (cfg.maxRuns > 0 && state.runsDone >= cfg.maxRuns) { cfg.autoRestart = false; save(); log('已达局数上限，停止'); return; }
+      if (cfg.maxRuns > 0 && state.runsDone >= cfg.maxRuns) { cfg.autoRestart = false; save(); log('Max runs reached, stopping'); return; }
       state.runsDone++;
       state.totalKills += run.stats?.kills || 0;
-      log(`第 ${state.runsDone} 局结束，${cfg.restartDelay} 秒后开始下一局`);
+      log(`Run #${state.runsDone} finished, starting next in ${cfg.restartDelay}s`);
       state.restartTimer = setTimeout(() => {
         state.restartTimer = null;
         const btn = document.querySelector('.sm-modal button.btn.green.big');
@@ -1112,33 +1106,33 @@
     } catch {}
   }, 500);
 
-  // ==================== 面板 UI ====================
-  const TOGGLES = [                              // [分区, [[设置名, 显示文字, 快捷键], …]]
-    ['移动', [['autoMove', '自动走位 + 收集', 'F8'], ['autoDodge', '被包围时滑铲'], ['autoJump', '自动跳跃（防卡墙）', 'F6']]],
-    ['优先收集', [['getMeta', '局外资源（Bonk、线索）'], ['getMons', '捕捉虚弱的精灵'], ['freeCage', '解救笼中精灵（花钱）'],
-      ['openFree', '免费精灵球'], ['getLoot', '金币 / 道具 / 经验'], ['openPaid', '付费精灵球（钱够时）']]],
-    ['互动', [['useMisc', 'Magnemite / 浆果 / 岩石 / 祭坛'], ['risky', '诅咒/耿鬼/钻角犀兽（变难换奖励）'],
-      ['useNpc', '商店/老虎机/百变怪/道场等（选第一个）'], ['bossAt3', '剩 3 分钟召唤首领'], ['portal', '有传送门就进']]],
-    ['战斗', [['fight', '打怪升级优先（靠近绕着打）'], ['autoUlt', '自动终极技 (R)，怪多再放'], ['autoForm', '极巨化 (F)：boss 战有充能就用'], ['ultDive', '大招好了冲进怪群放，放完跑开'], ['clearMob', '怪多时优先清怪（外圈绕打）'], ['hunt', '主动击杀：捕捉目标/闪光/宝藏/精英/首领']]],
-    ['保命', [['flee', '残血时逃跑 + 找回血']]],
-    ['选择', [['autoPick', '自动选升级卡', 'F9'], ['usePlan', '方案里的卡/道具最优先'], ['autoReroll', '三张都是垃圾卡时重抽'], ['autoBanish', '总出现的垃圾卡放逐'], ['autoItem', '精灵球里的东西自动选'], ['autoBless', '祝福自动选'], ['autoModal', '其它弹窗自动选/关闭']]],
-    ['刷局', [['autoRestart', '结束后自动下一局', 'F10'], ['watchdog', '看门狗：卡死时自动重开'], ['restartOnCatch', '精灵球抓到宝可梦后自动重开']]],
+  // ==================== Panel UI ====================
+  const TOGGLES = [                              // [Section, [[settingKey, label, hotkey], ...]]
+    ['Movement', [['autoMove', 'Auto-move + loot', 'F8'], ['autoDodge', 'Dash when surrounded'], ['autoJump', 'Auto-jump (anti-stuck)', 'F6']]],
+    ['Priority Loot', [['getMeta', 'Meta resources (Bonk, leads)'], ['getMons', 'Catch weakened Pokémon'], ['freeCage', 'Free caged Pokémon (paid)'],
+      ['openFree', 'Free Poké Balls'], ['getLoot', 'Coins / Items / XP'], ['openPaid', 'Paid Poké Balls (if affordable)']]],
+    ['Interactables', [['useMisc', 'Magnemite / Berries / Rocks / Altars'], ['risky', 'Cursed / Gengar / Rhydon (risky)'],
+      ['useNpc', 'Shop / Slots / Ditto / Dojo etc.'], ['bossAt3', 'Summon boss at 3 min left'], ['portal', 'Enter portal when ready']]],
+    ['Combat', [['fight', 'Fight to level up (approach & orbit)'], ['autoUlt', 'Auto Ultimate (R) on crowds'], ['autoForm', 'Forma Máxima (F) during boss'], ['ultDive', 'Dive into crowd for Ult, then retreat'], ['clearMob', 'Clear large crowds (orbit edge)'], ['hunt', 'Hunt: capture / shiny / treasure / elite / boss']]],
+    ['Survival', [['flee', 'Flee + seek heal at low HP']]],
+    ['Choices', [['autoPick', 'Auto-pick level-up cards', 'F9'], ['usePlan', 'Prioritize Build Plan cards/items'], ['autoReroll', 'Reroll if all 3 cards are junk'], ['autoBanish', 'Banish recurring junk cards'], ['autoItem', 'Auto-pick Poké Ball items'], ['autoBless', 'Auto-pick blessings'], ['autoModal', 'Auto-handle other modals']]],
+    ['Farming', [['autoRestart', 'Auto-start next run', 'F10'], ['watchdog', 'Watchdog: auto-restart if stuck'], ['restartOnCatch', 'Auto-restart after catching Pokémon']]],
   ];
-  const KIND_CN = { candy: '神奇糖果', chestkey: '宝箱钥匙', coin: '金币', xp: '经验', heal: '回血', magnet: '磁铁', bomb: '炸弹', repel: '喷雾',
-    bonk: 'Bonk', freechest: '超级球', chest: '精灵球', cage: '笼中精灵', berry: '浆果', rock: '岩石', snorlax: '卡比兽', altar: '祭坛',
-    challenge: '挑战祭坛', boss: '召唤首领', shrine: '召唤首领', portal: '传送门', cursed: '诅咒祭坛', cursedchest: '诅咒球', greed: '耿鬼祭坛', rhydon: '钻角犀兽',
-    meowth: '喵喵商店', slots: '老虎机', ditto: '百变怪', hypno: '催眠貘', porygon: '多边兽', dojo: '道场', nest: '巢穴', bill: 'Bill', fossil: '化石' };
-  const cn = (k) => KIND_CN[k] || (k?.startsWith('tm-') ? '招式学习器' : k);
+  const KIND_EN = { candy: 'Rare Candy', chestkey: 'Chest Key', coin: 'Coin', xp: 'XP', heal: 'Heal', magnet: 'Magnet', bomb: 'Bomb', repel: 'Repel',
+    bonk: 'Bonk', freechest: 'Great Ball', chest: 'Poké Ball', cage: 'Caged Pokémon', berry: 'Berry', rock: 'Rock', snorlax: 'Snorlax', altar: 'Altar',
+    challenge: 'Challenge Altar', boss: 'Summon Boss', shrine: 'Summon Boss', portal: 'Portal', cursed: 'Cursed Altar', cursedchest: 'Cursed Ball', greed: 'Gengar Altar', rhydon: 'Rhydon',
+    meowth: 'Meowth Shop', slots: 'Slots', ditto: 'Ditto', hypno: 'Hypno', porygon: 'Porygon', dojo: 'Dojo', nest: 'Nest', bill: 'Bill', fossil: 'Fossil' };
+  const cn = (k) => KIND_EN[k] || (k?.startsWith('tm-') ? 'TM' : k);
 
   function panel() {
     if (document.getElementById('pb-bot')) return;
     const el = document.createElement('div');
     el.id = 'pb-bot';
-    // 样式：深色半透明卡片，分区标题，开关做成小拨杆；.on 绿 = 运行，.off 红 = 暂停
+    // Style: dark translucent card with sections and toggle switches; .on green = active, .off red = paused
     el.innerHTML = `
       <style>
         #pb-bot{position:fixed;top:12px;right:12px;z-index:2147483647;width:260px;max-height:calc(100vh - 24px);overflow:auto;
-          background:rgba(18,20,28,.92);color:#e8eaf2;font:12.5px/1.45 system-ui,"Microsoft YaHei",sans-serif;border-radius:10px;
+          background:rgba(18,20,28,.92);color:#e8eaf2;font:12.5px/1.45 system-ui,"Segoe UI",sans-serif;border-radius:10px;
           box-shadow:0 6px 24px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.08);user-select:none}
         #pb-bot .hd{display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:move;background:rgba(255,255,255,.04);border-radius:10px 10px 0 0}
         #pb-bot .hd b{flex:1;font-size:13px}
@@ -1160,59 +1154,59 @@
         #pb-bot .log{font-size:11px;color:#9aa1b8;white-space:pre-line;min-height:14px}
         #pb-bot.min .body{display:none}
       </style>
-      <div class="hd"><b>PokéBonk 辅助</b><button id="pb-min" title="折叠 (F7)">–</button></div>
-      <div class="st off" id="pb-st">等待对局开始…</div>
+      <div class="hd"><b>PokéBonk Bot</b><button id="pb-min" title="Collapse (F7)">–</button></div>
+      <div class="st off" id="pb-st">Waiting for run to start...</div>
       <div class="tg" id="pb-tg"></div>
       <div class="body">
         <div id="pb-toggles"></div>
-        <div class="sec"><h4>策略</h4>
-          <label class="row">终极技：10 米内至少几只怪 <input type="number" id="pb-ult" min="1" max="60"></label>
-          <label class="row">清怪：15 米内至少几只 <input type="number" id="pb-clr" min="5" max="200"></label>
-          <label class="row">互动点倍率（1-5）<input type="number" id="pb-iab" min="1" max="5"></label>
-          <label class="row">打怪优先级（0-10）<input type="number" id="pb-fw" min="0" max="10"></label>
-          <label class="row">经验球优先级（0-10）<input type="number" id="pb-xpw" min="0" max="10"></label>
-          <label class="row">血量低于 % 开始逃跑 <input type="number" id="pb-flee" min="5" max="90"></label>
-          <label class="row">重抽留几次不用 <input type="number" id="pb-kr" min="0" max="20"></label>
-          <label class="row">放逐留几次不用 <input type="number" id="pb-kb" min="0" max="20"></label>
-          <label class="row">看门狗：卡住几分钟重开 <input type="number" id="pb-wd" min="1" max="30"></label>
-          <label class="row">跳跃方式 <select id="pb-jump">
-            <option value="always">一直跳</option><option value="stuck">只在卡住时跳</option></select></label>
-          <label class="row">升级卡优先 <select id="pb-pref">
-            <option value="farm">刷奖励（稀有+经验/金钱）</option><option value="rarity">只看稀有度</option>
-            <option value="moves">招式优先</option><option value="stats">属性优先</option></select></label>
-          <label class="row">下一局前等待（秒）<input type="number" id="pb-delay" min="0" max="60"></label>
-          <label class="row">最多刷几局（0=不限）<input type="number" id="pb-max" min="0" max="999"></label>
+        <div class="sec"><h4>Strategy</h4>
+          <label class="row">Ult: min enemies within 10m <input type="number" id="pb-ult" min="1" max="60"></label>
+          <label class="row">Clear mob: min within 15m <input type="number" id="pb-clr" min="5" max="200"></label>
+          <label class="row">Interactable boost (1-5) <input type="number" id="pb-iab" min="1" max="5"></label>
+          <label class="row">Combat priority (0-10) <input type="number" id="pb-fw" min="0" max="10"></label>
+          <label class="row">XP orb priority (0-10) <input type="number" id="pb-xpw" min="0" max="10"></label>
+          <label class="row">Flee below HP % <input type="number" id="pb-flee" min="5" max="90"></label>
+          <label class="row">Keep rerolls in reserve <input type="number" id="pb-kr" min="0" max="20"></label>
+          <label class="row">Keep banishes in reserve <input type="number" id="pb-kb" min="0" max="20"></label>
+          <label class="row">Watchdog: stuck min to restart <input type="number" id="pb-wd" min="1" max="30"></label>
+          <label class="row">Jump mode <select id="pb-jump">
+            <option value="always">Always jump</option><option value="stuck">Only when stuck</option></select></label>
+          <label class="row">Card preference <select id="pb-pref">
+            <option value="farm">Farm (Rarity + XP/Gold)</option><option value="rarity">Rarity only</option>
+            <option value="moves">Moves first</option><option value="stats">Stats first</option></select></label>
+          <label class="row">Next run delay (sec) <input type="number" id="pb-delay" min="0" max="60"></label>
+          <label class="row">Max runs (0 = unlimited) <input type="number" id="pb-max" min="0" max="999"></label>
         </div>
-        <div class="sec"><h4>统计</h4><div class="stats" id="pb-stats"></div></div>
-        <div class="sec"><h4>记录</h4><div class="log" id="pb-log"></div></div>
-        <div class="sec" style="color:#8f96b0;font-size:11px">WASD/方向键随时手动接管 · 排名局/合作/对战自动暂停</div>
+        <div class="sec"><h4>Stats</h4><div class="stats" id="pb-stats"></div></div>
+        <div class="sec"><h4>Log</h4><div class="log" id="pb-log"></div></div>
+        <div class="sec" style="color:#8f96b0;font-size:11px">WASD/Arrows override anytime · Auto-pauses in Ranked/Co-op/Duel</div>
       </div>`;
     document.documentElement.appendChild(el);
     const $ = (id) => el.querySelector('#' + id);
 
-    const sws = {};                              // 设置名 → 拨杆元素
-    for (const [title, items] of TOGGLES) {      // 生成各分区的开关
+    const sws = {};                              // settingKey -> toggle switch element
+    for (const [title, items] of TOGGLES) {      // Build toggle sections
       const sec = document.createElement('div'); sec.className = 'sec';
       sec.innerHTML = `<h4>${title}</h4>`;
       for (const [key, label, hot] of items) {
         const row = document.createElement('div'); row.className = 'row';
         row.innerHTML = `<span>${label}${hot ? `<kbd>${hot}</kbd>` : ''}</span><i class="sw"></i>`;
-        row.onclick = () => { cfg[key] = !cfg[key]; save(); sync(); };  // 点一下切换并保存
+        row.onclick = () => { cfg[key] = !cfg[key]; save(); sync(); };  // Toggle and save on click
         sws[key] = row.querySelector('.sw');
         sec.appendChild(row);
       }
       $('pb-toggles').appendChild(sec);
     }
     const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump');
-    jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // 切换跳跃方式
+    jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
     const ult = $('pb-ult');
-    ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // 终极技门槛
+    ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // Ult enemy threshold
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
     const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
       kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2);
     fwIn.addEventListener('change', () => { cfg.fightWSet = true; save(); });
-    xpIn.addEventListener('change', () => { cfg.xpWSet = true; save(); });   // 记住是自己改过的 // 数字设置：超出范围自动夹回去
-    function sync() {                            // 把设置同步到界面
+    xpIn.addEventListener('change', () => { cfg.xpWSet = true; save(); });   // Mark user-customized weights; numeric inputs auto-clamp
+    function sync() {                            // Sync settings to panel controls
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
       pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
@@ -1225,26 +1219,25 @@
     max.onchange = () => { cfg.maxRuns = Math.max(0, Math.floor(+max.value || 0)); save(); sync(); };
     $('pb-min').onclick = () => { cfg.collapsed = !cfg.collapsed; save(); sync(); };
 
-    // 拖动：按住标题栏移动面板，位置会记住
+    // Dragging: drag the header to reposition the panel; position is persisted
     const hd = el.querySelector('.hd');
     const place = () => {
-      if (cfg.x != null) {                       // 记住的位置超出窗口（比如换了窗口大小）→ 拉回屏幕内，至少露出标题栏
+      if (cfg.x != null) {                       // Clamp saved position into viewport (e.g. after window resize)
         cfg.x = Math.max(0, Math.min(innerWidth - 120, cfg.x)); cfg.y = Math.max(0, Math.min(innerHeight - 300, cfg.y));
         el.style.left = cfg.x + 'px'; el.style.top = cfg.y + 'px'; el.style.right = 'auto';
       }
-      const top = el.getBoundingClientRect().top;  // 面板太长时在窗口内滚动，不会伸到屏幕外
+      const top = el.getBoundingClientRect().top;  // Scroll inside panel if taller than viewport
       el.style.maxHeight = Math.max(120, innerHeight - top - 8) + 'px'; el.style.overflowY = 'auto';
     };
     place();
-    addEventListener('resize', place);           // 窗口大小变了也重新摆
-    // 拖动标题栏移动面板。以前在 window 上等 mouseup，但面板自己拦掉了 mouseup（不传给游戏），
-    // 松手时收不到 → 面板一直跟着鼠标。现在用指针捕获：松手、取消、失焦、鼠标键已松开，任何一种都结束拖动。
+    addEventListener('resize', place);           // Reposition on window resize
+    // Use pointer capture on header so dragging reliably ends on release, cancel, blur, or lost capture.
     hd.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || e.target.tagName === 'BUTTON') return;  // 只认左键，按钮不算拖动
-      const r = el.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top; // 鼠标在面板里的偏移
-      try { hd.setPointerCapture(e.pointerId); } catch {}           // 之后的移动/松开都发给标题栏，鼠标甩出去也不丢
+      if (e.button !== 0 || e.target.tagName === 'BUTTON') return;  // Left-click only; ignore collapse button
+      const r = el.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top; // Cursor offset within panel
+      try { hd.setPointerCapture(e.pointerId); } catch {}           // Keep receiving move/up even outside window
       let done = false;
-      const end = () => {                                           // 结束拖动：撤掉所有监听，保存位置
+      const end = () => {                                           // Finish drag: remove listeners and save position
         if (done) return; done = true;
         hd.removeEventListener('pointermove', mv); hd.removeEventListener('pointerup', end);
         hd.removeEventListener('pointercancel', end); hd.removeEventListener('lostpointercapture', end);
@@ -1253,55 +1246,54 @@
         save();
       };
       const mv = (ev) => {
-        if (!(ev.buttons & 1)) return end();                        // 保险：左键其实已经松开了 → 立刻停
+        if (!(ev.buttons & 1)) return end();                        // Safety check: left button already released -> stop
         cfg.x = Math.max(0, Math.min(innerWidth - 60, ev.clientX - ox)); cfg.y = Math.max(0, Math.min(innerHeight - 30, ev.clientY - oy)); place();
       };
       hd.addEventListener('pointermove', mv); hd.addEventListener('pointerup', end);
       hd.addEventListener('pointercancel', end); hd.addEventListener('lostpointercapture', end);
-      addEventListener('blur', end);                                // 切出窗口也停
-      e.preventDefault();                                           // 拖动时不选中文字
+      addEventListener('blur', end);                                // Stop dragging on window blur
+      e.preventDefault();                                           // Prevent text selection while dragging
     });
 
-    // 面板上的点击/按键不传给游戏
+    // Prevent clicks/keys inside the panel from reaching the game
     for (const ev of ['mousedown', 'mouseup', 'click', 'keydown', 'pointerdown', 'wheel']) el.addEventListener(ev, (e) => e.stopPropagation());
 
-    // 快捷键（捕获阶段，比游戏先收到）
+    // Hotkeys (capture phase, intercepted before the game)
     const onKey = (e) => {
       const map = { F6: 'autoJump', F7: 'collapsed', F8: 'autoMove', F9: 'autoPick', F10: 'autoRestart' };
       const k = map[e.code];
       if (!k) return;
       cfg[k] = !cfg[k]; save(); sync(); e.preventDefault();
-      if (k === 'autoRestart' && !cfg.autoRestart && state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; } // 关掉时取消正在等待的下一局
+      if (k === 'autoRestart' && !cfg.autoRestart && state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; } // Cancel pending restart when toggled off
     };
     addEventListener('keydown', onKey, true); keyHandlers.push(onKey);
 
-    // 每 0.3 秒刷新状态栏、当前目标、统计和记录
+    // Refresh status bar, current target, stats, and log every 0.3s
     every(() => {
       const st = $('pb-st'), run = state.run;
-      // 游戏开着弹窗（选道具、升级、商店）或暂停时不会调用每帧函数，所以不能只看“最近有没有帧”：
-      // 对局对象还在、没结束，并且（1.5 秒内有帧 / 不是“进行中”状态 / 屏幕上有弹窗）都算在对局中
+      // frame() is not called while a modal is open or paused, so check run state and modals in addition to frame freshness
       const fresh = performance.now() - state.lastFrame < 1500;
       const inRun = !!run && run.state !== 'over' && !run.__pbDisposed && (fresh || run.state !== 'play' || !!document.querySelector('.modal'));
-      const busy = inRun && !fresh;              // 对局中但游戏停着（选择中 / 暂停）
-      st.textContent = state.restartTimer ? '准备下一局…' : inRun ? state.reason + (busy ? '（选择中）' : '') : '不在对局中';
+      const busy = inRun && !fresh;              // In run but paused / choosing
+      st.textContent = state.restartTimer ? 'Starting next run...' : inRun ? state.reason + (busy ? ' (choosing)' : '') : 'Not in a run';
       st.className = 'st ' + ((inRun && state.allowed) || state.restartTimer ? 'on' : 'off');
-      $('pb-tg').textContent = inRun && state.allowed && state.target ? '正在去拿：' + cn(state.target) : '';
+      $('pb-tg').textContent = inRun && state.allowed && state.target ? 'Target: ' + cn(state.target) : '';
       const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
       const left = run && !run.endless && !run.tower && !run.expedition ? fmt(Math.max(0, 600 - (run.stageTime || 0))) : '-';
       const cell = (k, v) => `<div><span>${k}</span><b>${v}</b></div>`;
       $('pb-stats').innerHTML =
-        cell('本局时间', run ? fmt(run.time || 0) : '-') + cell('区域剩余', left) +
-        cell('等级', run?.player?.level ?? '-') + cell('金钱', run ? Math.floor(run.gold || 0) : '-') +
-        cell('击杀', run?.stats?.kills ?? '-') + cell('已刷局数', state.runsDone) + cell('累计击杀', state.totalKills);
+        cell('Run Time', run ? fmt(run.time || 0) : '-') + cell('Zone Left', left) +
+        cell('Level', run?.player?.level ?? '-') + cell('Gold', run ? Math.floor(run.gold || 0) : '-') +
+        cell('Kills', run?.stats?.kills ?? '-') + cell('Runs Done', state.runsDone) + cell('Total Kills', state.totalKills);
       $('pb-log').textContent = state.log.join('\n');
     }, 300);
   }
 
-  function stop() {                              // 停掉这个版本：清定时器、热键、面板（热更新用）
+  function stop() {                              // Tear down this instance: clear timers, hotkeys, and panel (for hot-reload)
     timers.forEach(clearInterval); keyHandlers.forEach((h) => removeEventListener('keydown', h, true));
     if (state.restartTimer) clearTimeout(state.restartTimer);
     document.getElementById('pb-bot')?.remove();
   }
-  window.__pbBot = { frame, levelUp, itemChoice, blessing, cfg, state, stop }; // 给启动器的条件断点调用
-  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', panel); else panel(); // 页面加载完再画面板
+  window.__pbBot = { frame, levelUp, itemChoice, blessing, cfg, state, stop }; // Exposed for launcher conditional breakpoints
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', panel); else panel(); // Build panel once DOM is ready
 })();
