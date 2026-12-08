@@ -171,21 +171,43 @@ async function main() {
         send('Runtime.evaluate', { expression: `window.__pbHooks=Object.assign(window.__pbHooks||{},${JSON.stringify(patch)})` }).catch(() => {});
         console.log(`  ✓ Detected methods: ${Object.entries(patch).map(([k, v]) => `${k}=${v}`).join(', ')} (${url.split('/').pop()})`);
       }
-      // Best-effort extraction of League species/unlock entries from the live game bundle (supplemented by live save & League DOM scanner in bot.js)
+      // Best-effort extraction of League species & unlock definitions from the live game bundle (order-independent, zero hardcoding;
+      // supplemented by live localStorage save inspection and diff-based League DOM scanning in bot.js)
       try {
-        const rosterRe = /\{[^{}]{0,260}\bid\s*:\s*['"]([a-z0-9_-]{2,28})['"][^{}]{0,260}\bname\s*:\s*['"]([^'"]{2,32})['"][^{}]{0,600}(?:unlock|challenge|req|hint|desc)\s*:\s*['"]([^'"]{4,220})['"][^{}]{0,260}\}/gi;
-        const found = [];
-        let rm;
-        while ((rm = rosterRe.exec(src)) && found.length < 300) {
-          const chunk = rm[0];
-          const typesM = /\btypes?\s*:\s*\[([^\]]{1,80})\]/i.exec(chunk);
-          const types = typesM ? typesM[1].replace(/['"\s]/g, '').split(',').filter(Boolean) : [];
-          const catM = /\b(?:cat|category|style|scaling)\s*:\s*['"](physical|special|mixed|phys|spec)['"]/i.exec(chunk);
-          found.push({ id: rm[1], name: rm[2], reqText: rm[3], types, scaling: catM ? catM[1].toLowerCase() : '' });
+        const found = new Map();
+        const addEntry = (id, name, reqText, types, scaling) => {
+          if (!id && !name) return;
+          const k = String(id || name).toLowerCase().replace(/[^a-z0-9]/g, '');
+          if (!k || k.length < 2 || k.length > 32) return;
+          const prev = found.get(k) || { id: id || k, name: name || id, reqText: '', types: [], scaling: '' };
+          if (name && name.length >= (prev.name || '').length) prev.name = name;
+          if (reqText && reqText.length > (prev.reqText || '').length) prev.reqText = reqText;
+          if (types?.length) prev.types = [...new Set([...prev.types, ...types])];
+          if (scaling) prev.scaling = scaling;
+          found.set(k, prev);
+        };
+        // Match object literals with id + name (in either order) that look like Pokémon/species definitions
+        const objRe = /\{[^{}]{10,700}\}/g;
+        let om;
+        while ((om = objRe.exec(src)) && found.size < 400) {
+          const chunk = om[0];
+          if (!/\bname\s*:/.test(chunk)) continue;
+          const hasSpeciesSignal = /\b(?:types?|dex|dexNo|num|shiny|evolves?|unlock|challenge|req|starter|passive|baseHp|hp|speed)\s*:/.test(chunk);
+          if (!hasSpeciesSignal) continue;
+          const idM = /\bid\s*:\s*['"]([a-z0-9_-]{2,28})['"]/i.exec(chunk);
+          const nameM = /\bname\s*:\s*['"]([^'"\\]{2,32})['"]/i.exec(chunk);
+          if (!nameM) continue;
+          const reqM = /\b(?:unlockText|unlockDesc|unlockHint|unlock|challenge|reqText|req|requirement|hint)\s*:\s*['"]([^'"\\]{4,240})['"]/i.exec(chunk);
+          const typesM = /\btypes?\s*:\s*\[([^\]]{1,80})\]/i.exec(chunk) || /\btype\s*:\s*['"]([a-z]{3,12})['"]/i.exec(chunk);
+          const types = typesM ? typesM[1].replace(/['"\s]/g, '').split(',').map((t) => t.toLowerCase()).filter(Boolean) : [];
+          const catM = /\b(?:cat|category|style|scaling|dmgType)\s*:\s*['"](physical|special|mixed|phys|spec)['"]/i.exec(chunk);
+          if (!reqM && !types.length && !/\b(?:dex|dexNo|evolves?|baseHp|starter)\s*:/.test(chunk)) continue;
+          addEntry(idM ? idM[1] : nameM[1], nameM[1], reqM ? reqM[1] : '', types, catM ? catM[1].toLowerCase() : '');
         }
-        if (found.length >= 5) {
-          send('Runtime.evaluate', { expression: `window.__pbLeagueBundle=(window.__pbLeagueBundle||[]).concat(${JSON.stringify(found)})` }).catch(() => {});
-          console.log(`  ✓ Extracted ${found.length} League definitions (${url.split('/').pop()})`);
+        if (found.size >= 5) {
+          const arr = [...found.values()];
+          send('Runtime.evaluate', { expression: `window.__pbLeagueBundle=(window.__pbLeagueBundle||[]).concat(${JSON.stringify(arr)})` }).catch(() => {});
+          console.log(`  ✓ Extracted ${arr.length} League definitions (${url.split('/').pop()})`);
         }
       } catch {}
       for (const h of HOOKS) {
