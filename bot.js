@@ -80,6 +80,7 @@
     leagueMon: '',        // Selected unlocked Pokémon in "By Pokémon" view
     leagueGoal: { kind: 'all_league', key: '', label: 'Complete The League' }, // Active long-term target (unlock_mon | shiny_mon | all_league | all_shinies | custom)
     pinnedTargets: [],    // User-pinned quick-switch targets [{ kind, key, label }]
+    autoPlan: null,       // Autonomous planner loop: null | 'league' | 'stardust' (play casual -> menu -> recompute -> repeat)
     x: null, y: null,     // Saved panel position after dragging
     leagueX: null, leagueY: null, // Saved position of the separate League Planner dropdown
   };
@@ -683,6 +684,8 @@
         state.clearedAt = 0;
         state.portalCamp = false;
         state.portalEscape = false;
+        state.autoPlanRecomputed = false;
+        state.autoPickedStarter = null;
         state.diveSince = 0;
         state.diveBanUntil = 0;
         state.wdAt = 0;
@@ -1585,26 +1588,97 @@
       }
       watchModal(run, now);                      // Watchdog: restart if stuck on modal
 
-      // 2026-12-04: Main menu auto-start. After a crash/reload on the main menu, frame() is not called and state.run is null.
-      //   Click through Play -> Classic Mode -> Highest Unlocked Difficulty -> Confirm Starter -> Start (800ms throttle per step).
-      if (!run && cfg.autoRestart && !state.restartTimer && now - (state.autoStartAt || 0) > 800) {
+      // 2026-12-04: Main menu auto-start + Auto-Run Planner loop (Casual/Classic mode only, never Ranked).
+      //   When cfg.autoPlan ('league' | 'stardust') is active: recompute the next suggestion on the menu,
+      //   select its recommended Map, Difficulty, and Starter Pokémon, then launch a Casual/Classic run.
+      const wantMenuAuto = cfg.autoRestart || !!cfg.autoPlan;
+      if (!run && wantMenuAuto && !state.restartTimer && now - (state.autoStartAt || 0) > 850) {
+        if (cfg.autoPlan && !state.autoPlanRecomputed && state.recomputeAutoPlan) {
+          state.autoPlanRecomputed = true;
+          try { state.recomputeAutoPlan(); } catch {}
+        }
+        const plan = cfg.autoPlan ? state.autoPlanTarget : null;
+        const isVis = (el) => !!el && el.offsetParent !== null && !el.disabled && !el.closest('#pb-bot, #pb-league');
         const flow = [
-          ['button.mm-item.play', null],                 // Play
-          ['.mh-pill', /经典模式|clásico|classic/i],     // Classic Mode (unranked)
+          // 1) Main Menu -> Play
+          ['button.mm-item.play', null],
+          // 2) Mode Select -> Classic / Casual (explicitly never Ranked / Co-op / Duel)
           { action: () => {
-            if (!cfg.autoDifficulty) return false;
-            const tiers = document.querySelectorAll('.rg-tier');
-            if (!tiers.length) return false;
-            let best = -1;
-            for (let k = 0; k < tiers.length; k++) if (!tiers[k].classList.contains('locked')) best = k;
-            if (best < 0 || tiers[best].classList.contains('on')) return false;
-            const lbl = (tiers[best].textContent || '').trim().split(/\s+/)[0] || ('Tier ' + best);
-            tiers[best].click();
-            log('Menu auto-start: difficulty ' + lbl);
+            const pills = [...document.querySelectorAll('.mh-pill, button')].filter((b) => isVis(b) && /经典模式|clásico|classic|casual|unranked/i.test((b.innerText || '').replace(/\n/g, ' ')) && !/ranked|clasificatoria|排位|co-?op|duel/i.test(b.innerText || ''));
+            const pill = pills.find((b) => b.classList.contains('mh-pill')) || (document.querySelector('.mh-pill') ? pills[0] : null);
+            if (!pill || pill.classList.contains('on') || pill.classList.contains('active')) return false;
+            pill.click();
+            log('Auto-start: Classic / Casual mode');
             return true;
           } },
-          ['button.ls-go', null],                        // Confirm starter Pokémon
-          ['button.btn.big.red', /出发|empezar|start|launch|begin|go/i], // Start run
+          // 3) Optional Map / Region selection if suggested by League / Dust planner
+          { action: () => {
+            if (!plan?.map) return false;
+            const wantMap = normId(plan.map);
+            if (!wantMap) return false;
+            const maps = [...document.querySelectorAll('.rg-card, .map-card, .biome-card, [class*="region"] [class*="card"]')].filter((m) => isVis(m) && !m.classList.contains('locked'));
+            const match = maps.find((m) => normId(m.innerText || m.dataset?.id || '').includes(wantMap));
+            if (!match || match.classList.contains('on') || match.classList.contains('active') || match.classList.contains('selected')) return false;
+            match.click();
+            log('Auto-Run: selected map ' + plan.map);
+            return true;
+          } },
+          // 4) Difficulty selection: match suggested difficulty if specified, else highest unlocked when autoDifficulty is on
+          { action: () => {
+            const tiers = [...document.querySelectorAll('.rg-tier')].filter(isVis);
+            if (!tiers.length) return false;
+            let pick = -1;
+            if (plan?.diff) {
+              const dRe = new RegExp(plan.diff, 'i');
+              pick = tiers.findIndex((t) => !t.classList.contains('locked') && dRe.test(t.textContent || ''));
+            }
+            if (pick < 0 && cfg.autoDifficulty) {
+              for (let k = 0; k < tiers.length; k++) if (!tiers[k].classList.contains('locked')) pick = k;
+            }
+            if (pick < 0 || tiers[pick].classList.contains('on')) return false;
+            const lbl = (tiers[pick].textContent || '').trim().split(/\s+/)[0] || ('Tier ' + pick);
+            tiers[pick].click();
+            log('Auto-start: difficulty ' + lbl);
+            return true;
+          } },
+          // 5) Select Suggested Starter Pokémon (when Auto-Run is active and starter selector is open)
+          { action: () => {
+            if (!plan?.partner || /any\s*(unlocked\s*)?partner/i.test(plan.partner)) return false;
+            const wantKey = normId(plan.partner);
+            if (!wantKey || state.autoPickedStarter === wantKey) return false;
+            // Only pick starter when Confirm Starter (ls-go) or Start button is present so we don't click random menu items
+            if (!document.querySelector('button.ls-go, .ls-grid, .ls-list, .char-grid')) return false;
+            const cards = findLeagueCardsDOM().filter((c) => {
+              const cls = String(c.className || '').toLowerCase();
+              return !/\block|unowned|missing/.test(cls) && c.dataset?.locked !== 'true' && !(c.innerText || '').includes('🔒');
+            });
+            const match = cards.find((c) => {
+              const nm = normId((c.innerText || '').split(/\n/)[0].replace(/^#?\d+\s*/, '') || c.dataset?.id || c.dataset?.name || c.querySelector('img')?.alt || '');
+              return nm === wantKey || (nm && nm.includes(wantKey));
+            });
+            if (!match) { state.autoPickedStarter = wantKey; return false; }
+            state.autoPickedStarter = wantKey;
+            if (/\bon\b|\bactive\b|\bsel/.test(String(match.className || '').toLowerCase())) return false;
+            match.click();
+            log('Auto-Run: selected starter ' + plan.partner);
+            return true;
+          } },
+          ['button.ls-go', null],                        // 6) Confirm starter Pokémon
+          ['button.btn.big.red', /出发|empezar|start|launch|begin|go/i], // 7) Start run
+          // 8) If Auto-Run was started from a submenu (The League / Achievements) with no Play/Start button visible, click Back/Close to return to main menu
+          { action: () => {
+            if (!cfg.autoPlan) return false;
+            if (document.querySelector('button.mm-item.play, .mh-pill, .rg-tier, button.ls-go, button.btn.big.red, .sm-modal, .season-modal')) return false;
+            if (cfg.autoPlan === 'stardust') {
+              const claims = findClaimableAchButtons();
+              if (claims.length) { claims[0].click(); log('Auto-Run: claimed achievement dust'); return true; }
+            }
+            const back = [...document.querySelectorAll('button')].find((b) => isVis(b) && (/^(back|menu|main menu|close|exit|volver|menú|cerrar|返回|主菜单|关闭|✕|×)$/i.test((b.innerText || '').trim()) || /\bback\b|\bclose\b/.test(String(b.className || '').toLowerCase())));
+            if (!back) return false;
+            back.click();
+            log('Auto-Run: returning to main menu');
+            return true;
+          } },
         ];
         for (const step of flow) {
           if (step.action) {
@@ -1612,13 +1686,13 @@
             continue;
           }
           const [sel, re] = step;
-          const el = [...document.querySelectorAll(sel)].find((b) => !re || re.test((b.innerText || '').replace(/\n/g, '')));
-          if (el) { el.click(); state.autoStartAt = now; log('Menu auto-start: ' + (el.innerText || '').replace(/\n/g, ' ').slice(0, 12)); break; }
+          const el = [...document.querySelectorAll(sel)].find((b) => isVis(b) && (!re || re.test((b.innerText || '').replace(/\n/g, ''))));
+          if (el) { el.click(); state.autoStartAt = now; log('Auto-start: ' + (el.innerText || '').replace(/\n/g, ' ').slice(0, 14)); break; }
         }
       }
 
       // Save recovery prompt (.season-modal with green Continue button after crash/reload)
-      if (!run && cfg.autoRestart && now - (state.autoStartAt || 0) > 800) {
+      if (!run && wantMenuAuto && now - (state.autoStartAt || 0) > 800) {
         const contBtn = document.querySelector('.season-modal .btn.green, .season-modal .btn.green.big');
         if (contBtn && !document.querySelector('.season-modal .cl-mbtns')) { contBtn.click(); state.autoStartAt = now; log('Save recovery: clicked Continue'); }
       }
@@ -1627,18 +1701,40 @@
         const btns = document.querySelectorAll('.season-modal .cl-mbtns button'); // Order: Cancel / Play Offline / Retry
         if (btns.length === 3) { btns[1].click(); log('Playing offline'); state.restartAt = 0; }
       }
-      if (!cfg.autoRestart || !run || run.state !== 'over' || state.restartTimer) return;
+      if (!wantMenuAuto || !run || run.state !== 'over' || state.restartTimer) return;
       if (!state.runAllowed) return;             // Previous run was not allowed (e.g. ranked) -> do not auto-restart
-      const again = document.querySelector('.sm-modal button.btn.green.big, .sm-modal button.btn.green'); // "Play Again" / "End Run" button on summary modal
-      if (!again) return;
-      if (cfg.maxRuns > 0 && state.runsDone >= cfg.maxRuns) { cfg.autoRestart = false; save(); log('Max runs reached, stopping'); return; }
+      const sm = document.querySelector('.sm-modal');
+      if (!sm) return;
+      const again = sm.querySelector('button.btn.green.big, button.btn.green');
+      const menuBtn = [...sm.querySelectorAll('button')].find((b) => !b.disabled && /menu|menú|lobby|home|volver|主菜单|返回|exit|salir/i.test((b.textContent || '').trim()))
+        || [...sm.querySelectorAll('button.btn.ghost')].find((b) => !b.disabled && b !== again);
+      const exitBtn = cfg.autoPlan ? (menuBtn || again) : again;
+      if (!exitBtn) return;
+      if (cfg.maxRuns > 0 && state.runsDone >= cfg.maxRuns) {
+        cfg.autoRestart = false; cfg.autoPlan = null; save();
+        log('Max runs reached, stopping');
+        return;
+      }
       state.runsDone++;
       state.totalKills += run.stats?.kills || 0;
-      log(`Run #${state.runsDone} finished, starting next in ${cfg.restartDelay}s`);
+      log(cfg.autoPlan
+        ? `Run #${state.runsDone} finished — returning to menu in ${cfg.restartDelay}s for next suggestion`
+        : `Run #${state.runsDone} finished, starting next in ${cfg.restartDelay}s`);
       state.restartTimer = setTimeout(() => {
         state.restartTimer = null;
-        const btn = document.querySelector('.sm-modal button.btn.green.big, .sm-modal button.btn.green');
-        if (cfg.autoRestart && btn) { state.restartAt = performance.now(); state.run = null; btn.click(); }
+        const smNow = document.querySelector('.sm-modal');
+        if (!smNow || !(cfg.autoRestart || cfg.autoPlan)) return;
+        const ag = smNow.querySelector('button.btn.green.big, button.btn.green');
+        const mb = [...smNow.querySelectorAll('button')].find((b) => !b.disabled && /menu|menú|lobby|home|volver|主菜单|返回|exit|salir/i.test((b.textContent || '').trim()))
+          || [...smNow.querySelectorAll('button.btn.ghost')].find((b) => !b.disabled && b !== ag);
+        const btn = cfg.autoPlan ? (mb || ag) : ag;
+        if (btn) {
+          state.restartAt = performance.now();
+          state.run = null;
+          state.autoPlanRecomputed = false;
+          state.autoPickedStarter = null;
+          btn.click();
+        }
       }, cfg.restartDelay * 1000);
     } catch {}
   }, 500);
@@ -1898,8 +1994,12 @@
       const map = { F6: 'autoJump', F7: 'collapsed', F8: 'autoMove', F9: 'autoPick', F10: 'autoRestart' };
       const k = map[e.code];
       if (!k) return;
-      cfg[k] = !cfg[k]; save(); sync(); e.preventDefault();
-      if (k === 'autoRestart' && !cfg.autoRestart && state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; } // Cancel pending restart when toggled off
+      cfg[k] = !cfg[k];
+      if (k === 'autoRestart' && !cfg.autoRestart) {
+        cfg.autoPlan = null;
+        if (state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; } // Cancel pending restart & Auto-Run when toggled off
+      }
+      save(); sync(); e.preventDefault();
     };
     addEventListener('keydown', onKey, true); keyHandlers.push(onKey);
 
@@ -2816,7 +2916,12 @@
         #pb-league .lbtn.pri{background:#1d5e36;border-color:#2f9e5a;color:#eafff0;font-weight:600}
         #pb-league .lbtn.pri:hover{background:#257444}
         #pb-league .lbtn.act{background:#29497a;border-color:#6ea8ff;color:#e8f2ff;font-weight:600}
+        #pb-league .lbtn.run{background:#5a3796;border-color:#9b72f2;color:#f3ebff;font-weight:600}
+        #pb-league .lbtn.run:hover{background:#6d45b3}
+        #pb-league .lbtn.stop{background:#8c2828;border-color:#e05252;color:#ffe6e6;font-weight:600}
+        #pb-league .lbtn.stop:hover{background:#a83232}
         #pb-league .lbtn.sm{flex:0 0 auto;width:auto;padding:2px 8px;font-size:10.5px;border-radius:5px}
+        #pb-league .lacts{display:inline-flex;gap:4px;align-items:center;flex:0 0 auto}
         #pb-league .ltabs{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;background:rgba(255,255,255,.04);padding:3px;border-radius:7px}
         #pb-league .ltab{padding:4px 2px;border-radius:5px;border:0;background:transparent;color:#9aa5c4;font-size:10.5px;font-weight:600;cursor:pointer}
         #pb-league .ltab.on{background:#2c3652;color:#fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
@@ -2900,7 +3005,7 @@
     const matchesQ = (...parts) => !query || parts.join(' ').toLowerCase().includes(query);
     const progBar = (m) => m.max > 0 ? `<div class="lprog"><i style="width:${Math.min(100, Math.round((m.cur / m.max) * 100))}%"></i></div>` : '';
     const isTuned = (nm) => !!cfg.leagueTarget && cfg.leagueTarget.name === nm;
-    const setGoal = (goal) => { cfg.leagueGoal = goal; pickerKind = goal.kind; save(); render(); };
+    const setGoal = (goal) => { cfg.leagueGoal = goal; pickerKind = goal.kind; save(); if (cfg.autoPlan === 'league') recomputeAutoPlan(); else render(); };
     const pinGoal = (goal) => {
       const list = Array.isArray(cfg.pinnedTargets) ? [...cfg.pinnedTargets] : [];
       if (!list.some((x) => x.kind === goal.kind && x.key === goal.key && x.label === goal.label)) {
@@ -2908,6 +3013,76 @@
         cfg.pinnedTargets = list.slice(-8);
         save();
       }
+    };
+
+    const recomputeAutoPlan = () => {
+      harvestSaveAndBundle(cache);
+      harvestAchSaveAndBundle(cache);
+      harvestLeagueDOM(cache);
+      harvestAchDOM(cache);
+      saveLeagueCache(cache);
+      const ld = analyzeLeague(cache);
+      if (cfg.autoPlan === 'league') {
+        const rm = buildRoadmap(cfg.leagueGoal, ld);
+        if (rm.done) {
+          cfg.autoPlan = null; cfg.autoRestart = false;
+          state.autoPlanTarget = null;
+          save(); if (typeof syncBot === 'function') syncBot();
+          log(`🏆 Target complete (${rm.title}) — Auto-Run stopped!`);
+          render();
+          return;
+        }
+        const nx = rm.next;
+        if (nx?.tunePayload) applyLeagueTune(nx.tunePayload, syncBot);
+        const parsed = nx?.tunePayload ? parseChallenge({ id: 'tmp', name: nx.title, reqText: nx.tunePayload.reqText || nx.sub || '' }, ld.allMons) : null;
+        state.autoPlanTarget = {
+          mode: 'league',
+          partner: nx?.playMon || ld.recommendations[0]?.mon.name || '',
+          map: parsed?.reqMap || '',
+          diff: parsed?.reqDiff || '',
+          title: nx?.title || cfg.leagueGoal?.label || 'League Run',
+        };
+        log(`Auto-Run (League): Play ${state.autoPlanTarget.partner || 'Current'} → ${state.autoPlanTarget.title}`);
+      } else if (cfg.autoPlan === 'stardust') {
+        const ad = analyzeAchievements(cache, ld);
+        const topItem = ad.doable[0] || null;
+        const topRun = ad.dustRuns[0] || null;
+        startStardustGrind(ld, ad, syncBot, topItem);
+        state.autoPlanTarget = {
+          mode: 'stardust',
+          partner: topItem?.bestMon?.name || topRun?.mon?.name || ld.owned[0]?.name || '',
+          map: topItem?.p.reqMap || '',
+          diff: topItem?.p.reqDiff || '',
+          title: topItem ? `${topItem.ach.name}${topItem.ach.dust ? ` (+${topItem.ach.dust})` : ''}` : 'Boss + Rift Stardust',
+        };
+        log(`Auto-Run (Dust): Play ${state.autoPlanTarget.partner || 'Current'} → ${state.autoPlanTarget.title}`);
+      }
+      render();
+    };
+    state.recomputeAutoPlan = recomputeAutoPlan;
+
+    const toggleAutoPlan = (mode) => {
+      if (cfg.autoPlan === mode) {
+        cfg.autoPlan = null;
+        state.autoPlanTarget = null;
+        state.autoPlanRecomputed = false;
+        state.autoPickedStarter = null;
+        if (state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; }
+        applyLeagueTune(null, syncBot);
+        save(); if (typeof syncBot === 'function') syncBot();
+        render();
+        log('Auto-Run stopped');
+        return;
+      }
+      cfg.autoPlan = mode;
+      cfg.autoRestart = true;
+      state.autoPlanRecomputed = true;
+      state.autoPickedStarter = null;
+      state.autoStartAt = 0;
+      recomputeAutoPlan();
+      save();
+      if (typeof syncBot === 'function') syncBot();
+      render();
     };
 
     const render = () => {
@@ -2924,7 +3099,13 @@
         `<div class="lstat"><b>${data.eligible.length}</b><span>Catchable</span></div>` +
         `<div class="lstat"><b>${data.shinyCount}</b><span>Shinies</span></div>`;
 
-      if (cfg.leagueTarget) {
+      if (cfg.autoPlan) {
+        const ap = state.autoPlanTarget;
+        const lbl = cfg.autoPlan === 'stardust' ? 'Stardust Auto-Run' : 'League Auto-Run';
+        const sub = ap ? `Next: ${ap.partner || 'Current'}${ap.map ? ` · ${ap.map}` : ''}${ap.diff ? ` (${ap.diff})` : ''} → ${ap.title}` : 'Entering Casual match…';
+        L('pbl-tgt').innerHTML = `<div class="ltgt" style="background:rgba(90,55,150,.22);border-color:rgba(155,114,242,.55)"><div><b>🔄 ${lbl} (Casual)</b><br>${escHtml(sub.slice(0, 100))}</div><button type="button" class="lbtn sm stop" id="pbl-stop-ap">Stop</button></div>`;
+        L('pbl-stop-ap').onclick = () => toggleAutoPlan(cfg.autoPlan);
+      } else if (cfg.leagueTarget) {
         L('pbl-tgt').innerHTML = `<div class="ltgt"><div><b>Tuned: ${escHtml(cfg.leagueTarget.name)}</b><br>${escHtml((cfg.leagueTarget.partner ? `Play ${cfg.leagueTarget.partner} · ` : '') + (cfg.leagueTarget.reqText || cfg.leagueTarget.goalMode)).slice(0, 92)}</div><button type="button" class="lbtn sm" id="pbl-clr-tgt">Clear</button></div>`;
         L('pbl-clr-tgt').onclick = () => { applyLeagueTune(null, syncBot); render(); };
       } else {
@@ -3016,18 +3197,27 @@
         }
         wrap.appendChild(box);
 
-        // 3) Dynamic Roadmap & Highlighted Next Action
+        // 3) Dynamic Roadmap & Highlighted Next Action (+ Auto-Run League button)
         const rm = buildRoadmap(cfg.leagueGoal, data);
+        const leagueAutoOn = cfg.autoPlan === 'league';
         if (rm.next) {
           const act = rm.next.tunePayload && isTuned(rm.next.tunePayload.name);
-          const nc = document.createElement('div'); nc.className = 'lcard ' + (act ? 'tuned' : 'hi');
-          nc.innerHTML = `<div class="lcard-top"><b>Next: ${escHtml(rm.next.title)}</b>${rm.next.tunePayload ? `<button type="button" class="lbtn sm ${act ? 'act' : 'pri'}">${act ? 'Active ✓' : 'Tune'}</button>` : ''}</div>` +
+          const nc = document.createElement('div'); nc.className = 'lcard ' + (leagueAutoOn || act ? 'tuned' : 'hi');
+          nc.innerHTML = `<div class="lcard-top"><b>Next: ${escHtml(rm.next.title)}</b><span class="lacts">` +
+            `${rm.next.tunePayload ? `<button type="button" class="lbtn sm ${act ? 'act' : 'pri'}" id="pbl-nx-tune">${act ? 'Tuned ✓' : 'Tune'}</button>` : ''}` +
+            `<button type="button" class="lbtn sm ${leagueAutoOn ? 'stop' : 'run'}" id="pbl-nx-auto" title="Play Casual match with next suggestion, return to menu, recompute, and repeat">${leagueAutoOn ? '⏹ Stop' : '▶ Auto-Run'}</button></span></div>` +
             `<div class="ltags"><span class="ltag ok">Play: ${escHtml(rm.next.playMon)}</span>${(rm.next.tags || []).map((t) => `<span class="ltag">${escHtml(t)}</span>`).join('')}</div>` +
             `<div class="lsub">${escHtml(rm.next.sub)}</div>`;
-          if (rm.next.tunePayload) {
-            nc.querySelector('button').onclick = () => { applyLeagueTune(act ? null : rm.next.tunePayload, syncBot); render(); };
-          }
+          const tBtn = nc.querySelector('#pbl-nx-tune');
+          if (tBtn) tBtn.onclick = () => { applyLeagueTune(act ? null : rm.next.tunePayload, syncBot); render(); };
+          nc.querySelector('#pbl-nx-auto').onclick = () => toggleAutoPlan('league');
           wrap.appendChild(nc);
+        } else {
+          const ac = document.createElement('div'); ac.className = 'lcard hi';
+          ac.innerHTML = `<div class="lcard-top"><b>League Auto-Run</b><button type="button" class="lbtn sm ${leagueAutoOn ? 'stop' : 'run'}">${leagueAutoOn ? '⏹ Stop' : '▶ Auto-Run'}</button></div>` +
+            `<div class="lsub">${rm.done ? 'Target complete! Pick another target or switch to Stardust Auto-Run.' : 'Enters Casual match with the next suggestion, returns to menu, and repeats.'}</div>`;
+          ac.querySelector('button').onclick = () => toggleAutoPlan('league');
+          wrap.appendChild(ac);
         }
         rm.steps.forEach((st, idx) => {
           const sc = document.createElement('div'); sc.className = 'lstep ' + (st.state || '');
@@ -3157,20 +3347,24 @@
       } else if (tab === 'dust') {
         const achData = analyzeAchievements(cache, data);
         const wrap = document.createElement('div'); wrap.className = 'llist';
-        // Stardust summary + 1-click Stardust Grind mode toggle
+        // Stardust summary + 1-click Stardust Grind & Auto-Run buttons
         const grindActive = cfg.goalMode === 'stardust';
+        const dustAutoOn = cfg.autoPlan === 'stardust';
         const topItem = achData.doable[0] || null;
         const topRun = achData.dustRuns[0] || null;
-        const gCard = document.createElement('div'); gCard.className = 'lcard ' + (grindActive ? 'tuned' : 'hi');
-        gCard.innerHTML = `<div class="lcard-top"><b>⭐ Stardust Grind Mode</b><button type="button" class="lbtn sm ${grindActive ? 'act' : 'pri'}">${grindActive ? 'Active ✓' : 'Grind'}</button></div>` +
+        const gCard = document.createElement('div'); gCard.className = 'lcard ' + (dustAutoOn || grindActive ? 'tuned' : 'hi');
+        gCard.innerHTML = `<div class="lcard-top"><b>⭐ Stardust Grind</b><span class="lacts">` +
+          `<button type="button" class="lbtn sm ${grindActive ? 'act' : 'pri'}" id="pbl-dust-tune">${grindActive ? 'Tuned ✓' : 'Grind'}</button>` +
+          `<button type="button" class="lbtn sm ${dustAutoOn ? 'stop' : 'run'}" id="pbl-dust-auto" title="Play Casual match for top Stardust achievement, return to menu, recompute, and repeat">${dustAutoOn ? '⏹ Stop' : '▶ Auto-Run'}</button></span></div>` +
           `<div class="ltags"><span class="ltag dust">+${achData.totalAvailDust.toLocaleString()} Dust Left</span><span class="ltag ok">${achData.doable.length} doable</span>` +
           `${topItem?.bestMon ? `<span class="ltag ok">Play: ${escHtml(topItem.bestMon.name)}</span>` : topRun?.mon ? `<span class="ltag ok">Play: ${escHtml(topRun.mon.name)}</span>` : ''}</div>` +
           `<div class="lsub">${topItem ? `Next target: <b>${escHtml(topItem.ach.name)}</b> (+${(topItem.ach.dust || 0).toLocaleString()} Dust) · Hard/Nightmare + 3 Seals + Fused Rifts` : 'Maximizes Stardust/hr: Hard/Nightmare + 3 Seals + Fused Rifts + auto-rotates top Dust achievements.'}</div>`;
-        gCard.querySelector('button').onclick = () => {
-          if (grindActive) applyLeagueTune(null, syncBot);
+        gCard.querySelector('#pbl-dust-tune').onclick = () => {
+          if (grindActive) { cfg.autoPlan = null; applyLeagueTune(null, syncBot); }
           else startStardustGrind(data, achData, syncBot);
           render();
         };
+        gCard.querySelector('#pbl-dust-auto').onclick = () => toggleAutoPlan('stardust');
         wrap.appendChild(gCard);
 
         // Claimable achievements quick bar (if any claimable buttons or completed achievements exist)
