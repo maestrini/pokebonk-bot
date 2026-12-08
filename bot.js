@@ -4205,7 +4205,7 @@
       <div class="lbody">
         <div class="lstats" id="pbl-stats"></div>
         <div class="lbar">
-          <button type="button" class="lbtn pri" id="pbl-scan" title="Auto-cycle Achievements, Lab, Builds, and The League (before Classic match) and return to menu">🔍 Scan All Screens</button>
+          <button type="button" class="lbtn pri" id="pbl-scan" title="Auto-cycle Achievements, Lab, and The League (before Classic match) and return to menu">🔍 Scan All Screens</button>
           <button type="button" class="lbtn sm" id="pbl-clear" title="Clear scan cache & rescan live">↺</button>
         </div>
         <div class="ltabs" id="pbl-tabs">
@@ -4520,7 +4520,8 @@
       runInside();
     };
 
-    // Full automated multi-screen scanner: Achievements -> Lab -> Builds -> The League (before Classic match) -> Main Menu
+    // Full automated multi-screen scanner: Achievements -> Lab -> The League (before Classic match) -> Main Menu
+    // (Builds are scanned separately via the dedicated Build tab buttons.)
     // Runs ONLY on explicit user click or when Auto-Run is started without scanned data (never on startup).
     const runScanAllScreens = (onComplete = null) => {
       if (scanning === 'all') {
@@ -4597,17 +4598,6 @@
         tickScroll();
       };
 
-      let buildsScanned = false;
-
-      // Helper: enters "Builds" subscreen and scans Pokémon + their selectable plans (preserving in-game selection)
-      const scanOpenBuildsSubscreen = (onDone) => {
-        scanBuildsSubscreenCore({
-          alive,
-          onProgress: (lbl) => { scanStage = lbl; render(); },
-          onDone,
-        });
-      };
-
       // Stage 1: Achievements ("All" filter + smooth scroll)
       const stageAch = () => {
         if (!alive()) return;
@@ -4633,81 +4623,32 @@
         });
       };
 
-      // Stage 2: Lab (and if "Builds" is a subscreen inside Lab, enter & scan the "Builds" subscreen before leaving Lab)
+      // Stage 2: Lab
       const stageLab = () => {
         if (!alive()) return;
         scanStage = 'Lab'; render();
         toMainMenu(() => {
           const btn = findMenuBtn(/\blab\b|laboratory|laboratorio|实验室|upgrades?/i);
-          if (!btn) { stageBuilds(); return; }
-          try { btn.click(); } catch {}
-          setTimeout(() => {
-            if (!alive()) return;
-            const root = findLabContainer();
-            if (!root) { toMainMenu(stageBuilds); return; }
-            scrollAndHarvest(root, harvestLabDOM, () => {
-              saveLeagueCache(cache); render();
-              // Check if "Builds" is a subscreen/tab inside Lab
-              const subBuilds = findBuildsSubscreenBtn(document);
-              if (subBuilds && !isElemActive(subBuilds)) {
-                scanStage = 'Builds'; render();
-                try { subBuilds.click(); } catch {}
-                setTimeout(() => {
-                  if (!alive()) return;
-                  scanOpenBuildsSubscreen((ok) => {
-                    if (ok) buildsScanned = true;
-                    toMainMenu(ok ? stageLeague : stageBuilds);
-                  });
-                }, 520);
-                return;
-              }
-              toMainMenu(stageBuilds);
-            });
-          }, 550);
-        });
-      };
-
-      // Stage 3: Builds subscreen (from Main Menu, if not already scanned inside Lab)
-      const stageBuilds = () => {
-        if (!alive()) return;
-        if (buildsScanned) { stageLeague(); return; }
-        scanStage = 'Builds'; render();
-        toMainMenu(() => {
-          const btn = findBuildsSubscreenBtn(document) || findMenuBtn(/build\s*plans?|builds?|loadouts?|构筑|配装/i);
           if (!btn) { stageLeague(); return; }
           try { btn.click(); } catch {}
           setTimeout(() => {
             if (!alive()) return;
-            scanOpenBuildsSubscreen((ok) => {
-              if (ok) buildsScanned = true;
+            const root = findLabContainer();
+            if (!root) { toMainMenu(stageLeague); return; }
+            scrollAndHarvest(root, harvestLabDOM, () => {
+              saveLeagueCache(cache); render();
               toMainMenu(stageLeague);
             });
           }, 550);
         });
       };
 
-      // Stage 4: The League (direct League menu OR via Play -> Classic pre-match screen — also checks for "Builds" subscreen here before returning to Menu)
+      // Stage 3: The League (direct League menu OR via Play -> Classic pre-match screen — never clicks Start Run)
       const stageLeague = () => {
         if (!alive()) return;
         scanStage = 'League'; render();
         const afterLeague = () => {
           if (!alive()) return;
-          // If "Builds" lives as a subscreen inside the Classic / League pre-match screen, open & scan it before returning to Main Menu
-          if (!buildsScanned || Object.keys(cache.builds || {}).length === 0) {
-            const subBuilds = findBuildsSubscreenBtn(document);
-            if (subBuilds) {
-              scanStage = 'Builds'; render();
-              try { if (!isElemActive(subBuilds)) subBuilds.click(); } catch {}
-              setTimeout(() => {
-                if (!alive()) return;
-                scanOpenBuildsSubscreen((ok) => {
-                  if (ok) buildsScanned = true;
-                  toMainMenu(() => finishAll());
-                });
-              }, 550);
-              return;
-            }
-          }
           toMainMenu(() => finishAll());
         };
         const scanVisibleLeagueCards = () => {
@@ -5048,8 +4989,7 @@
       // Only auto-scan all screens if Auto-Run is missing the scanned data it needs
       const needScan = (mode === 'league' && Object.keys(cache.mons || {}).length < 5)
         || (mode === 'stardust' && Object.keys(cache.achs || {}).length < 3)
-        || (cfg.autoLab && Object.keys(cache.lab || {}).length < 2)
-        || (cfg.autoLab && (cfg.labMode === 'build_only' || cfg.labMode === 'build_roi') && Object.keys(cache.builds || {}).length < 1);
+        || (cfg.autoLab && Object.keys(cache.lab || {}).length < 2);
       if (needScan && !scanning) {
         state.autoPlanRecomputed = false;
         save(); if (typeof syncBot === 'function') syncBot();
