@@ -52,6 +52,7 @@
     risky: true,          // Risky interactables: cursed altar/ball, Gengar altar, Rhydon (higher difficulty for rewards)
     useNpc: true,         // All other NPCs: shop, slots, Ditto, Hypno, Porygon, fossil, dojo, nest, Bill (simple modal handling)
     bossAt3: true,        // Summon stage boss when 3 minutes remain in the zone
+    bossSeals: 3,         // Number of Challenge Seals to awaken boss with (0, 1, 2, or 3)
     portal: true,         // Enter portal once available
     autoRestart: false,   // Auto-start next run after run ends
     restartDelay: 5,      // Seconds to wait before auto-restarting
@@ -1068,17 +1069,18 @@
     }
     if (m.querySelector('.pz-end')) return;      // Pause menu: never touch
     const visible = (b) => !b.disabled && b.style.opacity !== '0.45';  // Skip disabled/greyed-out buttons (unaffordable/maxed)
-    // Seal Challenge modal (before boss awakening): prefer highest seal count (all 3 seals), falling back to 0 seals / Later.
+    // Seal Challenge modal (before boss awakening): select configured seal count (cfg.bossSeals: 0-3, default 3).
     const modalHeadTxt = (m.textContent || '').slice(0, 600);
     if (/挑战封印|唤醒|seal|sello|awaken|despertar/i.test(modalHeadTxt)) {
       const sbtns = [...m.querySelectorAll('button')].filter(visible);
-      let maxSealBtn = null, maxSeals = 0, anySealBtn = null, noSeal = null, laterSeal = null;
+      const wantSeals = Math.max(0, Math.min(3, Number.isFinite(+cfg.bossSeals) ? Math.round(+cfg.bossSeals) : 3));
+      const numbered = [];
+      let anySealBtn = null, noSeal = null, laterSeal = null;
       for (const b of sbtns) {
         const st = (b.textContent || '').trim();
         const sm = /带着\s*(\d+)\s*个封印唤醒|despertar con\s*(\d+)\s*sellos?|awaken with\s*(\d+)\s*seals?/i.exec(st);
         if (sm) {
-          const n = +(sm[1] || sm[2] || sm[3] || 0);
-          if (n > maxSeals) { maxSeals = n; maxSealBtn = b; }
+          numbered.push({ n: +(sm[1] || sm[2] || sm[3] || 0), btn: b });
         } else if (/带着.*封印唤醒|despertar con.*sello|awaken with.*seal/i.test(st)) {
           anySealBtn = b;
         } else if (/不加封印唤醒|despertar sin sellos?|awaken without seals?/i.test(st)) {
@@ -1087,13 +1089,30 @@
           laterSeal = b;
         }
       }
-      const pickSeal = maxSealBtn || anySealBtn || noSeal || laterSeal;
-      if (pickSeal) {
+      if (numbered.length || anySealBtn || noSeal || laterSeal) {
         if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }
         if (now - state.modalSeen > 600) {
           state.modalSeen = now;
-          pickSeal.click();
-          log(maxSealBtn ? `Seal Challenge: awakening with ${maxSeals} seal(s)` : anySealBtn ? 'Seal Challenge: awakening with seals' : noSeal ? 'Seal Challenge: awakening with 0 seals' : 'Seal Challenge: skipped');
+          if (wantSeals === 0) {
+            const pick = noSeal || numbered.find((x) => x.n === 0)?.btn || laterSeal;
+            if (pick) { pick.click(); log(pick === laterSeal ? 'Seal Challenge: skipped' : 'Seal Challenge: awakening with 0 seals'); }
+            return;
+          }
+          // Prefer exact match, else highest available <= wantSeals
+          const exact = numbered.find((x) => x.n === wantSeals);
+          const under = numbered.filter((x) => x.n <= wantSeals).sort((a, b) => b.n - a.n)[0];
+          // If modal uses a single dynamic "Awaken with N seals" button + toggleable seal items and N > wantSeals, toggle one off first
+          if (!exact && !under && numbered.length === 1 && numbered[0].n > wantSeals) {
+            const activeToggle = m.querySelector('input[type=checkbox]:checked') ||
+              [...m.querySelectorAll('[class*=seal].on, [class*=seal].active, [class*=seal][aria-pressed="true"]')].find((el) => !sbtns.includes(el));
+            if (activeToggle) { activeToggle.click(); log(`Seal Challenge: adjusting seals (${numbered[0].n} -> ${wantSeals})`); return; }
+          }
+          const chosen = exact || under || numbered.sort((a, b) => a.n - b.n)[0];
+          const pick = chosen?.btn || anySealBtn || noSeal || laterSeal;
+          if (pick) {
+            pick.click();
+            log(chosen ? `Seal Challenge: awakening with ${chosen.n} seal(s)` : anySealBtn ? 'Seal Challenge: awakening with seals' : noSeal ? 'Seal Challenge: awakening with 0 seals' : 'Seal Challenge: skipped');
+          }
         }
         return;
       }
@@ -1357,6 +1376,9 @@
           <label class="row">Keep rerolls in reserve <input type="number" id="pb-kr" min="0" max="20"></label>
           <label class="row">Keep banishes in reserve <input type="number" id="pb-kb" min="0" max="20"></label>
           <label class="row">Watchdog: stuck min to restart <input type="number" id="pb-wd" min="1" max="30"></label>
+          <label class="row">Boss seals <select id="pb-seals">
+            <option value="0">0 seals</option><option value="1">1 seal</option>
+            <option value="2">2 seals</option><option value="3">3 seals</option></select></label>
           <label class="row">Jump mode <select id="pb-jump">
             <option value="always">Always jump</option><option value="stuck">Only when stuck</option></select></label>
           <label class="row">Card preference <select id="pb-pref">
@@ -1385,8 +1407,9 @@
       }
       $('pb-toggles').appendChild(sec);
     }
-    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump');
+    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals');
     jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
+    seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); save(); sync(); }; // Update boss seal count
     const ult = $('pb-ult');
     ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // Ult enemy threshold
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
@@ -1396,7 +1419,7 @@
     xpIn.addEventListener('change', () => { cfg.xpWSet = true; save(); });   // Mark user-customized weights; numeric inputs auto-clamp
     function sync() {                            // Sync settings to panel controls
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
-      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; ult.value = cfg.ultMin;
+      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';

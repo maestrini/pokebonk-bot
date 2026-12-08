@@ -62,6 +62,7 @@ function PB_AFK_CORE() {
     keepBanish: 1,                              // v2.7.6: number of banishes to keep in reserve
     hunt: true,                                 // v2.7.6: active hunt — chase shiny/elite/treasure Pokémon from save snapshot
     bossAt3: true,                              // v2.7.6: prioritize Guardian/summon point when < 3 min remain
+    bossSeals: '3',                             // Number of Challenge Seals to awaken boss with ('0' | '1' | '2' | '3')
     maxRuns: 0,                                 // v2.7.6: stop automatically after N runs (0 = unlimited)
     autoDifficulty: true,                       // v2.7.9: auto-select highest unlocked difficulty (Hard/Nightmare) on start
     bossRush: true,                             // v2.8.0: rush boss coordinates from save to summon/fight boss
@@ -1025,19 +1026,19 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         const pick = [...document.querySelectorAll(".modal button")].find((b) => /拾取|Pick up|Recoger/i.test(b.textContent) && b.className.includes("green"));
         if (pick) { pick.click(); pbToastOnce('pickup', 6000, '🎁 Item modal: auto-picked up', '#7ec8ff'); }
       }
-      // d) Seal challenge modal (before awakening boss): prefer highest seal count (all 3 seals), falling back to 0 seals / Later.
+      // d) Seal challenge modal (before awakening boss): select configured seal count (settings.bossSeals: 0-3, default 3).
       var sealTxt = '';
       try { sealTxt = (mEl.textContent || '').slice(0, 600); } catch (e) {}
       if (/挑战封印|唤醒|seal|sello|awaken|despertar/i.test(sealTxt)) {
-        var sbtns = mEl.querySelectorAll('button');
-        var maxSealBtn = null, maxSeals = 0, anySealBtn = null, noSealBtn = null, laterSeal = null;
+        var sbtns = [].slice.call(mEl.querySelectorAll('button'));
+        var wantSeals = Math.max(0, Math.min(3, isFinite(+settings.bossSeals) ? Math.round(+settings.bossSeals) : 3));
+        var numbered = [], anySealBtn = null, noSealBtn = null, laterSeal = null;
         for (var si = 0; si < sbtns.length; si++) {
           if (sbtns[si].disabled) continue;
           var st = (sbtns[si].textContent || '').trim();
           var sm = /带着\s*(\d+)\s*个封印唤醒|despertar con\s*(\d+)\s*sellos?|awaken with\s*(\d+)\s*seals?/i.exec(st);
           if (sm) {
-            var sn = +(sm[1] || sm[2] || sm[3] || 0);
-            if (sn > maxSeals) { maxSeals = sn; maxSealBtn = sbtns[si]; }
+            numbered.push({ n: +(sm[1] || sm[2] || sm[3] || 0), btn: sbtns[si] });
           } else if (/带着.*封印唤醒|despertar con.*sello|awaken with.*seal/i.test(st)) {
             anySealBtn = sbtns[si];
           } else if (/不加封印唤醒|despertar sin sellos?|awaken without seals?/i.test(st)) {
@@ -1046,15 +1047,35 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
             laterSeal = sbtns[si];
           }
         }
-        var sealBtn = maxSealBtn || anySealBtn || noSealBtn;
-        if (sealBtn) {
-          var sealLabel = maxSealBtn ? (maxSeals + ' seal(s)') : anySealBtn ? 'all seals' : 'no seals';
-          pbToastOnce('seal', 8000, '⚔ Seal Challenge: awakening with ' + sealLabel, '#ff9f43');
-          try { sealBtn.click(); } catch (e) {}
-          return;
-        } else if (laterSeal && /挑战封印|seal|sello/i.test(sealTxt)) {
-          // No seals available -> skip
-          pbToastOnce('sealSkip', 5000, '⚔ Seal Challenge: no seals available, skipping', '#8d99ae');
+        if (wantSeals === 0) {
+          var zeroBtn = noSealBtn || (numbered.find(function (x) { return x.n === 0; }) || {}).btn;
+          if (zeroBtn) {
+            pbToastOnce('seal', 8000, '⚔ Seal Challenge: awakening with 0 seals', '#ff9f43');
+            try { zeroBtn.click(); } catch (e) {}
+            return;
+          }
+        } else {
+          var exact = numbered.find(function (x) { return x.n === wantSeals; });
+          var under = numbered.filter(function (x) { return x.n <= wantSeals; }).sort(function (a, b) { return b.n - a.n; })[0];
+          if (!exact && !under && numbered.length === 1 && numbered[0].n > wantSeals) {
+            var activeToggle = mEl.querySelector('input[type=checkbox]:checked') ||
+              [].slice.call(mEl.querySelectorAll('[class*=seal].on, [class*=seal].active, [class*=seal][aria-pressed="true"]')).find(function (el) { return sbtns.indexOf(el) === -1; });
+            if (activeToggle) {
+              try { activeToggle.click(); } catch (e) {}
+              return;
+            }
+          }
+          var chosen = exact || under || numbered.sort(function (a, b) { return a.n - b.n; })[0];
+          var sealBtn = (chosen && chosen.btn) || anySealBtn || noSealBtn;
+          if (sealBtn) {
+            var sealLabel = chosen ? (chosen.n + ' seal(s)') : anySealBtn ? 'all seals' : 'no seals';
+            pbToastOnce('seal', 8000, '⚔ Seal Challenge: awakening with ' + sealLabel, '#ff9f43');
+            try { sealBtn.click(); } catch (e) {}
+            return;
+          }
+        }
+        if (laterSeal && /挑战封印|seal|sello/i.test(sealTxt)) {
+          pbToastOnce('sealSkip', 5000, '⚔ Seal Challenge: no matching seals, skipping', '#8d99ae');
           try { laterSeal.click(); } catch (e) {}
           return;
         }
@@ -2097,6 +2118,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         b.appendChild(checkRow('Hunt shiny / elite Pokémon', 'hunt'));
         b.appendChild(checkRow('Auto stuck/edge breakout', 'edgeEscape'));
         b.appendChild(checkRow('Auto boss summon / rush', 'bossRush'));
+        b.appendChild(selRow('Boss Seals', 'bossSeals', [['0', '0 seals'], ['1', '1 seal'], ['2', '2 seals'], ['3', '3 seals']]));
         b.appendChild(checkRow('Chase Guardian at 3 min left', 'bossAt3'));
         b.appendChild(numRow('Max Runs (0=unlimited)', 'maxRuns', 0, 999, 10));
         b.appendChild(checkRow('Auto-resume pause menu', 'autoUnpause'));
