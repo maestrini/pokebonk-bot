@@ -90,7 +90,8 @@
   };
   let cfg = { ...defaults };                     // Active config initialized from defaults
   try { Object.assign(cfg, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch {} // Load saved settings over defaults
-  cfg.autoPlan = null;                           // Never auto-start menu navigation or scanning on launch; only on explicit Auto-Run click
+  cfg.autoPlan = null;                           // Must be explicitly reactivated on startup (never auto-launches or auto-scans on launch)
+  cfg.autoRestart = false;                       // Must be explicitly reactivated on startup
   if (cfg.xpW === 4 && !cfg.xpWSet) cfg.xpW = 2;
   if (cfg.fightW === 6 && !cfg.fightWSet) cfg.fightW = 3;  // Migrate old defaults (fightW 6->3, xpW 4->2) unless user customized them
   const save = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(cfg)); } catch {} }; // Persist settings to localStorage
@@ -1900,10 +1901,13 @@
         #pb-bot .chip{padding:3px 4px;border-radius:5px;background:#262a39;border:1px solid #444a5e;color:#9aa1b8;font-size:11px;text-align:center;cursor:pointer;transition:all .12s}
         #pb-bot .chip.y{background:#1d5e36;border-color:#2f9e5a;color:#eafff0;font-weight:600}
         #pb-bot .log{font-size:11px;color:#9aa1b8;white-space:pre-line;min-height:14px}
+        #pb-bot .ap-stop{display:none;width:calc(100% - 20px);margin:4px 10px 2px;padding:5px 8px;border-radius:6px;border:1px solid #e05252;background:#8c2828;color:#ffe6e6;font:600 12px/1.25 system-ui;cursor:pointer;text-align:center}
+        #pb-bot .ap-stop:hover{background:#a83232}
         #pb-bot.min .body{display:none}
       </style>
       <div class="hd"><b>PokéBonk Bot</b><button id="pb-min" title="Collapse (F7)">–</button></div>
       <div class="st off" id="pb-st">Waiting for run to start...</div>
+      <button type="button" class="ap-stop" id="pb-stop-ap">⏹ Stop Auto-Run</button>
       <div class="tg" id="pb-tg"></div>
       <div class="body">
         <div class="sec" data-sec="Presets"><h4><span>Presets</span><i>▾</i></h4><div class="sec-b">
@@ -2101,16 +2105,19 @@
       if (!k) return;
       cfg[k] = !cfg[k];
       if (k === 'autoRestart' && !cfg.autoRestart) {
-        cfg.autoPlan = null;
+        if (state.stopAutoPlan) state.stopAutoPlan();
+        else cfg.autoPlan = null;
         if (state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; } // Cancel pending restart & Auto-Run when toggled off
       }
       save(); sync(); e.preventDefault();
     };
     addEventListener('keydown', onKey, true); keyHandlers.push(onKey);
 
-    // Refresh status bar, current target, stats, log, and menu-only League Planner visibility every 0.3s
+    // Refresh status bar, Stop Auto-Run button, current target, stats, log, and menu-only League Planner visibility every 0.3s
     let leagueApi = null;
     try { leagueApi = initLeaguePlanner(sync); } catch {}
+    const stopApBtn = $('pb-stop-ap');
+    if (stopApBtn) stopApBtn.onclick = () => { if (state.stopAutoPlan) state.stopAutoPlan(); else { cfg.autoPlan = null; save(); sync(); } };
     let lastPassiveScan = 0, lastBuildSnap = 0;
     every(() => {
       const st = $('pb-st'), run = state.run;
@@ -2120,6 +2127,10 @@
       const busy = inRun && !fresh;              // In run but paused / choosing
       st.textContent = state.restartTimer ? 'Starting next run...' : inRun ? state.reason + (busy ? ' (choosing)' : '') : 'Not in a run';
       st.className = 'st ' + ((inRun && state.allowed) || state.restartTimer ? 'on' : 'off');
+      if (stopApBtn) {
+        stopApBtn.style.display = cfg.autoPlan ? 'block' : 'none';
+        if (cfg.autoPlan) stopApBtn.textContent = cfg.autoPlan === 'stardust' ? '⏹ Stop Dust Auto-Run' : '⏹ Stop League Auto-Run';
+      }
       $('pb-tg').textContent = inRun && state.allowed && state.target ? 'Target: ' + cn(state.target) : '';
       const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
       const left = run && !isEndless(run) && !run.tower && !run.expedition ? fmt(Math.max(0, 600 - (run.stageTime || 0))) : '-';
@@ -3487,7 +3498,7 @@
         #pb-league .lsub{font-size:11px;color:#a9b3cf;line-height:1.35}
         #pb-league .lhint{font-size:10.5px;color:#8b96b5;background:rgba(255,255,255,.03);border:1px dashed rgba(255,255,255,.12);border-radius:6px;padding:5px 7px}
       </style>
-      <div class="lhd"><b>🏆 League & Dust</b><span class="lbadge" id="pbl-badge">Menu Only</span><button id="pbl-tog" title="Expand / Collapse">▸</button></div>
+      <div class="lhd"><b>🏆 League & Dust</b><span class="lbadge" id="pbl-badge">Menu Only</span><button type="button" class="lbtn sm stop" id="pbl-hd-stop" style="display:none" title="Stop Auto-Run">⏹ Stop</button><button id="pbl-tog" title="Expand / Collapse">▸</button></div>
       <div class="lbody">
         <div class="lstats" id="pbl-stats"></div>
         <div class="lbar">
@@ -3998,22 +4009,26 @@
     };
     state.recomputeAutoPlan = recomputeAutoPlan;
 
+    const stopAutoPlan = () => {
+      cfg.autoPlan = null;
+      state.autoPlanTarget = null;
+      state.autoPlanRecomputed = false;
+      state.autoPickedStarter = null;
+      state.postRunClaimPending = false;
+      state.postRunLabPending = false;
+      state.postRunPhase = null;
+      if (scanning === 'all') { scanning = null; state.scanningAll = false; scanStage = ''; scanRunId++; }
+      if (state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; }
+      applyLeagueTune(null, syncBot);
+      save(); if (typeof syncBot === 'function') syncBot();
+      render();
+      log('Auto-Run stopped');
+    };
+    state.stopAutoPlan = stopAutoPlan;
+
     const toggleAutoPlan = (mode) => {
-      if (cfg.autoPlan === mode) {
-        cfg.autoPlan = null;
-        state.autoPlanTarget = null;
-        state.autoPlanRecomputed = false;
-        state.autoPickedStarter = null;
-        if (scanning === 'all') { scanning = null; state.scanningAll = false; scanStage = ''; scanRunId++; }
-        if (state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; }
-        applyLeagueTune(null, syncBot);
-        save(); if (typeof syncBot === 'function') syncBot();
-        render();
-        log('Auto-Run stopped');
-        return;
-      }
+      if (cfg.autoPlan === mode) { stopAutoPlan(); return; }
       cfg.autoPlan = mode;
-      cfg.autoRestart = true;
       state.autoPickedStarter = null;
       state.autoStartAt = 0;
       // Only auto-scan all screens if Auto-Run is missing the scanned data it needs
@@ -4047,6 +4062,8 @@
 
       const data = analyzeLeague(cache);
       L('pbl-badge').textContent = data.allMons.length ? `${data.unlockedCount}/${data.allMons.length} · ${data.doable.length} doable` : 'Scan League';
+      const hdStop = L('pbl-hd-stop');
+      if (hdStop) hdStop.style.display = cfg.autoPlan ? 'inline-flex' : 'none';
       L('pbl-stats').innerHTML =
         `<div class="lstat"><b>${data.unlockedCount}/${data.allMons.length}</b><span>Unlocked</span></div>` +
         `<div class="lstat"><b>${data.doable.length}</b><span>Doable</span></div>` +
@@ -4577,6 +4594,7 @@
 
     // Tab & button handlers
     L('pbl-tog').onclick = () => { cfg.leagueOpen = !cfg.leagueOpen; save(); render(); };
+    L('pbl-hd-stop').onclick = (ev) => { ev.stopPropagation(); stopAutoPlan(); };
     el.querySelectorAll('.ltab').forEach((b) => { b.onclick = () => { cfg.leagueTab = b.dataset.tab; save(); render(); }; });
     L('pbl-scan').onclick = () => runScanAllScreens();
     L('pbl-clear').onclick = () => {
