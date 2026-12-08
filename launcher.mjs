@@ -1,0 +1,190 @@
+// PokéBonk bot launcher: starts the game with a remote debugging port and injects bot.js and the control panel.
+// Usage: node launcher.mjs ["path/to/PokeBonk.exe"] (auto-detects if omitted and saves to game-path.txt)
+// Does not modify game files: uses conditional breakpoints that always return false at game function entry points to call bot.js and obtain the run and input objects.
+import { spawn, execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join, basename } from 'node:path';
+import { createInterface } from 'node:readline/promises';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const PORT = 9333;
+const CFG = join(here, 'game-path.txt');                                 // Saved game path for instant reuse next time
+
+// ---------- Auto-locate game exe so no manual path edits are needed ----------
+const isGame = (p) => !!p && /^pokebonk\.exe$/i.test(basename(p)) && existsSync(p); // Must be PokeBonk.exe and exist (excludes uninstallers)
+const clean = (s) => (s || '').trim().replace(/^["']|["']$/g, '');      // Strip surrounding whitespace and quotes (dragging files adds quotes)
+const asExe = (p) => {                                                  // Accepts a folder too: automatically appends PokeBonk.exe
+  p = clean(p); if (!p) return null;                                    // Ignore empty input
+  if (isGame(p)) return p;                                              // Already an exe path
+  const q = join(p, 'PokeBonk.exe'); return isGame(q) ? q : null;       // Folder path: append exe name
+};
+
+// Query running game process, Desktop/Start Menu shortcuts, and uninstall registry entries in one PowerShell call
+function fromSystem() {
+  const ps = `
+[Console]::OutputEncoding=[Text.Encoding]::UTF8
+$ErrorActionPreference='SilentlyContinue'
+Get-Process PokeBonk | ForEach-Object { $_.Path }
+$sh=New-Object -ComObject WScript.Shell
+$dirs=@([Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('CommonDesktopDirectory'),[Environment]::GetFolderPath('StartMenu'),[Environment]::GetFolderPath('CommonStartMenu'))
+foreach($d in $dirs){ if($d){ Get-ChildItem $d -Recurse -Filter *.lnk | Where-Object { $_.Name -match 'poke' } | ForEach-Object { $sh.CreateShortcut($_.FullName).TargetPath } } }
+foreach($k in 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'){
+  Get-ItemProperty $k | Where-Object { $_.DisplayName -match 'poke' } | ForEach-Object { $_.InstallLocation; ($_.DisplayIcon -split ',')[0] }
+}`;
+  try {
+    const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 20000, windowsHide: true });
+    for (const line of out.split(/\r?\n/)) { const p = asExe(line); if (p) return p; } // Return first valid match
+  } catch {}                                                            // Skip if PowerShell is unavailable
+  return null;
+}
+
+// Common install locations (Electron defaults to %LOCALAPPDATA%\Programs)
+function fromCommon() {
+  const env = process.env;
+  const c = [
+    env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'Programs', 'PokeBonk'),  // Electron per-user default install
+    env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'Programs', 'pokebonk'),
+    env.ProgramFiles && join(env.ProgramFiles, 'PokeBonk'),              // All-users install
+    env['ProgramFiles(x86)'] && join(env['ProgramFiles(x86)'], 'PokeBonk'),
+    join(here, '..', 'PokeBonk'), here,                                 // Next to or inside the bot folder
+  ];
+  for (const d of c) { const p = d && asExe(d); if (p) return p; }      // Return first existing match
+  return null;
+}
+
+// Last resort: scan all drives (depth-limited, skipping system folders to stay fast)
+function fromScan() {
+  const skip = /^(windows|\$recycle\.bin|system volume information|programdata|recovery|perflogs|node_modules|\$windows\.~ws|\$winreagent|msocache)$/i;
+  const walk = (dir, depth) => {
+    let ents; try { ents = readdirSync(dir, { withFileTypes: true }); } catch { return null; } // Skip unreadable folders
+    for (const e of ents) if (e.isFile() && /^pokebonk\.exe$/i.test(e.name)) return join(dir, e.name); // Check current level first
+    if (depth <= 0) return null;                                        // Stop at max depth
+    for (const e of ents) if (e.isDirectory() && !skip.test(e.name)) { const r = walk(join(dir, e.name), depth - 1); if (r) return r; } // Recurse into subdirectories
+    return null;
+  };
+  for (const L of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {                         // Check each drive letter
+    const root = `${L}:\\`; if (!existsSync(root)) continue;            // Skip missing drives
+    console.log(`Searching ${root} ...`);
+    const r = walk(root, 4); if (r && isGame(r)) return r;              // Search up to 4 levels deep
+  }
+  return null;
+}
+
+async function findExe() {
+  const arg = asExe(process.argv[2]); if (arg) return arg;             // 1. CLI argument
+  if (existsSync(CFG)) { const p = asExe(readFileSync(CFG, 'utf8')); if (p) return p; } // 2. Saved path (re-scan if game moved)
+  console.log('First run: auto-locating PokeBonk.exe ...');
+  let p = fromSystem() || fromCommon() || fromScan();                   // 3. System info -> common folders -> drive scan
+  while (!p) {                                                          // 4. Ask user to drag-and-drop if not found
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    const ans = await rl.question('Game not found. Please drag PokeBonk.exe (or the game folder) into this window and press Enter:\n> ');
+    rl.close();
+    p = asExe(ans); if (!p) console.log('PokeBonk.exe was not found at that path. Please try again.');
+  }
+  try { writeFileSync(CFG, p, 'utf8'); } catch {}                       // Save for instant launch next time
+  console.log('Game path:', p);
+  return p;
+}
+const BOT = readFileSync(join(here, 'bot.js'), 'utf8');
+
+// Hook points: match game source via regex, placing breakpoints at the start or end of each match.
+// cond(m, src) builds a conditional expression that invokes bot.js inside the game function and returns false so the game never actually pauses.
+// The expression executes inside the game function scope, accessing local and module variables discovered via regex.
+const safe = (expr) => `(()=>{try{return ${expr}}catch(_){return null}})()`; // Fall back to null on error; bot.js falls back to rarity
+const HOOKS = [
+  { name: 'Per-Frame Movement', re: /let [\w$]+=([\w$]+)\.camYaw,[\w$]+=([\w$]+)\.axis\(/, at: 'start',
+    cond: (m) => `(window.__pbBot&&window.__pbBot.frame(${m[1]},${m[2]}),false)` },
+  { name: 'Level-Up Choice', re: /showLevelUp\(([\w$]+),([\w$]+),([\w$]+)\)\{/, at: 'end',
+    cond: (m, src) => {
+      // Vitamin upgrade cards only have an id; look up their stat from the game's vitamin table (XX.get(n.vit).stat in offerCard)
+      const vit = /([\w$]+)\.get\([\w$]+\.vit\)\.stat/.exec(src)?.[1];
+      const stats = vit ? safe(`${m[2]}.map(o=>o.vit!=null?${vit}.get(o.vit)?.stat??null:null)`) : 'null';
+      // 3rd parameter is the game's choice callback: (card, 'reroll' | 'banish'), matching clicking Reroll / Banish buttons
+      return `(window.__pbBot&&window.__pbBot.levelUp(${m[1]},${m[2]},${stats},${m[3]}),false)`;
+    } },
+  { name: 'Item Choice', re: /showItemChoice\(([\w$]+),([\w$]+),[\w$]+\)\{/, at: 'end',
+    cond: (m, src) => {
+      // Items also only have an id; look up rarity and stat modifiers via the game's item info function and item table
+      const x = /let [\w$]+=([\w$]+)\([\w$]+\),[\w$]+=[\w$]+\.player\.items\.get\([\w$]+\)\?\?0,[\w$]+=([\w$]+)\.get\(/.exec(src);
+      const info = x ? safe(`${m[2]}.map(id=>({rarity:${x[1]}(id)?.rarity??0,stats:(${x[2]}.get(id)?.mods??[]).map(q=>q.stat)}))`) : 'null';
+      return `(window.__pbBot&&window.__pbBot.itemChoice(${m[1]},${m[2]},${info}),false)`;
+    } },
+  { name: 'Blessing Choice', re: /showBlessing\(([\w$]+),[\w$]+,([\w$]+),[\w$]+,[\w$]+\)\{/, at: 'end',   // 3-choice blessing after charging an altar
+    cond: (m) => `(window.__pbBot&&window.__pbBot.blessing(${m[1]},${m[2]}),false)` },
+];
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function targets() {
+  try { return await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json(); } catch { return null; }
+}
+
+async function main() {
+  if (!(await targets())) {
+    const EXE = await findExe();                                        // Auto-locate path (skipped if game is already running with debug port)
+    console.log('Launching PokéBonk ...');
+    spawn(EXE, [`--remote-debugging-port=${PORT}`], { detached: true, stdio: 'ignore' }).unref();
+  }
+  let page;
+  for (let i = 0; i < 240 && !page; i++) {          // Wait up to 2 minutes (keeps waiting while splash screen loads)
+    const list = await targets();
+    // Only attach to the actual game page (https://pokebonk.com...). Because the install folder also contains "PokeBonk",
+    // matching /pokebonk/ previously attached to the file:// splash screen and exited when the splash closed.
+    page = list?.find((t) => t.type === 'page' && /^https:\/\/([\w-]+\.)?pokebonk\.com/i.test(t.url) && t.webSocketDebuggerUrl);
+    if (!page) await sleep(500);
+  }
+  if (!page) {
+    console.error('Could not connect to the game page. If PokéBonk is already running, close it completely and rerun this launcher.');
+    process.exit(1);
+  }
+  console.log('Connected:', page.url);
+
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  let seq = 0; const pending = new Map();
+  const send = (method, params = {}) => new Promise((res, rej) => {
+    const id = ++seq; pending.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params }));
+  });
+  const done = new Set();
+  ws.onmessage = async (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id) {
+      const p = pending.get(msg.id); pending.delete(msg.id);
+      if (!p) return;
+      msg.error ? p.rej(new Error(msg.error.message)) : p.res(msg.result);
+      return;
+    }
+    if (msg.method === 'Debugger.paused') { send('Debugger.resume').catch(() => {}); return; }
+    if (msg.method === 'Debugger.scriptParsed') {
+      const { scriptId, url, length } = msg.params;
+      if (!/pokebonk\.com\/.*\.js/i.test(url) || /three/i.test(url) || length > 20e6) return;
+      let src;
+      try { src = (await send('Debugger.getScriptSource', { scriptId })).scriptSource; } catch { return; }
+      for (const h of HOOKS) {
+        const m = h.re.exec(src);
+        if (!m) continue;
+        const idx = h.at === 'end' ? m.index + m[0].length : m.index;
+        const before = src.slice(0, idx);
+        const lineNumber = (before.match(/\n/g) || []).length;
+        const columnNumber = idx - (before.lastIndexOf('\n') + 1);
+        try {
+          await send('Debugger.setBreakpoint', { location: { scriptId, lineNumber, columnNumber }, condition: h.cond(m, src) });
+          console.log(`  ✓ Hooked "${h.name}" (${url.split('/').pop()})`);
+          done.add(h.name);
+        } catch (e) { console.log(`  ✗ Failed to hook "${h.name}": ${e.message}`); }
+      }
+    }
+  };
+  ws.onclose = () => { console.log('Game closed. Launcher exiting.'); process.exit(0); };
+  await new Promise((r) => (ws.onopen = r));
+
+  await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: BOT });
+  await send('Runtime.evaluate', { expression: BOT });
+  await send('Debugger.enable');
+  await sleep(4000);
+  const missing = HOOKS.filter((h) => !done.has(h.name)).map((h) => h.name);
+  if (missing.length) console.log(`Warning: hook point(s) not found: ${missing.join(', ')} (the game may have updated). Corresponding features will not work.`);
+  console.log('Panel is in the top-right corner of the game. Keep this window open; closing it stops the bot.');
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });
