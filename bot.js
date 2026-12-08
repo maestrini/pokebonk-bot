@@ -1059,17 +1059,6 @@
       }
       watchModal(run, now);                      // Watchdog: restart if stuck on modal
 
-      // 2026-12-05 OBSERVE-MODE: close character select with Esc without auto-starting so user can inspect post-reconnect landing state
-      if (!run && document.querySelector('.ls-grid, .ls-go, .scr-title')) {
-        if (now - (state.obsEscAt || 0) > 1500) {
-          state.obsEscAt = now;
-          try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true })); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true })); } catch {}
-          const t = document.querySelector('.scr-title')?.textContent || '';
-          console.log('[pb-observe] Character select appeared (' + t.trim().slice(0, 20) + ') -> closed with Esc ' + new Date().toLocaleTimeString());
-          try { localStorage.setItem('pbObserve.log', ((localStorage.getItem('pbObserve.log') || '') + '\n' + Date.now() + ' esc-select ' + t.trim().slice(0, 20)).slice(-4000)); } catch {}
-        }
-        state.autoStartAt = now; // Suppress auto-start flow while on character select
-      }
       // 2026-12-04: Main menu auto-start. After a crash/reload on the main menu, frame() is not called and state.run is null.
       //   Click through Play -> Classic Mode -> Confirm Starter -> Start (800ms throttle per step).
       if (!run && cfg.autoRestart && !state.restartTimer && now - (state.autoStartAt || 0) > 800) {
