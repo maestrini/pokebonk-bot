@@ -15,7 +15,8 @@
     autoJump: true,       // Auto-jump (Space) to avoid getting stuck on ledges/walls
     jumpMode: 'always',   // always = jump continuously | stuck = jump only when stuck
     autoUlt: true,        // Auto-cast Ultimate (R): hold until enough enemies are nearby
-    autoForm: true,       // Auto-cast Forma Máxima / Dynamax (F): transform when charged and boss is active (2026-12-04)
+    autoForm: true,       // Auto-cast Mega Evolution / Forma Máxima (F) when charged
+    formMode: 'smart',    // smart (Boss + End/Swarm/Rift/Low HP) | boss (Boss only) | always (Whenever ready)
     rifts: true,          // Rift automation (2026-12-03): open tear / fused rift at 3 incense / walk to entrance and press E
     saveIncense3: true,   // Save up to 3 incense before opening a Fused Rift (instead of spending at 1-2 incense)
     ultMin: 12,           // Minimum enemies within 10m required to cast Ultimate
@@ -757,20 +758,30 @@
         state.diveSince = 0;
       }
 
-      // --- Forma Máxima / Dynamax (F): transform during boss fights when charged ---
+      // --- Mega Evolution / Forma Máxima (F): transform based on cfg.formMode ---
       // Verified in 0.11.1 source (dexmoves Ol class):
       //   get ready() = charges>0 && !on && !player.dead && !locked; fire() transforms directly without checking ready.
       //   Check ready ourselves and call forms.fire() directly (with KeyF fallback if obfuscated).
-      // Condition: cfg.autoForm enabled + forms.ready + boss alive + 4s cooldown.
       const fm = run.forms;
+      const fmReady = !!fm && (typeof fm.ready === 'boolean' ? fm.ready : (fm.charges > 0 && !fm.on && !fm.active && !run.player?.dead && !fm.locked));
       const formBossIdx = run.boss?.alive ? run.boss.bossIndex : -1;
       const formBossAlive = formBossIdx >= 0 && run.enemies?.alive?.[formBossIdx];
-      if (cfg.autoForm && fm && fm.ready && now - state.lastForm > 4000 && formBossAlive) {
+      const inRiftField = !!(run.rifts?.inField || run.rifts?.active);
+      const lateOrCamp = (state.portalCamp || (run.stageTime || 0) >= 540 || isEndless(run)) && info.near10 >= 1;
+      const formEmergency = (hpR < 0.45 && info.near10 >= 4) || info.near10 >= Math.max(20, cfg.ultMin);
+      const formMode = cfg.formMode || 'smart';
+      const formReason = formBossAlive ? 'boss fight'
+        : formMode === 'always' && info.near10 >= 1 ? 'ready'
+        : formMode === 'smart' && inRiftField && info.near10 >= 1 ? 'rift field'
+        : formMode === 'smart' && lateOrCamp ? (state.portalCamp ? 'portal camp' : 'late wave')
+        : formMode === 'smart' && formEmergency ? (hpR < 0.45 ? 'low HP' : 'dense crowd')
+        : '';
+      if (cfg.autoForm && fmReady && now - state.lastForm > 4000 && formReason) {
         state.lastForm = now;
         let transformed = false;
         if (typeof fm.fire === 'function') { try { fm.fire(); transformed = true; } catch {} }
         if (!transformed) tapKey(input, 'f', 'KeyF', 70);
-        log('Forma Máxima (boss fight, charges: ' + fm.charges + ')');
+        log(`Mega / Max Form (${formReason}, charges: ${fm.charges ?? '?'})`);
       }
 
       // --- Catch Pokémon: throw ball when weakened Pokémon is within 9m ---
@@ -1521,7 +1532,7 @@
       ['openFree', 'Free Poké Balls'], ['getLoot', 'Coins / Items / XP'], ['openPaid', 'Paid Poké Balls (if affordable)']]],
     ['Interactables', [['useMisc', 'Magnemite / Berries / Rocks / Altars'], ['risky', 'Cursed Altar / Ball / Rhydon (risky)'], ['usePurpleAltars', 'Purple / Golden / Gengar altars'],
       ['useNpc', 'Shop / Ditto / Dojo / Bill etc.'], ['shopMultiBuy', 'Shop: buy multiple items'], ['rifts', 'Rift automation (open & enter)'], ['saveIncense3', 'Save 3 incense for Fused Rifts'], ['bossAt3', 'Auto-summon stage boss'], ['portal', 'Enter portal when ready'], ['stayAtPortal', 'Stay at portal until low HP'], ['enterOvertime', 'Enter Overtime after Sanctuary']]],
-    ['Combat', [['fight', 'Fight to level up (approach & orbit)'], ['autoUlt', 'Auto Ultimate (R) on crowds'], ['autoForm', 'Forma Máxima (F) during boss'], ['ultDive', 'Dive into crowd for Ult, then retreat'], ['clearMob', 'Clear large crowds (orbit edge)'], ['hunt', 'Hunt: capture / shiny / treasure / elite / boss']]],
+    ['Combat', [['fight', 'Fight to level up (approach & orbit)'], ['autoUlt', 'Auto Ultimate (R) on crowds'], ['autoForm', 'Auto Mega / Max Form (F)'], ['ultDive', 'Dive into crowd for Ult, then retreat'], ['clearMob', 'Clear large crowds (orbit edge)'], ['hunt', 'Hunt: capture / shiny / treasure / elite / boss']]],
     ['Survival', [['flee', 'Flee + seek heal at low HP']]],
     ['Choices', [['autoPick', 'Auto-pick level-up cards', 'F9'], ['usePlan', 'Prioritize Build Plan cards/items'], ['allowCurse', 'Allow Difficulty / Curse cards'], ['autoReroll', 'Reroll if all 3 cards are junk'], ['autoBanish', 'Banish recurring junk cards'], ['autoItem', 'Auto-pick Poké Ball items'], ['autoBless', 'Auto-pick blessings'], ['autoModal', 'Auto-handle other modals']]],
     ['Farming', [['autoRestart', 'Auto-start next run', 'F10'], ['autoDifficulty', 'Auto-select highest difficulty'], ['watchdog', 'Watchdog: auto-restart if stuck'], ['restartOnCatch', 'Auto-restart after catching Pokémon']]],
@@ -1599,6 +1610,9 @@
           <label class="row">Keep rerolls in reserve <input type="number" id="pb-kr" min="0" max="20"></label>
           <label class="row">Keep banishes in reserve <input type="number" id="pb-kb" min="0" max="20"></label>
           <label class="row">Watchdog: stuck min to restart <input type="number" id="pb-wd" min="1" max="30"></label>
+          <label class="row">Mega / Max Form <select id="pb-fmode">
+            <option value="smart">Boss + End/Swarm/Low HP</option><option value="boss">Boss only</option>
+            <option value="always">Whenever ready</option></select></label>
           <label class="row">Slot machine <select id="pb-slots">
             <option value="off">Off (save gold)</option><option value="single">Single spin</option>
             <option value="x10">x10 multi-spin</option><option value="max">All-in (Máximo)</option></select></label>
@@ -1692,11 +1706,12 @@
       chips[def.key] = c;
       $('pb-prio').appendChild(c);
     }
-    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots');
+    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode');
     jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
     seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); save(); sync(); }; // Update boss seal count
     bmin.onchange = () => { cfg.bossAtMin = Math.max(1, Math.min(10, Math.round(+bmin.value))); save(); sync(); };   // Update boss summon time
     slotsSel.onchange = () => { cfg.slotsMode = slotsSel.value; save(); sync(); }; // Update slot machine mode
+    fmodeSel.onchange = () => { cfg.formMode = fmodeSel.value; save(); sync(); };  // Update Mega / Max Form timing mode
     const ult = $('pb-ult');
     ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // Ult enemy threshold
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
@@ -1708,7 +1723,7 @@
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
-      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; ult.value = cfg.ultMin;
+      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';

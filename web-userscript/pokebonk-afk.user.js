@@ -55,7 +55,8 @@ function PB_AFK_CORE() {
     rifts: true,                                // v2.7.3: save 3 incense, press X for Fused Rift, pick highest-star affix, pick highest-rarity relic
     smartUlt: true,                             // v2.7.6: Smart Ult — press R only when charged and enemies within 10m >= ultMin
     ultMin: 12,                                 // v2.7.6: minimum enemies within 10m to cast R
-    smartForm: true,                            // v2.7.6: Smart Forma Máxima — press F only when charged and boss is active (.fm-ring + .bossbar)
+    smartForm: true,                            // v2.7.6: Auto Mega / Max Form (F) when charged
+    formMode: 'smart',                          // smart (Boss + End/Swarm/Low HP) | boss (Boss only) | always (Whenever ready)
     smartFlee: true,                            // v2.7.6: Low-HP Flee — when HP < fleeHp%, seek heal orb or flee safely
     fleeHp: 30,                                 // v2.7.6: low-HP threshold % (automatically raised to 45 during boss fights)
     autoReroll: true,                           // v2.7.6: auto-reroll when all 3 level-up cards are junk and rerolls > keepReroll
@@ -1676,7 +1677,10 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       var ultReady = ultP < 0 ? !!(deep.g && deep.g.ultCharge >= 1) : (ultP >= 99 || ultP >= 0.99);
       deep.ultOk = !!(ultReady && deep.a.near10 >= num(settings.ultMin, 12));
       var fmP = hudNum('.fm-ring', '--p', 0);
-      deep.formOk = !!(hudVisible('.formm') && deep.bossOn && (fmP >= 99 || fmP >= 0.99 || (deep.g && deep.g.formsCharges > 0)));
+      var fmReady = hudVisible('.formm') && (fmP >= 99 || fmP >= 0.99 || (deep.g && deep.g.formsCharges > 0));
+      var fmMode = settings.formMode || 'smart';
+      var fmLate = (deep.g && deep.g.stageTime >= 540) || (deep.a && deep.a.near10 >= 20) || (deep.hpR < 0.45 && deep.a && deep.a.near10 >= 4);
+      deep.formOk = !!(fmReady && (deep.bossOn || fmMode === 'always' || (fmMode === 'smart' && fmLate)));
       deep.huntDir = (settings.hunt && deep.saveFresh && deep.a.hunt) ? worldToKeys(deep.g, deep.a.hunt.x, deep.a.hunt.z, now) : null;
       // v2.7.7 Smart Catch: when HUD compass is silent, chase active capture target from save
       deep.catchDir = (!catchMode && settings.smartCatch && deep.saveFresh && deep.a.catchWorthy)
@@ -1796,11 +1800,11 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     } else if (!holdAttacks && settings.ultMode === 'tap' && now - lastUlt >= num(settings.ultEvery, 900)) {
       lastUlt = now; tap(KEY.r, num(settings.ultHold, 120), now); want.add(KEY.r.code);
     }
-    // v2.7.6 Smart Forma Máxima (F): transform only when .fm-ring is charged and bossbar is active
+    // Auto Mega / Max Form (F): transform based on settings.formMode
     if (settings.smartForm && !holdAttacks && deep.formOk && now - (lastForm || 0) > 4000) {
       lastForm = now;
       tap(KEY.f, 90, now); want.add(KEY.f.code);
-      pbToastOnce('smartForm', 3000, '💪 Smart Forma Máxima: boss active, pressing F', '#ff6ab0');
+      pbToastOnce('smartForm', 3000, '💪 Mega / Max Form: pressing F', '#ff6ab0');
     }
     // v2.7.3 Rift Automation (DOM layer):
     //  1) Save 1-2 incense; only open Fused Rift at 3 incense (.inc.fuse) via a single tap on fuse key (default X).
@@ -2190,7 +2194,8 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         b.appendChild(numRow('R Interval', 'ultEvery', 200, 10000, 50));
         b.appendChild(checkRow('Smart Ult (crowds only)', 'smartUlt'));
         b.appendChild(numRow('Ult Min Enemies', 'ultMin', 1, 60, 1));
-        b.appendChild(checkRow('Smart Forma Máxima F (boss)', 'smartForm'));
+        b.appendChild(checkRow('Auto Mega / Max Form (F)', 'smartForm'));
+        b.appendChild(selRow('Mega / Form Mode', 'formMode', [['smart', 'Boss + End/Swarm'], ['boss', 'Boss only'], ['always', 'Whenever ready']]));
         b.appendChild(checkRow('Low-HP Flee (save snapshot)', 'smartFlee'));
         b.appendChild(numRow('Flee HP %', 'fleeHp', 5, 80, 5));
       } },
