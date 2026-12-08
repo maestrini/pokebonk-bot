@@ -52,17 +52,22 @@
     openFree: true,       // Free Poké Balls / Great Balls
     openPaid: true,       // Paid Poké Balls (when gold is sufficient; lower priority than free)
     useMisc: true,        // Other safe interactables: Magnemite, berries, rocks, Snorlax, altars, challenge altars
-    risky: true,          // Risky interactables: cursed altar/ball, Gengar altar, Rhydon (higher difficulty for rewards)
-    useNpc: true,         // All other NPCs: shop, slots, Ditto, Hypno, Porygon, fossil, dojo, nest, Bill (simple modal handling)
+    risky: true,          // Risky interactables: cursed altar/ball, Rhydon (higher difficulty for rewards)
+    usePurpleAltars: false, // Purple (Epic) / Golden / Gengar altars (high difficulty, high reward)
+    useNpc: true,         // All other NPCs: shop, Ditto, Hypno, Porygon, fossil, dojo, nest, Bill (simple modal handling)
+    shopMultiBuy: true,   // Buy multiple affordable items per Meowth Shop visit (skips blocked curse items)
+    slotsMode: 'off',     // Slot machine (Casino Rocket): off | single | x10 | max (all-in)
     bossAt3: true,        // Auto-summon stage boss when remaining time reaches bossAtMin
     bossAtMin: 4,         // Minutes remaining in zone when boss summoning begins (10 = immediately, 4 = default)
     bossSeals: 3,         // Number of Challenge Seals to awaken boss with (0, 1, 2, or 3)
     portal: true,         // Enter portal once available
+    enterOvertime: false, // Enter Overtime after Sanctuary boss instead of leaving/ending the run
     autoRestart: false,   // Auto-start next run after run ends
     autoDifficulty: true, // Auto-select highest unlocked difficulty (Normal/Hard/Nightmare) on main menu auto-start
     restartDelay: 5,      // Seconds to wait before auto-restarting
     maxRuns: 0,           // Max auto-runs (0 = unlimited)
     collapsed: false,     // Whether panel is collapsed
+    secClosed: {},        // Persisted collapsed state per UI section title
     x: null, y: null,     // Saved panel position after dragging
   };
   let cfg = { ...defaults };                     // Active config initialized from defaults
@@ -173,7 +178,7 @@
     return mv.filter((m) => m && !m.def?.fusion && !m.link && !(m.parents?.length) && !['random', 'weather', 'fusion'].includes(m.def?.arch) && (m.level || 0) >= 8).length >= 2;
   }
   const isPurple = (o) => o && ((o.kind === 'altar' && (o.data?.tier === 2 || o.data?.tier === 3)) || o.kind === 'greed'); // Purple (Epic/Gengar) and Golden altars
-  const purpleOk = (run) => false;               // Golden & purple altars: never activate
+  const purpleOk = (run) => !!cfg.usePurpleAltars && !isFinal(run); // Golden & purple altars: controlled by usePurpleAltars toggle
   function objectWeight(run, o) {                // Weight for map interactables (0 = ignore)
     if (!o || (o.used && o.kind !== 'portal')) return 0;      // Skip already-used objects (except portals)
     const seen = state.visited.get(o);                        // Cooldown for interacted objects: NPCs once per stage; Bill 60s; portals 1.5s; others 4s
@@ -198,18 +203,18 @@
       case 'altar': return cfg.useMisc && !o.data?.sealed && (!isPurple(o) || purpleOk(run)) && !((state.altarBan.get(o) || 0) > performance.now()) ? 15 : 0; // Blessing altar: stand inside circle to charge
       case 'challenge': return cfg.useMisc && hp > 0.5 && (run.player.level || 0) >= 30 ? 15 : 0; // Challenge altar: lv 30+ and sufficient HP (rewards Great Ball)
       case 'cursed': case 'cursedchest': return cfg.risky && hp > 0.5 ? 15 : 0; // Cursed altar / cursed ball
-      case 'greed': return 0;                                                   // Purple Gengar altar: never open
+      case 'greed': return cfg.usePurpleAltars && hp > 0.55 ? 14 : 0;          // Purple Gengar altar (high risk/reward)
       case 'rhydon': return cfg.risky && hp > 0.6 ? 14 : 0;                     // Rhydon
       case 'boss': case 'shrine':                                               // Summon boss
         return cfg.bossAt3 && !run.bossSpawned && bossTime(run) ? 9 : 0;
       case 'portal':                                                            // Portal
         return cfg.portal ? 6 : 0;
       case 'ditto': return cfg.useNpc && run.player.items?.size ? 14 : 0;       // Ditto: duplicate an item (only if holding items)
-      case 'meowth': return cfg.useNpc ? 14 : 0;                                // Meowth shop: buy first affordable item
+      case 'meowth': return cfg.useNpc ? 14 : 0;                                // Meowth shop: buy affordable items
       case 'dojo': return cfg.useNpc && (run.player.level || 0) >= 30 ? 15 : 0; // Dojo challenge: lv 30+ only
       case 'bill': return cfg.useNpc && fuseReady(run) ? 25 : 0;                // Bill's Fusion Machine: only when 2 moves are lv 8+
-      case 'porygon': case 'nest': return cfg.useNpc ? 14 : 0;                  // Porygon, Nest: pick first option
-      case 'slots': return cfg.useNpc ? 6 : 0;                                  // Slot machine: spin then leave
+      case 'porygon': case 'nest': return cfg.useNpc ? 14 : 0;                  // Porygon, Nest: pick best option
+      case 'slots': return cfg.useNpc && cfg.slotsMode !== 'off' ? 6 : 0;       // Slot machine: controlled by slotsMode
       case 'fossil': return cfg.useNpc && hp > 0.6 ? 15 : 0;                    // Fossil (Aerodactyl): pick 2nd option; costs max HP so require high HP
       case 'hypno': return cfg.useNpc ? 6 : 0;                                  // Hypno: open and click "Done" without forgetting moves
       default: return 0;                         // Ignore tower/expedition-only objects
@@ -1215,19 +1220,32 @@
       if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }
       if (now - state.modalSeen < 1200) return;
       state.billModal = m;
-      const rows = [...m.querySelectorAll('.bm-row:not(.off)')];  // All fusible move pairs
+      const rawRows = [...m.querySelectorAll('.bm-row:not(.off)')];  // All fusible move pairs
+      // Prioritize rows marked in Build Plan (.bp-on / .bp-badge / .planned) or matching planSnap moves
+      const plan = cfg.usePlan ? getPlan(run) : null;
+      const planNames = new Set([...(plan?.moves || []), ...(plan?.fusions || [])].map((x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean));
+      const rowPlanScore = (r) => {
+        if (!cfg.usePlan) return 0;
+        if (r.classList.contains('bp-on') || r.querySelector('.bp-badge, .planned, .fh-line.planned')) return 1000;
+        const ds = `${r.dataset?.id || ''} ${r.dataset?.fusion || ''} ${r.textContent || ''}`.toLowerCase().replace(/[^a-z0-9]/g, '');
+        for (const pn of planNames) if (pn.length >= 4 && ds.includes(pn)) return 500;
+        return 0;
+      };
+      const rows = rawRows.map((r, i) => ({ r, i, s: rowPlanScore(r) })).sort((a, b) => (b.s - a.s) || (a.i - b.i));
       const isMissingNo = () => /missing\s*no/i.test(m.querySelector('.bm-detail')?.textContent || ''); // Skip pairs that produce MissingNo.
+      const isPlannedDetail = () => cfg.usePlan && !!m.querySelector('.bm-detail .bp-on, .bm-detail .bp-badge, .bm-detail .planned');
       const close = (why) => { [...m.querySelectorAll('button.btn.ghost')].pop()?.click(); log(why); };
       if (!rows.length) { close('Fusion Machine: no fusible moves yet'); return; }
-      const tryRow = (k) => {                    // Test each pair: select -> verify not MissingNo. -> fuse
+      const tryRow = (k) => {                    // Test each pair (planned first): select -> verify not MissingNo. -> fuse
         if (!m.isConnected) return;
         if (k >= rows.length) { state.billSkipSig = state.run ? moveSig(state.run) : null; close('Fusion Machine: only produces MissingNo., skipping'); return; }
-        rows[k].click();
+        rows[k].r.click();
         setTimeout(() => {
           m.querySelector('.bm-tab:not([disabled])')?.click();    // First tab = Fuse (not Merge)
           setTimeout(() => {
             if (isMissingNo()) { tryRow(k + 1); return; }
-            const go = m.querySelector('.bm-go'); if (go && !go.disabled) { go.click(); log('Fused moves'); }
+            const go = m.querySelector('.bm-go');
+            if (go && !go.disabled) { go.click(); log(rows[k].s > 0 || isPlannedDetail() ? 'Fused planned moves' : 'Fused moves'); }
           }, 400);
         }, 400);
       };
@@ -1242,19 +1260,51 @@
     }
     const ours = state.modalOurs;
     const age = now - state.modalSeen;
-    if (state.modalStep === 0 && age > 2500) {
+    // Meowth Shop multi-buy: buy best affordable non-curse items up to cap (6 if shopMultiBuy, else 1), then close cleanly
+    if (isShop) {
+      if (!ours) return;                         // Never touch user-opened shops
+      if (ses?.kind === 'hypno') {               // Hypno uses .price too -> never buy/forget moves
+        if (age > 2500) state.modalStep = 1;
+      } else if (!ses?.acted) {
+        const maxBuys = cfg.shopMultiBuy ? 6 : 1;
+        const buys = ses?.shopBuys || 0;
+        const ready = buys === 0 ? age > 1200 : (now - (ses.lastBuyAt || 0) > 850);
+        if (ready) {
+          const shopCards = [...m.querySelectorAll('.price.ok')].map((p) => p.closest('button.card, .card')).filter((c) => c && visible(c) && !isCardMaxed(c));
+          const scored = shopCards.map((c) => ({ c, s: domCardScore(c, cfg.usePlan) })).filter((x) => x.s > -500).sort((a, b) => b.s - a.s);
+          if (scored.length && buys < maxBuys) {
+            const pick = scored[0].c;
+            if (ses) { ses.shopBuys = buys + 1; ses.lastBuyAt = now; }
+            state.modalSeen = now;               // Reset exit timer while actively buying
+            pick.click();
+            const nm = (pick.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 18);
+            log(`Shop: bought #${buys + 1}${nm ? ' ' + nm : ''}`);
+            return;
+          }
+          // Nothing else worth buying (or reached buy cap) -> move to close phase
+          if (ses) ses.acted = true;
+          state.modalStep = 1;
+          state.modalSeen = now - 4000;          // Close in ~1s
+          return;
+        }
+        return;
+      } else if (state.modalStep === 0 && age > 1200) {
+        state.modalStep = 1;
+        state.modalSeen = now - 4000;
+      }
+    }
+    if (!isShop && state.modalStep === 0 && age > 2500) {
       state.modalStep = 1;
       if (ours && ses && (ses.acted || ses.kind === 'hypno')) return;  // Already acted or Hypno -> skip selecting and wait to close
-      if (!ours && (isShop || isSlots)) return;                       // Never touch user-opened shops or slot machines
-      if (ours && ses) ses.acted = true;                               // Buy once / spin once per interaction
+      if (!ours && isSlots) return;                                    // Never touch user-opened slot machines
+      if (ours && ses) ses.acted = true;                               // Act once per interaction
       if (isSlots) {
-        // ===== 2026-12-05 Max Bet (0.11.5 Casino Rocket): Máximo -> xN -> single spin =====
-        //   .sl-max (red) = all-in with 2-step confirmation (1st click adds .armed, 2nd executes);
-        //   .sl-x10 (blue) = multi-spin; button.btn.green.big = single spin.
-        //   Price escalates +8% per pull, so multi-spin / all-in maximizes expected value and pity progress.
+        // Slot Machine (Casino Rocket) controlled by cfg.slotsMode: off | single | x10 | max
+        if (cfg.slotsMode === 'off') { log('Slots: skipped (mode = off)'); return; }
         const maxBtn = m.querySelector('.sl-max');
         const x10Btn = m.querySelector('.sl-x10');
-        if (maxBtn && !maxBtn.disabled && maxBtn.style.display !== 'none') {
+        const spin = m.querySelector('button.btn.green.big');
+        if (cfg.slotsMode === 'max' && maxBtn && !maxBtn.disabled && maxBtn.style.display !== 'none') {
           if (!maxBtn.classList.contains('armed')) {
             maxBtn.click();                                   // Step 1: arm confirmation
             setTimeout(() => { if (maxBtn.isConnected) { maxBtn.click(); log('Slots: Máximo all-in confirmed'); } }, 700);
@@ -1263,46 +1313,41 @@
           }
           return;
         }
-        if (x10Btn && !x10Btn.disabled) { x10Btn.click(); log('Slots: xN multi-spin'); return; }
-        const spin = m.querySelector('button.btn.green.big');
-        if (spin) { spin.click(); log('Slots: single spin (not enough for multi)'); }
+        if ((cfg.slotsMode === 'x10' || cfg.slotsMode === 'max') && x10Btn && !x10Btn.disabled) { x10Btn.click(); log('Slots: xN multi-spin'); return; }
+        if (spin && !spin.disabled) { spin.click(); log('Slots: single spin'); }
         return;
       }
-      // Meowth Shop: pick best affordable item (Build Plan > Priority Stat > Rarity)
-      const shopCards = isShop ? [...m.querySelectorAll('.price.ok')].map((p) => p.closest('button.card, .card')).filter((c) => c && visible(c) && !isCardMaxed(c)) : [];
-      const bestShop = shopCards.length ? shopCards[pickBest(shopCards, (c) => domCardScore(c, cfg.usePlan))] : null;
       const cards = [...m.querySelectorAll('.cards button.card, .cards .card:not(.offer)')].filter((c) => visible(c) && !isCardMaxed(c));
       const fossil = ours && ses.kind === 'fossil' && cards.length >= 2;              // Fossil (Aerodactyl): pick 2nd option
-      // ===== 2026-12-04 Fix: Sanctuary modals have reversed card order — do not blindly pick card[1] =====
-      // Goal: always leave/end after boss and never enter Overtime (infinite waves, low yield, traps farming loop).
-      // Verified in 0.11.1 source:
-      //   showLeaveSanctuary: cards[0]=overtime, cards[1]=leave -> pick cards[1]
-      //   showSanctuaryPath:  cards[0]=sanctuary/legendary, cards[1]=direct overtime -> pick cards[0]
-      // Distinguish by modal title, with card text fallback.
+      // Sanctuary modals:
+      //   showSanctuaryPath:  cards[0]=sanctuary/legendary, cards[1]=direct overtime -> always pick Sanctuary/Legendary (0)
+      //   showLeaveSanctuary: cards[0]=overtime, cards[1]=leave -> pick Overtime if cfg.enterOvertime, else Leave
       const pathCards = cards.filter((c) => c.className.includes('path'));
       const isSanctuaryChoice = pathCards.length === 2;
       const title = m.querySelector('h1')?.textContent || '';
       let sanctPick = 1;  // Default for showLeaveSanctuary: pick 2nd card (Leave/End)
       if (isSanctuaryChoice) {
-        if (/sanctuary portal|the legendary|圣坛传送门|portal del santuario|el legendario/i.test(title)) sanctPick = 0;  // Sanctuary path modal: pick 1st card (Sanctuary/Legendary), 2nd is direct overtime
-        else {
-          // Fallback by card text: whichever mentions overtime/direct is wrong -> pick the other
-          const txt = pathCards.map((c) => c.textContent || '');
-          const otIdx = txt.findIndex((x) => /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x));
+        const isSanctuaryPath = /sanctuary portal|the legendary|圣坛传送门|portal del santuario|el legendario/i.test(title);
+        const txt = pathCards.map((c) => c.textContent || '');
+        const otIdx = txt.findIndex((x) => /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x));
+        if (isSanctuaryPath) {
+          sanctPick = 0;  // Always enter Sanctuary / Legendary boss before Overtime
+        } else if (cfg.enterOvertime) {
+          sanctPick = otIdx >= 0 ? otIdx : 0; // Enter Overtime
+        } else {
           if (otIdx === 1) sanctPick = 0;
           else if (otIdx === 0) sanctPick = 1;
         }
       }
       // Generic / Ditto card modal: pick highest-scoring card (Build Plan > Priority Stat > Rarity) instead of blindly picking cards[0]
       const bestGeneric = cards.length ? cards[pickBest(cards, (c) => domCardScore(c, cfg.usePlan))] : null;
-      const card = isShop ? bestShop
-        : fossil ? cards[1]
+      const card = fossil ? cards[1]
         : isSanctuaryChoice ? pathCards[sanctPick]
         : bestGeneric;
       if (card) {
         card.click();
         const nm = (card.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 18);
-        log(isShop ? `Bought shop item${nm ? ': ' + nm : ''}` : fossil ? 'Fossil: picked option #2' : isSanctuaryChoice ? `Sanctuary: picked card #${sanctPick + 1} (avoiding Overtime)` : `Modal: picked ${nm || 'best option'}`);
+        log(fossil ? 'Fossil: picked option #2' : isSanctuaryChoice ? `Sanctuary: picked card #${sanctPick + 1} (${cfg.enterOvertime ? 'Overtime' : 'Leave'})` : `Modal: picked ${nm || 'best option'}`);
       }
       return;
     }
@@ -1431,8 +1476,8 @@
     ['Movement', [['autoMove', 'Auto-move + loot', 'F8'], ['autoDodge', 'Dash when surrounded'], ['autoJump', 'Auto-jump (anti-stuck)', 'F6']]],
     ['Priority Loot', [['getMeta', 'Meta resources (Bonk, leads)'], ['getMons', 'Catch weakened Pokémon'], ['freeCage', 'Free caged Pokémon (paid)'],
       ['openFree', 'Free Poké Balls'], ['getLoot', 'Coins / Items / XP'], ['openPaid', 'Paid Poké Balls (if affordable)']]],
-    ['Interactables', [['useMisc', 'Magnemite / Berries / Rocks / Altars'], ['risky', 'Cursed / Gengar / Rhydon (risky)'],
-      ['useNpc', 'Shop / Slots / Ditto / Dojo etc.'], ['rifts', 'Rift automation (open & enter)'], ['saveIncense3', 'Save 3 incense for Fused Rifts'], ['bossAt3', 'Auto-summon stage boss'], ['portal', 'Enter portal when ready']]],
+    ['Interactables', [['useMisc', 'Magnemite / Berries / Rocks / Altars'], ['risky', 'Cursed Altar / Ball / Rhydon (risky)'], ['usePurpleAltars', 'Purple / Golden / Gengar altars'],
+      ['useNpc', 'Shop / Ditto / Dojo / Bill etc.'], ['shopMultiBuy', 'Shop: buy multiple items'], ['rifts', 'Rift automation (open & enter)'], ['saveIncense3', 'Save 3 incense for Fused Rifts'], ['bossAt3', 'Auto-summon stage boss'], ['portal', 'Enter portal when ready'], ['enterOvertime', 'Enter Overtime after Sanctuary']]],
     ['Combat', [['fight', 'Fight to level up (approach & orbit)'], ['autoUlt', 'Auto Ultimate (R) on crowds'], ['autoForm', 'Forma Máxima (F) during boss'], ['ultDive', 'Dive into crowd for Ult, then retreat'], ['clearMob', 'Clear large crowds (orbit edge)'], ['hunt', 'Hunt: capture / shiny / treasure / elite / boss']]],
     ['Survival', [['flee', 'Flee + seek heal at low HP']]],
     ['Choices', [['autoPick', 'Auto-pick level-up cards', 'F9'], ['usePlan', 'Prioritize Build Plan cards/items'], ['allowCurse', 'Allow Difficulty / Curse cards'], ['autoReroll', 'Reroll if all 3 cards are junk'], ['autoBanish', 'Banish recurring junk cards'], ['autoItem', 'Auto-pick Poké Ball items'], ['autoBless', 'Auto-pick blessings'], ['autoModal', 'Auto-handle other modals']]],
@@ -1461,7 +1506,14 @@
         #pb-bot .on{background:#1d5e36;color:#c9f7d8}#pb-bot .off{background:#6b2525;color:#ffd6d6}
         #pb-bot .tg{margin:2px 10px 4px;font-size:11.5px;color:#9aa1b8;text-align:center;min-height:16px}
         #pb-bot .sec{padding:4px 10px 6px;border-top:1px solid rgba(255,255,255,.06)}
-        #pb-bot .sec h4{margin:4px 0 2px;font-size:11px;letter-spacing:.08em;color:#8f96b0;font-weight:600}
+        #pb-bot .sec h4{display:flex;align-items:center;justify-content:space-between;margin:4px 0 2px;font-size:11px;letter-spacing:.08em;color:#8f96b0;font-weight:600;cursor:pointer}
+        #pb-bot .sec h4:hover{color:#cfd5ec}
+        #pb-bot .sec h4 i{font-style:normal;font-size:10px;opacity:.75}
+        #pb-bot .sec.closed .sec-b{display:none}
+        #pb-bot .presets{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:2px 0 2px}
+        #pb-bot .pbtn{padding:3px 2px;border-radius:5px;background:#262a39;border:1px solid #444a5e;color:#cfd5ec;font-size:10.5px;text-align:center;cursor:pointer}
+        #pb-bot .pbtn:hover{background:#343b52;border-color:#687296}
+        #pb-bot .pbtn.rst{color:#ffb3b3;border-color:#6b3535}
         #pb-bot .row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0;cursor:pointer}
         #pb-bot .row kbd{font:10px monospace;color:#8f96b0;border:1px solid #444a5e;border-radius:3px;padding:0 3px;margin-left:4px}
         #pb-bot .sw{position:relative;width:30px;height:16px;border-radius:8px;background:#3a3f52;flex:none;transition:background .15s}
@@ -1481,11 +1533,19 @@
       <div class="st off" id="pb-st">Waiting for run to start...</div>
       <div class="tg" id="pb-tg"></div>
       <div class="body">
+        <div class="sec" data-sec="Presets"><h4><span>Presets</span><i>▾</i></h4><div class="sec-b">
+          <div class="presets">
+            <button type="button" class="pbtn" data-pre="balanced" title="Balanced farming defaults">Balanced</button>
+            <button type="button" class="pbtn" data-pre="luck" title="Prioritize Luck/XP/Gold, allow Curse & Purple Altars">Luck</button>
+            <button type="button" class="pbtn" data-pre="rush" title="Immediate boss rush with DPS stats & 3 seals">Boss Rush</button>
+            <button type="button" class="pbtn rst" data-pre="reset" title="Reset all settings to defaults">Reset</button>
+          </div>
+        </div></div>
         <div id="pb-toggles"></div>
-        <div class="sec"><h4>Priority Stats (Cards / Items / Shop)</h4>
+        <div class="sec" data-sec="Priority Stats"><h4><span>Priority Stats (Cards / Items / Shop)</span><i>▾</i></h4><div class="sec-b">
           <div class="chips" id="pb-prio"></div>
-        </div>
-        <div class="sec"><h4>Strategy</h4>
+        </div></div>
+        <div class="sec" data-sec="Strategy"><h4><span>Strategy</span><i>▾</i></h4><div class="sec-b">
           <label class="row">Ult: min enemies within 10m <input type="number" id="pb-ult" min="1" max="60"></label>
           <label class="row">Clear mob: min within 15m <input type="number" id="pb-clr" min="5" max="200"></label>
           <label class="row">Interactable boost (1-5) <input type="number" id="pb-iab" min="1" max="5"></label>
@@ -1495,6 +1555,9 @@
           <label class="row">Keep rerolls in reserve <input type="number" id="pb-kr" min="0" max="20"></label>
           <label class="row">Keep banishes in reserve <input type="number" id="pb-kb" min="0" max="20"></label>
           <label class="row">Watchdog: stuck min to restart <input type="number" id="pb-wd" min="1" max="30"></label>
+          <label class="row">Slot machine <select id="pb-slots">
+            <option value="off">Off (save gold)</option><option value="single">Single spin</option>
+            <option value="x10">x10 multi-spin</option><option value="max">All-in (Máximo)</option></select></label>
           <label class="row">Summon boss at <select id="pb-bmin">
             <option value="10">Immediately</option><option value="5">5 min left</option>
             <option value="4">4 min left</option><option value="3">3 min left</option>
@@ -1509,27 +1572,69 @@
             <option value="moves">Moves first</option><option value="stats">Stats first</option></select></label>
           <label class="row">Next run delay (sec) <input type="number" id="pb-delay" min="0" max="60"></label>
           <label class="row">Max runs (0 = unlimited) <input type="number" id="pb-max" min="0" max="999"></label>
-        </div>
-        <div class="sec"><h4>Stats</h4><div class="stats" id="pb-stats"></div></div>
-        <div class="sec"><h4>Log</h4><div class="log" id="pb-log"></div></div>
+        </div></div>
+        <div class="sec" data-sec="Stats"><h4><span>Stats</span><i>▾</i></h4><div class="sec-b"><div class="stats" id="pb-stats"></div></div></div>
+        <div class="sec" data-sec="Log"><h4><span>Log</span><i>▾</i></h4><div class="sec-b"><div class="log" id="pb-log"></div></div></div>
         <div class="sec" style="color:#8f96b0;font-size:11px">WASD/Arrows override anytime · Auto-pauses in Ranked/Co-op/Duel</div>
       </div>`;
     document.documentElement.appendChild(el);
     const $ = (id) => el.querySelector('#' + id);
 
     const sws = {};                              // settingKey -> toggle switch element
-    for (const [title, items] of TOGGLES) {      // Build toggle sections
-      const sec = document.createElement('div'); sec.className = 'sec';
-      sec.innerHTML = `<h4>${title}</h4>`;
+    for (const [title, items] of TOGGLES) {      // Build collapsible toggle sections
+      const sec = document.createElement('div'); sec.className = 'sec'; sec.dataset.sec = title;
+      sec.innerHTML = `<h4><span>${title}</span><i>▾</i></h4><div class="sec-b"></div>`;
+      const secBody = sec.querySelector('.sec-b');
       for (const [key, label, hot] of items) {
         const row = document.createElement('div'); row.className = 'row';
         row.innerHTML = `<span>${label}${hot ? `<kbd>${hot}</kbd>` : ''}</span><i class="sw"></i>`;
         row.onclick = () => { cfg[key] = !cfg[key]; save(); sync(); };  // Toggle and save on click
         sws[key] = row.querySelector('.sw');
-        sec.appendChild(row);
+        secBody.appendChild(row);
       }
       $('pb-toggles').appendChild(sec);
     }
+    // Wire collapsible headers for every section
+    if (!cfg.secClosed || typeof cfg.secClosed !== 'object') cfg.secClosed = {};
+    const bindSections = () => {
+      el.querySelectorAll('.sec[data-sec]').forEach((sec) => {
+        const key = sec.dataset.sec;
+        const hd4 = sec.querySelector('h4');
+        const arr = hd4?.querySelector('i');
+        const applySec = () => {
+          const closed = !!cfg.secClosed[key];
+          sec.classList.toggle('closed', closed);
+          if (arr) arr.textContent = closed ? '▸' : '▾';
+        };
+        if (hd4 && !hd4.__pbBound) {
+          hd4.__pbBound = true;
+          hd4.onclick = () => { cfg.secClosed[key] = !cfg.secClosed[key]; save(); applySec(); };
+        }
+        applySec();
+      });
+    };
+    bindSections();
+    // Quick presets & reset defaults
+    const PRESETS = {
+      balanced: { prefer: 'farm', prioStats: [], allowCurse: false, bossAtMin: 4, bossSeals: 3, saveIncense3: true, usePurpleAltars: false, enterOvertime: false, shopMultiBuy: true, slotsMode: 'off' },
+      luck: { prefer: 'farm', prioStats: ['luck', 'xpGain', 'gold'], allowCurse: true, bossAtMin: 2, bossSeals: 3, saveIncense3: true, usePurpleAltars: true, shopMultiBuy: true, slotsMode: 'off' },
+      rush: { prefer: 'farm', prioStats: ['damage', 'attackSpeed', 'crit'], allowCurse: false, bossAtMin: 10, bossSeals: 3, saveIncense3: false, usePurpleAltars: false, enterOvertime: false, autoRestart: true, slotsMode: 'off' },
+    };
+    el.querySelectorAll('.pbtn').forEach((btn) => {
+      btn.onclick = () => {
+        const p = btn.dataset.pre;
+        if (p === 'reset') {
+          const keepX = cfg.x, keepY = cfg.y;
+          Object.keys(cfg).forEach((k) => delete cfg[k]);
+          Object.assign(cfg, { ...defaults, prioStats: [], secClosed: {}, x: keepX, y: keepY });
+          log('Settings reset to defaults');
+        } else if (PRESETS[p]) {
+          Object.assign(cfg, PRESETS[p], { prioStats: [...PRESETS[p].prioStats] });
+          log(`Applied preset: ${btn.textContent}`);
+        }
+        save(); sync(); bindSections();
+      };
+    });
     const chips = {};                            // statKey -> chip element
     for (const def of STAT_DEFS) {
       const c = document.createElement('div'); c.className = 'chip'; c.textContent = def.label;
@@ -1543,10 +1648,11 @@
       chips[def.key] = c;
       $('pb-prio').appendChild(c);
     }
-    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin');
+    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots');
     jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
     seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); save(); sync(); }; // Update boss seal count
     bmin.onchange = () => { cfg.bossAtMin = Math.max(1, Math.min(10, Math.round(+bmin.value))); save(); sync(); };   // Update boss summon time
+    slotsSel.onchange = () => { cfg.slotsMode = slotsSel.value; save(); sync(); }; // Update slot machine mode
     const ult = $('pb-ult');
     ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // Ult enemy threshold
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
@@ -1558,7 +1664,7 @@
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
-      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); ult.value = cfg.ultMin;
+      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';
