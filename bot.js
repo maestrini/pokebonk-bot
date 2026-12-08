@@ -77,6 +77,7 @@
     leagueTab: 'target',  // Active top tab: target | runs | dust | build
     leagueView: 'recommend', // Active sub-filter in Next Run tab: recommend | byMon | doable | catches | blocked
     dustSort: 'value',    // Active sort in Dust tab: value | dust | progress | byMon
+    buildView: 'planner', // Active sub-view in Build tab: planner | roster | synergy
     leagueMon: '',        // Selected unlocked Pokémon in "By Pokémon" view
     leagueGoal: { kind: 'all_league', key: '', label: 'Complete The League' }, // Active long-term target (unlock_mon | shiny_mon | all_league | all_shinies | custom)
     pinnedTargets: [],    // User-pinned quick-switch targets [{ kind, key, label }]
@@ -4230,6 +4231,8 @@
     let scanRunId = 0;
     let query = '';
     let dustQuery = '';
+    let buildQuery = '';
+    let buildFilter = 'all';                     // all | missing | ready
     let pickerKind = cfg.leagueGoal?.kind || 'all_league';
 
     // Shared Builds subscreen scanner: stays on "My Builds", opens each Pokémon's build popup, scans its plans/items, closes the popup (Esc / Close), and moves to the next Pokémon.
@@ -5454,7 +5457,18 @@
         const allBuilds = Object.values(cache.builds || {});
         const resolved = resolveTargetBuild(cache);
 
-        // Group scanned plans by Pokémon + merge unlocked Pokémon so any Pokémon can be chosen
+        // Compute completion stats helper for any build plan
+        const planStats = (b) => {
+          const items = Array.isArray(b?.items) ? b.items : [];
+          const owned = items.filter((it) => it.owned && !it.locked);
+          const missing = items.filter((it) => !it.owned || it.locked);
+          const dust = missing.reduce((s, it) => s + (cache.lab?.[it.key]?.cost || it.cost || 0), 0);
+          const buyableNow = missing.filter((it) => { const li = cache.lab?.[it.key]; return li && !li.maxed && !li.locked; });
+          const pct = items.length ? Math.round((owned.length / items.length) * 100) : 0;
+          return { items, owned, missing, dust, buyableNow, pct, complete: items.length > 0 && missing.length === 0 };
+        };
+
+        // Group scanned plans by Pokémon + merge unlocked Pokémon so any Pokémon can be browsed/targeted
         const plansByMon = new Map();
         for (const b of allBuilds) {
           const pk = b.partnerKey || normId(b.partner || '');
@@ -5466,166 +5480,311 @@
           const mk = normId(m.id || m.name);
           if (mk && !plansByMon.has(mk)) plansByMon.set(mk, { key: mk, name: m.name, plans: [] });
         }
+        for (const entry of plansByMon.values()) {
+          entry.plans.sort((a, b) => (b.selected ? 1 : 0) - (a.selected ? 1 : 0) || (b.items?.length || 0) - (a.items?.length || 0) || a.name.localeCompare(b.name));
+          entry.primary = entry.plans.find((p) => p.selected) || entry.plans[0] || null;
+          entry.stats = entry.primary ? planStats(entry.primary) : null;
+        }
         const monOptions = [...plansByMon.values()].sort((a, b) => (b.plans.length > 0) - (a.plans.length > 0) || a.name.localeCompare(b.name));
         const globalPlans = allBuilds.filter((b) => !(b.partnerKey || normId(b.partner || '')));
 
-        // Dedicated Builds Auto-Scan bar: split into "Scan Active Pokémon" and "Scan All Pokémon"
+        // 1) Top Scan Bar: Scan Active Pokémon | Scan All Pokémon
         const bScanBar = document.createElement('div'); bScanBar.className = 'lbar';
-        const specMonName = cfg.targetBuildMon ? (plansByMon.get(cfg.targetBuildMon)?.name || titleCase(cfg.targetBuildMon)) : '';
         const scanActOn = scanning === 'builds' && buildsScanMode === 'active';
         const scanAllOn = scanning === 'builds' && buildsScanMode === 'all';
-        bScanBar.innerHTML = `<button type="button" class="lbtn ${scanActOn ? 'stop' : 'pri'}" id="pbl-bscan-active" title="Inside the Builds subscreen, scans only the currently active Pokémon's plans (preserves selected plan)">${scanActOn ? '⏹ Stop Scan' : '🔍 Scan Active Pokémon'}</button>` +
-          `<button type="button" class="lbtn ${scanAllOn ? 'stop' : ''}" id="pbl-bscan-all" title="Inside the Builds subscreen, cycles all unlocked Pokémon and scans their selectable plans (restores your in-game selection)">${scanAllOn ? `⏹ Stop (${escHtml(scanStage || 'Scan')})` : '🔍 Scan All Pokémon'}</button>`;
+        bScanBar.innerHTML = `<button type="button" class="lbtn ${scanActOn ? 'stop' : 'pri'}" id="pbl-bscan-active" title="Scan only the currently active Pokémon's build popup inside My Builds">${scanActOn ? '⏹ Stop Scan' : '🔍 Scan Active Pokémon'}</button>` +
+          `<button type="button" class="lbtn ${scanAllOn ? 'stop' : ''}" id="pbl-bscan-all" title="Starting from the 0th Pokémon in My Builds, open each popup, scan plans/items, and close">${scanAllOn ? `⏹ Stop (${escHtml(scanStage || 'Scan')})` : '🔍 Scan All Pokémon'}</button>`;
         bScanBar.querySelector('#pbl-bscan-active').onclick = () => runBuildsAutoScan('active');
         bScanBar.querySelector('#pbl-bscan-all').onclick = () => runBuildsAutoScan('all');
         wrap.appendChild(bScanBar);
 
-        // Pokémon + Plan Selector Card (select a specific Pokémon or Auto-Active, then pick a specific Plan or Use Pokémon's Selected Plan)
-        const planCard = document.createElement('div'); planCard.className = 'lcard hi';
-        const monSelOpts = `<option value="">✨ Auto (Active Pokémon${resolved.isAutoMon && resolved.monName ? `: ${escHtml(resolved.monName)}` : ''})</option>` +
-          monOptions.map((mo) => `<option value="${escHtml(mo.key)}">${escHtml(mo.name)}${mo.plans.length ? ` (${mo.plans.length} plan${mo.plans.length > 1 ? 's' : ''})` : ' (unscanned)'}</option>`).join('');
-        const activePlans = resolved.plansForMon.length ? resolved.plansForMon : (cfg.targetBuildMon ? [] : globalPlans);
-        const selPlanInMon = activePlans.find((b) => b.selected);
-        const planSelOpts = `<option value="">⭐ Use Pokémon's Selected Plan${selPlanInMon ? ` (${escHtml(selPlanInMon.name)})` : ''}</option>` +
-          activePlans.map((b) => `<option value="${escHtml(b.id)}">${b.selected ? '★ ' : ''}${escHtml(b.name)} (${(b.items || []).length} items)</option>`).join('');
+        // 2) Sub-View Navigation Pills: Plan | All Builds | Run & Synergy
+        const bView = cfg.buildView || 'planner';
+        const scannedMonCount = [...plansByMon.values()].filter((m) => m.plans.length > 0).length;
+        const bTabs = [['planner', '📋 Plan'], ['roster', `📚 All Builds (${scannedMonCount})`], ['synergy', '⚙ Run & Audit']];
+        const bBar = document.createElement('div'); bBar.className = 'lpills';
+        bTabs.forEach(([k, lbl]) => {
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'lpill' + (bView === k ? ' on' : '');
+          b.textContent = lbl;
+          b.onclick = () => { cfg.buildView = k; save(); render(); };
+          bBar.appendChild(b);
+        });
+        wrap.appendChild(bBar);
 
-        planCard.innerHTML = `<div class="lcard-top"><b>📋 Pokémon Build Plan</b><span class="ltag ${resolved.build ? 'ok' : ''}">${resolved.usingSelected ? 'Selected Plan' : 'Custom Plan'}</span></div>` +
-          `<div class="lrow"><span>Pokémon</span><select id="pbl-tmon">${monSelOpts}</select></div>` +
-          `<div class="lrow"><span>Plan</span><select id="pbl-tplan">${planSelOpts}</select></div>` +
-          `<div class="lpills" id="pbl-plan-pills" style="margin-top:2px"></div>`;
+        if (bView === 'planner') {
+          // ---- SUB-VIEW 1: Target Pokémon & Build Plan + Shopping List + Lab Auto-Upgrader ----
+          const activePlans = resolved.plansForMon.length ? resolved.plansForMon : (cfg.targetBuildMon ? [] : globalPlans);
+          const selPlanInMon = activePlans.find((b) => b.selected);
+          const activeBuild = resolved.build;
+          const st = activeBuild ? planStats(activeBuild) : null;
+          const specMonName = cfg.targetBuildMon ? (plansByMon.get(cfg.targetBuildMon)?.name || titleCase(cfg.targetBuildMon)) : '';
 
-        const tMonSel = planCard.querySelector('#pbl-tmon');
-        if (cfg.targetBuildMon && [...tMonSel.options].some((o) => o.value === cfg.targetBuildMon)) tMonSel.value = cfg.targetBuildMon;
-        else tMonSel.value = '';
-        tMonSel.onchange = () => {
-          cfg.targetBuildMon = tMonSel.value;
-          cfg.targetBuildPlan = '';              // Reset to "Use Pokémon's Selected Plan" when switching Pokémon
-          save(); render();
-        };
+          const planCard = document.createElement('div'); planCard.className = 'lcard hi';
+          const monSelOpts = `<option value="">✨ Auto (Active Pokémon${resolved.isAutoMon && resolved.monName ? `: ${escHtml(resolved.monName)}` : ''})</option>` +
+            monOptions.map((mo) => {
+              const s = mo.stats;
+              const badge = mo.plans.length
+                ? (s && s.items.length ? ` · ${s.owned.length}/${s.items.length}✓` : ` · ${mo.plans.length} plan${mo.plans.length > 1 ? 's' : ''}`)
+                : ' · unscanned';
+              return `<option value="${escHtml(mo.key)}">${escHtml(mo.name)}${badge}</option>`;
+            }).join('');
+          const planSelOpts = `<option value="">⭐ Use Pokémon's Selected Plan${selPlanInMon ? ` (${escHtml(selPlanInMon.name)})` : ''}</option>` +
+            activePlans.map((b) => {
+              const ps = planStats(b);
+              const statTxt = ps.items.length ? `${ps.owned.length}/${ps.items.length}✓${ps.dust ? ` · ${ps.dust} Dust` : ''}` : '0 items';
+              return `<option value="${escHtml(b.id)}">${b.selected ? '★ ' : ''}${escHtml(b.name)} (${statTxt})</option>`;
+            }).join('');
 
-        const tPlanSel = planCard.querySelector('#pbl-tplan');
-        if (cfg.targetBuildPlan && [...tPlanSel.options].some((o) => o.value === cfg.targetBuildPlan)) tPlanSel.value = cfg.targetBuildPlan;
-        else tPlanSel.value = '';
-        tPlanSel.onchange = () => {
-          cfg.targetBuildPlan = tPlanSel.value;
-          if (tPlanSel.value) cfg.targetBuild = tPlanSel.value;
-          save(); render();
-        };
+          const progBadge = st && st.items.length
+            ? `<span class="ltag ${st.complete ? 'ok' : st.dust ? 'dust' : 'warn'}">${st.complete ? '✓ Complete' : `${st.owned.length}/${st.items.length} · ${st.pct}%`}</span>`
+            : `<span class="ltag">${resolved.usingSelected ? 'Selected Plan' : 'Custom'}</span>`;
 
-        // Quick one-click Plan pills within the chosen Pokémon (Selected Plan + each individual plan)
-        const pBar = planCard.querySelector('#pbl-plan-pills');
-        if (activePlans.length) {
-          const addPill = (val, lbl, on) => {
-            const pb = document.createElement('button'); pb.type = 'button'; pb.className = 'lpill' + (on ? ' on' : '');
-            pb.textContent = lbl;
-            pb.onclick = () => { cfg.targetBuildPlan = val; if (val) cfg.targetBuild = val; save(); render(); };
-            pBar.appendChild(pb);
-          };
-          addPill('', '⭐ Selected Plan', !cfg.targetBuildPlan);
-          activePlans.forEach((b) => addPill(b.id, `${b.selected ? '★ ' : ''}${b.name}`, cfg.targetBuildPlan === b.id));
-        } else {
-          pBar.style.display = 'none';
-        }
+          planCard.innerHTML = `<div class="lcard-top"><b>📋 Target Build</b>${progBadge}</div>` +
+            `<div class="lrow"><span>Pokémon</span><select id="pbl-tmon">${monSelOpts}</select></div>` +
+            `<div class="lrow"><span>Plan</span><select id="pbl-tplan">${planSelOpts}</select></div>`;
 
-        // Active Build Plan checklist & missing Dust summary
-        const activeBuild = resolved.build;
-        if (activeBuild) {
-          const items = activeBuild.items || [];
-          const missing = items.filter((it) => !it.owned || it.locked);
-          const needDust = missing.reduce((s, it) => s + (cache.lab?.[it.key]?.cost || it.cost || 0), 0);
-          const hdr = document.createElement('div'); hdr.className = 'lsub'; hdr.style.marginTop = '2px';
-          hdr.innerHTML = `Targeting: <b>${escHtml(resolved.monName || activeBuild.partner || 'Current Pokémon')}</b> · <b>${escHtml(activeBuild.name)}</b>${activeBuild.selected ? ' ★' : ''}`;
-          planCard.appendChild(hdr);
-          const chk = document.createElement('div'); chk.className = 'ltags'; chk.style.marginTop = '2px';
-          chk.innerHTML = items.length
-            ? items.slice(0, 18).map((it) => {
-                const labIt = cache.lab?.[it.key];
-                const ok = it.owned && !it.locked;
-                const cost = labIt?.cost || it.cost || 0;
-                return `<span class="ltag ${ok ? 'ok' : cost ? 'dust' : 'warn'}">${ok ? '✓' : cost ? '🛒' : '🔒'} ${escHtml(it.name)}${!ok && cost ? ` (${cost})` : ''}</span>`;
-              }).join('')
-            : '<span class="lsub">No items captured for this plan yet — click Auto-Scan Builds inside the Builds subscreen.</span>';
-          planCard.appendChild(chk);
-          if (items.length) {
-            const sub = document.createElement('div'); sub.className = 'lsub';
-            sub.textContent = missing.length ? `${missing.length} missing item(s)${needDust ? ` · Est. ${needDust.toLocaleString()} Dust` : ''}` : 'All scanned items in this plan are unlocked ✓';
-            planCard.appendChild(sub);
+          const tMonSel = planCard.querySelector('#pbl-tmon');
+          if (cfg.targetBuildMon && [...tMonSel.options].some((o) => o.value === cfg.targetBuildMon)) tMonSel.value = cfg.targetBuildMon;
+          else tMonSel.value = '';
+          tMonSel.onchange = () => { cfg.targetBuildMon = tMonSel.value; cfg.targetBuildPlan = ''; save(); render(); };
+
+          const tPlanSel = planCard.querySelector('#pbl-tplan');
+          if (cfg.targetBuildPlan && [...tPlanSel.options].some((o) => o.value === cfg.targetBuildPlan)) tPlanSel.value = cfg.targetBuildPlan;
+          else tPlanSel.value = '';
+          tPlanSel.onchange = () => { cfg.targetBuildPlan = tPlanSel.value; if (tPlanSel.value) cfg.targetBuild = tPlanSel.value; save(); render(); };
+
+          // Visual selectable plan rows when this Pokémon has scanned plans (compare plans side-by-side)
+          if (activePlans.length >= 2) {
+            const pList = document.createElement('div'); pList.className = 'llist'; pList.style.marginTop = '3px';
+            activePlans.slice(0, 8).forEach((b) => {
+              const ps = planStats(b);
+              const isPicked = (!cfg.targetBuildPlan && b === activeBuild) || cfg.targetBuildPlan === b.id;
+              const row = document.createElement('div'); row.className = 'lstep ' + (isPicked ? 'now' : '');
+              row.style.cursor = 'pointer';
+              row.innerHTML = `<span class="lstep-n">${b.selected ? '★' : '•'}</span><div class="lstep-b">` +
+                `<div class="lcard-top"><b>${escHtml(b.name)}</b>` +
+                `<button type="button" class="lbtn sm ${isPicked ? 'act' : 'pri'}">${isPicked ? 'Active ✓' : 'Use'}</button></div>` +
+                `<div class="lsub">${ps.items.length ? `${ps.owned.length}/${ps.items.length} unlocked${ps.missing.length ? ` · ${ps.missing.length} missing` : ''}${ps.dust ? ` · ${ps.dust.toLocaleString()} Dust` : ''}` : 'No items scanned yet'}</div>` +
+                `${ps.items.length ? `<div class="lprog"><i style="width:${ps.pct}%"></i></div>` : ''}</div>`;
+              const pickThis = () => { cfg.targetBuildPlan = (b.selected && cfg.targetBuildPlan === b.id) ? '' : b.id; cfg.targetBuild = b.id; save(); render(); };
+              row.querySelector('button').onclick = (ev) => { ev.stopPropagation(); pickThis(); };
+              row.onclick = pickThis;
+              pList.appendChild(row);
+            });
+            planCard.appendChild(pList);
           }
-        } else {
-          const empty = document.createElement('div'); empty.className = 'lsub';
-          empty.textContent = specMonName
-            ? `No plans scanned for ${specMonName} yet — open Builds and click "Scan Active Pokémon" or "Scan All Pokémon".`
-            : 'No builds scanned yet — click "Scan All Screens", or open the Builds subscreen and use "Scan Active Pokémon" / "Scan All Pokémon".';
-          planCard.appendChild(empty);
-        }
-        wrap.appendChild(planCard);
 
-        const gRow = document.createElement('div'); gRow.className = 'lrow';
-        gRow.innerHTML = `<span>Run Goal</span><select id="pbl-goal">
-          <option value="auto">Auto Build Synergy (Phys/Spec/Lv8)</option>
-          <option value="stardust">⭐ Stardust Grind (Achievements + Boss Dust)</option>
-          <option value="heal">League: Sustain / Heal Run</option>
-          <option value="gold">League: Gold Hoarder (No Spend)</option>
-          <option value="fusion">League: Fusion / Lv 8 Push</option>
-          <option value="catch">League: Capture & Shiny Hunter</option>
-          <option value="clear">League: Boss / Difficulty Clear</option>
-          <option value="runs">League: Fast Run Counter</option>
-          <option value="off">Off (Manual settings only)</option></select>`;
-        const gSel = gRow.querySelector('select'); gSel.value = cfg.goalMode || 'auto';
-        gSel.onchange = () => {
-          if (gSel.value === 'stardust') startStardustGrind(data, analyzeAchievements(cache, data), syncBot);
-          else { cfg.goalMode = gSel.value; save(); if (typeof syncBot === 'function') syncBot(); }
-          render();
-        };
-        wrap.appendChild(gRow);
+          // Active Build Shopping List & Item Checklist (Missing first, then Unlocked)
+          if (activeBuild && st) {
+            if (st.items.length) {
+              const bar = document.createElement('div'); bar.className = 'lprog';
+              bar.innerHTML = `<i style="width:${st.pct}%"></i>`;
+              planCard.appendChild(bar);
+              if (st.missing.length) {
+                const mLbl = document.createElement('div'); mLbl.className = 'lsub'; mLbl.style.marginTop = '2px';
+                mLbl.innerHTML = `<b>Missing (${st.missing.length})</b>${st.dust ? ` · Est. <b>${st.dust.toLocaleString()} Dust</b>` : ''}:`;
+                planCard.appendChild(mLbl);
+                const mTags = document.createElement('div'); mTags.className = 'ltags';
+                mTags.innerHTML = st.missing.slice(0, 16).map((it) => {
+                  const cost = cache.lab?.[it.key]?.cost || it.cost || 0;
+                  return `<span class="ltag ${cost ? 'dust' : 'warn'}">${cost ? '🛒' : '🔒'} ${escHtml(it.name)}${cost ? ` (${cost})` : ''}</span>`;
+                }).join('');
+                planCard.appendChild(mTags);
+              }
+              if (st.owned.length) {
+                const oLbl = document.createElement('div'); oLbl.className = 'lsub'; oLbl.style.marginTop = '2px';
+                oLbl.innerHTML = `<b>Unlocked (${st.owned.length})</b>:`;
+                planCard.appendChild(oLbl);
+                const oTags = document.createElement('div'); oTags.className = 'ltags';
+                oTags.innerHTML = st.owned.slice(0, 18).map((it) => `<span class="ltag ok">✓ ${escHtml(it.name)}</span>`).join('');
+                planCard.appendChild(oTags);
+              }
+            } else {
+              const noIt = document.createElement('div'); noIt.className = 'lsub';
+              noIt.textContent = 'Plan found, but no items captured yet — open its popup in My Builds and click "Scan Active Pokémon".';
+              planCard.appendChild(noIt);
+            }
+            // Quick Action Row: Tune Bot for this Pokémon's Build
+            const actRow = document.createElement('div'); actRow.className = 'lbar'; actRow.style.marginTop = '3px';
+            const monNm = resolved.monName || activeBuild.partner || '';
+            const tuneNm = monNm ? `Build: ${monNm} (${activeBuild.name})` : `Build: ${activeBuild.name}`;
+            const tunedNow = isTuned(tuneNm);
+            actRow.innerHTML = `<button type="button" class="lbtn sm ${tunedNow ? 'act' : 'pri'}" id="pbl-bld-tune">${tunedNow ? 'Tuned ✓' : `🎯 Tune Bot${monNm ? ` (${escHtml(monNm)})` : ''}`}</button>` +
+              `${st.missing.length ? `<button type="button" class="lbtn sm ${cfg.autoLab && (cfg.labMode === 'build_only' || cfg.labMode === 'build_roi') ? 'act' : ''}" id="pbl-bld-autobuy">${cfg.autoLab && (cfg.labMode === 'build_only' || cfg.labMode === 'build_roi') ? '🛒 Auto-Buy ON ✓' : '🛒 Auto-Buy Missing'}</button>` : ''}`;
+            actRow.querySelector('#pbl-bld-tune').onclick = () => {
+              applyLeagueTune(tunedNow ? null : { name: tuneNm, partner: monNm, reqText: `Build Plan: ${activeBuild.name} (${st.items.map((x) => x.name).slice(0, 6).join(', ')})`, tags: ['fusion'], types: cache.mons?.[resolved.monKey]?.types || [], oneRun: false, goalMode: 'auto' }, syncBot);
+              render();
+            };
+            const abBtn = actRow.querySelector('#pbl-bld-autobuy');
+            if (abBtn) abBtn.onclick = () => {
+              const on = cfg.autoLab && (cfg.labMode === 'build_only' || cfg.labMode === 'build_roi');
+              if (on) { cfg.autoLab = false; }
+              else { cfg.autoLab = true; if (cfg.labMode !== 'build_only' && cfg.labMode !== 'build_roi') cfg.labMode = 'build_roi'; }
+              save(); render();
+            };
+            planCard.appendChild(actRow);
+          } else {
+            const empty = document.createElement('div'); empty.className = 'lsub';
+            empty.textContent = specMonName
+              ? `No plans scanned for ${specMonName} yet — open My Builds and click "Scan Active Pokémon" or "Scan All Pokémon".`
+              : 'Open the "My Builds" subscreen and click "Scan Active Pokémon" or "Scan All Pokémon" to load your builds.';
+            planCard.appendChild(empty);
+          }
+          wrap.appendChild(planCard);
 
-        // Optional Lab Auto-Upgrader (automatically completes the Target Pokémon Build Plan chosen above)
-        const labCard = document.createElement('div'); labCard.className = 'lcard ' + (cfg.autoLab ? 'tuned' : '');
-        const missForLab = (activeBuild?.items || []).filter((it) => !it.owned || it.locked);
-        const dustForLab = missForLab.reduce((s, it) => s + (cache.lab?.[it.key]?.cost || it.cost || 0), 0);
-        labCard.innerHTML = `<div class="lcard-top"><b>🧪 Lab Auto-Upgrader (Optional)</b><span class="lacts">` +
-          `<button type="button" class="lbtn sm ${cfg.autoLab ? 'pri' : ''}" id="pbl-lab-tog">${cfg.autoLab ? 'ON ✓' : 'OFF'}</button>` +
-          `${isLabScreenOpen() ? '<button type="button" class="lbtn sm act" id="pbl-lab-now" title="Buy the top matching upgrade right now">Buy Next</button>' : ''}</span></div>` +
-          `<div class="lrow"><span>Strategy</span><select id="pbl-lab-mode">` +
-          `<option value="build_only">Complete Build Only (buy build items)</option>` +
-          `<option value="build_roi">Complete Build → then Best ROI</option>` +
-          `<option value="roi">Best ROI (Slots > Eco > DPS)</option>` +
-          `<option value="cheapest">Cheapest Affordable First</option></select></div>` +
-          `<div class="lsub" id="pbl-lab-sub"></div>`;
-        labCard.querySelector('#pbl-lab-tog').onclick = () => { cfg.autoLab = !cfg.autoLab; save(); render(); };
-        const buyNowBtn = labCard.querySelector('#pbl-lab-now');
-        if (buyNowBtn) buyNowBtn.onclick = () => { if (!buyNextLab()) log('Lab: no matching affordable upgrade found'); render(); };
-        const lmSel = labCard.querySelector('#pbl-lab-mode'); lmSel.value = cfg.labMode || 'build_roi';
-        lmSel.onchange = () => { cfg.labMode = lmSel.value; save(); render(); };
-        const labSub = labCard.querySelector('#pbl-lab-sub');
-        if (lmSel.value === 'build_only' || lmSel.value === 'build_roi') {
-          labSub.textContent = activeBuild
-            ? `Completing: ${resolved.monName || activeBuild.partner || 'Active Pokémon'} → ${activeBuild.name}${resolved.usingSelected ? ' (Selected)' : ''} · ${missForLab.length} missing${dustForLab ? ` (${dustForLab.toLocaleString()} Dust)` : ''}`
-            : 'Select a Pokémon & Plan above (or scan Builds) to prioritize its Lab items.';
-        } else {
-          labSub.textContent = lmSel.value === 'cheapest' ? 'Buys the cheapest affordable Lab upgrade first.' : 'Buys highest-ROI Lab upgrades (Slots > Economy > DPS).';
-        }
-        wrap.appendChild(labCard);
+          // Compact Optional Lab Auto-Upgrader card
+          const labCard = document.createElement('div'); labCard.className = 'lcard ' + (cfg.autoLab ? 'tuned' : '');
+          const nextBuildItem = st?.missing.find((it) => cache.lab?.[it.key] && !cache.lab[it.key].maxed) || st?.missing[0] || null;
+          labCard.innerHTML = `<div class="lcard-top"><b>🧪 Lab Auto-Upgrader</b><span class="lacts">` +
+            `<button type="button" class="lbtn sm ${cfg.autoLab ? 'pri' : ''}" id="pbl-lab-tog">${cfg.autoLab ? 'ON ✓' : 'OFF'}</button>` +
+            `${isLabScreenOpen() ? '<button type="button" class="lbtn sm act" id="pbl-lab-now" title="Buy the top matching upgrade right now">Buy Next</button>' : ''}</span></div>` +
+            `<div class="lrow"><span>Strategy</span><select id="pbl-lab-mode">` +
+            `<option value="build_only">Complete Build Only (buy build items)</option>` +
+            `<option value="build_roi">Complete Build → then Best ROI</option>` +
+            `<option value="roi">Best ROI (Slots > Eco > DPS)</option>` +
+            `<option value="cheapest">Cheapest Affordable First</option></select></div>` +
+            `<div class="lsub" id="pbl-lab-sub"></div>`;
+          labCard.querySelector('#pbl-lab-tog').onclick = () => { cfg.autoLab = !cfg.autoLab; save(); render(); };
+          const buyNowBtn = labCard.querySelector('#pbl-lab-now');
+          if (buyNowBtn) buyNowBtn.onclick = () => { if (!buyNextLab()) log('Lab: no matching affordable upgrade found'); render(); };
+          const lmSel = labCard.querySelector('#pbl-lab-mode'); lmSel.value = cfg.labMode || 'build_roi';
+          lmSel.onchange = () => { cfg.labMode = lmSel.value; save(); render(); };
+          const labSub = labCard.querySelector('#pbl-lab-sub');
+          if (lmSel.value === 'build_only' || lmSel.value === 'build_roi') {
+            if (activeBuild && nextBuildItem) {
+              const nc = cache.lab?.[nextBuildItem.key]?.cost || nextBuildItem.cost || 0;
+              labSub.innerHTML = `Next target item: <b>${escHtml(nextBuildItem.name)}</b>${nc ? ` (${nc.toLocaleString()} Dust)` : ''} · ${st.missing.length} left`;
+            } else if (activeBuild && st?.complete) {
+              labSub.textContent = lmSel.value === 'build_roi' ? 'Target build complete ✓ — buying Best ROI upgrades next.' : 'Target build complete ✓ — holding Stardust.';
+            } else {
+              labSub.textContent = 'Scan Builds & Lab to auto-buy missing items for your selected plan.';
+            }
+          } else {
+            labSub.textContent = lmSel.value === 'cheapest' ? 'Buys the cheapest affordable Lab upgrade first.' : 'Buys highest-ROI Lab upgrades (Slots > Economy > DPS).';
+          }
+          wrap.appendChild(labCard);
+        } else if (bView === 'roster') {
+          // ---- SUB-VIEW 2: Browse & Compare ALL Scanned Pokémon Builds (filter + search without focus loss) ----
+          const scannedEntries = [...plansByMon.values()].filter((m) => m.plans.length > 0);
+          const totalPlans = allBuilds.length;
+          const incompleteEntries = scannedEntries.filter((m) => m.stats && m.stats.missing.length > 0);
+          const totalMissingDust = scannedEntries.reduce((s, m) => s + (m.stats?.dust || 0), 0);
 
-        let lastB = state.lastBuild;
-        if (!lastB) { try { lastB = JSON.parse(localStorage.getItem(BUILD_KEY) || 'null'); } catch {} }
-        const c1 = document.createElement('div'); c1.className = 'lcard hi';
-        c1.innerHTML = `<b>Build & Item Synergy Engine</b>` +
-          `<div class="lsub">• Matches <b>Physical vs. Special</b> moves (+1200 matching / -800 dead off-stat).<br>` +
-          `• Pushes standalone Lv 4–7 moves to <b>Lv 8 Bill Fusion</b> (+1800 / +3500 in Fusion).<br>` +
-          `• Patches Stage 2+ low sustain (+600) and locks spending in <b>Gold Hoarder</b>.</div>`;
-        wrap.appendChild(c1);
-        const c2 = document.createElement('div'); c2.className = 'lcard';
-        if (lastB) {
-          c2.innerHTML = `<b>Last Build: ${escHtml(titleCase(lastB.species))} (Lv ${lastB.level} · Stage ${lastB.stage})</b>` +
-            `<div class="ltags"><span class="ltag ok">${escHtml(titleCase(lastB.dominant))} (${lastB.specMoves} Sp / ${lastB.physMoves} Ph)</span>` +
-            `<span class="ltag">Items: ${lastB.itemCount}</span><span class="ltag">Lv8: ${lastB.fusibleReadyCount}</span>` +
-            `${lastB.needSustain ? '<span class="ltag warn">Low Sustain</span>' : ''}</div>` +
-            `<div class="lsub">Moves: ${escHtml((lastB.moves || []).map((m) => `${m.name} Lv${m.level}`).join(', ') || 'None')}</div>`;
+          const kpi = document.createElement('div'); kpi.className = 'ltags';
+          kpi.innerHTML = `<span class="ltag ok">${scannedEntries.length} Pokémon</span>` +
+            `<span class="ltag">${totalPlans} Plan${totalPlans === 1 ? '' : 's'}</span>` +
+            `<span class="ltag warn">${incompleteEntries.length} Incomplete</span>` +
+            `${totalMissingDust ? `<span class="ltag dust">${totalMissingDust.toLocaleString()} Dust Needed</span>` : ''}`;
+          wrap.appendChild(kpi);
+
+          const fBar = document.createElement('div'); fBar.className = 'lpills';
+          [['all', 'All'], ['missing', 'Incomplete'], ['ready', 'Complete ✓']].forEach(([fk, flbl]) => {
+            const fb = document.createElement('button'); fb.type = 'button'; fb.className = 'lpill' + (buildFilter === fk ? ' on' : '');
+            fb.textContent = flbl;
+            fb.onclick = () => { buildFilter = fk; render(); };
+            fBar.appendChild(fb);
+          });
+          wrap.appendChild(fBar);
+
+          const bqInp = document.createElement('input'); bqInp.type = 'text'; bqInp.className = 'lsearch';
+          bqInp.placeholder = 'Filter Pokémon, plan name, or item…'; bqInp.value = buildQuery;
+          wrap.appendChild(bqInp);
+
+          const bList = document.createElement('div'); bList.className = 'llist';
+          const fillBuildsList = () => {
+            bList.innerHTML = '';
+            const bq = (s) => !buildQuery || String(s || '').toLowerCase().includes(buildQuery);
+            let rows = scannedEntries.filter((e) => {
+              if (buildFilter === 'missing' && !(e.stats && e.stats.missing.length > 0)) return false;
+              if (buildFilter === 'ready' && !(e.stats && e.stats.complete)) return false;
+              const hay = `${e.name} ${e.plans.map((p) => `${p.name} ${(p.items || []).map((x) => x.name).join(' ')}`).join(' ')}`;
+              return bq(hay);
+            });
+            // Sort incomplete-with-progress first, then complete, then alphabetical
+            rows.sort((a, b) => ((b.stats?.missing.length > 0) - (a.stats?.missing.length > 0)) || ((b.stats?.pct || 0) - (a.stats?.pct || 0)) || a.name.localeCompare(b.name));
+            if (!rows.length) {
+              bList.innerHTML = `<div class="lcard"><div class="lsub">${scannedEntries.length ? 'No builds match this filter.' : 'No Pokémon builds scanned yet. Open <b>My Builds</b> and click <b>Scan All Pokémon</b>.'}</div></div>`;
+              return;
+            }
+            for (const entry of rows.slice(0, 60)) {
+              const s = entry.stats;
+              const isTgt = cfg.targetBuildMon === entry.key || (!cfg.targetBuildMon && resolved.monKey === entry.key);
+              const card = document.createElement('div'); card.className = 'lcard ' + (isTgt ? 'tuned' : '');
+              card.innerHTML = `<div class="lcard-top"><b>${escHtml(entry.name)}</b><span class="lacts">` +
+                `${s && s.items.length ? `<span class="ltag ${s.complete ? 'ok' : s.dust ? 'dust' : 'warn'}">${s.complete ? '✓ Ready' : `${s.owned.length}/${s.items.length}`}</span>` : ''}` +
+                `<button type="button" class="lbtn sm ${isTgt ? 'act' : 'pri'}">${isTgt ? 'Selected' : 'Open'}</button></span></div>` +
+                `${s && s.items.length ? `<div class="lprog"><i style="width:${s.pct}%"></i></div>` : ''}` +
+                `<div class="lpills" data-plans style="margin-top:2px"></div>` +
+                `${s && s.missing.length ? `<div class="lsub">Missing: ${escHtml(s.missing.slice(0, 4).map((x) => x.name).join(', '))}${s.missing.length > 4 ? ` +${s.missing.length - 4}` : ''}${s.dust ? ` (${s.dust.toLocaleString()} Dust)` : ''}</div>` : (s && s.complete ? '<div class="lsub">Selected plan complete ✓</div>' : '')}`;
+              card.querySelector('button').onclick = () => {
+                cfg.targetBuildMon = entry.key;
+                cfg.targetBuildPlan = '';
+                cfg.buildView = 'planner';
+                save(); render();
+              };
+              const pp = card.querySelector('[data-plans]');
+              entry.plans.slice(0, 6).forEach((pl) => {
+                const pb = document.createElement('button'); pb.type = 'button';
+                const on = cfg.targetBuildMon === entry.key && (cfg.targetBuildPlan === pl.id || (!cfg.targetBuildPlan && pl.selected));
+                pb.className = 'lpill' + (on ? ' on' : '');
+                pb.textContent = `${pl.selected ? '★ ' : ''}${pl.name} (${(pl.items || []).length})`;
+                pb.onclick = () => {
+                  cfg.targetBuildMon = entry.key;
+                  cfg.targetBuildPlan = pl.selected ? '' : pl.id;
+                  cfg.targetBuild = pl.id;
+                  cfg.buildView = 'planner';
+                  save(); render();
+                };
+                pp.appendChild(pb);
+              });
+              bList.appendChild(card);
+            }
+          };
+          bqInp.oninput = () => { buildQuery = (bqInp.value || '').trim().toLowerCase(); fillBuildsList(); };
+          fillBuildsList();
+          wrap.appendChild(bList);
         } else {
-          c2.innerHTML = `<b>Last Run Build</b><div class="lsub">Start a run to capture your live scaling, items, and Lv 8 fusion progress.</div>`;
+          // ---- SUB-VIEW 3: Run Goal & Last Run Build Audit ----
+          const goalCard = document.createElement('div'); goalCard.className = 'lcard hi';
+          goalCard.innerHTML = `<b>⚙ In-Run Build Goal</b>` +
+            `<div class="lrow"><span>Goal Mode</span><select id="pbl-goal">
+              <option value="auto">Auto Build Synergy (Phys/Spec/Lv8)</option>
+              <option value="stardust">⭐ Stardust Grind (Achievements + Boss Dust)</option>
+              <option value="heal">League: Sustain / Heal Run</option>
+              <option value="gold">League: Gold Hoarder (No Spend)</option>
+              <option value="fusion">League: Fusion / Lv 8 Push</option>
+              <option value="catch">League: Capture & Shiny Hunter</option>
+              <option value="clear">League: Boss / Difficulty Clear</option>
+              <option value="runs">League: Fast Run Counter</option>
+              <option value="off">Off (Manual settings only)</option></select></div>` +
+            `<div class="lsub">Controls in-run move/item priority, Bill's Machine Lv 8 fusion push, and sustain checks.</div>`;
+          const gSel = goalCard.querySelector('#pbl-goal'); gSel.value = cfg.goalMode || 'auto';
+          gSel.onchange = () => {
+            if (gSel.value === 'stardust') startStardustGrind(data, analyzeAchievements(cache, data), syncBot);
+            else { cfg.goalMode = gSel.value; save(); if (typeof syncBot === 'function') syncBot(); }
+            render();
+          };
+          wrap.appendChild(goalCard);
+
+          let lastB = state.lastBuild;
+          if (!lastB) { try { lastB = JSON.parse(localStorage.getItem(BUILD_KEY) || 'null'); } catch {} }
+          const auditCard = document.createElement('div'); auditCard.className = 'lcard';
+          if (lastB) {
+            const spKey = normId(lastB.species || '');
+            const spPlan = plansByMon.get(spKey)?.primary || null;
+            const runMoves = new Set((lastB.moves || []).map((m) => normId(m.name)));
+            const planHits = spPlan ? (spPlan.items || []).filter((it) => runMoves.has(it.key)).length : 0;
+            auditCard.innerHTML = `<div class="lcard-top"><b>Last Run: ${escHtml(titleCase(lastB.species))}</b><span class="ltag">Lv ${lastB.level} · Stage ${lastB.stage}</span></div>` +
+              `<div class="ltags"><span class="ltag ok">${escHtml(titleCase(lastB.dominant))} (${lastB.specMoves} Sp / ${lastB.physMoves} Ph)</span>` +
+              `<span class="ltag">Items: ${lastB.itemCount}</span><span class="ltag">Lv8 Ready: ${lastB.fusibleReadyCount}</span>` +
+              `${spPlan && spPlan.items.length ? `<span class="ltag dust">Plan Match: ${planHits}/${spPlan.items.length}</span>` : ''}` +
+              `${lastB.needSustain ? '<span class="ltag warn">Low Sustain</span>' : ''}</div>` +
+              `<div class="lsub">Moves: ${escHtml((lastB.moves || []).map((m) => `${m.name} Lv${m.level}`).join(', ') || 'None')}</div>`;
+          } else {
+            auditCard.innerHTML = `<b>Last Run Build Audit</b><div class="lsub">Complete or start a run to inspect live Physical/Special scaling, Lv 8 fusions, and plan match rate.</div>`;
+          }
+          wrap.appendChild(auditCard);
         }
-        wrap.appendChild(c2);
         pane.appendChild(wrap);
       }
 
