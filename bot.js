@@ -95,6 +95,27 @@
   };
   const log = (msg) => { state.log.unshift(new Date().toLocaleTimeString() + ' ' + msg); state.log.length = Math.min(state.log.length, 6); }; // Append action log entry (keep latest 6)
 
+  // Dispatch a synthetic key tap asynchronously so it enters input.pressed before the next frame's update loop
+  // (also adds to input.pressed immediately if provided, covering handlers that run later in the same frame).
+  function tapKey(input, key, code, keyCode) {
+    try { input?.pressed?.add?.(code); } catch {}
+    setTimeout(() => {
+      try {
+        const target = document.getElementById('game') || document.querySelector('canvas') || window;
+        const make = (type) => {
+          const ev = new KeyboardEvent(type, { key, code, bubbles: true, cancelable: true, composed: true });
+          try {
+            Object.defineProperty(ev, 'keyCode', { get: () => keyCode });
+            Object.defineProperty(ev, 'which', { get: () => keyCode });
+          } catch {}
+          return ev;
+        };
+        target.dispatchEvent(make('keydown'));
+        setTimeout(() => { try { target.dispatchEvent(make('keyup')); } catch {} }, 80);
+      } catch {}
+    }, 0);
+  }
+
   // ==================== [Online / Ranked Mode Check] (always on, cannot be disabled) ====================
   // Returns [allowed, statusText].
   // Data source: run.meta.ticket — the "run ticket" returned by POST /runs at run start:
@@ -221,7 +242,7 @@
     }
     return best || [-p.x / cl, -p.z / cl];
   }
-  function steer(run, info) {                    // Compute desired movement unit vector [x, z] in world space, or null to stand still
+  function steer(run, info, input) {             // Compute desired movement unit vector [x, z] in world space, or null to stand still
     const p = run.player?.pos;                   // Player position (ground is the x-z plane)
     const en = run.enemies;                      // Enemy pool: parallel typed arrays (x[i], z[i], alive[i]...)
     if (!p || !en) return null;                  // Wait until loaded
@@ -445,15 +466,19 @@
     //   Lower priority than boss / catching: fight boss first if active.
     if (state.wantRift && bossIdx < 0 && !capturing) {
       const rw = state.wantRift;
+      const nowR = performance.now();
       const d = Math.hypot(rw.x - p.x, rw.z - p.z);
       if (d < 2.6) {
-        // Inside trigger radius (game checks 3.4m; press slightly early for safety): press E to open rift card
-        input.pressed.add('KeyE'); state.wantRift = null;
+        // Inside trigger radius (game checks 3.4m; press slightly early for safety): open rift card
+        state.wantRift = null;
+        let opened = false;
+        if (typeof run.rifts?.inspect === 'function') { try { run.rifts.inspect(); opened = true; } catch {} }
+        if (!opened) tapKey(input, 'e', 'KeyE', 69);
         state.target = 'Interact with Rift Entrance';
         log('Reached rift entrance, pressing E for rift card');
-      } else if (d > 22 && performance.now() - (state.riftGiveUpAt || 0) > 8000) {
+      } else if (d > 22 && nowR - (state.riftGiveUpAt || 0) > 8000) {
         state.wantRift = null;  // Too far (won't make the 30s lifetime or already consumed) -> give up with 8s log cooldown
-        state.riftGiveUpAt = now;
+        state.riftGiveUpAt = nowR;
         log('Rift entrance too far / expired, giving up navigation');
       }
       else forced = { x: rw.x, z: rw.z, label: 'Heading to Rift Entrance' };
@@ -581,7 +606,7 @@
       if (run.state !== 'play' || run.player?.dead) return;  // Do nothing while paused or dead
 
       const info = { danger: 0, close: 0, near10: 0, bossNear: false, bossD: null, fleeing: false, escaping: false };
-      let dir = steer(run, info);                // Compute direction & situational stats (still needed for Ult even if autoMove is off)
+      let dir = steer(run, info, input);         // Compute direction & situational stats (still needed for Ult even if autoMove is off)
 
       // --- Rift Automation (2026-12-05 updated for 0.11.5: use -> tear entrance -> approach & press E -> rift card -> start field) ---
       // Mechanic change (verified in 0.11.5 build mx9dj4qd buildplan.js):
@@ -656,39 +681,54 @@
       }
 
       // --- Catch Pokémon: throw ball when weakened Pokémon is within 9m ---
-      // 2026-12-04 fix: in 0.11.1 throwBall was obfuscated to $303d3r (in-game: t.hit('KeyE')&&capture.$303d3r()).
-      //   Call $303d3r directly for reliability; fall back to KeyE if renamed.
+      // Uses live-detected throw method if available, falling back to async KeyE dispatch so obfuscation changes never break catching.
+      const tryThrow = (obj, hookKey, label) => {
+        const hookName = window.__pbHooks?.[hookKey];
+        const fn = (hookName && obj[hookName]) || obj.throwBall || obj.$303d3r;
+        const prevState = obj.state;
+        if (typeof fn === 'function') {
+          try { fn.call(obj); } catch {}
+          if (obj.state !== prevState) { log(`Threw ${label}`); return; }
+        }
+        tapKey(input, 'e', 'KeyE', 69);
+        log(`Threw ${label} (KeyE)`);
+      };
       const cap = run.capture;
-      if (cfg.getMons && cap?.state === 'weakened' && now - state.lastThrow > 1000) {
-        try {
-          if (cap.canThrow()) {
-            state.lastThrow = now;
-            const fn = cap.$303d3r || cap.throwBall;
-            if (typeof fn === 'function') { fn.call(cap); log('Threw Poké Ball'); }
-            else { input.pressed.add('KeyE'); log('Threw Poké Ball (KeyE)'); }
-          }
-        } catch {}
+      const capIdxNow = cap?.state === 'weakened' ? cap.index : -1;
+      const capDist = capIdxNow >= 0 && run.player?.pos && run.enemies
+        ? Math.hypot(run.enemies.x[capIdxNow] - run.player.pos.x, run.enemies.z[capIdxNow] - run.player.pos.z) : Infinity;
+      const canCapThrow = capIdxNow >= 0 && (typeof cap.canThrow === 'function'
+        ? (() => { try { return !!cap.canThrow(); } catch { return capDist < 9.5; } })()
+        : capDist < 9.5);
+      if (cfg.getMons && canCapThrow && now - state.lastThrow > 1000) {
+        state.lastThrow = now;
+        tryThrow(cap, 'capThrow', 'Poké Ball');
       }
-      if (cfg.getMons && run.allies?.state === 'down' && !teamFull(run) && now - state.lastThrow > 1000) { // Skip if ally team is full; throw Friend Ball at downed Alpha
-        try {
-          if (run.allies.canThrow()) {
-            state.lastThrow = now;
-            const fn = run.allies.$303d3r || run.allies.throwBall;
-            if (typeof fn === 'function') { fn.call(run.allies); log('Threw Friend Ball'); }
-            else { input.pressed.add('KeyE'); log('Threw Friend Ball (KeyE)'); }
-          }
-        } catch {}
+      const al = run.allies;
+      const alIdxNow = al?.state === 'down' ? al.down : -1;
+      const alDist = alIdxNow >= 0 && run.player?.pos && run.enemies
+        ? Math.hypot(run.enemies.x[alIdxNow] - run.player.pos.x, run.enemies.z[alIdxNow] - run.player.pos.z) : Infinity;
+      const canAllyThrow = alIdxNow >= 0 && !teamFull(run) && (typeof al.canThrow === 'function'
+        ? (() => { try { return !!al.canThrow(); } catch { return alDist < 9.5; } })()
+        : alDist < 9.5);
+      if (cfg.getMons && canAllyThrow && now - state.lastThrow > 1000) { // Skip if ally team is full; throw Friend Ball at downed Alpha
+        state.lastThrow = now;
+        tryThrow(al, 'allyThrow', 'Friend Ball');
       }
 
       // --- Auto Interact (E): interact when standing next to a desired object ---
       const ia = run.interactables, near = ia?.nearest;     // nearest = object currently in E range
       const busyForced = state.target === 'boss' || state.target === 'shrine' || state.target === 'portal'; // Rushing to summon boss or enter portal
-      if (near && !NEEDS_STAY.has(near.kind) && !WALK_ONLY.has(near.kind) && !(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0 && now - state.lastUse > 800) {
+      const throwingNow = cfg.getMons && (canCapThrow || canAllyThrow); // Prioritize ball throw over nearby interactables
+      if (!throwingNow && near && !NEEDS_STAY.has(near.kind) && !WALK_ONLY.has(near.kind) && !(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0 && now - state.lastUse > 800) {
         state.lastUse = now;
         state.visited.set(near, now);            // Remember to avoid repeating the same object
         state.session = { kind: near.kind, start: now, acted: false }; // Track who opened the modal and whether we acted
         if (near.kind === 'boss' || near.kind === 'shrine') state.escapeFrom = { x: near.x, z: near.z, until: now + 4000 }; // Retreat after summoning boss
-        try { ia.interact(near); log('Interact: ' + cn(near.kind)); } catch {}
+        let okUse = false;
+        if (typeof ia.interact === 'function') { try { ia.interact(near); okUse = true; } catch {} }
+        if (!okUse) tapKey(input, 'e', 'KeyE', 69);
+        log('Interact: ' + cn(near.kind));
       }
 
       // --- Watchdog: if player hasn't moved >3m in watchMin minutes -> genuinely stuck, restart run ---

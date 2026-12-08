@@ -159,6 +159,16 @@ async function main() {
       if (!/pokebonk\.com\/.*\.js/i.test(url) || /three/i.test(url) || length > 20e6) return;
       let src;
       try { src = (await send('Debugger.getScriptSource', { scriptId })).scriptSource; } catch { return; }
+      // Auto-discover obfuscated capture / ally throw method names from the live game bundle
+      const capM = /\.hit\(['"]KeyE['"]\)[^;]{0,120}\.capture\.([\w$]+)\(/.exec(src) || /\.capture\.(\$[\w$]+|throwBall)\(/.exec(src);
+      const allyM = /\.hit\(['"]KeyE['"]\)[^;]{0,120}\.allies\.([\w$]+)\(/.exec(src) || /\.allies\.(\$[\w$]+|throwBall)\(/.exec(src);
+      if (capM || allyM) {
+        const patch = {};
+        if (capM) patch.capThrow = capM[1];
+        if (allyM) patch.allyThrow = allyM[1];
+        send('Runtime.evaluate', { expression: `window.__pbHooks=Object.assign(window.__pbHooks||{},${JSON.stringify(patch)})` }).catch(() => {});
+        console.log(`  ✓ Detected methods: ${Object.entries(patch).map(([k, v]) => `${k}=${v}`).join(', ')} (${url.split('/').pop()})`);
+      }
       for (const h of HOOKS) {
         const m = h.re.exec(src);
         if (!m) continue;
