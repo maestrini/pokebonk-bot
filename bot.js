@@ -17,6 +17,7 @@
     autoUlt: true,        // Auto-cast Ultimate (R): hold until enough enemies are nearby
     autoForm: true,       // Auto-cast Forma Máxima / Dynamax (F): transform when charged and boss is active (2026-12-04)
     rifts: true,          // Rift automation (2026-12-03): open tear / fused rift at 3 incense / walk to entrance and press E
+    saveIncense3: true,   // Save up to 3 incense before opening a Fused Rift (instead of spending at 1-2 incense)
     ultMin: 12,           // Minimum enemies within 10m required to cast Ultimate
     iaBoost: 2,           // Global weight multiplier for map interactables (higher = prefer interactables over stray coins/XP)
     clearMob: true,       // Prioritize clearing crowds when surrounded by many enemies (orbit outer edge)
@@ -34,6 +35,8 @@
     autoModal: true,      // Auto-pick first option on other card modals stuck for >3s
     prefer: 'farm',       // Card strategy: farm (rewards) | rarity | moves | stats
     usePlan: true,        // Prioritize cards and items in your Build Plan
+    prioStats: [],        // Custom priority stats (e.g. ['luck', 'xpGain']): boosted on level-up, items, blessings, and shop
+    allowCurse: false,    // Allow difficulty/curse/enemy-count stats without applying the -2000 penalty
     autoReroll: true,     // Auto-reroll when all 3 level-up cards are junk
     keepReroll: 0,        // Number of rerolls to keep in reserve
     autoBanish: true,     // Auto-banish recurring junk cards
@@ -51,10 +54,12 @@
     useMisc: true,        // Other safe interactables: Magnemite, berries, rocks, Snorlax, altars, challenge altars
     risky: true,          // Risky interactables: cursed altar/ball, Gengar altar, Rhydon (higher difficulty for rewards)
     useNpc: true,         // All other NPCs: shop, slots, Ditto, Hypno, Porygon, fossil, dojo, nest, Bill (simple modal handling)
-    bossAt3: true,        // Summon stage boss when 3 minutes remain in the zone
+    bossAt3: true,        // Auto-summon stage boss when remaining time reaches bossAtMin
+    bossAtMin: 4,         // Minutes remaining in zone when boss summoning begins (10 = immediately, 4 = default)
     bossSeals: 3,         // Number of Challenge Seals to awaken boss with (0, 1, 2, or 3)
     portal: true,         // Enter portal once available
     autoRestart: false,   // Auto-start next run after run ends
+    autoDifficulty: true, // Auto-select highest unlocked difficulty (Normal/Hard/Nightmare) on main menu auto-start
     restartDelay: 5,      // Seconds to wait before auto-restarting
     maxRuns: 0,           // Max auto-runs (0 = unlimited)
     collapsed: false,     // Whether panel is collapsed
@@ -155,7 +160,8 @@
   //   Note: relay is classic multi-zone progression (needs boss kills) and must not be excluded as endless — only true endless (tower/expedition/endless.run) skips bosses.
   const isEndless = (run) => !!(run.endless && (typeof run.endless !== 'object' || run.endless.run)) && !(run.relay && run.relay.active);
   const isFinal = (run) => !isEndless(run) && !run.tower && !run.expedition && (run.sanctuary || run.stage >= 4 || (run.stage >= 3 && !run.biome?.sanctuary));
-  const bossTime = (run) => !isEndless(run) && !run.tower && !run.expedition && ((run.stageTime || 0) >= 360 || isFinal(run)); // 2026-12-04: 420->360 (summon with 4 min left) to give a wider boss kill window before progressing through the portal; final stage summons immediately.
+  const bossStartSec = () => { const m = Number.isFinite(+cfg.bossAtMin) ? +cfg.bossAtMin : 4; return m >= 10 ? 0 : Math.max(0, 600 - m * 60); };
+  const bossTime = (run) => !isEndless(run) && !run.tower && !run.expedition && ((run.stageTime || 0) >= bossStartSec() || isFinal(run)); // Configurable boss summon timing; final stage summons immediately.
 
   // Whether fusion is ready: at least two standalone moves (non-fusion, unlinked, not random/weather) at level 8+ (Bill's Machine requirement)
   const moveSig = (run) => (run.player?.moves || []).map((m) => m ? (m.def?.id ?? '?') + ':' + (m.level || 0) : '-').join(','); // Move lineup fingerprint
@@ -452,8 +458,8 @@
       state.purpleTarget = g;
       const o = nearestObj(['boss', 'shrine']);
       if (g) forced = { x: g.x, z: g.z, label: g.kind === 'greed' ? 'greed' : 'Purple Altar', stay: g.kind === 'altar' };
-      // 2026-12-04: lowered unconditional summon threshold 540->360 to match bossTime (boss rewards far outweigh healing/looting)
-      else if (o && (hp >= 0.65 || (run.stageTime || 0) >= 360)) forced = { x: o.x, z: o.z, label: o.kind };
+      // Unconditional summon threshold aligned with bossStartSec() (boss rewards far outweigh healing/looting)
+      else if (o && (hp >= 0.65 || (run.stageTime || 0) >= bossStartSec())) forced = { x: o.x, z: o.z, label: o.kind };
       else if (o) state.wantHeal = true;
     } else if (cfg.portal && run.stageCleared) {
       if (!state.clearedAt) state.clearedAt = performance.now();         // After boss dies: spend 15s collecting its drops
@@ -667,7 +673,8 @@
         } else if (!bossWindow && !rf.busy && now - (state.lastRift || 0) > 20000 && (run.stageTime || 0) > 55 &&
                    !run.sanctuary && !(run.stage >= 4 && !isEndless(run)) && !run.boss?.alive) {
           const incense = run.incense || 0;
-          if (incense > 0) {
+          const minIncense = cfg.saveIncense3 ? 3 : 1;
+          if (incense >= minIncense) {
             // canFuse is a getter that may depend on internal fuseOn state -> check incense >= 3 directly
             const wantFused = incense >= 3;
             try {
@@ -839,36 +846,72 @@
 
   // ==================== Auto-Selection ====================
   const FARM = { xpGain: 6, gold: 6, luck: 4, pickupRange: 2 };        // Farm strategy: prioritize XP & gold, then luck & pickup range
-  const BAD = { difficulty: -30, eliteSpawn: -20, enemyAmount: -30, eliteDamage: -10 }; // Difficulty-increasing stats: heavy penalty so they are avoided
+  const BAD = { difficulty: -30, eliteSpawn: -20, enemyAmount: -30, eliteDamage: -10 }; // Difficulty-increasing stats: penalized unless allowCurse/curse priority is active
   const DPS = { damage: 5, attackSpeed: 5, area: 3, projectiles: 4, critChance: 3, critDamage: 2, special: 3, physical: 3, maxHp: 2, armor: 2 }; // Bonus for offense and survivability stats
+  const STAT_DEFS = [
+    { key: 'luck', label: 'Luck', stats: ['luck'], re: /\bluck\b|suerte|幸运|幸運/i },
+    { key: 'xpGain', label: 'XP Gain', stats: ['xpGain', 'xp'], re: /\bxp\b|\bexp\b|experiencia|经验|經驗/i },
+    { key: 'gold', label: 'Gold', stats: ['gold', 'coin'], re: /\bgold\b|\boro\b|金币|金幣|金钱/i },
+    { key: 'damage', label: 'Damage', stats: ['damage', 'special', 'physical'], re: /\bdamage\b|daño|伤害|傷害|攻击/i },
+    { key: 'attackSpeed', label: 'Atk Spd', stats: ['attackSpeed', 'cooldown'], re: /attack\s*speed|cooldown|velocidad de ataque|攻速|冷却/i },
+    { key: 'crit', label: 'Crit', stats: ['critChance', 'critDamage'], re: /\bcrit|crít|暴击|暴擊/i },
+    { key: 'area', label: 'Area', stats: ['area', 'size'], re: /\barea\b|área|范围|範圍/i },
+    { key: 'projectiles', label: 'Proj', stats: ['projectiles', 'projectile'], re: /projectile|proyectil|弹道|投射/i },
+    { key: 'moveSpeed', label: 'Speed', stats: ['moveSpeed', 'speed'], re: /move\s*speed|\bspeed\b|velocidad|移速|速度/i },
+    { key: 'pickupRange', label: 'Magnet', stats: ['pickupRange', 'magnet'], re: /pickup|magnet|alcance|拾取|磁/i },
+    { key: 'survival', label: 'HP/Armor', stats: ['maxHp', 'armor', 'regen', 'shieldMax', 'overheal', 'lifesteal', 'evasion', 'heal'], re: /max\s*hp|armor|regen|shield|lifesteal|vida|armadura|血量|护甲/i },
+    { key: 'curse', label: 'Curse/Diff', stats: ['difficulty', 'enemyAmount', 'eliteSpawn', 'eliteDamage'], re: /difficulty|curse|elite\s*spawn|enemy\s*amount|dificultad|maldición|难度|诅咒/i },
+  ];
+  const prioList = () => Array.isArray(cfg.prioStats) ? cfg.prioStats : [];
+  const prioStatMatch = (stats) => {
+    const active = prioList();
+    if (!active.length || !stats?.length) return false;
+    for (const k of active) {
+      const def = STAT_DEFS.find((d) => d.key === k);
+      if (def && stats.some((s) => def.stats.includes(s))) return true;
+    }
+    return false;
+  };
+  const prioTextMatch = (text) => {
+    const active = prioList();
+    if (!active.length || !text) return false;
+    for (const k of active) {
+      const def = STAT_DEFS.find((d) => d.key === k);
+      if (def && def.re.test(text)) return true;
+    }
+    return false;
+  };
+  const curseAllowed = () => !!cfg.allowCurse || prioList().includes('curse');
   const farmBonus = (stats) => Math.max(0, ...(stats || []).map((s) => FARM[s] || 0));
 
-  // Card priority (farm mode): new move 3000 > gold/XP 1000 > rarity*100 > damage 50 > speed 20 > survival 10; difficulty-increasing -2000
+  // Card priority (farm mode): Build Plan > Favorite > Priority Stat (+4500) > new move (3000) > gold/XP (1000) > rarity*100 > damage 50 > speed 20 > survival 10
   const ECO = new Set(['gold', 'xpGain']);
   const DMG = new Set(['damage', 'attackSpeed', 'critChance', 'critDamage', 'area', 'projectiles', 'special', 'physical', 'duration', 'statusChance', 'pierce', 'cooldown']);
   const SPD = new Set(['moveSpeed', 'speed']);
   const LIVE = new Set(['maxHp', 'armor', 'regen', 'shieldMax', 'overheal', 'lifesteal', 'evasion', 'heal']);
-  function tier(stats, noBad = false) {          // noBad = true: do not penalize difficulty stats (used for altar blessings)
+  function tier(stats, noBad = false) {          // noBad = true: do not penalize difficulty stats (blessings or allowCurse)
     let t = 0;
     for (const st of stats || []) t = Math.max(t, ECO.has(st) ? 1000 : DMG.has(st) ? 50 : SPD.has(st) ? 20 : LIVE.has(st) ? 10 : st === 'luck' || st === 'pickupRange' ? 5 : 0);
-    if (!noBad && (stats || []).some((st) => BAD[st])) t -= 2000;
+    if (prioStatMatch(stats)) t += 4500;
+    if (!noBad && !curseAllowed() && (stats || []).some((st) => BAD[st])) t -= 2000;
     return t;
   }
   function score(o, stat) {                      // Score a level-up card; stat = vitamin stat boosted
     const r = (o.rarity ?? 0);
     const move = o.kind === 'newMove' || o.kind === 'upMove';
     const isStat = o.kind === 'newVit' || o.kind === 'upVit';
+    const prio = prioStatMatch([stat]) ? 4500 : 0;
     if (cfg.prefer === 'farm') {                 // Farm rewards while staying strong
       const pl = state.run?.player;
       const freeSlot = pl ? pl.moves.filter((m, i) => i < (pl.moveSlots ?? pl.moves.length) && !m).length > 0 : true; // Open move slot available
-      let s = r * 100 + tier([stat]);            // Gold/XP > rarity > damage > speed > survival
-      if (o.kind === 'newMove') s += freeSlot ? 3000 : 0;        // Learn new move: top priority when an empty slot exists
+      let s = r * 100 + tier([stat]);            // Priority Stat > Gold/XP > rarity > damage > speed > survival
+      if (o.kind === 'newMove') s += freeSlot ? 3000 : 0;        // Learn new move: high priority when an empty slot exists
       if (o.kind === 'upMove') s += 50;
       return s;
     }
-    if (cfg.prefer === 'moves') return (move ? 100 : 0) + r * 10 + (o.kind === 'upMove' ? 5 : 0);
-    if (cfg.prefer === 'stats') return (isStat ? 100 : 0) + r * 10 + farmBonus([stat]);
-    return r * 10 + (o.kind === 'upMove' ? 3 : 0) + (o.kind === 'newMove' ? 2 : 0);
+    if (cfg.prefer === 'moves') return (move ? 100 : 0) + r * 10 + (o.kind === 'upMove' ? 5 : 0) + prio;
+    if (cfg.prefer === 'stats') return (isStat ? 100 : 0) + r * 10 + farmBonus([stat]) + prio;
+    return r * 10 + (o.kind === 'upMove' ? 3 : 0) + (o.kind === 'newMove' ? 2 : 0) + prio;
   }
 
   function clickCard(selector, index, tries = 20) { // Click card at index inside modal; retry while DOM renders
@@ -878,22 +921,29 @@
   }
   const pickBest = (arr, f) => { let b = 0, bs = -Infinity; arr.forEach((x, i) => { const s = f(x, i); if (s > bs) { bs = s; b = i; } }); return b; };
 
-  // ---- Build Plan: moves / vitamins / items in the user's Build Plan get top priority ----
-  // Matches the game's own check: run.planSnap = { moves, vits, items }
+  // ---- Build Plan: moves / vitamins / items / fusion ingredients in the user's Build Plan get top priority ----
+  // Matches the game's own check: run.planSnap = { moves, vits, items } + DOM markers (.bp-on / .bp-badge / .fh-line.planned)
   function getPlan(run) {
     try { if (!run.planSnap && typeof run.snapPlan === 'function') run.snapPlan(); } catch {}
     return run.planSnap || null;
   }
-  function inPlan(run, o) {                      // Whether level-up offer is in the Build Plan
+  function inPlan(run, o, domEl) {               // Whether level-up offer is in the Build Plan (including fusion ingredients)
+    if (!cfg.usePlan) return false;
+    if (domEl && (domEl.classList.contains('bp-on') || domEl.querySelector('.bp-badge:not(.fav), .fh-line.planned'))) return true;
     const plan = getPlan(run);
-    if (!plan || !cfg.usePlan) return false;
+    if (!plan) return false;
     if (o.kind === 'newVit' || o.kind === 'upVit') return !!plan.vits?.includes(o.vit);
     const id = o.kind === 'newMove' ? o.id : run.player?.moves?.[o.slot]?.def?.id;
-    // Favorite moves are in their own tier (see isFav) to preserve Plan > Favorite > Rarity order
-    return id != null && !!plan.moves?.includes(id);
+    if (id == null) return false;
+    if (plan.moves?.includes(id)) return true;
+    // Check fusion ingredients if present in plan snapshot
+    const fIng = plan.ingredients || plan.fusionMoves || plan.recipeMoves;
+    if (Array.isArray(fIng) && fIng.includes(id)) return true;
+    return false;
   }
-  // Favorite check: move id in run.favs (newMove uses o.id; upMove uses current slot's def.id)
-  function isFav(run, o) {
+  // Favorite check: move id in run.favs or DOM .bp-badge.fav
+  function isFav(run, o, domEl) {
+    if (domEl && domEl.querySelector('.bp-badge.fav')) return true;
     const favs = run?.favs;
     if (!Array.isArray(favs) || !favs.length) return false;
     const id = o.kind === 'newMove' ? o.id : o.kind === 'upMove' ? run.player?.moves?.[o.slot]?.def?.id : null;
@@ -901,8 +951,8 @@
   }
   const itemInPlan = (run, id) => cfg.usePlan && !!getPlan(run)?.items?.includes(id); // Whether item is in the Build Plan
 
-  // Junk card: common-rarity vitamin card whose stat has no farm value (move cards and planned cards are never junk)
-  const isJunk = (o, stat, run) => (o.kind === 'newVit' || o.kind === 'upVit') && (o.rarity ?? 0) === 0 && farmBonus([stat]) === 0 && !(run && inPlan(run, o));
+  // Junk card: common-rarity vitamin card with no farm/priority value (moves, planned cards, and priority stats are never junk)
+  const isJunk = (o, stat, run, domEl) => (o.kind === 'newVit' || o.kind === 'upVit') && (o.rarity ?? 0) === 0 && farmBonus([stat]) === 0 && !prioStatMatch([stat]) && !(run && inPlan(run, o, domEl));
   const seenOffers = new WeakMap();              // Per-run map: card key -> times seen
 
   function levelUp(run, offers, stats, cb) {     // Level-up modal; cb = game choice callback supporting 'reroll' / 'banish'
@@ -913,68 +963,82 @@
       const seen = seenOffers.get(run);
       offers.forEach((o) => o.key && seen.set(o.key, (seen.get(o.key) || 0) + 1)); // Count occurrences per card
 
-      if (typeof cb === 'function') {
-        // Banish: if the same junk card has appeared >= 3 times and we have spare banishes (> keepBanish) -> banish it
-        const bi = offers.findIndex((o, i) => o.key && isJunk(o, stats?.[i], run) && seen.get(o.key) >= 3);
-        if (cfg.autoBanish && bi >= 0 && (run.banishes || 0) > cfg.keepBanish) {
-          log(`Banished card #${bi + 1} (recurring junk)`);
-          setTimeout(() => cb(offers[bi], 'banish'), 400);   // Game deals a new set and invokes levelUp again
-          return;
-        }
-        // Reroll: if all 3 cards are junk and we have spare rerolls -> reroll
-        if (cfg.autoReroll && (run.rerolls || 0) > cfg.keepReroll && offers.every((o, i) => isJunk(o, stats?.[i], run))) {
-          log('All 3 cards are junk, rerolling');
-          setTimeout(() => cb(null, 'reroll'), 400);
-          return;
-        }
-      }
-      // Three-tier priority: In Plan (20000) > Favorite (10000) > Quality (rarity*100 + stat tier)
-      //   10000-point gaps prevent internal score bonuses (like newMove +3000) from crossing tiers.
-      const best = pickBest(offers, (o, i) => {
-        let bonus = 0;
-        if (inPlan(run, o)) bonus = 20000;            // Tier 1: Build Plan card
-        else if (isFav(run, o)) bonus = 10000;        // Tier 2: Favorite move
-        return score(o, stats?.[i]) + bonus;          // Tier 3: Quality (rarity + stat tier)
-      });
-      log(`Level-up pick #${best + 1}: ` + offers.map((o, i) => `${o.kind}${o.rarity ? '★' + o.rarity : ''}${stats?.[i] ? '/' + stats[i] : ''}${inPlan(run, o) ? '[Plan]' : isFav(run, o) ? '[Fav]' : ''}`).join(' '));
-      setTimeout(() => clickCard('.cards .card.offer', best), 400);
+      // Wait 250ms so the game finishes rendering .cards .card.offer (allows inspecting .bp-on / .fh-line.planned fusion markers)
+      setTimeout(() => {
+        try {
+          const domCards = document.querySelectorAll('.cards .card.offer');
+          if (typeof cb === 'function') {
+            // Banish: if the same junk card has appeared >= 3 times and we have spare banishes (> keepBanish) -> banish it
+            const bi = offers.findIndex((o, i) => o.key && isJunk(o, stats?.[i], run, domCards[i]) && seen.get(o.key) >= 3);
+            if (cfg.autoBanish && bi >= 0 && (run.banishes || 0) > cfg.keepBanish) {
+              log(`Banished card #${bi + 1} (recurring junk)`);
+              setTimeout(() => cb(offers[bi], 'banish'), 150);   // Game deals a new set and invokes levelUp again
+              return;
+            }
+            // Reroll: if all 3 cards are junk and we have spare rerolls -> reroll
+            if (cfg.autoReroll && (run.rerolls || 0) > cfg.keepReroll && offers.every((o, i) => isJunk(o, stats?.[i], run, domCards[i]))) {
+              log('All 3 cards are junk, rerolling');
+              setTimeout(() => cb(null, 'reroll'), 150);
+              return;
+            }
+          }
+          // Priority tiers: Build Plan (20000) > Favorite (10000) > Priority Stat (4500 inside score/tier) > New Move / Strategy / Rarity
+          const best = pickBest(offers, (o, i) => {
+            let bonus = 0;
+            if (inPlan(run, o, domCards[i])) bonus = 20000;            // Tier 1: Build Plan card / fusion ingredient
+            else if (isFav(run, o, domCards[i])) bonus = 10000;        // Tier 2: Favorite move
+            return score(o, stats?.[i]) + bonus;                       // Tier 3+: Priority Stat > Quality
+          });
+          log(`Level-up pick #${best + 1}: ` + offers.map((o, i) => `${o.kind}${o.rarity ? '★' + o.rarity : ''}${stats?.[i] ? '/' + stats[i] : ''}${inPlan(run, o, domCards[i]) ? '[Plan]' : isFav(run, o, domCards[i]) ? '[Fav]' : prioStatMatch([stats?.[i]]) ? '[Prio]' : ''}`).join(' '));
+          setTimeout(() => clickCard('.cards .card.offer', best), 150);
+        } catch {}
+      }, 250);
     } catch {}
   }
 
-  // DOM-based card rarity score helper (fallback when breakpoint hooks miss or item info is unavailable)
+  // DOM-based card score helper (used for Shop, Ditto, and hook fallbacks): Build Plan > Favorite > Priority Stat > Rarity
   function domCardScore(el, usePlan) {
     let s = 0;
     const rarTxt = (el.querySelector('.top .rar')?.textContent || el.querySelector('.top')?.textContent || '').toLowerCase();
-    if (/mythic|mítico|神话|神話/i.test(rarTxt)) s = 5;
-    else if (/legendary|legendario|传说|傳說/i.test(rarTxt)) s = 4;
-    else if (/epic|épico|史诗|史詩/i.test(rarTxt)) s = 3;
-    else if (/special|especial|特殊|活动限定/i.test(rarTxt)) s = 2.5;
-    else if (/rare|raro|稀有/i.test(rarTxt)) s = 2;
-    else if (/uncommon|poco común|insólito|少见|少見|非凡/i.test(rarTxt)) s = 1.5;
-    else if (/common|común|普通/i.test(rarTxt)) s = 1;
+    if (/mythic|mítico|神话|神話/i.test(rarTxt)) s = 500;
+    else if (/legendary|legendario|传说|傳說/i.test(rarTxt)) s = 400;
+    else if (/epic|épico|史诗|史詩/i.test(rarTxt)) s = 300;
+    else if (/special|especial|特殊|活动限定/i.test(rarTxt)) s = 250;
+    else if (/rare|raro|稀有/i.test(rarTxt)) s = 200;
+    else if (/uncommon|poco común|insólito|少见|少見|非凡/i.test(rarTxt)) s = 150;
+    else if (/common|común|普通/i.test(rarTxt)) s = 100;
     else {
       const mRC = (el.style.getPropertyValue('--rc') || '').match(/--r(\d)/);
-      if (mRC) s = +mRC[1] + 1;
+      if (mRC) s = (+mRC[1] + 1) * 100;
     }
+    const txt = el.textContent || '';
+    if (prioTextMatch(txt)) s += 4500;
+    if (!curseAllowed() && /difficulty|curse|elite\s*spawn|enemy\s*amount|dificultad|maldición|难度|诅咒/i.test(txt)) s -= 2000;
     if (usePlan) {
-      if (el.classList.contains('bp-on') || el.querySelector('.bp-badge, .fh-line.planned')) s += 20000;
+      if (el.classList.contains('bp-on') || el.querySelector('.bp-badge:not(.fav), .fh-line.planned')) s += 20000;
       if (el.querySelector('.bp-badge.fav')) s = Math.max(s, 10000) + 500;
     }
     return s;
   }
+  const isCardMaxed = (el) => {
+    const k = el.querySelector('.top .kind');
+    if (k && /^(已满|máx\.?|max\.?|full)$/i.test((k.textContent || '').trim())) return true;
+    const op = parseFloat(el.style.opacity);
+    return Number.isFinite(op) && op < 0.9;
+  };
 
-  function itemChoice(run, items, info) {        // Poké Ball / item choice: highest rarity, tie-broken by XP/gold
+  function itemChoice(run, items, info) {        // Poké Ball / item choice: Build Plan > Priority Stat > Rarity + stats
     try {
       const [ok] = checkAllowed(run);            // Ranked check
       if (!ok || !cfg.autoItem || !items?.length) return;
       if (info && Array.isArray(info) && info.length === items.length) {
-        const best = pickBest(info, (d, i) => (itemInPlan(run, items[i]) ? 5000 : 0) + (d?.rarity ?? 0) * 100 + tier(d?.stats)); // Planned items first
+        const best = pickBest(info, (d, i) => (itemInPlan(run, items[i]) ? 10000 : 0) + (d?.rarity ?? 0) * 100 + tier(d?.stats)); // Planned & priority-stat items first
         log(`Picked item #${best + 1}`);
         setTimeout(() => clickCard('.cards button.card, .cards .card:not(.offer)', best), 400);
       } else {
-        // Fallback if item metadata hook missed: pick highest rarity directly from DOM
+        // Fallback if item metadata hook missed: pick highest score directly from DOM
         setTimeout(() => {
-          const cards = [...document.querySelectorAll('.modal .cards button.card, .modal .cards .card:not(.offer)')].filter((b) => !b.disabled && b.style.opacity !== '0.45');
+          const cards = [...document.querySelectorAll('.modal .cards button.card, .modal .cards .card:not(.offer)')].filter((b) => !b.disabled && !isCardMaxed(b));
           if (!cards.length) return;
           const best = pickBest(cards, (el) => domCardScore(el, cfg.usePlan));
           cards[best].click();
@@ -1204,8 +1268,10 @@
         if (spin) { spin.click(); log('Slots: single spin (not enough for multi)'); }
         return;
       }
-      const ok = m.querySelector('.price.ok');                         // Shop: affordable price tag
-      const cards = [...m.querySelectorAll('.cards button.card, .cards .card:not(.offer)')].filter(visible);
+      // Meowth Shop: pick best affordable item (Build Plan > Priority Stat > Rarity)
+      const shopCards = isShop ? [...m.querySelectorAll('.price.ok')].map((p) => p.closest('button.card, .card')).filter((c) => c && visible(c) && !isCardMaxed(c)) : [];
+      const bestShop = shopCards.length ? shopCards[pickBest(shopCards, (c) => domCardScore(c, cfg.usePlan))] : null;
+      const cards = [...m.querySelectorAll('.cards button.card, .cards .card:not(.offer)')].filter((c) => visible(c) && !isCardMaxed(c));
       const fossil = ours && ses.kind === 'fossil' && cards.length >= 2;              // Fossil (Aerodactyl): pick 2nd option
       // ===== 2026-12-04 Fix: Sanctuary modals have reversed card order — do not blindly pick card[1] =====
       // Goal: always leave/end after boss and never enter Overtime (infinite waves, low yield, traps farming loop).
@@ -1227,13 +1293,16 @@
           else if (otIdx === 0) sanctPick = 1;
         }
       }
-      const card = isShop ? ok?.closest('button.card')
+      // Generic / Ditto card modal: pick highest-scoring card (Build Plan > Priority Stat > Rarity) instead of blindly picking cards[0]
+      const bestGeneric = cards.length ? cards[pickBest(cards, (c) => domCardScore(c, cfg.usePlan))] : null;
+      const card = isShop ? bestShop
         : fossil ? cards[1]
         : isSanctuaryChoice ? pathCards[sanctPick]
-        : cards[0];
+        : bestGeneric;
       if (card) {
         card.click();
-        log(isShop ? 'Bought shop item' : fossil ? 'Fossil: picked option #2' : isSanctuaryChoice ? `Sanctuary: picked card #${sanctPick + 1} (avoiding Overtime)` : 'Modal: picked option #1');
+        const nm = (card.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 18);
+        log(isShop ? `Bought shop item${nm ? ': ' + nm : ''}` : fossil ? 'Fossil: picked option #2' : isSanctuaryChoice ? `Sanctuary: picked card #${sanctPick + 1} (avoiding Overtime)` : `Modal: picked ${nm || 'best option'}`);
       }
       return;
     }
@@ -1300,15 +1369,32 @@
       watchModal(run, now);                      // Watchdog: restart if stuck on modal
 
       // 2026-12-04: Main menu auto-start. After a crash/reload on the main menu, frame() is not called and state.run is null.
-      //   Click through Play -> Classic Mode -> Confirm Starter -> Start (800ms throttle per step).
+      //   Click through Play -> Classic Mode -> Highest Unlocked Difficulty -> Confirm Starter -> Start (800ms throttle per step).
       if (!run && cfg.autoRestart && !state.restartTimer && now - (state.autoStartAt || 0) > 800) {
         const flow = [
           ['button.mm-item.play', null],                 // Play
           ['.mh-pill', /经典模式|clásico|classic/i],     // Classic Mode (unranked)
+          { action: () => {
+            if (!cfg.autoDifficulty) return false;
+            const tiers = document.querySelectorAll('.rg-tier');
+            if (!tiers.length) return false;
+            let best = -1;
+            for (let k = 0; k < tiers.length; k++) if (!tiers[k].classList.contains('locked')) best = k;
+            if (best < 0 || tiers[best].classList.contains('on')) return false;
+            const lbl = (tiers[best].textContent || '').trim().split(/\s+/)[0] || ('Tier ' + best);
+            tiers[best].click();
+            log('Menu auto-start: difficulty ' + lbl);
+            return true;
+          } },
           ['button.ls-go', null],                        // Confirm starter Pokémon
           ['button.btn.big.red', /出发|empezar|start|launch|begin|go/i], // Start run
         ];
-        for (const [sel, re] of flow) {
+        for (const step of flow) {
+          if (step.action) {
+            if (step.action()) { state.autoStartAt = now; break; }
+            continue;
+          }
+          const [sel, re] = step;
           const el = [...document.querySelectorAll(sel)].find((b) => !re || re.test((b.innerText || '').replace(/\n/g, '')));
           if (el) { el.click(); state.autoStartAt = now; log('Menu auto-start: ' + (el.innerText || '').replace(/\n/g, ' ').slice(0, 12)); break; }
         }
@@ -1346,11 +1432,11 @@
     ['Priority Loot', [['getMeta', 'Meta resources (Bonk, leads)'], ['getMons', 'Catch weakened Pokémon'], ['freeCage', 'Free caged Pokémon (paid)'],
       ['openFree', 'Free Poké Balls'], ['getLoot', 'Coins / Items / XP'], ['openPaid', 'Paid Poké Balls (if affordable)']]],
     ['Interactables', [['useMisc', 'Magnemite / Berries / Rocks / Altars'], ['risky', 'Cursed / Gengar / Rhydon (risky)'],
-      ['useNpc', 'Shop / Slots / Ditto / Dojo etc.'], ['rifts', 'Rift automation (open & enter)'], ['bossAt3', 'Summon boss at 3 min left'], ['portal', 'Enter portal when ready']]],
+      ['useNpc', 'Shop / Slots / Ditto / Dojo etc.'], ['rifts', 'Rift automation (open & enter)'], ['saveIncense3', 'Save 3 incense for Fused Rifts'], ['bossAt3', 'Auto-summon stage boss'], ['portal', 'Enter portal when ready']]],
     ['Combat', [['fight', 'Fight to level up (approach & orbit)'], ['autoUlt', 'Auto Ultimate (R) on crowds'], ['autoForm', 'Forma Máxima (F) during boss'], ['ultDive', 'Dive into crowd for Ult, then retreat'], ['clearMob', 'Clear large crowds (orbit edge)'], ['hunt', 'Hunt: capture / shiny / treasure / elite / boss']]],
     ['Survival', [['flee', 'Flee + seek heal at low HP']]],
-    ['Choices', [['autoPick', 'Auto-pick level-up cards', 'F9'], ['usePlan', 'Prioritize Build Plan cards/items'], ['autoReroll', 'Reroll if all 3 cards are junk'], ['autoBanish', 'Banish recurring junk cards'], ['autoItem', 'Auto-pick Poké Ball items'], ['autoBless', 'Auto-pick blessings'], ['autoModal', 'Auto-handle other modals']]],
-    ['Farming', [['autoRestart', 'Auto-start next run', 'F10'], ['watchdog', 'Watchdog: auto-restart if stuck'], ['restartOnCatch', 'Auto-restart after catching Pokémon']]],
+    ['Choices', [['autoPick', 'Auto-pick level-up cards', 'F9'], ['usePlan', 'Prioritize Build Plan cards/items'], ['allowCurse', 'Allow Difficulty / Curse cards'], ['autoReroll', 'Reroll if all 3 cards are junk'], ['autoBanish', 'Banish recurring junk cards'], ['autoItem', 'Auto-pick Poké Ball items'], ['autoBless', 'Auto-pick blessings'], ['autoModal', 'Auto-handle other modals']]],
+    ['Farming', [['autoRestart', 'Auto-start next run', 'F10'], ['autoDifficulty', 'Auto-select highest difficulty'], ['watchdog', 'Watchdog: auto-restart if stuck'], ['restartOnCatch', 'Auto-restart after catching Pokémon']]],
   ];
   const KIND_EN = { candy: 'Rare Candy', chestkey: 'Chest Key', coin: 'Coin', xp: 'XP', heal: 'Heal', magnet: 'Magnet', bomb: 'Bomb', repel: 'Repel',
     bonk: 'Bonk', freechest: 'Great Ball', chest: 'Poké Ball', cage: 'Caged Pokémon', berry: 'Berry', rock: 'Rock', snorlax: 'Snorlax', altar: 'Altar',
@@ -1385,6 +1471,9 @@
         #pb-bot input[type=number]{width:52px}
         #pb-bot .stats{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px}
         #pb-bot .stats span{color:#8f96b0}#pb-bot .stats b{float:right;color:#fff;font-weight:600}
+        #pb-bot .chips{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:4px}
+        #pb-bot .chip{padding:3px 4px;border-radius:5px;background:#262a39;border:1px solid #444a5e;color:#9aa1b8;font-size:11px;text-align:center;cursor:pointer;transition:all .12s}
+        #pb-bot .chip.y{background:#1d5e36;border-color:#2f9e5a;color:#eafff0;font-weight:600}
         #pb-bot .log{font-size:11px;color:#9aa1b8;white-space:pre-line;min-height:14px}
         #pb-bot.min .body{display:none}
       </style>
@@ -1393,6 +1482,9 @@
       <div class="tg" id="pb-tg"></div>
       <div class="body">
         <div id="pb-toggles"></div>
+        <div class="sec"><h4>Priority Stats (Cards / Items / Shop)</h4>
+          <div class="chips" id="pb-prio"></div>
+        </div>
         <div class="sec"><h4>Strategy</h4>
           <label class="row">Ult: min enemies within 10m <input type="number" id="pb-ult" min="1" max="60"></label>
           <label class="row">Clear mob: min within 15m <input type="number" id="pb-clr" min="5" max="200"></label>
@@ -1403,6 +1495,10 @@
           <label class="row">Keep rerolls in reserve <input type="number" id="pb-kr" min="0" max="20"></label>
           <label class="row">Keep banishes in reserve <input type="number" id="pb-kb" min="0" max="20"></label>
           <label class="row">Watchdog: stuck min to restart <input type="number" id="pb-wd" min="1" max="30"></label>
+          <label class="row">Summon boss at <select id="pb-bmin">
+            <option value="10">Immediately</option><option value="5">5 min left</option>
+            <option value="4">4 min left</option><option value="3">3 min left</option>
+            <option value="2">2 min left</option><option value="1">1 min left</option></select></label>
           <label class="row">Boss seals <select id="pb-seals">
             <option value="0">0 seals</option><option value="1">1 seal</option>
             <option value="2">2 seals</option><option value="3">3 seals</option></select></label>
@@ -1434,9 +1530,23 @@
       }
       $('pb-toggles').appendChild(sec);
     }
-    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals');
+    const chips = {};                            // statKey -> chip element
+    for (const def of STAT_DEFS) {
+      const c = document.createElement('div'); c.className = 'chip'; c.textContent = def.label;
+      c.title = `Prioritize ${def.label} in level-up cards, items, blessings, and shops`;
+      c.onclick = () => {
+        const list = Array.isArray(cfg.prioStats) ? [...cfg.prioStats] : [];
+        const idx = list.indexOf(def.key);
+        if (idx >= 0) list.splice(idx, 1); else list.push(def.key);
+        cfg.prioStats = list; save(); sync();
+      };
+      chips[def.key] = c;
+      $('pb-prio').appendChild(c);
+    }
+    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin');
     jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
     seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); save(); sync(); }; // Update boss seal count
+    bmin.onchange = () => { cfg.bossAtMin = Math.max(1, Math.min(10, Math.round(+bmin.value))); save(); sync(); };   // Update boss summon time
     const ult = $('pb-ult');
     ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // Ult enemy threshold
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
@@ -1446,7 +1556,9 @@
     xpIn.addEventListener('change', () => { cfg.xpWSet = true; save(); });   // Mark user-customized weights; numeric inputs auto-clamp
     function sync() {                            // Sync settings to panel controls
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
-      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); ult.value = cfg.ultMin;
+      const activePrio = prioList();
+      for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
+      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';

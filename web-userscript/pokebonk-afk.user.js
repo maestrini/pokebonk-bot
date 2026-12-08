@@ -38,7 +38,9 @@ function PB_AFK_CORE() {
     interactMode: 'tap', interactEvery: 1500,           // Interact E: pick up / activate / catch
     interactPick: 1,                                    // Modal item index to pick (1-4; falls back to 1 -> Esc)
     pickMode: 'quality',                                // Modal pick mode: quality = highest rarity / index = fixed slot
-    usePlan: true,                                      // v2.7.4: pick cards by Plan > Fav > Rarity (DOM: .bp-on/.bp-badge.fav/.fh-line.planned); relics always pick highest rarity
+    usePlan: true,                                      // v2.7.4: pick cards by Plan > Fav > Priority Stats > Rarity (DOM: .bp-on/.bp-badge.fav/.fh-line.planned); relics always pick highest rarity
+    prioStats: [],                                      // Priority stats to boost in card/shop picking (e.g. ['luck', 'xpGain'])
+    allowCurse: false,                                  // Allow Difficulty/Curse cards without penalty
     skillFirst: true,                                   // New moves first: pick "new move" cards on level-up until move slots are full, then resume rarity priority
     pickLog: true,                                      // Show brief on-screen toast notifications for automated actions
     circleMode: 'spring',                               // Circle mode: spring = drifting sweep / circle = closed loop in place
@@ -61,7 +63,8 @@ function PB_AFK_CORE() {
     autoBanish: true,                           // v2.7.6: auto-banish the same junk card after appearing >= 3 times
     keepBanish: 1,                              // v2.7.6: number of banishes to keep in reserve
     hunt: true,                                 // v2.7.6: active hunt — chase shiny/elite/treasure Pokémon from save snapshot
-    bossAt3: true,                              // v2.7.6: prioritize Guardian/summon point when < 3 min remain
+    bossAt3: true,                              // v2.7.6: prioritize Guardian/summon point when remaining time reaches bossAtMin
+    bossAtMin: '4',                             // Minutes remaining when boss summon/rush starts ('10'=Immediately, '5','4','3','2','1')
     bossSeals: '3',                             // Number of Challenge Seals to awaken boss with ('0' | '1' | '2' | '3')
     maxRuns: 0,                                 // v2.7.6: stop automatically after N runs (0 = unlimited)
     autoDifficulty: true,                       // v2.7.9: auto-select highest unlocked difficulty (Hard/Nightmare) on start
@@ -93,6 +96,34 @@ function PB_AFK_CORE() {
   if (settings.navItems && settings.navItems.egg === undefined) settings.navItems.egg = true;
   // enabled is persisted: auto-resumes after reload/reconnect if it was active (see end of file)
   function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (e) {} }
+
+  var STAT_DEFS = [
+    { key: 'luck', label: 'Luck', re: /\bluck\b|suerte|幸运|幸運/i },
+    { key: 'xpGain', label: 'XP Gain', re: /\bxp\b|\bexp\b|experiencia|经验|經驗/i },
+    { key: 'gold', label: 'Gold', re: /\bgold\b|\boro\b|金币|金幣|金钱/i },
+    { key: 'damage', label: 'Damage', re: /\bdamage\b|daño|伤害|傷害|攻击/i },
+    { key: 'attackSpeed', label: 'Atk Spd', re: /attack\s*speed|cooldown|velocidad de ataque|攻速|冷却/i },
+    { key: 'crit', label: 'Crit', re: /\bcrit|crít|暴击|暴擊/i },
+    { key: 'area', label: 'Area', re: /\barea\b|área|范围|範圍/i },
+    { key: 'projectiles', label: 'Proj', re: /projectile|proyectil|弹道|投射/i },
+    { key: 'moveSpeed', label: 'Speed', re: /move\s*speed|\bspeed\b|velocidad|移速|速度/i },
+    { key: 'pickupRange', label: 'Magnet', re: /pickup|magnet|alcance|拾取|磁/i },
+    { key: 'survival', label: 'HP/Armor', re: /max\s*hp|armor|regen|shield|lifesteal|vida|armadura|血量|护甲/i },
+    { key: 'curse', label: 'Curse/Diff', re: /difficulty|curse|elite\s*spawn|enemy\s*amount|dificultad|maldición|难度|诅咒/i }
+  ];
+  var CURSE_TEXT_RE = /difficulty|curse|elite\s*spawn|enemy\s*amount|dificultad|maldición|难度|诅咒/i;
+  function prioList() { return Array.isArray(settings.prioStats) ? settings.prioStats : []; }
+  function curseAllowed() { return !!settings.allowCurse || prioList().indexOf('curse') !== -1; }
+  function prioTextMatch(text) {
+    var active = prioList();
+    if (!active.length || !text) return false;
+    for (var i = 0; i < active.length; i++) {
+      for (var j = 0; j < STAT_DEFS.length; j++) {
+        if (STAT_DEFS[j].key === active[i] && STAT_DEFS[j].re.test(text)) return true;
+      }
+    }
+    return false;
+  }
 
   /* ---------------- 1. Background rAF Relay (Web Worker Driven) ----------------
    * When a tab is backgrounded or fully occluded, browsers stop firing requestAnimationFrame,
@@ -1006,6 +1037,46 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       var shopExit = null;
       try { shopExit = mEl.querySelector('.shop-exit'); } catch (e) {}
       if (shopExit) {
+        // Smarter Meowth Shop: buy best affordable card (Plan > Fav > Priority Stat > Rarity) unless Hypno/forget modal
+        try {
+          var mTxt = (mEl.textContent || '').slice(0, 400);
+          var isForget = /forget|olvidar|遗忘|忘却|hypno|引梦貘人/i.test(mTxt);
+          if (!isForget) {
+            var shopCards = [].slice.call(mEl.querySelectorAll('.card')).filter(function (c) {
+              return !cardFull(c) && !!c.querySelector('.price.ok');
+            });
+            if (shopCards.length) {
+              var bestShop = null, bestShopScore = -Infinity;
+              for (var sci = 0; sci < shopCards.length; sci++) {
+                var sc = shopCards[sci];
+                var scTxt = sc.textContent || '';
+                var scScore = 0;
+                if (settings.usePlan) {
+                  var sFav = sc.querySelector('.bp-badge.fav');
+                  var sPlan = sc.classList.contains('bp-on') || sc.querySelector('.bp-badge:not(.fav), .fh-line.planned');
+                  if (sPlan) scScore += 20000;
+                  if (sFav) scScore = Math.max(scScore, 10000) + 500;
+                }
+                if (prioTextMatch(scTxt)) scScore += 4500;
+                var sRar = sc.querySelector('.top .rar') || sc.querySelector('.top');
+                var sTier = rarityTier(sRar ? sRar.textContent : '');
+                if (sTier == null) {
+                  var sRc = (sc.style.getPropertyValue('--rc') || '').match(/--r(\d)/);
+                  sTier = sRc ? (+sRc[1] + 1) : 0;
+                }
+                scScore += sTier * 100;
+                if (!curseAllowed() && CURSE_TEXT_RE.test(scTxt)) scScore -= 2000;
+                if (scScore > bestShopScore) { bestShopScore = scScore; bestShop = sc; }
+              }
+              if (bestShop && bestShopScore > -500) {
+                var sName = bestShop.querySelector('.bd h3');
+                pbToastOnce('shopBuy', 1500, '🛍 Shop: buying ' + (sName ? sName.textContent.trim() : 'item'), '#3fd769');
+                bestShop.click();
+                return;
+              }
+            }
+          }
+        } catch (e) {}
         pbToastOnce('shopExit', 5000, '🛍 Shop modal: auto-closed', '#ffc83a');
         try { shopExit.click(); } catch (e) {}
         return;
@@ -1140,14 +1211,17 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         var allJunk = ocards.length > 0, junkIdx = -1, junkKey = '';
         for (var oi = 0; oi < ocards.length; oi++) {
           var oc = ocards[oi];
+          var ocTxt = oc.textContent || '';
           var rarEl2 = oc.querySelector('.top .rar');
           var tr = rarityTier(rarEl2 ? rarEl2.textContent : ''); if (tr == null) tr = -1;
           var planned2 = oc.classList.contains('bp-on') || oc.querySelector('.bp-badge, .fh-line.planned');
+          var prio2 = prioTextMatch(ocTxt);
+          var curseJunk = !curseAllowed() && CURSE_TEXT_RE.test(ocTxt);
           var h3 = oc.querySelector('.bd h3');
           var cname = h3 ? (h3.textContent || '').trim() : 'c' + oi;
           var ckey = cname + '|' + tr;
           seen[ckey] = (seen[ckey] || 0) + 1;
-          var junk = tr <= 0 && !planned2; // Common or lower and not planned = junk (move cards have tr=-1, never junk)
+          var junk = (!planned2 && !prio2) && (curseJunk || tr === 0); // Common or blocked curse, and not planned/priority (new move cards have tr=-1)
           if (!junk) allJunk = false;
           if (junk && seen[ckey] >= 3 && junkIdx < 0) { junkIdx = oi; junkKey = cname; }
         }
@@ -1192,7 +1266,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
           target = moveIdx;
           if (pickRetry === 1) pbToastOnce('skillFirst' + Math.floor(performance.now() / 5000), 1800, '🎯 New move first: picking new move (open slot)', '#3a8cff');
         } else {
-          var bestScore = -1, ties = [];
+          var bestScore = -Infinity, ties = [];
           var fullCount = 0, scoreCount = 0;
           for (var q = 0; q < cards.length; q++) {
             var card = cards[q];
@@ -1215,19 +1289,21 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
               var mRC = rc.match(/--r(\d)/);
               tier = mRC ? (+mRC[1] + 1) : null;
             }
-            if (tier == null) tier = -1;
-            // v2.7.4 Three tiers: Plan (20000) > Favorite (10000) > Rarity (tier).
-            //   .bp-on / .bp-badge / .fh-line.planned = in Build Plan; .bp-badge.fav = Favorite move.
+            if (tier == null) tier = 0;
+            // Priority hierarchy: Plan (20000) > Favorite (10000) > Priority Stat (4500) > Rarity (tier * 100); Curse (-2000 unless allowed).
             var bonus = 0;
+            var cardTxt = card.textContent || '';
             if (settings.usePlan) {
               var favBadge = null, planBadge = null, plannedLine = null;
               try { favBadge = card.querySelector('.bp-badge.fav'); } catch (e) {}
-              try { planBadge = card.querySelector('.bp-badge'); } catch (e) {}
+              try { planBadge = card.querySelector('.bp-badge:not(.fav)'); } catch (e) {}
               try { plannedLine = card.querySelector('.fh-line.planned'); } catch (e) {}
               if (card.classList.contains('bp-on') || planBadge || plannedLine) bonus = 20000;
               if (favBadge) bonus = Math.max(bonus, 10000) + 500; // Favorites also win ties among planned cards
             }
-            var score = tier + bonus;
+            if (prioTextMatch(cardTxt)) bonus += 4500;
+            if (!curseAllowed() && CURSE_TEXT_RE.test(cardTxt)) bonus -= 2000;
+            var score = tier * 100 + bonus;
             scoreCount++;
             if (score > bestScore) { bestScore = score; ties = [q]; }
             else if (score === bestScore) ties.push(q);
@@ -1241,7 +1317,27 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
           target = ties.length ? (pref < ties.length ? ties[pref] : ties[0]) : 0;
         }
       } else {
-        target = Math.min(cards.length - 1, pref);
+        // Generic / Ditto / non-rarity cards: score by Plan > Fav > Priority Stat, skipping maxed cards
+        var gBest = -Infinity, gIdx = -1, gFull = 0;
+        for (var gq = 0; gq < cards.length; gq++) {
+          var gc = cards[gq];
+          if (cardFull(gc)) { gFull++; continue; }
+          var gTxt = gc.textContent || '';
+          var gScore = 0;
+          if (settings.usePlan) {
+            if (gc.classList.contains('bp-on') || gc.querySelector('.bp-badge:not(.fav), .fh-line.planned')) gScore += 20000;
+            if (gc.querySelector('.bp-badge.fav')) gScore = Math.max(gScore, 10000) + 500;
+          }
+          if (prioTextMatch(gTxt)) gScore += 4500;
+          if (!curseAllowed() && CURSE_TEXT_RE.test(gTxt)) gScore -= 2000;
+          if (gScore > gBest) { gBest = gScore; gIdx = gq; }
+        }
+        if (gIdx < 0 && gFull > 0) {
+          fire(KEY.esc, 'keydown'); fire(KEY.esc, 'keyup');
+          pickRetry = 0;
+          return;
+        }
+        target = gBest > 0 ? gIdx : Math.min(cards.length - 1, pref);
       }
       // Mini cards have no digit hotkey -> click directly; offer cards prefer digit hotkey
       var useKey = !!cards[target].querySelector('.key');
@@ -1322,12 +1418,14 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
 
     // ---- Auto-navigation detection: check enabled interactables in priority order ----
     var navActive = false, navDir = null, navText = '';
-    // v2.7.6 bossAt3: when zone countdown <= 3:00, prioritize Guardian / summon altar label
+    // v2.7.6 bossAt3: when zone countdown <= bossAtMin, prioritize Guardian / summon altar label
     try {
       if (settings.bossAt3 && !hudVisible('.bossbar')) {
         var tm = (/(\d+):(\d\d)/.exec(hudText('.timer')) || []);
         var secs = tm.length ? (+tm[1] * 60 + +tm[2]) : 9999;
-        if (secs > 0 && secs <= 180) {
+        var bossMinCfg = num(settings.bossAtMin, 4);
+        var bossRemainSec = bossMinCfg >= 10 ? 9999 : Math.max(60, bossMinCfg * 60);
+        if (secs > 0 && secs <= bossRemainSec) {
           var gl = document.querySelectorAll('.wlabel');
           var guard = null, gd = 1e9, gcx = window.innerWidth / 2, gcy = window.innerHeight / 2;
           for (var gi = 0; gi < gl.length; gi++) {
@@ -1586,12 +1684,15 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       // v2.7.7 Smart Pickup: chase highest-value pickup from save (works off-screen); coins boosted when low on gold
       deep.pickDir = (settings.smartPick && deep.saveFresh && deep.a.pick && deep.a.pick.d2 > 25)
         ? worldToKeys(deep.g, deep.a.pick.x, deep.a.pick.z, now) : null;
-      // v2.8.0 Boss Rush: when zone countdown <= 4 min (live .timer) or final stage, head to boss coordinates
+      // v2.8.0 Boss Rush: when zone countdown <= bossAtMin (live .timer) or final stage, head to boss coordinates
       var ztm = /(\d+):(\d\d)/.exec(hudText('.timer'));
       var zRemain = ztm ? (+ztm[1] * 60 + +ztm[2]) : 9999;
       var zStage = deep.g && deep.g.stageTime != null ? deep.g.stageTime : -1;
       var zFinal = (function(){ try { return /3\s*\/\s*3/.test(hudText('.ht-zone')); } catch(e){ return false; } })();
-      var zTimeUp = (zRemain > 0 && zRemain <= 240) || zStage >= 360;
+      var bossMin2 = num(settings.bossAtMin, 4);
+      var bossRemain2 = bossMin2 >= 10 ? 9999 : Math.max(60, bossMin2 * 60);
+      var bossStage2 = bossMin2 >= 10 ? 0 : Math.max(0, 600 - bossMin2 * 60);
+      var zTimeUp = (zRemain > 0 && zRemain <= bossRemain2) || (zStage >= 0 && zStage >= bossStage2);
       // v2.8.4 Fix: boss coordinates are static per stage, so don't gate on saveFresh; check bossItem.used instead.
       deep.bossRush = !!(settings.bossRush && deep.g.bossItem && !deep.g.bossItem.used && (deep.bossOn || zTimeUp || zFinal));
       if (deep.bossRush) deep.bossDir = worldToKeys(deep.g, deep.g.bossItem.x, deep.g.bossItem.z, now);
@@ -1981,6 +2082,10 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       '.pb-navnm{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.pb-navbtn{width:18px;height:16px;flex:none;border:none;border-radius:3px;background:rgba(255,255,255,.1);color:#e8e8f0;font-size:9px;cursor:pointer;padding:0;line-height:1}',
       '.pb-navbtn:hover{background:rgba(255,255,255,.22)}',
+      '.pb-chips{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin:2px 0 4px}',
+      '.pb-chip{padding:3px 2px;border-radius:5px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#b8b8d0;font-size:10.5px;cursor:pointer;text-align:center}',
+      '.pb-chip:hover{background:rgba(255,255,255,.14)}',
+      '.pb-chip.on{background:#2a6040;border-color:#3fd769;color:#eafff0;font-weight:700}',
       '.pb-tip{padding:6px 10px 9px;opacity:.5;font-size:10.5px;border-top:1px solid rgba(255,255,255,.08)}'
     ].join('');
     var st = document.createElement('style');
@@ -2104,7 +2209,27 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       } },
       { key: 'auto', name: 'Modals & Automation', defOpen: false, build: function (b) {
         b.appendChild(selRow('Modal Pick', 'pickMode', [['quality', 'Highest Rarity'], ['index', 'By Index']]));
-        b.appendChild(checkRow('Cards: Plan > Fav > Rarity (not relics)', 'usePlan'));
+        b.appendChild(checkRow('Cards: Plan > Fav > Prio > Rarity', 'usePlan'));
+        var prioLb = document.createElement('div'); prioLb.className = 'pb-lb'; prioLb.style.fontSize = '11px'; prioLb.textContent = 'Priority Stats (boosted on cards & shop):';
+        b.appendChild(prioLb);
+        var chips = document.createElement('div'); chips.className = 'pb-chips';
+        STAT_DEFS.forEach(function (sd) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'pb-chip' + (prioList().indexOf(sd.key) !== -1 ? ' on' : '');
+          btn.textContent = sd.label;
+          btn.addEventListener('click', function () {
+            var cur = prioList().slice();
+            var idx = cur.indexOf(sd.key);
+            if (idx >= 0) cur.splice(idx, 1); else cur.push(sd.key);
+            settings.prioStats = cur;
+            btn.classList.toggle('on', idx < 0);
+            save();
+          });
+          chips.appendChild(btn);
+        });
+        b.appendChild(chips);
+        b.appendChild(checkRow('Allow Difficulty / Curse cards', 'allowCurse'));
         b.appendChild(checkRow('New moves first while slots open', 'skillFirst'));
         b.appendChild(selRow('Fallback Pick #', 'interactPick', [['1', '1st'], ['2', '2nd'], ['3', '3rd'], ['4', '4th']]));
         b.appendChild(checkRow('Main menu auto-start', 'autoStart'));
@@ -2118,8 +2243,9 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         b.appendChild(checkRow('Hunt shiny / elite Pokémon', 'hunt'));
         b.appendChild(checkRow('Auto stuck/edge breakout', 'edgeEscape'));
         b.appendChild(checkRow('Auto boss summon / rush', 'bossRush'));
+        b.appendChild(selRow('Summon Boss At', 'bossAtMin', [['10', 'Immediately'], ['5', '5 min left'], ['4', '4 min left'], ['3', '3 min left'], ['2', '2 min left'], ['1', '1 min left']]));
         b.appendChild(selRow('Boss Seals', 'bossSeals', [['0', '0 seals'], ['1', '1 seal'], ['2', '2 seals'], ['3', '3 seals']]));
-        b.appendChild(checkRow('Chase Guardian at 3 min left', 'bossAt3'));
+        b.appendChild(checkRow('Chase Guardian at boss time', 'bossAt3'));
         b.appendChild(numRow('Max Runs (0=unlimited)', 'maxRuns', 0, 999, 10));
         b.appendChild(checkRow('Auto-resume pause menu', 'autoUnpause'));
         b.appendChild(checkRow('Auto-restart after run', 'autoRestart'));
