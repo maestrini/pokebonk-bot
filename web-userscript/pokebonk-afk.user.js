@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         PokéBonk 后台挂机助手 (AFK Auto-Player)
+// @name         PokéBonk Background AFK Helper (AFK Auto-Player)
 // @namespace    pokebonk-afk
 // @version 2.8.5
-// @description  阻止切屏自动暂停、后台持续运行，自动 WASD 绕圈打怪 + 主菜单自动开局 + 弹窗自动处理 + 攒3香按X开融合缝；选卡按 计划>收藏>品质，遗物恒选品质最高；v2.7.6 深度决策 + v2.7.7拾取/捕捉/金币门槛 + v2.7.8捕捉修正 + v2.7.9自动选最高解锁难度；F8 启停，F9 面板显隐。仅在 pokebonk.com 生效。
+// @description  Prevents auto-pause on tab switch, runs continuously in background, auto WASD circling + main menu auto-start + auto modal handling + save 3 incense & press X for Fused Rift; picks cards by Plan > Fav > Rarity, relics always highest rarity; v2.7.6 deep decisions + v2.7.7 pickup/catch/gold gate + v2.7.8 catch fix + v2.7.9 auto highest difficulty; F8 toggle, F9 hide/show panel. Active only on pokebonk.com.
 // @author       ZCode
 // @match        https://pokebonk.com/*
 // @match        https://*.pokebonk.com/*
@@ -16,92 +16,91 @@
 (function () {
   'use strict';
 /* ============================================================
- * PokéBonk 后台挂机助手 · 核心逻辑
- * 油猴脚本与 Chrome 扩展共用这一份代码。
- * 必须在 document-start（游戏脚本之前）运行。
+ * PokéBonk Background AFK Helper · Core Logic
+ * Shared between the Tampermonkey userscript and Chrome extension.
+ * Must run at document-start (before the game's own scripts).
  * ============================================================ */
 function PB_AFK_CORE() {
   'use strict';
-  var PB_AFK_VERSION = "2.8.5"; // 与油猴 @version / 扩展 manifest 同步（build.js 校验）
+  var PB_AFK_VERSION = "2.8.5"; // Synced with userscript @version / extension manifest (verified by build.js)
   if (window.__pbg_run) return;
   window.__pbg_run = true;
 
-  /* ---------------- 配置 ---------------- */
+  /* ---------------- Configuration ---------------- */
   var LS_KEY = 'pbg.cfg.v2';
   var DEFAULTS = {
     enabled: false,
-    dir: 'cw',                                  // cw 顺时针 / ccw 逆时针
-    phaseMs: 1000,                              // 绕圈每步时长（即圈大小）
-    spaceMode: 'tap', spaceEvery: 400, spaceHold: 90,   // 空格：点按/长按/关
-    shiftMode: 'tap', shiftEvery: 2000, shiftHold: 150, // Shift：点按/长按/关
-    ultMode: 'tap', ultEvery: 900, ultHold: 120,        // 大招 R：有就放（间隔探一次）
-    interactMode: 'tap', interactEvery: 1500,           // 交互 E：拾取/激活/捕捉（短间隔探）
-    interactPick: 1,                                    // 交互弹窗选第几项（1-4；没有该项则兜底 1 → Esc）
-    pickMode: 'quality',                                // 弹窗选择：quality=品质最高优先 / index=按序号
-    usePlan: true,                                      // v2.7.4：选卡按 方案>收藏>品质（DOM：.bp-on/.bp-badge.fav/.fh-line.planned）；遗物不受此影响，恒选品质最高
-    skillFirst: true,                                   // 技能优先：升级弹窗出现"新招式"卡时优先选（技能栏满后游戏不再提供新招式，自动恢复品质优先）
-    pickLog: true,                                      // 自动选择时在屏幕上短暂提示选了什么
-    circleMode: 'spring',                               // 绕圈模式：spring=弹簧前进扫图 / circle=原地闭合圆
-    catchPriority: true,                                // 有等待捕捉的虚弱精灵时：停攻击、按罗盘方位追过去、E 扔球
-    navMode: 'safe',                                    // 自动寻路：safe=走向安全可交互点(按下方多选+优先级) / off=关
+    dir: 'cw',                                  // cw = clockwise / ccw = counter-clockwise
+    phaseMs: 1000,                              // Duration per circling step (controls circle size)
+    spaceMode: 'tap', spaceEvery: 400, spaceHold: 90,   // Space: tap / hold / off
+    shiftMode: 'tap', shiftEvery: 2000, shiftHold: 150, // Shift: tap / hold / off
+    ultMode: 'tap', ultEvery: 900, ultHold: 120,        // Ultimate R: cast when ready (probed periodically)
+    interactMode: 'tap', interactEvery: 1500,           // Interact E: pick up / activate / catch
+    interactPick: 1,                                    // Modal item index to pick (1-4; falls back to 1 -> Esc)
+    pickMode: 'quality',                                // Modal pick mode: quality = highest rarity / index = fixed slot
+    usePlan: true,                                      // v2.7.4: pick cards by Plan > Fav > Rarity (DOM: .bp-on/.bp-badge.fav/.fh-line.planned); relics always pick highest rarity
+    skillFirst: true,                                   // New moves first: pick "new move" cards on level-up until move slots are full, then resume rarity priority
+    pickLog: true,                                      // Show brief on-screen toast notifications for automated actions
+    circleMode: 'spring',                               // Circle mode: spring = drifting sweep / circle = closed loop in place
+    catchPriority: true,                                // When a weakened wild Pokémon awaits capture: pause attacks, follow compass, press E to throw Poké Ball
+    navMode: 'safe',                                    // Auto-navigation: safe = walk toward selected interactables by priority / off = disabled
     navItems: { altar: true, freechest: true, meowth: true, challenge: true, shrine: true, trick: true, ditto: true, magnet: true, snorlax: true, berry: true, hypno: false, egg: true },
     navOrder: ['altar', 'freechest', 'meowth', 'challenge', 'shrine', 'trick', 'ditto', 'magnet', 'snorlax', 'berry', 'hypno', 'egg'],
-    autoUnpause: true,                          // 自动点"继续"关闭暂停
-    autoRestart: true,                          // 死亡/胜利结算后自动再来一次
-    autoReconnect: true,                        // 断线后自动点"重试"
-    autoStart: true,                            // v2.7.0：主菜单/断线重连停选人界面时，自动点 开始游戏→经典模式→选初始宝可梦→出发
-    rifts: true,                                // v2.7.3：攒满3香按X开融合缝、选最高品质词缀、捡最高品质裂纹遗物
-    smartUlt: true,                             // v2.7.6：智能大招——充能满且10米内怪≥ultMin才放R（存档坐标+实时充能环）
-    ultMin: 12,                                 // v2.7.6：放R所需10米内最少怪数
-    smartForm: true,                            // v2.7.6：智能极巨化——有充能且boss在场才按F（.fm-ring+.bossbar实时）
-    smartFlee: true,                            // v2.7.6：残血逃跑——血<fleeHp%放下一切找无怪回血球/逃向安全方向
-    fleeHp: 30,                                 // v2.7.6：残血阈值%（boss在场自动抬到45）
-    autoReroll: true,                           // v2.7.6：三张升级卡全垃圾且重抽次数>keepReroll时自动重抽
-    keepReroll: 0,                              // v2.7.6：重抽次数留几次不用
-    autoBanish: true,                           // v2.7.6：同款垃圾卡连续出现≥3次自动放逐
-    keepBanish: 1,                              // v2.7.6：放逐次数留几次不用
-    hunt: true,                                 // v2.7.6：主动狩猎——存档里闪光/精英/宝藏怪优先追
-    bossAt3: true,                              // v2.7.6：区域剩3分钟时优先追守护者(召唤者)点位
-    maxRuns: 0,                                 // v2.7.6：刷满N局自动停（0=不限）
-    autoDifficulty: true,                       // v2.7.9：自动开局选最高解锁难度（困难/噩梦）
-    bossRush: true,                             // v2.8.0：存档 boss 坐标 forced 召唤/追击（替代失效的 wlabel bossAt3）
-    edgeEscape: true,                           // v2.8.1：卡边/卡住自动向地图中心突围（存档位移检测）
-    smartPick: true,                            // v2.7.7：精准拾取——读存档pickups.kind按价值排序追（屏幕外也能追）
-    smartCatch: true,                           // v2.7.7：智能捕捉——用存档capRate筛选，只追抓得到的怪
-    catchCapMin: 25,                            // v2.7.7：最低捕捉率%（低于此值放弃追捕）
-    goldGate: 1000,                             // v2.7.7：金币低于此值时跳过付费类点位（0=不限制）
-    autoPick: true,                             // 自动选升级（第 1 项）
-    keepAlive: true,                            // 近无声保活音频，防后台限流
+    autoUnpause: true,                          // Auto-click "Continue" to dismiss pause menu
+    autoRestart: true,                          // Auto-restart after defeat/victory summary screen
+    autoReconnect: true,                        // Auto-click "Retry" after disconnect
+    autoStart: true,                            // v2.7.0: on main menu / character select, auto-click Play -> Classic Mode -> Starter -> Start
+    rifts: true,                                // v2.7.3: save 3 incense, press X for Fused Rift, pick highest-star affix, pick highest-rarity relic
+    smartUlt: true,                             // v2.7.6: Smart Ult — press R only when charged and enemies within 10m >= ultMin
+    ultMin: 12,                                 // v2.7.6: minimum enemies within 10m to cast R
+    smartForm: true,                            // v2.7.6: Smart Forma Máxima — press F only when charged and boss is active (.fm-ring + .bossbar)
+    smartFlee: true,                            // v2.7.6: Low-HP Flee — when HP < fleeHp%, seek heal orb or flee safely
+    fleeHp: 30,                                 // v2.7.6: low-HP threshold % (automatically raised to 45 during boss fights)
+    autoReroll: true,                           // v2.7.6: auto-reroll when all 3 level-up cards are junk and rerolls > keepReroll
+    keepReroll: 0,                              // v2.7.6: number of rerolls to keep in reserve
+    autoBanish: true,                           // v2.7.6: auto-banish the same junk card after appearing >= 3 times
+    keepBanish: 1,                              // v2.7.6: number of banishes to keep in reserve
+    hunt: true,                                 // v2.7.6: active hunt — chase shiny/elite/treasure Pokémon from save snapshot
+    bossAt3: true,                              // v2.7.6: prioritize Guardian/summon point when < 3 min remain
+    maxRuns: 0,                                 // v2.7.6: stop automatically after N runs (0 = unlimited)
+    autoDifficulty: true,                       // v2.7.9: auto-select highest unlocked difficulty (Hard/Nightmare) on start
+    bossRush: true,                             // v2.8.0: rush boss coordinates from save to summon/fight boss
+    edgeEscape: true,                           // v2.8.1: detect stuck/edge-trapped via save pos and break out toward map center
+    smartPick: true,                            // v2.7.7: Smart Pickup — prioritize pickups.kind from save by value (works off-screen)
+    smartCatch: true,                           // v2.7.7: Smart Catch — chase active capture target from save
+    catchCapMin: 25,                            // v2.7.7: minimum catch rate % (legacy parameter)
+    goldGate: 1000,                             // v2.7.7: prioritize coins / skip paid spots below this gold amount (0 = unlimited)
+    autoPick: true,                             // Auto-pick level-up cards
+    keepAlive: true,                            // Near-silent keep-alive audio to prevent background throttling
     panelVisible: true,
     collapsed: false,
     panelX: null, panelY: null
   };
   var settings = Object.assign({}, DEFAULTS);
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS_KEY) || '{}')); } catch (e) {}
-  // v1.7.0→v1.8.1 一次性迁移：旧配置里新增点位（百变怪/磁铁/卡比兽/树果/引梦貘人）默认关，
-  // 用户反馈"就在边上却没追踪"——未迁移的旧配置自动补开（手动关过的用户会打上 navMigrated 标记不受影响）
+  // v1.7.0->v1.8.1 one-time migration: enable newly added interactables (Ditto/Magnet/Snorlax/Berry/Hypno) for older saved configs
   if (settings.navItems && !settings.navMigrated && settings.navItems.snorlax === false) {
     ['ditto', 'magnet', 'snorlax', 'berry', 'hypno'].forEach(function (k) { settings.navItems[k] = true; });
   }
   settings.navMigrated = true;
-  // v1.8.2 迁移：引梦貘人点位交互是"忘招式换钱"商店（有卡死风险且误删招式），默认改为不追踪
+  // v1.8.2 migration: Hypno is a "forget move for gold" shop (risk of stuck modal or deleting moves); disable by default
   if (!settings.navHypnoFixed) {
     if (settings.navItems) settings.navItems.hypno = false;
     settings.navHypnoFixed = true;
   }
-  // v2.2.0 迁移：宝可梦蛋点位加入追踪（旧配置无此键默认开）
+  // v2.2.0 migration: enable Pokémon Egg tracking for older configs
   if (settings.navItems && settings.navItems.egg === undefined) settings.navItems.egg = true;
-  // enabled 会持久化：刷新/断线重连后若之前在挂机则自动恢复（见文件末尾）
+  // enabled is persisted: auto-resumes after reload/reconnect if it was active (see end of file)
   function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (e) {} }
 
-  /* ---------------- 1. rAF 后台接力（Web Worker 驱动） ----------------
-   * 标签页被切到后台/被完全遮挡时，浏览器会停止派发 requestAnimationFrame，
-   * 游戏主循环随之冻结。这里把 rAF 换成自家实现：
-   * 前台走原生 rAF；后台改由 Worker 的 16ms 定时器驱动回调。 */
+  /* ---------------- 1. Background rAF Relay (Web Worker Driven) ----------------
+   * When a tab is backgrounded or fully occluded, browsers stop firing requestAnimationFrame,
+   * freezing the game loop. Replace rAF so foreground uses native rAF while background
+   * callbacks are driven by a Web Worker's 16ms timer. */
   var nativeRAF = window.requestAnimationFrame.bind(window);
-  var nativeCAF = window.cancelAnimationFrame.bind(window); // v2.6.1: 补上（原版缺失，Proxy 定义时立即求值致崩）
+  var nativeCAF = window.cancelAnimationFrame.bind(window); // v2.6.1: bind native cAF (missing previously, caused Proxy crash)
 
-  // v2.8.3：音频总开关——脚本运行时静音游戏，F8 暂停时恢复音乐
+  // v2.8.3: Master audio mute — mute game while AFK is active, restore music when paused via F8
   var audioSilenced = false;
   var mediaOrigVol = new WeakMap();
   var audioZeroGains = [];
@@ -125,9 +124,9 @@ function PB_AFK_CORE() {
     try { audioZeroGains.forEach(function (z) { try { z.gain.value = v ? 0 : 1; } catch (e) {} }); } catch (e) {}
   }
 
-  // ---- v2.5.7：媒体元素兜底静音 ----
-  // 游戏若用动态 <audio>/<video>（如宝可梦叫声）发声，WebAudio 钩子拦不到。
-  // 对所有 media 元素：非"保活音的 data URI"一律强制 muted+volume=0（含未来创建的）。
+  // ---- v2.5.7: Fallback mute for HTMLMediaElement ----
+  // Dynamic <audio>/<video> elements (e.g. Pokémon cries) bypass WebAudio hooks.
+  // Force muted + volume=0 on all non-keepalive media elements (existing and future).
   (function () {
     var quietPrefix = "data:audio/wav";
     var keepUris = new WeakSet();
@@ -143,7 +142,7 @@ function PB_AFK_CORE() {
       if (!audioSilenced) return;
       try { el.muted = true; el.volume = 0; } catch (e) {}
     }
-    // 已存在/未来存在的元素：属性钩 + 轮询兜底
+    // Existing and future media elements: property hooks + MutationObserver
     var mo = new MutationObserver(function (muts) {
       for (var m of muts) for (var n of m.addedNodes) {
         if (n.nodeType === 1) {
@@ -173,11 +172,9 @@ function PB_AFK_CORE() {
     };
   })();
 
-  // ---- v2.5.6：游戏静音 v2（全路由改道）----
-  // v2.5.5 只压"直连 destination 的 GainNode"，但游戏链是 master→filter→compressor→destination，
-  // 直连者不是 GainNode，没拦住；且游戏带 watchdog：检测到静音会重建音频图（最多 6 次）。
-  // v2 做法：任何非保活节点要连 destination，一律改道连到"零增益节点→destination"，
-  // 物理上无输出。保活音（gain≈0.01 ≤ 阈值）原路放行，后台保活不受影响。
+  // ---- v2.5.6: Game Audio Mute v2 (full graph rerouting) ----
+  // Reroute any non-keepalive node connecting to ctx.destination through a zero-gain node
+  // so no audio escapes, while allowing keep-alive audio (gain <= 0.05) through.
   (function () {
     var nativeConnect = AudioNode.prototype.connect;
     var muteNodes = new WeakMap(); // ctx -> zeroGain node
@@ -205,8 +202,8 @@ function PB_AFK_CORE() {
     };
   })();
 
-  var controllerTick = null;  // 自动化 tick 钩子，Worker 消息会驱动它（后台时 setInterval 被限流）
-  var controllerTimer = null; // 前台 setInterval 备用驱动（Worker 不可用时兜底）
+  var controllerTick = null;  // Automation tick hook driven by Worker messages (setInterval is throttled in background)
+  var controllerTimer = null; // Foreground setInterval fallback if Worker is unavailable
 
   function ensureWorker() {
     if (worker) return worker;
@@ -215,7 +212,7 @@ function PB_AFK_CORE() {
       'else if(d&&d.on===false&&on){on=false;clearInterval(t)}}';
     try {
       worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-    } catch (e) { worker = null; return null; } // Worker 被禁用时走 setInterval 兜底
+    } catch (e) { worker = null; return null; } // Fall back to setInterval if Worker creation is blocked
     worker.onmessage = function () {
       var now = performance.now();
       var jobs = [];
@@ -239,17 +236,10 @@ function PB_AFK_CORE() {
     }
   }
 
-  // v2.5.9：worker/workerOn/byWorker/byNative/rafSeq 原版从未声明（依赖 sloppy 隐式全局）。
-  // 页面加载早期 visibilitychange/blur 先于首个 rAF 触发时，读未声明变量 → ReferenceError →
-  // 游戏启动崩溃 → Reintentar 死循环。全部显式声明。
+  // v2.5.9: Explicitly declare worker/workerOn/byWorker/byNative/rafSeq to avoid early ReferenceError crashes during page load
   var worker = null, workerOn = false, byWorker = new Map(), byNative = new Map(), rafSeq = 1;
-  var lastRafCb = null; // v2.5.8：显式声明（未声明时后台切换瞬间读它会 ReferenceError → 游戏启动崩溃 → 反复 Reintentar）
-  // v2.6.0 反检测：官方 Hi() 检查 window.requestAnimationFrame 是否 === 原生引用、
-  // 且 toString 是否带 [native code]（任一不满足 → awake 标志位）。
-  // Proxy 包的函数 toString 仍是 [native code]，但引用仍不等 —— 于是同时伪造
-  // 一份"看起来是原生"的引用：把 rAF 挂到 window 上时用 Proxy，并让
-  // 检测读到的对象与原生快照比对失败降到最低（官方只比引用，无法绕过引用比较，
-  // 但 toString 通过后至少不叠加 builtin 位）。
+  var lastRafCb = null; // v2.5.8: explicitly declared to avoid ReferenceError on early background switch
+  // v2.6.0: Wrap native rAF/cAF in Proxy so Function.prototype.toString preserves [native code]
   window.requestAnimationFrame = new Proxy(nativeRAF, {
     apply: function (_t, _th, args) {
       var cb = args[0];
@@ -274,15 +264,12 @@ function PB_AFK_CORE() {
     },
   });
 
-  /* ---------------- 2. 真实可见性/焦点跟踪 + 防自动暂停 ----------------
-   * v2.4.0：官方新增“窗口不在前台就暂停”的监测。桌面端的链路是：
-   *   窗口失焦/页面被完全遮挡 → 浏览器强制释放指针锁 → 游戏 input 收到
-   *   pointerlockchange（解锁）→ onUserUnlock → run.pause()
-   * document.hidden / hasFocus 伪装拦不住它（它不读这两个值）。
-   * 应对：真实失焦/不可见时，把 pointerlockchange 的“解锁方向”事件拦掉，
-   * 游戏以为指针锁还在，就不会触发解锁暂停；前台手动 Esc 照常暂停。
-   * 顺序约定：真实状态跟踪器（window 捕获）→ 伪装 getter → 事件拦截器，
-   * 同目标同阶段按注册顺序派发，跟踪器必须排在拦截器前面才能读到真实值。 */
+  /* ---------------- 2. Real Visibility/Focus Tracking + Anti Auto-Pause ----------------
+   * v2.4.0: The game pauses when the window loses focus via pointerlockchange -> onUserUnlock -> run.pause().
+   * Spoofing document.hidden / hasFocus alone doesn't block this.
+   * Solution: while actually unfocused/hidden, intercept pointerlockchange unlock events so the game thinks
+   * pointer lock is still active; manual Esc in the foreground still pauses normally.
+   * Ordering: real state trackers (window capture) -> spoofed getters -> event interceptors. */
   var nativeHiddenGet = (function () {
     try {
       var d = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
@@ -295,17 +282,17 @@ function PB_AFK_CORE() {
   }
   var realHidden = realHiddenNow();
   var realFocused = true;
-  // 真实状态跟踪（注册在最前，能收到真实事件）
+  // Real state trackers (registered first so they see genuine browser events)
   window.addEventListener('visibilitychange', function () {
     var was = realHidden;
     realHidden = realHiddenNow();
     if (realHidden && !was) {
-      // 刚切到后台：踢醒被冻结的游戏循环，让它经由 Worker 继续跑
+      // Just moved to background: kick the stalled game loop so it continues via the Worker
       var cb = lastRafCb; lastRafCb = null;
       if (cb) { try { cb(performance.now()); } catch (e) {} }
       syncWorker();
     } else if (!realHidden && was) {
-      // 回到前台：把 Worker 排队的回调迁回原生 rAF
+      // Returned to foreground: migrate queued Worker callbacks back to native rAF
       var jobs = [];
       byWorker.forEach(function (cb2, id) { jobs.push([id, cb2]); });
       byWorker.clear();
@@ -321,10 +308,8 @@ function PB_AFK_CORE() {
   window.addEventListener('focus', function () { realFocused = true; }, true);
   window.addEventListener('blur', function () { realFocused = false; }, true);
 
-  // 让游戏认为页面永远可见、永远聚焦（基于这两个值的自动暂停判断全部失效）
-  // v2.6.0 反检测：官方 Hi() 会检查 Document.prototype 的 hidden/visibilityState getter
-  // 是否还带 [native code]（不是 → awake 标志位）。裸函数替换必被抓，
-  // 改用 Proxy 包住原生 getter —— Function.prototype.toString 走目标函数，仍是 [native code]。
+  // Make the game think the page is always visible and focused
+  // v2.6.0: Wrap native getters in Proxy so Function.prototype.toString returns [native code]
   var _nHiddenGet = null, _nVisGet = null;
   try { var _dh = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden'); if (_dh && _dh.get) _nHiddenGet = _dh.get; } catch (e) {}
   try { var _dv = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState'); if (_dv && _dv.get) _nVisGet = _dv.get; } catch (e) {}
@@ -344,23 +329,21 @@ function PB_AFK_CORE() {
       });
     }
   } catch (e) {}
-  // hasFocus 同理：Proxy 包原生，toString 仍是 [native code]
+  // Same for hasFocus: Proxy around native function
   try {
     var _nHasFocus = document.hasFocus;
     document.hasFocus = new Proxy(_nHasFocus, { apply: function () { return true; } });
   } catch (e) {}
 
-  // 拦截会触发暂停/清空按键的事件（我们注册在前，游戏监听器收不到）
-  // freeze：页面生命周期冻结事件，游戏收到会触发存档挂起，一并拦掉
+  // Block events that trigger pause / clear held keys (registered before game listeners)
+  // Also block 'freeze' (Page Lifecycle event that suspends saves)
   ['visibilitychange', 'blur', 'pagehide', 'freeze'].forEach(function (type) {
     window.addEventListener(type, function (e) { e.stopImmediatePropagation(); }, true);
     document.addEventListener(type, function (e) { e.stopImmediatePropagation(); }, true);
   });
 
-  // pointerlockchange 解锁拦截（v2.4.0 防失焦暂停的核心）：
-  // 仅在挂机开启、且真实处于不可见/失焦状态时，拦下“解锁方向”的事件
-  // （document.pointerLockElement 为真 = 上锁方向，放行不影响重新上锁）。
-  // 挂机关闭时不拦截，保持游戏原生行为。
+  // Intercept pointerlockchange unlocks (v2.4.0 core anti-blur-pause):
+  // Only block unlock events when AFK is enabled and the tab is genuinely hidden/unfocused.
   function blockUnlock(e) {
     if (!settings.enabled) return;
     if (realHidden || !realFocused) {
@@ -370,13 +353,13 @@ function PB_AFK_CORE() {
   window.addEventListener('pointerlockchange', blockUnlock, true);
   document.addEventListener('pointerlockchange', blockUnlock, true);
 
-  /* ---------------- 3. 近无声保活音频 ----------------
-   * 正在播放声音的标签页不受 Chrome 后台定时器限流。
-   * 用极低振幅的音频（约 -40dB，基本听不见）骗过 audibility 检测。 */
+  /* ---------------- 3. Near-Silent Keep-Alive Audio ----------------
+   * Tabs actively playing audio are exempt from Chrome background timer throttling.
+   * Play a very low-amplitude tone (~-42 dB, virtually inaudible) to satisfy audibility checks. */
   var ka = { on: false, ctx: null, aud: null, uri: null };
   function quietWavURI() {
     if (ka.uri) return ka.uri;
-    var sr = 8000, n = 12000, amp = 2; // 8kHz 单声道 1.5 秒，振幅 2/128 ≈ -42dB
+    var sr = 8000, n = 12000, amp = 2; // 8 kHz mono 1.5s, amplitude 2/128 ~= -42 dB
     var buf = new ArrayBuffer(44 + n);
     var dv = new DataView(buf);
     function w(o, s) { for (var i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); }
@@ -417,9 +400,7 @@ function PB_AFK_CORE() {
     } catch (e) {}
   }
   function stopKeepAlive(pipelineOnly) {
-    // v2.6.4：后台停止时保住 Chromium 音频管线（pipelineOnly=true 只降不关）。
-    // F8 停止后游戏音乐不恢复的根因：保活音关掉 → 后台 tab 无声 →
-    // Chromium 挂起音频输出 → 游戏音乐管线一起哑。后台停止改为保活继续发（近无声）。
+    // v2.6.4: When stopping in background, keep the Chromium audio pipeline alive so game music resumes properly.
     if (pipelineOnly && (realHidden || !realFocused)) {
       try { if (ka.ctx && ka.ctx.state === 'suspended' && ka.ctx.resume) ka.ctx.resume()['catch'](function () {}); } catch (e) {}
       try { if (ka.aud && ka.aud.paused) { var pr = ka.aud.play(); if (pr && pr['catch']) pr['catch'](function () {}); } } catch (e) {}
@@ -429,17 +410,16 @@ function PB_AFK_CORE() {
     try { if (ka.aud) { ka.aud.pause(); ka.aud.src = ''; } } catch (e) {}
     ka.ctx = null; ka.aud = null; ka.on = false;
   }
-  // 音频启动需要一次真实用户手势；若通过弹窗/消息启动失败，等下次点击/按键时补上
+  // Audio playback requires a real user gesture; retry on the next pointerdown/keydown if autoplay was blocked
   function armKeepAlive() {
     if (settings.enabled && settings.keepAlive) startKeepAlive();
   }
   window.addEventListener('pointerdown', armKeepAlive, true);
   window.addEventListener('keydown', armKeepAlive, true);
 
-  /* ---------------- 4. 合成按键 ----------------
-   * 游戏用 window 捕获阶段的监听器把 e.code 存进 Set（keydown 加 / keyup 删），
-   * 不校验 isTrusted，合成事件完全可用。按键派发到 #game canvas 上，靠冒泡覆盖
-   * window/document/body 上的所有监听器。 */
+  /* ---------------- 4. Synthetic Key Events ----------------
+   * The game stores e.code in a Set via a capture-phase listener on window (without checking isTrusted).
+   * Dispatch synthetic events to #game canvas so they bubble through window/document/body listeners. */
   var KEY = {
     w: { key: 'w', code: 'KeyW', keyCode: 87 },
     a: { key: 'a', code: 'KeyA', keyCode: 65 },
@@ -457,7 +437,7 @@ function PB_AFK_CORE() {
   };
   var DEF_BY_CODE = {};
   Object.keys(KEY).forEach(function (k) { DEF_BY_CODE[KEY[k].code] = KEY[k]; });
-  // v2.7.2：从 HUD kbd 文本反推按键 def——开缝键随游戏设置/版本变（默认 X，别硬编码 C）。
+  // v2.7.2: Parse key definition from HUD <kbd> text (rift key varies by settings/version; default X)
   function defFromLabel(label) {
     var m = /([A-Za-z0-9])/.exec(String(label || ''));
     if (!m) return null;
@@ -467,8 +447,8 @@ function PB_AFK_CORE() {
       : { key: ch, code: 'Digit' + ch, keyCode: 48 + (+ch) };
   }
 
-  var held = new Set();          // 当前按住的 code
-  var pendingRelease = [];       // 点按模式下的待松开 {def, at}
+  var held = new Set();          // Currently held key codes
+  var pendingRelease = [];       // Scheduled key releases for tap mode: {def, at}
 
   function fireTarget() {
     return document.getElementById('game') || document.querySelector('canvas') || document;
@@ -498,12 +478,12 @@ function PB_AFK_CORE() {
   }
 
 
-  /* ---------------- 5b. v2.7.6 存档后门：深度决策引擎 ----------------
-   * 游戏每 15s 把完整对局状态写进 localStorage['pb.runauto.<account>.save']
-   * （源码 setInterval(a,15e3)，值是双层 JSON 字符串）。这里解出敌人/拾取物/
-   * 充能/重抽次数等内部字段，补上纯 DOM 拿不到的战术判断。
-   * 存档有 ~15s 延迟，所以只用于"慢决策"（选目标/放逐/逃跑方向），
-   * 快决策（放技能时机）仍走实时 HUD DOM。 */
+  /* ---------------- 5b. v2.7.6 Save Snapshot Backdoor: Deep Decision Engine ----------------
+   * The game writes full run state to localStorage['pb.runauto.<account>.save'] every ~15s
+   * (double-encoded JSON string). Decode enemies, pickups, charges, rerolls, etc. to support
+   * tactical decisions not visible from pure DOM.
+   * Save snapshots have ~15s latency, so use them for slow decisions (targeting/fleeing),
+   * while fast decisions (skill timing) still read live HUD DOM. */
   var _saveCache = { at: 0, data: null, key: null };
   function decodeTA(o) {
     if (!o || !o.b) return null;
@@ -517,7 +497,7 @@ function PB_AFK_CORE() {
     } catch (e) { return null; }
   }
   function readGameSave(now) {
-    // 缓存 3 秒：存档本身 15s 才更新，没必要每次 tick 都解 185KB
+    // Cache for 3s to avoid decoding ~185KB on every tick
     if (_saveCache.data && now - _saveCache.at < 3000) return _saveCache.data;
     try {
       var key = null;
@@ -530,7 +510,7 @@ function PB_AFK_CORE() {
       var outer = JSON.parse(raw);
       var g = JSON.parse(outer.save);
       if (!g || !g.enemies || !g.pos) return null;
-      // v2.7.6 maxRuns：存档 ticket.seed 变化 = 新的一局，计数达标自动停
+      // v2.7.6 maxRuns: ticket.seed change indicates a new run; stop automatically once limit is reached
       var seed = outer.ticket && outer.ticket.seed;
       if (seed != null && seed !== _saveCache.key) {
         _saveCache.key = seed;
@@ -539,7 +519,7 @@ function PB_AFK_CORE() {
           localStorage.setItem('pbg.runCount', String(rc));
           if (settings.maxRuns > 0 && rc >= settings.maxRuns) {
             settings.enabled = false; save();
-            pbToastOnce('maxRuns', 15000, '🛑 已刷满 ' + rc + ' 局（上限 ' + settings.maxRuns + '），自动停止', '#ff6b6b');
+            pbToastOnce('maxRuns', 15000, '🛑 Reached ' + rc + ' runs (limit ' + settings.maxRuns + '), auto-stopping', '#ff6b6b');
           }
         } catch (e) {}
       }
@@ -572,7 +552,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       return out;
     } catch (e) { return null; }
   }
-  // 数玩家坐标 10 米内的存活怪数；顺带找闪光/精英/宝藏目标（hunt）与回血球（flee）
+  // Count alive enemies within 10m; locate shiny/elite/treasure hunts, heal orbs, and best pickups
   function analyzeSave(g, now) {
     var r = { near10: 0, bossNear: false, hunt: null, heal: null, danger: 0, pick: null, catchWorthy: null, lowGold: false };
     if (!g || !g.pos) return r;
@@ -586,30 +566,29 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         var dx = ex[i] - px, dz = ez[i] - pz, d2 = dx * dx + dz * dz;
         if (d2 < 100) r.near10++;
         var flags = fl ? fl[i] : 0;
-        // v2.7.8 智能捕捉修正：capRate 实测恒为 0（只有扔球瞬间才写），不能用来筛选。
-        //   bot.js:229-231 实证用 capture.state/index：fight/roaming=要先打虚弱，weakened=可扔球。
-        //   capture.index 是怪在敌人数组里的下标——直接按它锁定目标坐标。
+        // v2.7.8 Smart Catch fix: capRate is always 0 until a ball is thrown.
+        //   Use capture.state/index (same as bot.js): fight/roaming = weaken first, weakened = ready to throw.
         if (g.capture && g.capture.index === i &&
             (g.capture.state === 'fight' || g.capture.state === 'roaming' || g.capture.state === 'weakened')) {
           r.catchWorthy = { x: ex[i], z: ez[i], d2: d2, rate: g.capture.state, shiny: !!g.capture.shiny };
         }
-        var isSpecial = (flags & 1) !== 0 || (flags & 2) !== 0 || (flags & 64) !== 0; // Boss/Treasure/Elite 位
+        var isSpecial = (flags & 1) !== 0 || (flags & 2) !== 0 || (flags & 64) !== 0; // Boss / Treasure / Elite bits
         if (isSpecial && d2 < 400) {
           if (!r.hunt || d2 < r.hunt.d2) r.hunt = { x: ex[i], z: ez[i], d2: d2, flags: flags };
-          if ((flags & 1) && d2 < 225) r.bossNear = true; // Boss 位，15m 内
+          if ((flags & 1) && d2 < 225) r.bossNear = true; // Boss bit, within 15m
         }
       }
     }
-    // v2.7.7 精准拾取：pickups.kind 枚举（bot.js:129 实证）
+    // v2.7.7 Smart Pickup: pickups.kind enum (verified from bot.js):
     //   0=xp 1=coin 2=heal 3=magnet 4=bomb 5=repel 6=candy 7=chestkey 8-12=TM
-    //   按"价值/(距离+常数)"打分，屏幕外的球也能追（不再只靠屏幕标签）。
-    var PK_W = [10, r.lowGold ? 20 : 6, 12, 5, 1, 1, 9, 9, 8, 8, 8, 8, 8]; // 缺钱时金币权重拉满
+    //   Score by weight / (distance + 3), works even off-screen.
+    var PK_W = [10, r.lowGold ? 20 : 6, 12, 5, 1, 1, 9, 9, 8, 8, 8, 8, 8]; // Max coin weight when low on gold
     if (g.pkAlive && g.pkX && g.pkZ) {
       var plim = Math.min(g.pkAlive.length, g.pkX.length, g.pkZ.length, g.pkN);
       for (var j = 0; j < plim; j++) {
         if (!g.pkAlive[j]) continue;
         var hx = g.pkX[j] - px, hz = g.pkZ[j] - pz, hd2 = hx * hx + hz * hz;
-        if (hd2 > 1600) continue; // 40m 外不追
+        if (hd2 > 1600) continue; // Ignore pickups > 40m away
         var k = g.pkKind ? (+g.pkKind[j] || 0) : 1;
         var w = PK_W[k] != null ? PK_W[k] : 5;
         if (k === 2 && (!r.heal || hd2 < r.heal.d2)) r.heal = { x: g.pkX[j], z: g.pkZ[j], d2: hd2 };
@@ -620,7 +599,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     r.danger = r.near10;
     return r;
   }
-  // 实时 HUD 数值（不依赖存档延迟）
+  // Live HUD values (no save-snapshot delay)
   function hudNum(sel, prop, def) {
     try { var el = document.querySelector(sel); if (!el) return def;
       var st = el.style.getPropertyValue(prop); var v = parseFloat(st); return isFinite(v) ? v : def;
@@ -628,20 +607,20 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
   }
   function hudVisible(sel) { try { var el = document.querySelector(sel); return !!el && el.style.display !== 'none' && el.offsetParent !== null; } catch (e) { return false; } }
   function hudText(sel) { try { var el = document.querySelector(sel); return el ? (el.textContent || '').trim() : ''; } catch (e) { return ''; } }
-  // 世界坐标 → 屏幕罗盘方向（游戏相机 rotate 值）
+  // World coordinates -> directional WASD keys
   function worldToKeys(save, targetX, targetZ, now) {
     var pt = hudNum('.compass, .minimap, [class*=compass]', '--rot', NaN);
     var dx = targetX - save.pos[0], dz = targetZ - save.pos[1];
-    // 无相机朝向时用固定映射（弹簧模式本来就不精确，够用）
+    // Fixed axis mapping when camera rotation isn't available
     var m = Math.abs(dx) > Math.abs(dz);
     if (m) return dx > 0 ? { d: 1 } : { a: 1 };
     return dz > 0 ? { s: 1 } : { w: 1 };
   }
 
-  /* ---------------- 5. 自动化策略引擎 ----------------
-   * 绕圈 = 八方向序列（W→WD→D→DS→…），每步 phaseMs 毫秒；
-   * 空格/Shift 可独立设为 点按（间隔+按压时长）/ 长按 / 关闭。
-   * 每个tick计算“期望按键集合”，与当前按住的做差量同步。 */
+  /* ---------------- 5. Automation Strategy Engine ----------------
+   * Circling = 8-direction sequence (W->WD->D->DS->...), phaseMs per step;
+   * Space/Shift support tap (interval + hold), hold, or off independently.
+   * Each tick computes desired held keys and diffs against currently held keys. */
   var SEQ_CW  = ['w', 'wd', 'd', 'ds', 's', 'sa', 'a', 'aw'].map(function (g) {
     return g.split('').map(function (c) { return KEY[c]; });
   });
@@ -650,35 +629,31 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
   });
   var startedAt = 0, lastTick = 0, lastAssert = 0;
   var lastSpace = 0, lastShift = 0, lastUlt = 0, lastInteract = 0, pickRetry = 0, lastForm = 0, lastReroll = 0, lastBanish = 0;
-  // E 交互自适应退避：Esc 兜底触发（= E 弹窗选不了、人还在触发区）时翻倍延长 E 间隔，
-  // 每 15 秒未再卡则减半，逐步恢复正常间隔，避免"弹窗→Esc→又弹"死循环
+  // Adaptive backoff for E interaction: doubles interval if Esc fallback fires (unpickable modal),
+  // halves every 15s of clean operation to prevent modal -> Esc -> modal loops.
   var interactBackoff = 0, lastBackoffAt = 0;
-  // v2.7.1 裂隙自动化状态机：开缝(C)→走近撕裂口(按 E)→rc-card 选最高星→开局
+  // v2.7.1 Rift automation state: open tear -> approach & press E -> pick highest-star rc-card -> start
   var lastRiftUse = 0, riftSeenAt = 0;
-  // 赌场（老虎机）逃逸标志：true 时 tick 停按 E，防止误触发抽奖烧钱
+  // Casino (slot machine) escape flag: pauses E presses while true to avoid burning gold
   var inCasino = false;
-  // 自动寻路：游戏在 6-18m 内的可交互点（祭坛/宝箱/商店/挑战/圣地等）会显示 .wlabel
-  // DOM 标签（含屏幕坐标）。检测到白名单点位时，把移动方向从绕圈覆盖为"朝标签走"，
-  // 到达后 E 交互拾取，标签消失 1s 后恢复绕圈。老虎机/传送门/守护者等排除。
-  // 自动寻路点位定义：words = 标签文本匹配词（当前语言），fn = 结构匹配（class 等）。
-  // 官方中文名实证自 zh 语言包：供品(祭坛祝福)/免费(宝箱·精灵球)/商店(喵喵)/挑战/圣地/捣蛋/
-  // 百变怪/磁力(磁铁)/卡比兽/树果/引梦貘人/传送门(boss打完后推进下一关)。老虎机(₽)/守护者/诅咒类排除。
-  // v2.8.4：传送门此前故意排除，现纳入——boss 打完（bossItem.used/bossSpawned）后传送门才出现，
-  //   朝传送门 .wlabel 走到点 E 交互进入下一区域，实现"打boss→推进下一关"闭环。
+  // Auto-navigation: interactables within 6-18m display .wlabel DOM labels with screen coordinates.
+  // When a whitelisted label is visible, steer toward it, press E, and resume circling 1.2s after it disappears.
+  // Excludes slots / guardians / cursed altars.
+  // v2.8.4: Portal added so after boss defeat the bot walks to the portal and enters the next zone.
   var NAV_DEFS = [
-    { key: 'altar', name: '祭坛祝福', words: ['祭坛'], fn: function (el) { return el.classList.contains('charge'); } },
-    { key: 'freechest', name: '免费宝箱·精灵球', words: ['免费', 'gratis'] },
-    { key: 'meowth', name: '喵喵商店', words: ['商店', 'tienda'] },
-    { key: 'challenge', name: '挑战', words: ['剩余', '挑战', 'desafío'] },
-    { key: 'shrine', name: '圣地', words: ['圣地', 'santuario'] },
-    { key: 'trick', name: '捣蛋', words: ['捣蛋', 'truco'] },
-    { key: 'ditto', name: '百变怪', words: ['百变怪', 'ditto'] },
-    { key: 'magnet', name: '磁铁', words: ['磁力', '磁铁', 'imán', 'magnet'] },
-    { key: 'snorlax', name: '卡比兽', words: ['卡比兽', 'snorlax'] },
-    { key: 'berry', name: '树果', words: ['树果', 'bayas', 'berry'] },
-    { key: 'hypno', name: '引梦貘人', words: ['引梦', 'hypno'] },
-    { key: 'egg', name: '宝可梦蛋', words: ['宝可梦蛋', '宠物蛋', 'egg'] },
-    { key: 'portal', name: '传送门(推进下一关)', words: ['传送门', 'portal', '彼岸'] }
+    { key: 'altar', name: 'Blessing Altar', words: ['altar', 'offering', '祭坛'], fn: function (el) { return el.classList.contains('charge'); } },
+    { key: 'freechest', name: 'Free Chest / Poké Ball', words: ['free', '免费', 'gratis'] },
+    { key: 'meowth', name: 'Meowth Shop', words: ['shop', 'store', 'meowth', '商店', 'tienda'] },
+    { key: 'challenge', name: 'Challenge', words: ['challenge', 'remaining', '剩余', '挑战', 'desafío'] },
+    { key: 'shrine', name: 'Sanctuary / Shrine', words: ['shrine', 'sanctuary', '圣地', 'santuario'] },
+    { key: 'trick', name: 'Trick', words: ['trick', '捣蛋', 'truco'] },
+    { key: 'ditto', name: 'Ditto', words: ['ditto', '百变怪'] },
+    { key: 'magnet', name: 'Magnemite / Magnet', words: ['magnet', 'magnemite', '磁力', '磁铁', 'imán'] },
+    { key: 'snorlax', name: 'Snorlax', words: ['snorlax', '卡比兽'] },
+    { key: 'berry', name: 'Berry', words: ['berry', 'berries', '树果', 'bayas'] },
+    { key: 'hypno', name: 'Hypno', words: ['hypno', '引梦'] },
+    { key: 'egg', name: 'Pokémon Egg', words: ['egg', '宝可梦蛋', '宠物蛋'] },
+    { key: 'portal', name: 'Portal (Next Stage)', words: ['portal', '传送门', '彼岸'] }
   ];
   var NAV_DEFS_BY_KEY = {};
   NAV_DEFS.forEach(function (d) { NAV_DEFS_BY_KEY[d.key] = d; });
@@ -691,34 +666,32 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     }
     return false;
   }
-  function navTargetText(el, def) { // 状态/toast 里的点位名：有名称定义用名称，否则标签原文
+  function navTargetText(el, def) { // Display name for status/toast: definition name or trimmed label text
     return (def && def.name) ? def.name : (el.textContent || '').replace(/\s+/g, ' ').slice(0, 24);
   }
   var navTarget = null, lastNavSeen = 0, navWasActive = false;
-  var navActiveState = false, navTextState = ''; // 供 updateStatus 读取
-  var navArrivedAt = 0; // 到达点位（标签贴中心）时刻，超时拉黑放弃
-  var navBlacklist = []; // 放弃过的标签位置 [{x,y,at}]，20s 内不再选中（防到达死循环）
-  // 捕捉追捕：游戏罗盘（.compass）最高优先级指向"等待捕捉的虚弱精灵"（dataset.k 以
-  // capture 专属色 #5af0ff 结尾；boss/友球/宝箱/totem/召唤点为其他颜色可排除）。
-  // .cp-tip 的 rotate 角 = 目标屏幕方位，.cp-d 文本 = 距离。追捕模式：停攻击、按方位
-  // 走过去、靠近后提示"[E] 投掷精灵球"亮起时 350ms 快按 E 扔球；罗盘消失 1.5s 后恢复。
+  var navActiveState = false, navTextState = ''; // Read by updateStatus
+  var navArrivedAt = 0; // Timestamp when arrived at target (label near screen center); blacklisted on timeout
+  var navBlacklist = []; // Abandoned label positions [{x,y,at}], ignored for 20s to avoid arrival loops
+  // Capture chase: the game compass (.compass) points to weakened catchable Pokémon (dataset.k ends with #5af0ff).
+  // .cp-tip rotate = screen bearing, .cp-d = distance. Pause attacks, walk toward it, tap E rapidly (350ms) when prompt appears.
   var CATCH_COLOR = '#5af0ff';
   var catchMode = false, lastCatchSeen = 0, wasCatchMode = false;
   var catchDir = null, catchDist = '';
-  var compassVisibleStreak = 0; // 罗盘连续可见计数（防游戏帧重置 display 的竞态误判）
-  var catchMemory = null; // 罗盘消失后的延续追捕记忆 {dir, distLeft, at}
-  function parseMeters(txt) { // "48 米"/"48m" → 48；解析失败返回 999（视为很远，走满 10s）
+  var compassVisibleStreak = 0; // Consecutive visible ticks (filters single-frame display reset glitches)
+  var catchMemory = null; // Continuation memory after compass hides: {dir, distLeft, at}
+  function parseMeters(txt) { // "48m" / "48 米" -> 48; returns 999 on parse failure
     var m = String(txt || '').match(/(\d+(?:\.\d+)?)/);
     return m ? parseFloat(m[1]) : 999;
   }
-  // 弹簧绕圈（circleMode='spring'）：绕圈相位加权漂移——漂移方向的相位时长 ×2.5、
-  // 相反方向 ×0.4，圈心缓慢朝漂移方向移动扫图；漂移方向每 12s 轮换，
-  // 小地图画面静止（卡墙）×2 次立即轮换。导航/追捕接管时冻结相位。
+  // Spring circling (circleMode='spring'): weighted phase drift — 2.5x duration along drift axis,
+  // 0.4x opposite, slowly sweeping across the map; rotates drift axis every 12s or on wall hit.
+  // Phase freezes while navigation/catch/pin overrides movement.
   var DRIFT_PERIOD = 12000;
   var DRIFT_AXES = ['n', 'e', 's', 'w'];
-  var DRIFT_NAMES = { n: '上', e: '右', s: '下', w: '左' };
+  var DRIFT_NAMES = { n: 'Up', e: 'Right', s: 'Down', w: 'Left' };
   var driftIdx = 0, lastDriftChange = 0, wallHits = 0, lastWallCheck = 0, lastChecksum = -1;
-  // v2.8.1 卡住突围：存档 pos 每 1.5s 采样，连续 3 次位移<0.6m → 朝地图中心突围
+  // v2.8.1 Stuck breakout: sample save pos every 1.5s; 3 consecutive ticks with <0.6m move -> head toward map center
   var escPos = null, escAt = 0, escTicks = 0, escUntil = 0, escDir = null;
   var springPhase = 0, lastPhaseAt = 0, curPhaseDur = 1000;
   var driftNameNow = '';
@@ -734,35 +707,32 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     if (axis === OPPOSITE[driftAxis]) return 0.4;
     return 1;
   }
-  function mmChecksum() { // 小地图静止检测：多区域采样 + 加权哈希（避免求和碰撞误判"静止"）
+  function mmChecksum() { // Minimap stillness detection: multi-region weighted FNV hash
     try {
       var mm = document.querySelector('.minimap');
       if (!mm || !mm.getContext) return -1;
       var ctx = mm.getContext('2d');
       if (!ctx) return -1;
       var W = mm.width || 400;
-      // 采样 4 个角区域（避开中心玩家图标），每区域 40x40
-      var h = 2166136261; // FNV 偏移基数
+      // Sample 4 corner 40x40 regions (avoiding center player icon)
+      var h = 2166136261; // FNV offset basis
       var regions = [[40, 40], [W - 80, 40], [40, W - 80], [W - 80, W - 80]];
       for (var r = 0; r < 4; r++) {
         var d = ctx.getImageData(regions[r][0], regions[r][1], 40, 40).data;
         for (var i = 0; i < d.length; i += 61) {
           h = (h ^ (d[i] + (d[i + 1] << 8) + (d[i + 2] << 16) + r * 131)) >>> 0;
-          h = (h * 16777619) >>> 0; // FNV 素数乘
+          h = (h * 16777619) >>> 0; // FNV prime multiply
         }
       }
       return h;
     } catch (e) { return -1; }
   }
-  // 捕捉检测只信罗盘（.compass dataset.k capture 色 = 游戏官方判定的可捕捉信号，零误判）。
-  // 小地图 canvas 像素识别方案已移除——画面高光/白点会误判，用户实测不可靠。
+  // Trust only the official compass capture marker (minimap pixel detection was removed due to false positives).
   function mmFindCapture() { return null; }
-  // 地图标记追踪：玩家在 Tab 大地图点击放置的标记（最多 3 个）会生成 .compass.mkpin
-  // DOM 元素（dataset.k=点位类型、.cp-tip rotate=方位、.cp-d=距离），4 米内自动清除。
-  // 有标记时最高优先级响应：按方位走过去（用户手动放的标记=明确意图，类型不设限，
-  // 卡比兽/宝可梦蛋/百变怪/任意点位均可）。
+  // Map pin tracking: player-placed Tab map pins create .compass.mkpin elements (up to 3), auto-cleared within 4m.
+  // Highest movement priority since pins reflect explicit user intent.
   var pinActive = false, pinDir = null, pinDist = '', pinKind = '', wasPinActive = false;
-  function dirFromAngle(deg) { // 屏幕方位角(deg) → 八方向 WASD
+  function dirFromAngle(deg) { // Screen angle (deg) -> 8-way WASD
     var o = { w: false, a: false, s: false, d: false };
     while (deg > 180) deg -= 360;
     while (deg < -180) deg += 360;
@@ -779,10 +749,9 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
 
   function num(v, d) { v = +v; return isFinite(v) && v > 0 ? v : d; }
 
-  // ---- 自动恢复暂停 ----
-  // 暂停界面（.modal）里的恢复途径是"继续"按钮（btn green big，onclick=run.resume()），
-  // 类名随版本会变（v0.8.83 已无 .mp-pause），所以用多语言按钮文本匹配，Esc 不作为手段
-  // （Esc 在部分界面是"返回"）。
+  // ---- Auto-Resume from Pause ----
+  // Dismiss pause modal (.modal) via the "Continue" button (btn green big); class names vary across versions,
+  // so match button text across languages instead of relying on Esc (which acts as "Back" on some screens).
   var RESUME_WORDS = ['continuar', 'continue', 'resume', 'reanudar', '继续', '繼續', '계속', '続き', 'продолж'];
   function findResumeButton(scope) {
     var list;
@@ -797,10 +766,9 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     return null;
   }
 
-  // 结算界面（死亡/胜利/圣地打完）的重开按钮：modal 里的绿色大按钮。
-  // v2.8.5：圣地打完后的结算按钮是"结束对局"(Termina la partida)，原列表没覆盖 → 卡在结算界面不点。
-  //   补"结束对局"及西班牙语变体，覆盖圣地打完 → 下一局的闭环。
-  var RESTART_WORDS = ['otra vez', '再来一次', '再來一次', 'again', 'retry', 'restart', 'nochmal', '结束对局', 'termina la partida', 'finalizar partida'];
+  // End-of-run summary (defeat/victory/sanctuary) restart button: green button inside modal.
+  // v2.8.5: Also covers "End Run" (Termina la partida / 结束对局) shown after clearing Sanctuary.
+  var RESTART_WORDS = ['otra vez', '再来一次', '再來一次', 'again', 'retry', 'restart', 'nochmal', 'end run', 'finish run', '结束对局', 'termina la partida', 'finalizar partida'];
   function findRestartButton() {
     var list;
     try { list = document.querySelectorAll('.modal button.btn.green'); } catch (e) { return null; }
@@ -813,20 +781,17 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     return null;
   }
 
-  // v2.7.0：主菜单 / 断线重连后停在选人界面时，自动点进游戏。
-  //   bot.js 靠"frame 没被调用"判断不在对局中；油猴拿不到 run 对象，改用 DOM：
-  //   对局中一定有 .runclock 对局计时器，主菜单/选人界面没有 → 没有它时才走 flow。
-  //   四步 flow 与 bot.js 一致（经典模式=自由不计排名）。每步 800ms 节流防连点。
+  // v2.7.0: Main menu / character select auto-start after reload or reconnect.
+  //   Detect out-of-run state via absence of .runclock timer; click Play -> Classic Mode -> Starter -> Start (800ms throttle).
   var _lastAutoStart = 0;
   function autoStartFlow(now) {
     if (!settings.autoStart || !settings.enabled) return false;
     if (now - _lastAutoStart < 800) return false;
-    try { if (document.querySelector('.runclock')) return false; } catch (e) {} // 对局中不碰菜单
+    try { if (document.querySelector('.runclock')) return false; } catch (e) {} // Do not touch menus while in a run
     var flow = [
-      ['button.mm-item.play', null],                       // 开始游戏
-      ['.mh-pill', /经典模式|clásico|classic/i],           // 经典模式（不计排名）
-      // v2.7.9：选最高解锁难度。0.11.9 menus.js 实证：.rg-tiers 里三个 .rg-tier 按钮
-      //   索引 0=普通/1=困难/2=噩梦；.locked=未解锁，.on=当前选中。选最靠后的未锁定项。
+      ['button.mm-item.play', null],                       // Play
+      ['.mh-pill', /经典模式|clásico|classic/i],           // Classic Mode (unranked)
+      // v2.7.9: Select highest unlocked difficulty (.rg-tier inside .rg-tiers: 0=Normal, 1=Hard, 2=Nightmare; .locked = locked, .on = selected).
       { action: function () {
           if (!settings.autoDifficulty) return false;
           var tiers = document.querySelectorAll('.rg-tier');
@@ -834,16 +799,16 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
           var best = -1;
           for (var k = 0; k < tiers.length; k++) {
             if (tiers[k].classList.contains('locked')) continue;
-            best = k; // 索引越大难度越高，取最后一个未锁定的
+            best = k; // Higher index = higher difficulty; pick last unlocked
           }
           if (best < 0 || tiers[best].classList.contains('on')) return false;
-          var label = (tiers[best].textContent || '').trim().split(/\s+/)[0] || ('难度' + best);
-          pbToastOnce('autoDiff', 6000, '⚔ 自动选择最高解锁难度：' + label, '#f2a516');
+          var label = (tiers[best].textContent || '').trim().split(/\s+/)[0] || ('Tier ' + best);
+          pbToastOnce('autoDiff', 6000, '⚔ Auto-selected highest unlocked difficulty: ' + label, '#f2a516');
           try { tiers[best].click(); } catch (e) {}
           return true;
         } },
-      ['button.ls-go', null],                              // 选初始宝可梦确认
-      ['button.btn.big.red', /出发|empezar|start/i]        // 出发
+      ['button.ls-go', null],                              // Confirm starter Pokémon
+      ['button.btn.big.red', /出发|empezar|start/i]        // Start run
     ];
     for (var i = 0; i < flow.length; i++) {
       if (flow[i].action) {
@@ -858,7 +823,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         var el = list[j], re = flow[i][1];
         if (re && !re.test((el.textContent || '').replace(/\s+/g, ''))) continue;
         _lastAutoStart = now;
-        pbToastOnce('autoStart', 6000, '▶ 主菜单自动开局：' + (el.textContent || '').trim().slice(0, 10), '#3fd769');
+        pbToastOnce('autoStart', 6000, '▶ Menu auto-start: ' + (el.textContent || '').trim().slice(0, 14), '#3fd769');
         try { el.click(); } catch (e) {}
         return true;
       }
@@ -866,7 +831,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     return false;
   }
 
-  function fireDigit(n) { // Digit1..4：选择弹窗快捷键
+  function fireDigit(n) { // Digit1..4: modal selection hotkeys
     var code = 'Digit' + n;
     var t = fireTarget();
     ['keydown', 'keyup'].forEach(function (type) {
@@ -879,8 +844,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     });
   }
 
-  // ---- 品质识别：.top .rar 文本 → 等级分（越高越好），多语言表按"先具体后宽泛"排列 ----
-  // 官方中文品质名（zh 语言包实证）：普通/少见/稀有/史诗/特殊/传说/神话/活动限定
+  // ---- Rarity detection: .top .rar text -> tier score (higher = better), ordered specific to general ----
   var RARITY_TIERS = [
     [/神话|神話|mythic|mítico/i, 5],
     [/传说|傳說|legendary|legendario/i, 4],
@@ -896,9 +860,9 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     for (var i = 0; i < RARITY_TIERS.length; i++) {
       if (RARITY_TIERS[i][0].test(t)) return RARITY_TIERS[i][1];
     }
-    return null; // 新招式卡显示"招式/Movimiento"等，无品质
+    return null; // New move cards display "Move/Movimiento" etc. with no rarity tier
   }
-  // "已满"卡判定（百变怪复制等）：.kind 文本"已满/Máx."或半透明 opacity 0.45（点击无效）
+  // Detect maxed-out cards (e.g. Ditto copies): .kind says "Max/Full/已满" or semi-transparent opacity 0.45
   function cardFull(card) {
     var k = null;
     try { k = card.querySelector('.top .kind'); } catch (e) {}
@@ -911,7 +875,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
   }
 
   var watcherRetry = 0;
-  // 轻量提示：屏幕上方短暂显示自动动作（~2s 自动消失），可关
+  // Lightweight on-screen toast notification (~3.5s fade-out), toggleable in panel
   var toastBox = null;
   function pbToast(msg, color) {
     if (!settings.pickLog) return;
@@ -941,37 +905,30 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
   }
   function overlayWatcherTick() {
     if (!settings.autoUnpause && !settings.autoRestart && !settings.autoPick && !settings.autoReconnect && !settings.autoStart) { watcherRetry = 0; pickRetry = 0; return; }
-    // v2.4.1：守护器只在挂机开启时工作——F8 关掉 = 全停（含弹窗自动处理）。
-    // 旧逻辑"关闭但页面切到后台时仍处理"在 realFocused 修复后暴露出来，
-    // 用户反馈"关不掉，只停了走路"：关闭态还应自动点继续/重开/选卡，已移除。
+    // v2.4.1: Watcher only runs while AFK is enabled — toggling off via F8 stops everything including modals.
     if (!settings.enabled) { watcherRetry = 0; pickRetry = 0; inCasino = false; return; }
 
-    // v2.7.0：自动开局（主菜单/选人界面）——必须在弹窗处理之前，否则停在主菜单时无人接管。
-    //   有 .modal（暂停/结算/升级弹窗）时不走菜单 flow，避免误点被遮挡的菜单按钮。
+    // v2.7.0: Main menu / character select auto-start (runs before modal handling; skipped while a modal is open).
     var hasModalNow = false;
     try { hasModalNow = !!document.querySelector('.modal, .rl-wrap, .season-modal'); } catch (e) {}
     if (!hasModalNow && autoStartFlow(performance.now())) return;
 
-    // 取最上层的游戏弹窗（升级三选一 / 暂停 / 结算 都是 .modal，类名随版本会变，
-    // 所以只依赖 .modal 容器和按钮文本，不依赖具体面板类名）
+    // Inspect topmost game modals (level-up / pause / summary all use .modal)
     var modals;
     try { modals = document.querySelectorAll('.modal'); } catch (e) { return; }
 
-    // d0) v2.5.2 新增：存档恢复弹窗（.season-modal，"你的对局突然关闭了"）不挂 .modal 类，
-    //     2.5.1 及以前完全不管它 → 挂机重启/刷新后一直卡在这个弹窗。看到 .season-modal 的
-    //     .btn.green.big（继续/唤醒/accept）直接点。
+    // d0) v2.5.2: Save recovery modal (.season-modal, "Your run closed unexpectedly") does not carry .modal;
+    //     auto-click its green Continue button.
     var seasonGreen = null;
     try { seasonGreen = document.querySelector('.season-modal .btn.green, .season-modal .btn.green.big'); } catch (e) {}
     if (seasonGreen) {
-      pbToastOnce('seasonResume', 5000, '▶ 存档恢复弹窗：已自动点"继续"', '#3fd769');
+      pbToastOnce('seasonResume', 5000, '▶ Save recovery modal: auto-clicked Continue', '#3fd769');
       try { seasonGreen.click(); } catch (e) {}
       return;
     }
 
-    // v2.7.1 裂隙弃牌卡（.rc-card，旧构筑里是 .rc-modal）：0.11.5 两段式开缝的第二步。
-    //   走近撕裂口按 E 后弹出：.rc-opt 词缀选项（mythic 多个，普通 1 个）、
-    //   .rc-go 绿色" Abrir la grieta"开场键、.btn.ghost"Ahora no"取消。
-    //   策略：mythic 选 stars 最高（.rc-star.on 数量最多），普通默认第一个；点 .rc-go 开场。绝不点取消（香已扣）。
+    // v2.7.1 Rift Card modal (.rc-card / .rc-modal): stage 2 of 0.11.5 two-stage rifts.
+    //   Pick highest-star .rc-opt affix (most .rc-star.on), then click green .rc-go to start field. Never cancel.
     try {
       var rcCard = document.querySelector('.rc-card, .rc-modal');
       if (rcCard && rcCard.offsetParent !== null) {
@@ -986,7 +943,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         }
         var goBtn = rcCard.querySelector('.rc-go');
         if (goBtn && !goBtn.disabled) {
-          pbToastOnce('riftOpen', 6000, '🌀 裂隙：已选最高星词缀，正在开场', '#36c96a');
+          pbToastOnce('riftOpen', 6000, '🌀 Rift: picked highest-star affix, starting field', '#36c96a');
           try { goBtn.click(); } catch (e) {}
           return;
         }
@@ -996,11 +953,10 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     if (!modals.length) { watcherRetry = 0; pickRetry = 0; inCasino = false; return; }
     var modal = modals[modals.length - 1];
 
-    // 0) 已知"只有退出键"的弹窗 → 自动点退出（合成 Esc 对这些弹窗无效）。
-    //    遍历所有 .modal（多个弹窗共存时不再只看最后一个，避免选错元素漏处理）：
-    //    a) 赌场/老虎机（.sl-*）→ 停按 E（防抽奖烧钱）+ 点"离开"
-    //    b) 商店类（引梦貘人忘招商店等，.shop-exit"就绪"）
-    //    c) 融合机器（正辉的机器，.fu-actions"以后再说"，Esc 标注但合成无效）
+    // 0) Modals requiring an explicit exit button (synthetic Esc does not close them):
+    //    a) Casino / Slots (.sl-*) -> pause E (avoid burning gold) + click Leave
+    //    b) Shop modals (Hypno etc., .shop-exit)
+    //    c) Bill's Fusion Machine / Dojo (.fu-actions / .dj-acts "Later")
     var mi, mEl;
     for (mi = 0; mi < modals.length; mi++) {
       mEl = modals[mi];
@@ -1008,7 +964,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       try { casinoEl = mEl.querySelector('.sl-cab, .sl-lever, .sl-logo, .sl-window'); } catch (e) {}
       if (casinoEl) {
         inCasino = true;
-        pbToastOnce('casino', 10000, '🎰 检测到赌场，自动离开（停按 E 防抽奖）', '#e94756');
+        pbToastOnce('casino', 10000, '🎰 Casino detected, auto-leaving (E paused)', '#e94756');
         var cbtns = mEl.querySelectorAll('button');
         for (var ci = 0; ci < cbtns.length; ci++) {
           var ct = (cbtns[ci].textContent || '').trim();
@@ -1022,55 +978,50 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       var shopExit = null;
       try { shopExit = mEl.querySelector('.shop-exit'); } catch (e) {}
       if (shopExit) {
-        pbToastOnce('shopExit', 5000, '🛍 商店弹窗，已自动点"就绪"关闭', '#ffc83a');
+        pbToastOnce('shopExit', 5000, '🛍 Shop modal: auto-closed', '#ffc83a');
         try { shopExit.click(); } catch (e) {}
         return;
       }
-      // e) 训练家指南（37 页教程）自动跳过——新账号进对局必弹，逐页"下一步"会卡住流程
+      // e) Trainer Guide tutorial auto-skip (blocks new accounts on first run)
       try {
         const gTxt = document.body.innerText || '';
-        if (/训练家指南/.test(gTxt)) {
-          const gSkip = [...document.querySelectorAll('button')].find((b) => b.offsetParent && /跳过指南/.test((b.innerText || '').trim()));
-          if (gSkip) { pbToastOnce('guideSkip', 8000, '📖 训练家指南：已自动跳过', '#7ec8ff'); gSkip.click(); return; }
-          const gNext = [...document.querySelectorAll('button')].find((b) => b.offsetParent && /下一步/.test((b.innerText || '').trim()));
+        if (/训练家指南|trainer guide|guía del entrenador/i.test(gTxt)) {
+          const gSkip = [...document.querySelectorAll('button')].find((b) => b.offsetParent && /跳过指南|skip guide|saltar guía/i.test((b.innerText || '').trim()));
+          if (gSkip) { pbToastOnce('guideSkip', 8000, '📖 Trainer Guide: auto-skipped', '#7ec8ff'); gSkip.click(); return; }
+          const gNext = [...document.querySelectorAll('button')].find((b) => b.offsetParent && /下一步|^next$|^siguiente$/i.test((b.innerText || '').trim()));
           if (gNext) gNext.click();
           return;
         }
       } catch (e) {}
-      // c2) 道具拾取弹窗（大师球/道具卡会冻结游戏计时）→ 自动点"拾取"
+      // c2) Item pickup modal (Master Ball / item card freezes run timer) -> auto-click Pick up
       {
         const pick = [...document.querySelectorAll(".modal button")].find((b) => /拾取|Pick up|Recoger/i.test(b.textContent) && b.className.includes("green"));
-        if (pick) { pick.click(); pbToastOnce('pickup', 6000, '🎁 道具弹窗：已自动拾取', '#7ec8ff'); }
+        if (pick) { pick.click(); pbToastOnce('pickup', 6000, '🎁 Item modal: auto-picked up', '#7ec8ff'); }
       }
-      // d) 封印挑战弹窗（挑战封印，唤醒头目前的选择）→ 自动"带着 N 个封印唤醒"
-      //    保住封印 = 超级球 + 星星沙子 + 圣坛加时；全选默认已勾选，点接受键即可。
-      //    文本匹配多语言：唤醒/挑战封印/带走 | despertar/sello/llevar | awaken/seal。
+      // d) Seal challenge modal (before awakening boss): pick exactly 1 seal (or 0 seals fallback)
+      //    Each seal adds +30% boss HP; 1 seal keeps boss killable while earning bonus rewards.
       var sealTxt = '';
       try { sealTxt = (mEl.textContent || '').slice(0, 600); } catch (e) {}
       if (/挑战封印|唤醒|seal/i.test(sealTxt)) {
-        // 2026-12-02 改：精确只带 1 个封印唤醒（0.10.51 boss 每封印 +30% HP，
-        //   12 封印 = 4.95M 血打不动、阶段永远推不上去）。绝不取"任意唤醒"的第一个（会误选 3 个）。
-        //   按钮文案实证：带着 1 个封印唤醒 / Despertar con 1 sello / Awaken with 1 seal；
-        //                不加封印唤醒 / Despertar sin sellos（次选，0 封印 boss 最弱）。
         var sbtns = mEl.querySelectorAll('button');
         var oneSealBtn = null, noSealBtn = null, laterSeal = null;
         for (var si = 0; si < sbtns.length; si++) {
           var st = (sbtns[si].textContent || '').trim();
-          // 精确 1 个封印：中文 1/一、西语 1 sello、英语 1 seal
+          // Exactly 1 seal (Chinese / Spanish / English)
           if (/带着\s*[1一]\s*个封印唤醒|despertar con\s*1\s*sello|awaken with\s*1\s*seal/i.test(st)) oneSealBtn = sbtns[si];
-          // 0 封印（次选）
+          // 0 seals (fallback)
           else if (/不加封印唤醒|despertar sin sellos|awaken without seals|despertar sin sello/i.test(st)) noSealBtn = sbtns[si];
           else if (/以后再说|más tarde|later|esc$/i.test(st)) laterSeal = sbtns[si];
         }
         var sealBtn = oneSealBtn || noSealBtn;
         if (sealBtn) {
-          var sealLabel = oneSealBtn ? '1 个封印' : '不加封印';
-          pbToastOnce('seal', 8000, '⚔ 封印挑战：已自动' + (oneSealBtn ? '带 1 个封印' : '不加封印') + '唤醒（控 boss 血量）', '#ff9f43');
+          var sealLabel = oneSealBtn ? '1 seal' : 'no seals';
+          pbToastOnce('seal', 8000, '⚔ Seal Challenge: awakening with ' + sealLabel + ' (capping boss HP)', '#ff9f43');
           try { sealBtn.click(); } catch (e) {}
           return;
         } else if (laterSeal && /挑战封印|seal/i.test(sealTxt)) {
-          // 无可保封印状态 → 跳过
-          pbToastOnce('sealSkip', 5000, '⚔ 封印挑战：无可保封印，自动跳过', '#8d99ae');
+          // No seals available -> skip
+          pbToastOnce('sealSkip', 5000, '⚔ Seal Challenge: no seals available, skipping', '#8d99ae');
           try { laterSeal.click(); } catch (e) {}
           return;
         }
@@ -1078,38 +1029,35 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       var laterBtn = null;
       try { laterBtn = mEl.querySelector('.fu-actions .btn, .dj-acts .btn.ghost'); } catch (e) {}
       if (laterBtn && /以后再说|más tarde|later/i.test((laterBtn.textContent || '').trim())) {
-        pbToastOnce('fuExit', 5000, '🥋 挑战弹窗，已自动点"以后再说"', '#a35cff');
+        pbToastOnce('fuExit', 5000, '🥋 Challenge modal: auto-clicked "Later"', '#a35cff');
         try { laterBtn.click(); } catch (e) {}
         return;
       }
-      // c) 裂隙遗物弹窗（.rl-wrap）→ 恒选品质最高（与选卡策略无关，不受 usePlan 影响）
-      //    卡品质 = .rl-card 的 class r0-r4（r4=神话 legendary > r3 史诗 > r2 稀有 > r1 少见 > r0 普通）。
-      //    两阶段：pick 阶段点 .rl-card 选品质最高；若栏位已满进入 replace 阶段（.rl-swap），
-      //    再把旧遗物里品质最低的替换掉。全都按 r 数字选，语言无关。
+      // c) Rift Relic modal (.rl-wrap) -> always pick highest rarity (r0-r4), independent of usePlan.
+      //    Pick phase: click highest rN .rl-card. Replace phase (.rl-swap): replace lowest rN relic.
       var rlWrap = null;
       try { rlWrap = mEl.querySelector('.rl-wrap'); } catch (e) {}
       if (rlWrap) {
-        // v2.7.5：遗物选择独立于选卡——恒按品质 r0-r4，不受 usePlan(方案/收藏)影响。
-        // 选卡的策略层（方案>收藏>品质）不作用于遗物：遗物只看品质最高。
+        // v2.7.5: Relic selection is decoupled from card selection — always highest r0-r4 rarity.
         function rlTier(el) {
           var m = /\br([0-4])\b/.exec(el.className || '');
           return m ? +m[1] : -1;
         }
-        // replace 阶段：标题变成"¿Cuál sustituye...?"，.rl-swap 是已有遗物 → 点品质最低的换掉
+        // Replace phase: .rl-swap shows equipped relics -> click lowest rarity to replace
         var swaps = [].slice.call(rlWrap.querySelectorAll('.rl-card.rl-swap'));
         if (swaps.length) {
           var worst = swaps[0], wt = rlTier(worst);
           for (var wi = 1; wi < swaps.length; wi++) { var tt = rlTier(swaps[wi]); if (tt < wt) { worst = swaps[wi]; wt = tt; } }
-          pbToastOnce('relicReplace', 5000, '💎 遗物栏已满：替换掉品质最低的（r' + wt + '）', '#a35cff');
+          pbToastOnce('relicReplace', 5000, '💎 Relic slots full: replacing lowest rarity (r' + wt + ')', '#a35cff');
           try { worst.click(); } catch (e) {}
           return;
         }
-        // pick 阶段：.rl-cards .rl-card（非 swap）→ 点品质最高的
+        // Pick phase: .rl-cards .rl-card -> click highest rarity
         var cards = [].slice.call(rlWrap.querySelectorAll('.rl-cards .rl-card'));
         var best = null, bt = -1;
         for (var ci = 0; ci < cards.length; ci++) { var ct2 = rlTier(cards[ci]); if (ct2 > bt) { best = cards[ci]; bt = ct2; } }
         if (best) {
-          pbToastOnce('relicPick', 5000, '💎 裂纹遗物：已选品质最高（r' + bt + '）', '#a35cff');
+          pbToastOnce('relicPick', 5000, '💎 Rift Relic: picked highest rarity (r' + bt + ')', '#a35cff');
           try { best.click(); } catch (e) {}
           return;
         }
@@ -1120,15 +1068,11 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       try { if (modals[mi].querySelector('.sl-cab, .sl-lever, .sl-logo, .sl-window')) { inCasino = true; break; } } catch (e) {}
     }
 
-    // 1) 选择弹窗（升级三选一 / 百变怪复制 / 祭坛祝福等 cards 卡片）→ 自动选：
-    //    品质优先作用于两类卡：.card.offer（升级卡，品质在 .top .rar 文本，5 档）和
-    //    .card.mini（百变怪复制卡，品质在 --rc: var(--rN) 变量，r0-r4 同 5 档）。
-    //    "已满"卡（.kind=已满/Máx. 或 opacity 0.45）自动跳过降级，全满按 Esc。
-    //    融合/契约等弹窗（品质无法解析）fall through 按序号选。
-    //    兜底链：按目标按数字键（有 .key 时）→ 无效则点目标卡 → 仍失败按 Esc。
-    // v2.7.6 重抽/放逐（bot.js autoReroll/autoBanish 的 DOM 复刻）：
-    //   源码 showLevelUp：.actions 里 reroll(.btn.blue.small "Refrescar")、banish(.btn.red.small "Desterrar")。
-    //   放逐要先点红按钮进入 banning 模式 → 点卡选中 → 再点红按钮确认（游戏 onclick: r&&a>=0?o(a):l()）。
+    // 1) Choice modals (level-up / Ditto copy / altar blessings, etc.):
+    //    Quality priority applies to .card.offer (rarity in .top .rar) and .card.mini (--rc: var(--rN)).
+    //    Maxed cards (.kind=Max/Full or opacity 0.45) are skipped; press Esc if all maxed.
+    // v2.7.6 Reroll / Banish (DOM port of bot.js autoReroll / autoBanish):
+    //   Banish requires clicking Banish button -> selecting card -> clicking Banish again to confirm.
     if (settings.autoPick && (settings.autoReroll || settings.autoBanish) &&
         modal.querySelector('.cards .card.offer')) {
       try {
@@ -1149,23 +1093,23 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
           var cname = h3 ? (h3.textContent || '').trim() : 'c' + oi;
           var ckey = cname + '|' + tr;
           seen[ckey] = (seen[ckey] || 0) + 1;
-          var junk = tr <= 0 && !planned2; // 普通及以下 + 不在方案 = 垃圾（招式卡 rar 无品质档→tr=-1 不算垃圾）
+          var junk = tr <= 0 && !planned2; // Common or lower and not planned = junk (move cards have tr=-1, never junk)
           if (!junk) allJunk = false;
           if (junk && seen[ckey] >= 3 && junkIdx < 0) { junkIdx = oi; junkKey = cname; }
         }
         if (settings.autoBanish && banishBtn && junkIdx >= 0 && now - lastBanish > 800) {
           lastBanish = now;
           var bCard = ocards[junkIdx], bBtn = banishBtn;
-          try { bBtn.click(); } catch (e) {}                       // 进入/退出 banning 模式
-          setTimeout(function () { try { bCard.click(); } catch (e) {} }, 100);  // 选中卡
-          setTimeout(function () { try { bBtn.click(); } catch (e) {} }, 220);  // 确认放逐
-          pbToastOnce('banish', 5000, '🗑 放逐重复垃圾卡：' + junkKey, '#ff6b6b');
+          try { bBtn.click(); } catch (e) {}                       // Enter banish mode
+          setTimeout(function () { try { bCard.click(); } catch (e) {} }, 100);  // Select card
+          setTimeout(function () { try { bBtn.click(); } catch (e) {} }, 220);  // Confirm banish
+          pbToastOnce('banish', 5000, '🗑 Banished recurring junk card: ' + junkKey, '#ff6b6b');
           return;
         }
         if (settings.autoReroll && rerollBtn && allJunk && seen && now - lastReroll > 800) {
           lastReroll = now;
           try { rerollBtn.click(); } catch (e) {}
-          pbToastOnce('reroll', 5000, '🔄 三张全垃圾，自动重抽', '#3aa0ff');
+          pbToastOnce('reroll', 5000, '🔄 All 3 cards are junk, auto-rerolling', '#3aa0ff');
           return;
         }
       } catch (e) {}
@@ -1177,10 +1121,8 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       var qualityCapable = !!modal.querySelector('.cards .card.offer, .cards .card.mini');
       var target = 0;
       if (settings.pickMode === 'quality' && qualityCapable) {
-        // v2.5.0 技能优先：开局技能栏没满时，升级弹窗会提供"新招式"卡（.rar 显示
-        // 招式/Movimiento 等非品质词——游戏规则：技能栏满后不再提供新招式，只给升级）。
-        // 出现即优先选它；不再出现（=技能已满）自动恢复品质优先，无需自己数格子。
-        // 语言无关判定：.offer 卡的 .rar 文本非空且解析不出品质档 = 新招式卡。
+        // v2.5.0 New moves first: pick non-rarity .offer cards ("Move/Movimiento") until move slots are full,
+        // then naturally resume rarity-based picking.
         var moveIdx = -1;
         if (settings.skillFirst) {
           for (var sq = 0; sq < cards.length; sq++) {
@@ -1194,7 +1136,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         }
         if (moveIdx >= 0) {
           target = moveIdx;
-          if (pickRetry === 1) pbToastOnce('skillFirst' + Math.floor(performance.now() / 5000), 1800, '🎯 技能优先：选新招式（技能栏未满）', '#3a8cff');
+          if (pickRetry === 1) pbToastOnce('skillFirst' + Math.floor(performance.now() / 5000), 1800, '🎯 New move first: picking new move (open slot)', '#3a8cff');
         } else {
           var bestScore = -1, ties = [];
           var fullCount = 0, scoreCount = 0;
@@ -1202,31 +1144,26 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
             var card = cards[q];
             var isOffer = card.classList.contains('offer');
             var isMini = card.classList.contains('mini');
-            if (!isOffer && !isMini) continue; // 融合/契约等非品质卡不计
-            if (cardFull(card)) { fullCount++; continue; }   // 已满卡跳过（自动降级）
+            if (!isOffer && !isMini) continue; // Skip non-rarity cards (fusion/pact)
+            if (cardFull(card)) { fullCount++; continue; }   // Skip maxed cards
             var tier = null;
             if (isOffer) {
               var rarEl = null;
               try { rarEl = card.querySelector('.top .rar'); } catch (e) {}
               tier = rarityTier(rarEl ? rarEl.textContent : '');
-              if (tier == null) { // .rar 缺失/新招式卡 → 扫 .top 全文兜底
+              if (tier == null) { // Fallback: scan all of .top
                 var topEl = null;
                 try { topEl = card.querySelector('.top'); } catch (e) {}
                 tier = rarityTier(topEl ? topEl.textContent : '');
               }
-            } else { // mini 卡：--rc: var(--rN) → N 即档位（r0 普通 ... r4 传说）
+            } else { // mini card: --rc: var(--rN) -> N is tier (r0 Common ... r4 Legendary)
               var rc = card.style.getPropertyValue('--rc') || '';
               var mRC = rc.match(/--r(\d)/);
               tier = mRC ? (+mRC[1] + 1) : null;
             }
             if (tier == null) tier = -1;
-            // v2.7.4 三层：方案(20000) > 收藏(10000) > 品质(tier)。
-            // 游戏 0.11.5 已在 offer 卡上标好 DOM（buildplan.js ex/Wl）：
-            //   .bp-on         = 卡跟你的 Build Plan 有关（方案内/ ingredient / 收藏）
-            //   .bp-badge.fav  = 收藏招式（Favorito · pct%，玩家精心设的亲和度）
-            //   .bp-badge      = 方案内（"En tu plan" / "Unión de tu plan"）
-            //   .fh-line.planned = 升级路线在计划里
-            // 与 bot.js:861-863 同构（inPlan 20000 / isFav 10000 / score 品质）。
+            // v2.7.4 Three tiers: Plan (20000) > Favorite (10000) > Rarity (tier).
+            //   .bp-on / .bp-badge / .fh-line.planned = in Build Plan; .bp-badge.fav = Favorite move.
             var bonus = 0;
             if (settings.usePlan) {
               var favBadge = null, planBadge = null, plannedLine = null;
@@ -1234,7 +1171,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
               try { planBadge = card.querySelector('.bp-badge'); } catch (e) {}
               try { plannedLine = card.querySelector('.fh-line.planned'); } catch (e) {}
               if (card.classList.contains('bp-on') || planBadge || plannedLine) bonus = 20000;
-              if (favBadge) bonus = Math.max(bonus, 10000) + 500; // 收藏在方案卡里也最优先
+              if (favBadge) bonus = Math.max(bonus, 10000) + 500; // Favorites also win ties among planned cards
             }
             var score = tier + bonus;
             scoreCount++;
@@ -1242,7 +1179,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
             else if (score === bestScore) ties.push(q);
           }
           if (scoreCount === 0 && fullCount > 0) {
-            // 全部已满 → Esc 关闭（点了也无效）
+            // All options maxed -> press Esc to dismiss
             fire(KEY.esc, 'keydown'); fire(KEY.esc, 'keyup');
             pickRetry = 0;
             return;
@@ -1252,31 +1189,31 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       } else {
         target = Math.min(cards.length - 1, pref);
       }
-      // mini 卡（百变怪复制等）无数字键，直接点卡；offer 卡优先数字键（更快）
+      // Mini cards have no digit hotkey -> click directly; offer cards prefer digit hotkey
       var useKey = !!cards[target].querySelector('.key');
       if (pickRetry === 1) {
         if (useKey) fireDigit(target + 1);
         else { try { cards[target].click(); } catch (e) {} }
-        // 选择日志：品质 + 卡名（颜色用卡片自身品质色 --rc）
+        // Pick toast: rarity + card name colored by --rc
         var pickCard = cards[target];
         var pickRar = pickCard.querySelector('.top .rar') || pickCard.querySelector('.top .kind');
         var pickName = pickCard.querySelector('.bd h3');
         var pickColor = pickCard.style.getPropertyValue('--rc') || '#3fd769';
         var rcTier = (pickColor.match(/--r(\d)/) || [])[1];
-        var rarName = pickRar ? pickRar.textContent : (rcTier ? ['普通', '少见', '稀有', '史诗', '传说'][+rcTier] || '' : '');
+        var rarName = pickRar ? pickRar.textContent : (rcTier ? ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary'][+rcTier] || '' : '');
         pbToastOnce('pick' + Math.floor(performance.now() / 1000), 900,
-          '自动选：' + (rarName || '奖励') + ' · ' + (pickName ? pickName.textContent : '未知'), pickColor.trim());
+          'Auto-pick: ' + (rarName || 'Reward') + ' · ' + (pickName ? pickName.textContent : 'Unknown'), pickColor.trim());
       } else if (pickRetry === 2) {
         try { if (cards[target] && cards[target].click) cards[target].click(); } catch (e) {}
       } else if (pickRetry >= 3) {
         try { if (cards[target] && cards[target].click) cards[target].click(); } catch (e) {}
       } else if (pickRetry >= 3) {
-        fire(KEY.esc, 'keydown'); fire(KEY.esc, 'keyup'); // 最终兜底 Esc
+        fire(KEY.esc, 'keydown'); fire(KEY.esc, 'keyup'); // Final fallback: Esc
         pickRetry = 0;
-        // 弹窗选不了（多为 E 交互弹窗、人还在触发区）→ E 间隔翻倍退避，上限 60s
+        // Unpickable E modal -> double E backoff up to 60s
         var nb = interactBackoff ? interactBackoff * 2 : 3000;
         if (nb > 60000) nb = 60000;
-        if (nb !== interactBackoff) console.log('[PokéBonk AFK] E 弹窗卡死，交互间隔延长至', Math.round((num(settings.interactEvery, 1500) + nb) / 100) / 10 + 's');
+        if (nb !== interactBackoff) console.log('[PokéBonk AFK] E modal stuck, backing off interact interval to', Math.round((num(settings.interactEvery, 1500) + nb) / 100) / 10 + 's');
         interactBackoff = nb;
         lastBackoffAt = performance.now();
       }
@@ -1284,26 +1221,26 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     }
     pickRetry = 0;
 
-    // 2) 暂停界面 → 点"继续"（多语言文本匹配；比 Esc 稳，Esc 在部分界面是返回）
+    // 2) Pause modal -> click "Continue" (multilingual text match; safer than Esc)
     if (settings.autoUnpause) {
       var resume = findResumeButton(modal);
       if (resume) {
-        pbToastOnce('resume', 5000, '▶ 检测到暂停，已自动继续', '#3fd769');
+        pbToastOnce('resume', 5000, '▶ Pause detected, auto-resuming', '#3fd769');
         try { resume.click(); } catch (e) {}
         return;
       }
     }
 
-    // 3) 结算界面（死亡/胜利）→ 点"再来一次"
+    // 3) End-of-run summary (defeat/victory) -> click "Play Again"
     if (settings.autoRestart) {
       var rb = findRestartButton();
       if (rb) {
-        pbToastOnce('restart', 5000, '↺ 结算完成，自动再来一次', '#ffd23f');
+        pbToastOnce('restart', 5000, '↺ Run finished, auto-restarting', '#ffd23f');
         try { rb.click(); } catch (e) {}
       }
     }
 
-    // 4) 断线界面（body>.loading 下的"重试"按钮）→ 自动重连
+    // 4) Disconnect overlay (.loading button) -> auto-click Retry
     if (settings.autoReconnect) {
       var lbtns = null;
       try { lbtns = document.querySelectorAll('.loading button'); } catch (e) {}
@@ -1325,15 +1262,15 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     if (now - lastTick < 40) return;
     lastTick = now;
 
-    // ---- 手动接管：用户按着 WASD/空格/Shift 期间，脚本不派发任何按键 ----
+    // ---- Manual override: yield all synthetic keys while the user holds WASD / Space / Shift ----
     if (manualOverride()) {
       updateStatus();
       return;
     }
 
-    // ---- 自动寻路检测：多选点位按优先级排队，可见即导航 ----
+    // ---- Auto-navigation detection: check enabled interactables in priority order ----
     var navActive = false, navDir = null, navText = '';
-    // v2.7.6 bossAt3：区域倒计时 < 3:00 时，把守护者/挑战祭坛标签提到寻路队首
+    // v2.7.6 bossAt3: when zone countdown <= 3:00, prioritize Guardian / summon altar label
     try {
       if (settings.bossAt3 && !hudVisible('.bossbar')) {
         var tm = (/(\d+):(\d\d)/.exec(hudText('.timer')) || []);
@@ -1358,8 +1295,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       try {
         var cx = window.innerWidth / 2, cy = window.innerHeight / 2;
         var labels = document.querySelectorAll('.wlabel');
-        // 按优先级顺序（navOrder）遍历启用的点位类型，第一个有可见标签的类型即目标；
-        // 同类型多个标签取离屏幕中心最近
+        // Iterate enabled navOrder types; pick the closest visible label of the highest-priority type
         var order = settings.navOrder || [];
         var items = settings.navItems || {};
         for (var oi = 0; oi < order.length; oi++) {
@@ -1379,10 +1315,10 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
             var d = Math.hypot(lx - cx, ly - cy);
             if (d < bestD) { bestD = d; best = { x: lx, y: ly, text: navTargetText(lb, def) }; }
           }
-          if (best) { navTarget = best; lastNavSeen = now; break; } // 高优先级可见即选，排队语义
+          if (best) { navTarget = best; lastNavSeen = now; break; } // Higher priority wins
         }
-        if (navTarget && now - lastNavSeen > 1200) navTarget = null; // 点位消失（已交互/走远）1.2s 后恢复
-        // 兜底：白名单没匹配到 → 追踪任意可见可交互标签（排除要花钱的 ₽ 点位）
+        if (navTarget && now - lastNavSeen > 1200) navTarget = null; // Resume circling 1.2s after label disappears
+        // Fallback: track any visible free interactable (skip paid ₽ spots)
         if (!navTarget && settings.navAll) {
           var bd = null, bdD = 1e9;
           for (var bj = 0; bj < labels.length; bj++) {
@@ -1391,7 +1327,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
             var bop = parseFloat(bl.style.opacity);
             if (isFinite(bop) && bop < 0.15) continue;
             var btx = bl.textContent || '';
-            if (btx.indexOf('₽') !== -1) continue; // 老虎机/付费宝箱排除
+            if (btx.indexOf('₽') !== -1) continue; // Skip slots / paid chests
             var bx = parseFloat(bl.style.left), by = parseFloat(bl.style.top);
             if (!isFinite(bx) || !isFinite(by)) continue;
             var bdd = Math.hypot(bx - cx, by - cy);
@@ -1403,11 +1339,11 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       navActive = !!navTarget;
       if (navActive) {
         var dx = navTarget.x - cx, dy = navTarget.y - cy;
-        var dead = 44; // 屏幕像素死区
+        var dead = 44; // Screen pixel deadzone
         var dCenter = Math.hypot(dx, dy);
-        // 黑名单：放弃过的标签位置（±60px 内）本轮不再选中，防止"到达→放弃→再选中"死循环
+        // Blacklist: ignore abandoned positions (within 60px) for 20s to avoid arrival loops
         for (var bl2 = navBlacklist.length - 1; bl2 >= 0; bl2--) {
-          if (now - navBlacklist[bl2].at > 20000) { navBlacklist.splice(bl2, 1); continue; } // 20s 后解禁
+          if (now - navBlacklist[bl2].at > 20000) { navBlacklist.splice(bl2, 1); continue; } // Expire after 20s
           if (Math.hypot(navTarget.x - navBlacklist[bl2].x, navTarget.y - navBlacklist[bl2].y) < 60) {
             navTarget = null;
             break;
@@ -1417,14 +1353,13 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       navActive = !!navTarget;
       if (navActive) {
         var dx = navTarget.x - cx, dy = navTarget.y - cy;
-        var dead = 44; // 屏幕像素死区
+        var dead = 44; // Screen pixel deadzone
         var dCenter = Math.hypot(dx, dy);
         if (dCenter < 70) {
-          // 已到达点位（标签贴近屏幕中心）：站定不动，交给 E 定时拾取/激活；
-          // 否则死区边缘抖动导致方向乱切 = 原地乱走
+          // Arrived (label near screen center): stand still and let E interact
           navDir = null;
           if (!navArrivedAt) navArrivedAt = now;
-          if (now - navArrivedAt > 6000) { // 6s 未交互完成 → 拉黑该位置并放弃
+          if (now - navArrivedAt > 6000) { // Timeout after 6s -> blacklist and abandon
             navBlacklist.push({ x: navTarget.x, y: navTarget.y, at: now });
             navTarget = null;
           }
@@ -1435,10 +1370,10 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
             w: dy < -dead, s: dy > dead
           };
         }
-        if (navTarget !== null && !navWasActive) pbToastOnce('nav', 3000, '🧭 发现可交互点位，寻路前往：' + navTarget.text, '#36c96a');
+        if (navTarget !== null && !navWasActive) pbToastOnce('nav', 3000, '🧭 Interactable spotted, navigating to: ' + navTarget.text, '#36c96a');
       } else {
         navArrivedAt = 0;
-        if (navWasActive) pbToastOnce('navDone', 3000, '🧭 点位交互完成，恢复转圈策略', '#3fd769');
+        if (navWasActive) pbToastOnce('navDone', 3000, '🧭 Interaction done, resuming circling', '#3fd769');
       }
       navWasActive = navActive;
     } else {
@@ -1447,7 +1382,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     navActiveState = navActive;
     navTextState = navActive && navTarget ? navTarget.text : '';
 
-    // ---- 地图标记追踪（最高优先级）：.compass.mkpin = 用户在 Tab 地图放的标记 ----
+    // ---- Map Pin Tracking (highest priority): .compass.mkpin placed by user on Tab map ----
     pinActive = false; pinDir = null; pinDist = ''; pinKind = '';
     try {
       var pins = document.querySelectorAll('.compass.mkpin');
@@ -1457,7 +1392,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         var ptip = pin.querySelector('.cp-tip');
         var prot = parseFloat((ptip && ptip.style.transform || '').replace('rotate(', '').replace('rad)', ''));
         if (!isFinite(prot)) continue;
-        pinKind = pin.dataset.k || '标记';
+        pinKind = pin.dataset.k || 'Pin';
         var pdEl = pin.querySelector('.cp-d');
         pinDist = (pdEl && pdEl.textContent || '').trim();
         pinDir = dirFromAngle((prot - Math.PI / 2) * 180 / Math.PI);
@@ -1465,21 +1400,19 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         break;
       }
     } catch (e) {}
-    if (pinActive && !wasPinActive) pbToastOnce('pinEnter', 3000, '📍 前往地图标记：' + (pinKind || '目标') + (pinDist ? '（' + pinDist + '）' : ''), '#ffd23a');
-    if (!pinActive && wasPinActive) pbToastOnce('pinExit', 3000, '📍 到达地图标记，恢复转圈策略', '#ffd23a');
+    if (pinActive && !wasPinActive) pbToastOnce('pinEnter', 3000, '📍 Heading to map pin: ' + (pinKind || 'Target') + (pinDist ? ' (' + pinDist + ')' : ''), '#ffd23a');
+    if (!pinActive && wasPinActive) pbToastOnce('pinExit', 3000, '📍 Reached map pin, resuming circling', '#ffd23a');
     wasPinActive = pinActive;
 
-    // ---- 捕捉追捕检测（双源）----
-    //   a) 罗盘指向 capture 色 marker = 有**已虚弱**精灵等待捕捉（近距离，prompt 可扔球）
-    //   b) 小地图青色环 = **未虚弱**的可捕捉目标（蛋/野生精灵等，60m 全径，超范围钳到边缘）
-    //   追捕时朝目标方向走；未虚弱目标不停攻击（打残它触发 weakened）；靠近后扔球。
+    // ---- Capture Chase Detection ----
+    //   Compass capture color (#5af0ff) = weakened wild Pokémon awaiting Poké Ball throw.
     var catchDirActive = false, catchSource = '';
     try {
       var comp = document.querySelector('.compass');
       if (comp && comp.style.display !== 'none' &&
           typeof comp.dataset.k === 'string' &&
           comp.dataset.k.lastIndexOf(CATCH_COLOR) === comp.dataset.k.length - CATCH_COLOR.length) {
-        compassVisibleStreak++; // 连续可见计数：游戏帧会闪断重置 display，单次可见是竞态噪声
+        compassVisibleStreak++; // Require 2 consecutive visible ticks to filter single-frame glitches
         if (compassVisibleStreak >= 2) {
           var tip = comp.querySelector('.cp-tip');
           var rot = parseFloat((tip && tip.style.transform || '').replace('rotate(', '').replace('rad)', ''));
@@ -1495,38 +1428,37 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         compassVisibleStreak = 0;
       }
     } catch (e) {}
-    if (!catchDirActive && settings.catchPriority) { // 罗盘无信号 → 小地图找青色捕捉环
+    if (!catchDirActive && settings.catchPriority) { // Fallback check
       var mmR = mmFindCapture();
       if (mmR) {
         catchDir = dirFromAngle(mmR.deg);
-        catchDist = mmR.dist + '米';
+        catchDist = mmR.dist + 'm';
         catchDirActive = true; catchSource = 'mm';
         lastCatchSeen = now;
       }
     }
-    // 停攻击仅针对"已虚弱等球"的罗盘追捕（防误杀其他怪）；小地图追捕继续攻击（打残目标触发 weakened）
+    // Pause attacks only during compass chase (already weakened) to avoid killing other mobs
     catchMode = settings.catchPriority && catchDirActive;
     if (catchMode) {
-      // 罗盘可见时：记录最后方向与剩余距离（"48 米" → 米数），供信号消失后延续追捕
+      // Save last direction & remaining distance for continuation after compass hides
       catchMemory = { dir: catchDir, distLeft: parseMeters(catchDist), at: now };
     } else if (catchMemory && settings.catchPriority && now - catchMemory.at < 10000 && catchMemory.distLeft > 2) {
-      // 罗盘消失（目标进入屏幕后 HUD 常会消失）：沿最后方向延续追捕，最长 10 秒或剩余距离走完；
-      // 期间若 prompt"[E] 投掷精灵球"亮起（真正进入 E 范围）会在 E 分支处理
-      var movedM = (now - catchMemory.at) / 1000 * 6; // 估算速度 6m/s
+      // Compass vanished (target entered viewport): continue along last bearing for up to 10s
+      var movedM = (now - catchMemory.at) / 1000 * 6; // Estimated movement speed 6 m/s
       if (movedM < catchMemory.distLeft) {
         catchDir = catchMemory.dir;
-        catchDist = Math.max(1, Math.round(catchMemory.distLeft - movedM)) + '米(延续)';
+        catchDist = Math.max(1, Math.round(catchMemory.distLeft - movedM)) + 'm (cont.)';
         catchMode = true;
         catchSource = 'memory';
-        pbToastOnce('catchMemory', 4000, '🎯 HUD 消失，按最后方向延续追捕（' + catchDist + '）', '#36c96a');
+        pbToastOnce('catchMemory', 4000, '🎯 Compass hidden, continuing chase (' + catchDist + ')', '#36c96a');
       } else {
-        catchMemory = null; // 距离走完仍未捕获 → 放弃
+        catchMemory = null; // Distance covered without catching -> give up
       }
     } else if (catchMemory && (now - catchMemory.at >= 10000)) {
-      catchMemory = null; // 10 秒超时放弃
+      catchMemory = null; // 10s timeout -> give up
     }
-    if (catchMode && !wasCatchMode) pbToastOnce('catchEnter', 3000, '🎯 发现可捕捉目标，追捕中' + (catchDist ? '（' + catchDist + '）' : '') + (catchSource === 'mm' ? ' · 保持攻击打残它' : ''), '#36c96a');
-    if (!catchMode && wasCatchMode) pbToastOnce('catchExit', 3000, '捕捉结束，恢复转圈策略', '#3fd769');
+    if (catchMode && !wasCatchMode) pbToastOnce('catchEnter', 3000, '🎯 Catchable target spotted, chasing' + (catchDist ? ' (' + catchDist + ')' : '') + (catchSource === 'mm' ? ' · attacking to weaken' : ''), '#36c96a');
+    if (!catchMode && wasCatchMode) pbToastOnce('catchExit', 3000, 'Capture finished, resuming circling', '#3fd769');
     wasCatchMode = catchMode;
 
 
@@ -1534,11 +1466,9 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     var basePhaseMs = Math.max(80, num(settings.phaseMs, 1000));
     var springActive = settings.circleMode === 'spring';
 
-    // ---- 弹簧绕圈：漂移方向相位加权（同向 ×2.5 / 反向 ×0.4 → 圈心缓慢漂移扫图），
-    //      卡墙检测（小地图画面 0.8s 无变化×2 次 = 顶着墙）→ 自动轮换漂移方向；
-    //      12s 无卡墙也定期轮换；导航/追捕/标记接管时冻结相位推进。 ----
+    // ---- Spring Circling: weighted phase drift (2.5x along drift axis, 0.4x opposite) + wall-hit rotation ----
     var DRIFT_AXES = ['n', 'e', 's', 'w'];
-    var DRIFT_NAMES = { n: '上', e: '右', s: '下', w: '左' };
+    var DRIFT_NAMES = { n: 'Up', e: 'Right', s: 'Down', w: 'Left' };
     if (springActive) {
       if (now - lastDriftChange > DRIFT_PERIOD) {
         driftIdx = (driftIdx + 1) % 4;
@@ -1547,22 +1477,22 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       }
       if (now - lastWallCheck > 800) {
         lastWallCheck = now;
-        // 转向后 3s 冷却：贴新方向正常移动的画面变化期不判墙
+        // 3s cooldown after turning before checking for wall hits again
         if (now - lastDriftChange > 3000) {
           var sum = mmChecksum();
           if (sum >= 0) {
             if (sum === lastChecksum) wallHits++; else wallHits = 0;
             lastChecksum = sum;
-            if (wallHits >= 3) { // 连续 3 次静止（2.4s）才判碰壁，画面抖动不触发
+            if (wallHits >= 3) { // 3 consecutive static samples (2.4s) -> wall hit
               driftIdx = (driftIdx + 1) % 4;
               wallHits = 0;
               lastDriftChange = now;
-              pbToastOnce('wall' + driftIdx + Math.floor(now / 30000), 8000, '🧱 疑似碰壁，弹簧漂移已转向' + DRIFT_NAMES[DRIFT_AXES[driftIdx]], '#a35cff');
+              pbToastOnce('wall' + driftIdx + Math.floor(now / 30000), 8000, '🧱 Wall detected, spring drift turned ' + DRIFT_NAMES[DRIFT_AXES[driftIdx]], '#a35cff');
             }
           }
         }
       }
-      // 导航/追捕/标记接管移动时冻结相位推进（恢复后从原相位继续）
+      // Freeze phase progression while pin / catch / nav overrides movement
       if (pinActive || catchMode || navActive) lastPhaseAt = now;
       else if (now - lastPhaseAt >= curPhaseDur) {
         lastPhaseAt += curPhaseDur;
@@ -1573,11 +1503,11 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     var phase = springActive ? springPhase : Math.floor((now - startedAt) / basePhaseMs) % seq.length;
     var phaseMs = springActive ? curPhaseDur : basePhaseMs;
 
-    // ---- v2.7.6 深度决策：每 tick 复用 3s 缓存的存档快照 + 实时 HUD ----
+    // ---- v2.7.6 Deep Decisions: reuse 3s cached save snapshot + live HUD each tick ----
     var deep = { g: null, a: null, flee: false, fleeDir: null, huntDir: null, ultOk: false, formOk: false, hpR: 1, bossOn: false, bossDir: null, bossRush: false };
     try {
       deep.g = readGameSave(now);
-      // v2.8.2 存档新鲜度：陈旧存档(>30s未写)或坐标越界(>160m)视为无效，禁用所有存档寻路
+      // v2.8.2 Save freshness: stale (>30s old) or out-of-bounds (>160m) saves are treated as invalid for save-based nav
       deep.saveFresh = !!(deep.g && deep.g.saveAt && (Date.now() - deep.g.saveAt < 30000) && deep.g.pos &&
         Math.hypot(deep.g.pos[0], deep.g.pos[1]) < 160);
       deep.a = analyzeSave(deep.g, now);
@@ -1598,82 +1528,77 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       var fmP = hudNum('.fm-ring', '--p', 0);
       deep.formOk = !!(hudVisible('.formm') && deep.bossOn && (fmP >= 99 || fmP >= 0.99 || (deep.g && deep.g.formsCharges > 0)));
       deep.huntDir = (settings.hunt && deep.saveFresh && deep.a.hunt) ? worldToKeys(deep.g, deep.a.hunt.x, deep.a.hunt.z, now) : null;
-      // v2.7.7 智能捕捉：HUD 无信号时，存档里捕捉率够高的怪作为补充目标（主动去打残它）
+      // v2.7.7 Smart Catch: when HUD compass is silent, chase active capture target from save
       deep.catchDir = (!catchMode && settings.smartCatch && deep.saveFresh && deep.a.catchWorthy)
         ? worldToKeys(deep.g, deep.a.catchWorthy.x, deep.a.catchWorthy.z, now) : null;
-      // v2.7.7 精准拾取：存档里价值最高的球（屏幕外也能追）；缺钱时 coin 权重已在 analyzeSave 翻倍
+      // v2.7.7 Smart Pickup: chase highest-value pickup from save (works off-screen); coins boosted when low on gold
       deep.pickDir = (settings.smartPick && deep.saveFresh && deep.a.pick && deep.a.pick.d2 > 25)
         ? worldToKeys(deep.g, deep.a.pick.x, deep.a.pick.z, now) : null;
-      // v2.8.0 主动开boss：区域倒计时<=4分钟(读实时 .timer)/最终关 且 boss 未召唤 → 朝存档 boss 坐标走
-      //   存档 stageTime 15s 才写一次、开局读到的是上局残留，故以实时 .timer 为准，stageTime 仅兜底。
+      // v2.8.0 Boss Rush: when zone countdown <= 4 min (live .timer) or final stage, head to boss coordinates
       var ztm = /(\d+):(\d\d)/.exec(hudText('.timer'));
       var zRemain = ztm ? (+ztm[1] * 60 + +ztm[2]) : 9999;
       var zStage = deep.g && deep.g.stageTime != null ? deep.g.stageTime : -1;
       var zFinal = (function(){ try { return /3\s*\/\s*3/.test(hudText('.ht-zone')); } catch(e){ return false; } })();
       var zTimeUp = (zRemain > 0 && zRemain <= 240) || zStage >= 360;
-      // v2.8.4 修复：boss 坐标是关卡固定点位（不随时间移动），不依赖存档时间戳新鲜度。
-      //   存档 15s 才写一次、挂机时常陈旧，用 saveFresh 一刀切会把 bossRush 整个 gate 死。
-      //   改用 bossItem.used 判定"boss 是否已打"。boss 在场(bossOn)时无条件去打；
-      //   boss 不在场时到时间窗口(zTimeUp/zFinal)才去召唤——覆盖"打boss"和"开boss"两种场景。
+      // v2.8.4 Fix: boss coordinates are static per stage, so don't gate on saveFresh; check bossItem.used instead.
       deep.bossRush = !!(settings.bossRush && deep.g.bossItem && !deep.g.bossItem.used && (deep.bossOn || zTimeUp || zFinal));
       if (deep.bossRush) deep.bossDir = worldToKeys(deep.g, deep.g.bossItem.x, deep.g.bossItem.z, now);
     } catch (e) {}
 
-    // v2.8.1 卡住突围检测（存档 pos 位移）——独立于 mmChecksum 像素方案
+    // v2.8.1 Stuck breakout detection (save pos displacement) — independent of minimap checksum
     try {
       if (settings.edgeEscape && deep.saveFresh && !deep.bossOn && !catchMode && !pinActive && now - escAt >= 1500) {
         var moved = escPos ? Math.hypot(deep.g.pos[0] - escPos[0], deep.g.pos[1] - escPos[1]) : 99;
         escAt = now; escPos = deep.g.pos.slice();
         escTicks = moved < 0.6 ? escTicks + 1 : 0;
-        if (escTicks >= 3) { // 连续 3 次采样(约4.5s)几乎没动 → 卡住
+        if (escTicks >= 3) { // 3 consecutive samples (~4.5s) with barely any movement -> stuck
           var ex = deep.g.pos[0], ez = deep.g.pos[1];
           escDir = Math.abs(ex) > Math.abs(ez) ? (ex > 0 ? { a: 1 } : { d: 1 }) : (ez > 0 ? { w: 1 } : { s: 1 });
           escUntil = now + 2600; escTicks = 0;
           driftIdx = (driftIdx + 1) % 4; lastDriftChange = now; wallHits = 0;
-          pbToastOnce('esc' + Math.floor(now / 20000), 6000, '🧱 卡住突围：朝地图中心 ' +
-            (escDir.a ? '左' : escDir.d ? '右' : escDir.w ? '上' : '下'), '#ff9f43');
+          pbToastOnce('esc' + Math.floor(now / 20000), 6000, '🧱 Stuck breakout: heading toward center (' +
+            (escDir.a ? 'Left' : escDir.d ? 'Right' : escDir.w ? 'Up' : 'Down') + ')', '#ff9f43');
         }
       }
     } catch (e) {}
 
     var want = new Set();
     if (pinActive && pinDir) {
-      // 地图标记（最高优先级）：用户手动放置，按方位走过去；保留攻击（路过清怪）
+      // Map pin (highest priority): follow user-placed pin while keeping attacks active
       if (pinDir.w) want.add(KEY.w.code);
       if (pinDir.s) want.add(KEY.s.code);
       if (pinDir.a) want.add(KEY.a.code);
       if (pinDir.d) want.add(KEY.d.code);
     } else if (deep.flee && deep.fleeDir) {
-      // v2.7.6 残血逃跑：放下一切，朝回血球/安全方向走（攻击在下方 holdAttacks 停）
+      // v2.7.6 Low-HP flee: drop everything and move toward heal orb or away from danger
       if (deep.fleeDir.w) want.add(KEY.w.code);
       if (deep.fleeDir.s) want.add(KEY.s.code);
       if (deep.fleeDir.a) want.add(KEY.a.code);
       if (deep.fleeDir.d) want.add(KEY.d.code);
     } else if (now < escUntil && escDir) {
-      // v2.8.1 卡住突围：朝地图中心走 2.6s
+      // v2.8.1 Stuck breakout: move toward map center for 2.6s
       if (escDir.w) want.add(KEY.w.code); if (escDir.s) want.add(KEY.s.code);
       if (escDir.a) want.add(KEY.a.code); if (escDir.d) want.add(KEY.d.code);
     } else if (deep.bossRush && deep.bossDir) {
-      // v2.8.0 主动开boss：boss 未召唤+窗口到，朝存档 boss 点位走，到点 E 交互召唤
+      // v2.8.0 Boss Rush: head to boss coordinates to summon/fight
       if (deep.bossDir.w) want.add(KEY.w.code);
       if (deep.bossDir.s) want.add(KEY.s.code);
       if (deep.bossDir.a) want.add(KEY.a.code);
       if (deep.bossDir.d) want.add(KEY.d.code);
     } else if (catchMode && catchDir) {
-      // 追捕模式：按罗盘方位走向虚弱精灵（覆盖绕圈）；
-      // 延续追捕（memory）时沿最后方向走，不停攻击（打残触发虚弱）
+      // Capture chase: move toward weakened Pokémon along compass bearing
       if (catchDir.w) want.add(KEY.w.code);
       if (catchDir.s) want.add(KEY.s.code);
       if (catchDir.a) want.add(KEY.a.code);
       if (catchDir.d) want.add(KEY.d.code);
     } else if (deep.huntDir) {
-      // v2.7.6 主动狩猎：存档里发现闪光/精英/宝藏怪（15s 前的坐标），朝它走
+      // v2.7.6 Active hunt: move toward shiny/elite/treasure Pokémon from save
       if (deep.huntDir.w) want.add(KEY.w.code);
       if (deep.huntDir.s) want.add(KEY.s.code);
       if (deep.huntDir.a) want.add(KEY.a.code);
       if (deep.huntDir.d) want.add(KEY.d.code);
     } else if (navActive) {
-      // 寻路模式：朝标签走；已到达（标签贴屏幕中心）时站定等 E 拾取，不乱按方向键
+      // Auto-navigation: walk toward label; stand still once centered so E interacts cleanly
       if (navDir) {
         if (navDir.w) want.add(KEY.w.code);
         if (navDir.s) want.add(KEY.s.code);
@@ -1681,13 +1606,13 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         if (navDir.d) want.add(KEY.d.code);
       }
     } else if (deep.catchDir) {
-      // v2.7.7 智能捕捉补充：存档 capRate 达标的怪，朝它走（保留攻击打残）
+      // v2.7.7 Smart Catch fallback: walk toward active capture target from save (keep attacking to weaken)
       if (deep.catchDir.w) want.add(KEY.w.code);
       if (deep.catchDir.s) want.add(KEY.s.code);
       if (deep.catchDir.a) want.add(KEY.a.code);
       if (deep.catchDir.d) want.add(KEY.d.code);
     } else if (deep.pickDir) {
-      // v2.7.7 精准拾取：无标签目标时追存档里价值最高的球（含屏幕外的）
+      // v2.7.7 Smart Pickup: chase highest-value pickup from save (including off-screen)
       if (deep.pickDir.w) want.add(KEY.w.code);
       if (deep.pickDir.s) want.add(KEY.s.code);
       if (deep.pickDir.a) want.add(KEY.a.code);
@@ -1695,8 +1620,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     } else {
       seq[phase].forEach(function (d) { want.add(d.code); });
     }
-    // 追捕期间停空格/Shift/R 仅限"已虚弱等球"的罗盘追捕（防误杀其他怪）；
-    // 小地图追捕（目标未虚弱）不停攻击——攻击正是把目标打残进 weakened 的手段
+    // Pause Space/Shift/R only during compass capture chase (already weakened) or low-HP flee
     var holdAttacks = (catchMode && catchSource === 'compass') || deep.flee;
     if (!holdAttacks && settings.spaceMode === 'hold') {
       want.add(KEY.space.code);
@@ -1708,61 +1632,59 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     } else if (!holdAttacks && settings.shiftMode === 'tap' && now - lastShift >= num(settings.shiftEvery, 2000)) {
       lastShift = now; tap(KEY.shift, num(settings.shiftHold, 150), now); want.add(KEY.shift.code);
     }
-    // 大招 R：v2.7.6 智能模式——充能满 + 10米内怪数≥ultMin 才放（bot.js autoUlt 复刻）
+    // Ultimate R: v2.7.6 Smart mode — cast only when charged and enemies within 10m >= ultMin
     if (settings.smartUlt) {
       if (!holdAttacks && settings.ultMode !== 'off' && deep.ultOk && now - lastUlt >= num(settings.ultEvery, 900)) {
         lastUlt = now; tap(KEY.r, num(settings.ultHold, 120), now); want.add(KEY.r.code);
-        pbToastOnce('smartUlt', 3000, '⚡ 智能大招：周围 ' + (deep.a ? deep.a.near10 : 0) + ' 只怪，放R', '#3aa0ff');
+        pbToastOnce('smartUlt', 3000, '⚡ Smart Ult: ' + (deep.a ? deep.a.near10 : 0) + ' enemies nearby, casting R', '#3aa0ff');
       }
     } else if (!holdAttacks && settings.ultMode === 'hold') {
       want.add(KEY.r.code);
     } else if (!holdAttacks && settings.ultMode === 'tap' && now - lastUlt >= num(settings.ultEvery, 900)) {
       lastUlt = now; tap(KEY.r, num(settings.ultHold, 120), now); want.add(KEY.r.code);
     }
-    // v2.7.6 智能极巨化 F：.fm-ring 充能满 + bossbar 在场才变形（bot.js autoForm 复刻）
+    // v2.7.6 Smart Forma Máxima (F): transform only when .fm-ring is charged and bossbar is active
     if (settings.smartForm && !holdAttacks && deep.formOk && now - (lastForm || 0) > 4000) {
       lastForm = now;
       tap(KEY.f, 90, now); want.add(KEY.f.code);
-      pbToastOnce('smartForm', 3000, '💪 智能极巨化：boss在场，按F变形', '#ff6ab0');
+      pbToastOnce('smartForm', 3000, '💪 Smart Forma Máxima: boss active, pressing F', '#ff6ab0');
     }
-    // v2.7.3 裂缝自动化（DOM 层）：
-    //  ① 攒香策略：1-2 香不开、攒着；满 3 香(.inc.fuse) 才按融合键 X 开融合缝。
-    //     源码实证 t.hit('KeyX')&&fuseOn → use(!0)，X 是 hit 触发单击即可（长按是 C 的机制，不再用）。
-    //  ② 撕裂口生成后，HUD 提示 [E] Ver la Grieta / [E] Elegir... 出现在 .prompt → 停绕圈朝它走，
-    //     由下方 E 交互块靠近快按 E 触发弃牌卡（rc-card）。30 秒过期自动放弃。
+    // v2.7.3 Rift Automation (DOM layer):
+    //  1) Save 1-2 incense; only open Fused Rift at 3 incense (.inc.fuse) via a single tap on fuse key (default X).
+    //  2) When rift entrance prompt appears in .prompt, tap E rapidly to open the rift card (rc-card).
     var riftPrompt = false;
     try {
       var pEl0 = document.querySelector('#ui .prompt, .prompt');
       if (pEl0 && pEl0.style.display !== 'none') {
         var pt0 = pEl0.textContent || '';
-        riftPrompt = /\[E\]\s*(Ver la|Elegir en qué|查看|选择).*(Grieta|grieta|裂缝|裂隙)/i.test(pt0);
+        riftPrompt = /\[E\]\s*(Ver la|Elegir en qué|View|Inspect|Choose|Open|查看|选择).*(Grieta|grieta|Rift|rift|裂缝|裂隙)/i.test(pt0);
       }
       var incEl = document.querySelector('.inc');
       if (incEl && incEl.style.display !== 'none') {
         var pips = incEl.querySelectorAll('.inc-pips .on').length;
-        // v2.7.3：只有攒够 3 香且 .fuse 可融合时才开；1-2 香一律攒着不开
+        // v2.7.3: Only open when 3 incense are collected and .fuse is active; save 1-2 incense
         var riftReady = pips >= 3 && incEl.classList.contains('fuse') && !riftPrompt;
         var hasRiftModal = document.querySelector('.rc-card, .rc-modal, .rl-wrap');
         if (settings.rifts && riftReady && !hasRiftModal && !inCasino && now - lastRiftUse > 21000) {
           lastRiftUse = now;
-          // 融合键读 kbd.inc-fk（默认 X）——源码 hit 单击即开融合缝，不用长按
+          // Read fuse key from kbd.inc-fk (default X) — single tap triggers Fused Rift
           var fkbdEl = incEl.querySelector('kbd.inc-fk') || incEl.querySelector('kbd');
           var incDef = defFromLabel(fkbdEl ? fkbdEl.textContent : '') || KEY.x;
           var incLabel = (fkbdEl ? fkbdEl.textContent : 'X').trim().toUpperCase();
           tap(incDef, 60, now);
-          pbToastOnce('riftUse', 6000, '🌀 3 香已满，按 ' + incLabel + ' 开融合裂缝', '#ff9f43');
+          pbToastOnce('riftUse', 6000, '🌀 3 incense ready, pressing ' + incLabel + ' to open Fused Rift', '#ff9f43');
         }
       }
     } catch (e) {}
     if (settings.rifts && riftPrompt) {
-      // 撕裂口提示亮起：朝屏幕中心站定（游戏把交互目标固定在视野前方），交 E 快按交互
+      // Rift entrance prompt visible -> let E handler trigger it
       riftSeenAt = now;
-      pbToastOnce('riftNear', 4000, '🌀 已到撕裂口，按 E 开场', '#36c96a');
+      pbToastOnce('riftNear', 4000, '🌀 At rift entrance, pressing E to start', '#36c96a');
     }
 
-    // 交互 E：拾取/激活/捕捉（无目标时按了无副作用，短间隔探；卡死时自动退避延长）
-    // 赌场（老虎机）界面里禁按 E——E 会触发抽奖烧钱
-    // 追捕模式："[E] 投掷精灵球"提示可见（精灵进 E 范围）时 350ms 快按扔球
+    // Interact E: pick up / activate / catch (harmless when nothing is in range; backs off if modal gets stuck)
+    // Disabled inside Casino (slot machine) to prevent burning gold
+    // During capture chase: tap E every 350ms when the Poké Ball throw prompt appears
     var promptCatch = false;
     try {
       var pEl = document.querySelector('#ui .prompt, .prompt');
@@ -1772,7 +1694,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       }
     } catch (e) {}
     if (settings.interactMode === 'tap' && !inCasino) {
-      // 每 15 秒未再触发退避 → 间隔减半，逐步恢复正常
+      // Halve backoff every 15s without hitting a stuck modal
       if (interactBackoff > 0 && now - lastBackoffAt > 15000) {
         interactBackoff = Math.floor(interactBackoff / 2);
         lastBackoffAt = now;
@@ -1785,7 +1707,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       }
     }
 
-    // 先处理到期的松开
+    // Process scheduled key releases first
     for (var i = pendingRelease.length - 1; i >= 0; i--) {
       if (now >= pendingRelease[i].at) {
         var pd = pendingRelease[i].def;
@@ -1793,7 +1715,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         release(pd);
       }
     }
-    // 差量同步：多按的松开（点按中等待松开的除外），缺的按下
+    // Diff sync: release unwanted keys (except active taps) and press missing keys
     var releasing = new Set(pendingRelease.map(function (p) { return p.def.code; }));
     Array.from(held).forEach(function (code) {
       if (!want.has(code) && !releasing.has(code)) {
@@ -1806,7 +1728,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       }
     });
 
-    // 定期重发 keydown，兜底游戏内部清空按键集合（如失焦 clear）
+    // Periodically re-assert keydown in case the game clears its internal key set
     if (now - lastAssert > 2000) {
       lastAssert = now;
       Array.from(held).forEach(function (code) {
@@ -1817,23 +1739,23 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     updateStatus();
   }
 
-  // 悬浮层守护器：暂停自动恢复 + 结算自动重开，独立于挂机开关，每 800ms 检查一次
+  // Overlay watcher: checks pause/summary/upgrade modals every 800ms
   setInterval(function () { try { overlayWatcherTick(); } catch (e) {} }, 800);
 
-  /* ---------------- 6. 启停控制 ---------------- */
+  /* ---------------- 6. Start / Stop Controls ---------------- */
   function startAutomation() {
     if (settings.enabled) return;
     settings.enabled = true; save();
     startedAt = performance.now();
     lastTick = 0; lastSpace = 0; lastShift = 0; lastUlt = 0; pickRetry = 0; watcherRetry = 0;
-    // 弹簧相位重置（从当前相位重新开始）
+    // Reset spring phase
     springPhase = 0; lastPhaseAt = performance.now(); curPhaseDur = Math.max(80, num(settings.phaseMs, 1000));
     wallHits = 0; lastChecksum = -1; lastWallCheck = 0;
     controllerTick = tick;
     try { if (settings.keepAlive) startKeepAlive(); } catch (e) {}
     setAudioSilenced(true); silenceAllMedia();
     try { syncWorker(); } catch (e) {}
-    // setInterval 备用驱动：Worker 失效/被禁时前台节奏不中断（后台仍靠 Worker）
+    // Fallback foreground setInterval in case Web Worker is unavailable
     if (!controllerTimer) {
       controllerTimer = setInterval(function () { try { tick(); } catch (e) {} }, 50);
     }
@@ -1845,11 +1767,11 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     controllerTick = null;
     if (controllerTimer) { clearInterval(controllerTimer); controllerTimer = null; }
     releaseAll();
-    // v2.6.4：后台停止 → 保活管线降档保留（防 Chromium 挂起游戏音频）；前台 → 全关。
+    // v2.6.4: In background, keep audio pipeline alive so Chromium doesn't suspend game music; close fully in foreground.
     stopKeepAlive(true);
     setAudioSilenced(false); restoreAllMedia();
     try {
-      // 喂合成 pointerdown + focus，让游戏音频引擎走自己的恢复分支
+      // Dispatch synthetic pointerdown + focus so the game's audio engine resumes cleanly
       var ev = new PointerEvent('pointerdown', { bubbles: true });
       document.dispatchEvent(ev);
       window.dispatchEvent(new Event('focus'));
@@ -1859,13 +1781,13 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
   }
   function toggleAutomation() { settings.enabled ? stopAutomation() : startAutomation(); }
 
-  // 扩展弹窗/外部通过 postMessage 触发启停
+  // Allow extension popup / external scripts to toggle via postMessage
   window.addEventListener('message', function (e) {
     var d = e.data;
     if (d && d.__pbafk === 'toggle') toggleAutomation();
   });
 
-  // 快捷键：F8 启停挂机，F9 显隐面板
+  // Hotkeys: F8 toggle AFK, F9 show/hide panel
   window.addEventListener('keydown', function (e) {
     if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '')) return;
     if (e.code === 'F8' && !e.repeat) {
@@ -1877,16 +1799,16 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     }
   }, true);
 
-  // 手动接管检测：用户真实按住 WASD（isTrusted，合成事件不算）→ 挂机让路；
-  // 松开 2.5 秒后自动恢复转圈。期间弹窗守护器/选卡照常工作，只暂停移动/攻击按键。
+  // Manual override detection: real user WASD/Space/Shift presses pause bot movement/attacks
+  // and auto-resume 2.5s after release (modal watcher / card picker stay active).
   var MANUAL_KEYS = { KeyW: 1, KeyA: 1, KeyS: 1, KeyD: 1, Space: 1, ShiftLeft: 1, ShiftRight: 1 };
   var manualHeld = new Set();
-  var manualLastAt = -1e9; // v2.5.3：页面加载后不残留接管锁（旧值 0 会在加载后 2.5s 内误判手动接管）
+  var manualLastAt = -1e9; // v2.5.3: avoid false manual-override lock during first 2.5s after page load
   window.addEventListener('keydown', function (e) {
     if (!e.isTrusted || !MANUAL_KEYS[e.code]) return;
     if (manualHeld.size === 0 && settings.enabled) {
-      releaseAll(); // 立即松开脚本按住的键，避免和手动操作打架
-      pbToastOnce('manual', 5000, '✋ 检测到手动操作，挂机移动已暂停', '#ffc83a');
+      releaseAll(); // Release bot-held keys immediately so they don't fight manual input
+      pbToastOnce('manual', 5000, '✋ Manual input detected, AFK movement paused', '#ffc83a');
     }
     manualHeld.add(e.code);
     manualLastAt = performance.now();
@@ -1901,35 +1823,35 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     return manualHeld.size > 0 || (performance.now() - manualLastAt < 2500);
   }
 
-  /* ---------------- 7. 控制面板 UI ---------------- */
+  /* ---------------- 7. Control Panel UI ---------------- */
   var panelEl, statusEl, dotEl, toggleBtn;
   var lastStatusText = '';
 
-  function modeText(m) { return m === 'tap' ? '点按' : (m === 'hold' ? '长按' : '关'); }
+  function modeText(m) { return m === 'tap' ? 'Tap' : (m === 'hold' ? 'Hold' : 'Off'); }
 
   function updateStatus() {
     if (!statusEl) return;
     var txt = settings.enabled
-      ? (manualOverride() ? '✋ 手动接管中（松开按键 2.5 秒后恢复挂机）' :
-        '运行中 · ' + (settings.dir === 'ccw' ? '逆时针' : '顺时针') +
-        (settings.circleMode === 'spring' ? ' · 🌀弹簧(' + (DRIFT_NAMES[DRIFT_AXES[driftIdx]] || '') + '漂)' : ' · 闭合圆') +
-        ' · 空格' + modeText(settings.spaceMode) + ' · Shift' + modeText(settings.shiftMode) +
-        (settings.smartUlt ? ' · ⚡智能R' : (settings.ultMode === 'off' ? '' : ' · R有就放')) +
-        (settings.smartForm ? ' · 💪智能F' : '') +
-        (settings.smartFlee ? ' · 🏃残血逃' : '') +
-        (settings.hunt ? ' · 🎯狩猎' : '') +
-        (settings.autoDifficulty ? ' · ⚔最高难度' : '') +
-        (settings.smartPick ? ' · 💎精准拾取' : '') +
-        (settings.smartCatch ? ' · 🎯智捕' : '') +
-        (settings.interactMode === 'off' ? '' : ' · E拾取') +
-        (pinActive ? ' · 📍标记:' + (pinKind || '') + (pinDist || '') : '') +
-        (catchMode ? ' · 🎯追捕' + (catchSource === 'mm' ? '(小地图)' : '') + (catchDist || '') : '') +
-        (navActiveState ? ' · 🧭寻路:' + navTextState : ''))
-      : '已停止 · 按 F8 或点按钮启动';
+      ? (manualOverride() ? '✋ Manual override (resumes 2.5s after release)' :
+        'Running · ' + (settings.dir === 'ccw' ? 'CCW' : 'CW') +
+        (settings.circleMode === 'spring' ? ' · 🌀Spring(' + (DRIFT_NAMES[DRIFT_AXES[driftIdx]] || '') + ')' : ' · Circle') +
+        ' · Space:' + modeText(settings.spaceMode) + ' · Shift:' + modeText(settings.shiftMode) +
+        (settings.smartUlt ? ' · ⚡Smart R' : (settings.ultMode === 'off' ? '' : ' · Auto R')) +
+        (settings.smartForm ? ' · 💪Smart F' : '') +
+        (settings.smartFlee ? ' · 🏃Flee' : '') +
+        (settings.hunt ? ' · 🎯Hunt' : '') +
+        (settings.autoDifficulty ? ' · ⚔Max Diff' : '') +
+        (settings.smartPick ? ' · 💎Smart Pick' : '') +
+        (settings.smartCatch ? ' · 🎯Smart Catch' : '') +
+        (settings.interactMode === 'off' ? '' : ' · E Loot') +
+        (pinActive ? ' · 📍Pin:' + (pinKind || '') + (pinDist || '') : '') +
+        (catchMode ? ' · 🎯Catch' + (catchSource === 'mm' ? '(map)' : '') + (catchDist || '') : '') +
+        (navActiveState ? ' · 🧭Nav:' + navTextState : ''))
+      : 'Stopped · Press F8 or click Start';
     if (txt !== lastStatusText) { lastStatusText = txt; statusEl.textContent = txt; }
     if (dotEl) dotEl.className = 'pb-dot' + (settings.enabled ? ' on' : '');
     if (toggleBtn) {
-      toggleBtn.textContent = settings.enabled ? '⏹ 停止挂机' : '▶ 启动挂机';
+      toggleBtn.textContent = settings.enabled ? '⏹ Stop AFK' : '▶ Start AFK';
       toggleBtn.className = 'pb-toggle' + (settings.enabled ? ' on' : '');
     }
   }
@@ -2040,7 +1962,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       var nm = document.createElement('span');
       nm.className = 'pb-navnm';
       nm.textContent = def.name;
-      nm.title = '勾选追踪，▲▼ 调优先级（越靠上越优先）';
+      nm.title = 'Check to track, ▲▼ to adjust priority (higher = higher priority)';
       var up = document.createElement('button');
       up.className = 'pb-navbtn';
       up.textContent = '▲';
@@ -2075,7 +1997,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
 
     var head = document.createElement('div'); head.className = 'pb-head';
     dotEl = document.createElement('span'); dotEl.className = 'pb-dot';
-    var title = document.createElement('span'); title.className = 'pb-title'; title.textContent = 'PokéBonk 挂机助手';
+    var title = document.createElement('span'); title.className = 'pb-title'; title.textContent = 'PokéBonk AFK Helper';
     var minBtn = document.createElement('button'); minBtn.className = 'pb-min'; minBtn.textContent = '—';
     minBtn.addEventListener('click', function () {
       var body = panelEl.querySelector('.pb-body');
@@ -2097,60 +2019,60 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     body.appendChild(toggleBtn);
     body.appendChild(statusEl);
 
-    // 分组折叠布局：避免配置项过多溢出屏幕，每组可独立展开/收起
+    // Collapsible sections so settings don't overflow the viewport
     var GROUPS = [
-      { key: 'atk', name: '移动与攻击', defOpen: true, build: function (b) {
-        b.appendChild(selRow('绕圈模式', 'circleMode', [['spring', '弹簧前进(扫图)'], ['circle', '原地闭合圆']]));
-        b.appendChild(selRow('绕圈方向', 'dir', [['cw', '顺时针 ↻'], ['ccw', '逆时针 ↺']]));
-        b.appendChild(numRow('圈大小(ms/步)', 'phaseMs', 80, 3000, 10));
-        b.appendChild(selRow('空格攻击', 'spaceMode', [['tap', '点按'], ['hold', '长按'], ['off', '关']]));
-        b.appendChild(numRow('空格间隔', 'spaceEvery', 100, 5000, 50));
-        b.appendChild(selRow('Shift 技能', 'shiftMode', [['tap', '点按'], ['hold', '长按'], ['off', '关']]));
-        b.appendChild(numRow('Shift间隔', 'shiftEvery', 300, 10000, 50));
-        b.appendChild(selRow('大招 R', 'ultMode', [['tap', '有就放'], ['hold', '长按'], ['off', '关']]));
-        b.appendChild(numRow('R间隔', 'ultEvery', 200, 10000, 50));
-        b.appendChild(checkRow('智能大招(v2.7.6 怪多才放)', 'smartUlt'));
-        b.appendChild(numRow('放R最少怪数', 'ultMin', 1, 60, 1));
-        b.appendChild(checkRow('智能极巨化F(v2.7.6 boss在场)', 'smartForm'));
-        b.appendChild(checkRow('残血逃跑(v2.7.6 存档后门)', 'smartFlee'));
-        b.appendChild(numRow('残血阈值%', 'fleeHp', 5, 80, 5));
+      { key: 'atk', name: 'Movement & Combat', defOpen: true, build: function (b) {
+        b.appendChild(selRow('Circle Mode', 'circleMode', [['spring', 'Spring Drift (Sweep)'], ['circle', 'Closed Loop']]));
+        b.appendChild(selRow('Direction', 'dir', [['cw', 'Clockwise ↻'], ['ccw', 'Counter-CW ↺']]));
+        b.appendChild(numRow('Step (ms)', 'phaseMs', 80, 3000, 10));
+        b.appendChild(selRow('Space Attack', 'spaceMode', [['tap', 'Tap'], ['hold', 'Hold'], ['off', 'Off']]));
+        b.appendChild(numRow('Space Interval', 'spaceEvery', 100, 5000, 50));
+        b.appendChild(selRow('Shift Dash', 'shiftMode', [['tap', 'Tap'], ['hold', 'Hold'], ['off', 'Off']]));
+        b.appendChild(numRow('Shift Interval', 'shiftEvery', 300, 10000, 50));
+        b.appendChild(selRow('Ultimate R', 'ultMode', [['tap', 'Auto Cast'], ['hold', 'Hold'], ['off', 'Off']]));
+        b.appendChild(numRow('R Interval', 'ultEvery', 200, 10000, 50));
+        b.appendChild(checkRow('Smart Ult (crowds only)', 'smartUlt'));
+        b.appendChild(numRow('Ult Min Enemies', 'ultMin', 1, 60, 1));
+        b.appendChild(checkRow('Smart Forma Máxima F (boss)', 'smartForm'));
+        b.appendChild(checkRow('Low-HP Flee (save snapshot)', 'smartFlee'));
+        b.appendChild(numRow('Flee HP %', 'fleeHp', 5, 80, 5));
       } },
-      { key: 'inter', name: '交互 · 捕捉 · 寻路', defOpen: true, build: function (b) {
-        b.appendChild(selRow('交互 E', 'interactMode', [['tap', '点按'], ['off', '关']]));
-        b.appendChild(numRow('E间隔', 'interactEvery', 150, 5000, 50));
-        b.appendChild(checkRow('优先追捕可捕捉目标', 'catchPriority'));
-        b.appendChild(checkRow('精准拾取存档球(v2.7.7)', 'smartPick'));
-        b.appendChild(checkRow('智能捕捉按捕捉率(v2.7.7)', 'smartCatch'));
-        b.appendChild(numRow('金币门槛(0=不限)', 'goldGate', 0, 99999, 500));
-        b.appendChild(selRow('自动寻路点位', 'navMode', [['safe', '开启(按下方多选)'], ['off', '关']]));
+      { key: 'inter', name: 'Interact · Catch · Nav', defOpen: true, build: function (b) {
+        b.appendChild(selRow('Interact E', 'interactMode', [['tap', 'Tap'], ['off', 'Off']]));
+        b.appendChild(numRow('E Interval', 'interactEvery', 150, 5000, 50));
+        b.appendChild(checkRow('Prioritize catchable targets', 'catchPriority'));
+        b.appendChild(checkRow('Smart Pickup (save orbs)', 'smartPick'));
+        b.appendChild(checkRow('Smart Catch (save target)', 'smartCatch'));
+        b.appendChild(numRow('Gold Gate (0=off)', 'goldGate', 0, 99999, 500));
+        b.appendChild(selRow('Auto-Nav Spots', 'navMode', [['safe', 'On (selected below)'], ['off', 'Off']]));
         navListEl = document.createElement('div');
         navListEl.className = 'pb-navlist';
         b.appendChild(navListEl);
         renderNavList();
       } },
-      { key: 'auto', name: '弹窗与自动化', defOpen: false, build: function (b) {
-        b.appendChild(selRow('弹窗选择', 'pickMode', [['quality', '品质优先'], ['index', '按序号']]));
-        b.appendChild(checkRow('选卡按 方案>收藏>品质(不含遗物)', 'usePlan'));
-        b.appendChild(checkRow('技能没满先选新招式', 'skillFirst'));
-        b.appendChild(selRow('弹窗选第几项', 'interactPick', [['1', '第 1 项'], ['2', '第 2 项'], ['3', '第 3 项'], ['4', '第 4 项']]));
-        b.appendChild(checkRow('主菜单自动开局(v2.7)', 'autoStart'));
-        b.appendChild(checkRow('自动选最高解锁难度(v2.7.9)', 'autoDifficulty'));
-        b.appendChild(checkRow('攒3香开融合缝+选高质遗物(v2.7.3)', 'rifts'));
-        b.appendChild(checkRow('自动选升级(第1项)', 'autoPick'));
-        b.appendChild(checkRow('垃圾卡自动重抽(v2.7.6)', 'autoReroll'));
-        b.appendChild(numRow('重抽至少留N次', 'keepReroll', 0, 5, 1));
-        b.appendChild(checkRow('垃圾卡自动放逐(v2.7.6)', 'autoBanish'));
-        b.appendChild(numRow('放逐至少留N次', 'keepBanish', 0, 5, 1));
-        b.appendChild(checkRow('主动狩猎闪光/精英(v2.7.6)', 'hunt'));
-        b.appendChild(checkRow('卡边自动突围(v2.8.1)', 'edgeEscape'));
-        b.appendChild(checkRow('主动开boss/打boss(v2.8.0)', 'bossRush'));
-b.appendChild(checkRow('剩3分钟追守护者(v2.7.6)', 'bossAt3'));
-        b.appendChild(numRow('刷满N局自动停(0不限)', 'maxRuns', 0, 999, 10));
-        b.appendChild(checkRow('自动关闭暂停(点继续)', 'autoUnpause'));
-        b.appendChild(checkRow('结算后自动再来一次', 'autoRestart'));
-        b.appendChild(checkRow('断线自动点重试', 'autoReconnect'));
-        b.appendChild(checkRow('选择日志提示', 'pickLog'));
-        b.appendChild(checkRow('后台保活音(近无声)', 'keepAlive'));
+      { key: 'auto', name: 'Modals & Automation', defOpen: false, build: function (b) {
+        b.appendChild(selRow('Modal Pick', 'pickMode', [['quality', 'Highest Rarity'], ['index', 'By Index']]));
+        b.appendChild(checkRow('Cards: Plan > Fav > Rarity (not relics)', 'usePlan'));
+        b.appendChild(checkRow('New moves first while slots open', 'skillFirst'));
+        b.appendChild(selRow('Fallback Pick #', 'interactPick', [['1', '1st'], ['2', '2nd'], ['3', '3rd'], ['4', '4th']]));
+        b.appendChild(checkRow('Main menu auto-start', 'autoStart'));
+        b.appendChild(checkRow('Auto-select highest difficulty', 'autoDifficulty'));
+        b.appendChild(checkRow('3-Incense Fused Rift + Best Relic', 'rifts'));
+        b.appendChild(checkRow('Auto-pick level-up cards', 'autoPick'));
+        b.appendChild(checkRow('Auto-reroll junk cards', 'autoReroll'));
+        b.appendChild(numRow('Keep Rerolls', 'keepReroll', 0, 5, 1));
+        b.appendChild(checkRow('Auto-banish recurring junk', 'autoBanish'));
+        b.appendChild(numRow('Keep Banishes', 'keepBanish', 0, 5, 1));
+        b.appendChild(checkRow('Hunt shiny / elite Pokémon', 'hunt'));
+        b.appendChild(checkRow('Auto stuck/edge breakout', 'edgeEscape'));
+        b.appendChild(checkRow('Auto boss summon / rush', 'bossRush'));
+        b.appendChild(checkRow('Chase Guardian at 3 min left', 'bossAt3'));
+        b.appendChild(numRow('Max Runs (0=unlimited)', 'maxRuns', 0, 999, 10));
+        b.appendChild(checkRow('Auto-resume pause menu', 'autoUnpause'));
+        b.appendChild(checkRow('Auto-restart after run', 'autoRestart'));
+        b.appendChild(checkRow('Auto-reconnect on disconnect', 'autoReconnect'));
+        b.appendChild(checkRow('Show action toast alerts', 'pickLog'));
+        b.appendChild(checkRow('Background keep-alive audio', 'keepAlive'));
       } }
     ];
     var uiGroup = settings.uiGroup || {};
@@ -2180,16 +2102,15 @@ b.appendChild(checkRow('剩3分钟追守护者(v2.7.6)', 'bossAt3'));
     });
 
     var tip = document.createElement('div'); tip.className = 'pb-tip';
-    tip.textContent = 'v' + PB_AFK_VERSION + ' · F8 启停 · F9 显隐面板 · 仅 pokebonk.com 生效';
-    // v2.5.4：页面加载时 settings.enabled 已持久化为 true → 上次会话在挂机。
-    // 旧版只恢复面板显示不重启引擎（controllerTick/timer 没注册）→ 看似运行中实际不动。
-    // 这里重置后走完整 startAutomation() 引导引擎。
+    tip.textContent = 'v' + PB_AFK_VERSION + ' · F8 Start/Stop · F9 Show/Hide · pokebonk.com only';
+    // v2.5.4: If settings.enabled was persisted as true from the previous session,
+    // reset and invoke startAutomation() so the engine and timers initialize properly.
     if (settings.enabled) { try { settings.enabled = false; startAutomation(); } catch (e) {} }
 
     panelEl.appendChild(head); panelEl.appendChild(body); panelEl.appendChild(tip);
     document.body.appendChild(panelEl);
 
-    // 面板拖动
+    // Panel dragging
     var dragX = 0, dragY = 0, dragging = false;
     head.addEventListener('pointerdown', function (e) {
       if (e.target === minBtn) return;
@@ -2231,19 +2152,19 @@ b.appendChild(checkRow('剩3分钟追守护者(v2.7.6)', 'bossAt3'));
     setTimeout(function () { clearInterval(iv); }, 30000);
   }
   whenBody(function () {
-    try { buildPanel(); } catch (e) { console.warn('[PokéBonk AFK] UI 构建失败:', e); }
+    try { buildPanel(); } catch (e) { console.warn('[PokéBonk AFK] UI build failed:', e); }
   });
 
-  // 断线重连/刷新后自动恢复挂机：上一局会话里挂机是开着的，就继续开着
-  // （手动停止会把 enabled 存为 false，所以不会违背用户意愿）
+  // Auto-resume AFK after refresh/reconnect if it was active in the previous session
+  // (manual stop persists enabled=false, respecting user intent)
   if (settings.enabled) {
     setTimeout(function () { try { startAutomation(); } catch (e) {} }, 1500);
   }
 
-  console.log('%c[PokéBonk AFK]%c v' + PB_AFK_VERSION + ' 已加载 · F8 启停 · F9 面板显隐',
+  console.log('%c[PokéBonk AFK]%c v' + PB_AFK_VERSION + ' loaded · F8 Start/Stop · F9 Show/Hide Panel',
     'color:#3fd769;font-weight:bold', '');
 
-  // 控制句柄：可在控制台用 __pbg.start() / .stop() / .toggle() 直接操作
+  // Control handle: call __pbg.start() / .stop() / .toggle() directly from console
   window.__pbg = {
     start: startAutomation,
     stop: stopAutomation,
@@ -2255,18 +2176,17 @@ b.appendChild(checkRow('剩3分钟追守护者(v2.7.6)', 'bossAt3'));
   };
 }
 
-  /* ---------------- 注入保障 ----------------
-  * 防暂停覆写（document.hidden 等）必须发生在页面主世界才能影响游戏。
-  * Tampermonkey/Violentmonkey 配合 @inject-into page 通常已直接在主世界运行；
-  * 若脚本被放进隔离沙箱（浏览器未开开发者模式等），则用 <script> 标签把核心
-  * 注入主世界重跑一次。 */
+  /* ---------------- Page-World Injection Guarantee ----------------
+   * Anti-pause overrides (document.hidden, etc.) must execute in the page's main world.
+   * Tampermonkey/Violentmonkey with @inject-into page normally run there directly;
+   * if sandboxed, inject a <script> tag to run PB_AFK_CORE in the main world. */
   function runInPageWorld() {
     try {
       var probe = document.createElement('script');
       probe.textContent = 'window.__pbg_probe=(window.__pbg_probe||0)+1;';
       (document.head || document.documentElement).appendChild(probe);
       probe.remove();
-      if (window.__pbg_probe === 1) { PB_AFK_CORE(); return; } // 已在主世界
+      if (window.__pbg_probe === 1) { PB_AFK_CORE(); return; } // Already in page main world
     } catch (e) {}
     try {
       var s = document.createElement('script');
@@ -2276,7 +2196,7 @@ b.appendChild(checkRow('剩3分钟追守护者(v2.7.6)', 'bossAt3'));
       return;
     } catch (e) {}
     try { PB_AFK_CORE(); } catch (e2) {}
-    console.warn('[PokéBonk AFK] 无法注入页面主世界，功能受限。');
+    console.warn('[PokéBonk AFK] Could not inject into page main world; functionality may be limited.');
   }
   runInPageWorld();
 })();
