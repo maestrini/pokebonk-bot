@@ -2129,7 +2129,7 @@
   }
 
   // Universal League / Dex / Starter DOM detector (selector match + structural grid fallback — works across UI updates)
-  const LEAGUE_UI_SKIP = /^(all|locked|unlocked|shiny|shinies|kanto|johto|hoenn|sinnoh|filter|sort|search|back|close|cancel|confirm|select|play|start|launch|reset|clear|stats|moves|items|abilities|skills|info|details|overview|league|the league|challenges|evolution|mega|form|forms|normal|hard|nightmare|classic|ranked|co-?op|duel|equipped|favorite|favorites|plan|build|build plan|claim|rewards|continue|retry|settings|lab|shop|gen\s*\d+|lv\.?\s*\d+|home|menu|profile|achievements|quests|codex|archive|dex)$/i;
+  const LEAGUE_UI_SKIP = /^(all|locked|unlocked|shiny|shinies|kanto|johto|hoenn|sinnoh|filter|sort|search|back|close|cancel|confirm|select|play|start|launch|reset|clear|stats|moves|items|abilities|skills|info|details|overview|league|the league|challenges|evolution|mega|form|forms|normal|hard|nightmare|classic|ranked|co-?op|duel|equipped|favorite|favorites|plan|build|build plan|claim|to claim|claimed|unclaimed|rewards|continue|retry|settings|lab|shop|gen\s*\d+|lv\.?\s*\d+|home|menu|profile|achievements|quests|codex|archive|dex)$/i;
 
   function findLeagueCardsDOM() {
     const sels = [
@@ -2675,35 +2675,55 @@
     return changed;
   }
 
+  function isRealClaimBtn(b) {
+    if (!b || !b.offsetParent || b.disabled || b.closest('#pb-bot, #pb-league')) return false;
+    const cls = String(b.className || '').toLowerCase();
+    // Exclude "To claim" headers, filter tabs, and nav pills
+    if (/\btab\b|\bfilter\b|\bpill\b|\bheader\b|\bhdr\b|\bnav\b|\bcat\b/.test(cls) || b.getAttribute('role') === 'tab') return false;
+    const t = (b.innerText || '').trim();
+    if (!t || /\b(to\s*claim|por\s*reclamar|待领取|unclaimed|claimed|reclamado|已领取)\b/i.test(t)) return false;
+    return /^(claim|reclamar|领取|collect)(\s+all|\s*\+?\d.*|\s*reward.*|\s*dust.*|$)/i.test(t);
+  }
+
   function findClaimableAchButtons() {
     const out = [];
     try {
-      document.querySelectorAll('button').forEach((b) => {
-        if (!b.offsetParent || b.disabled || b.closest('#pb-bot, #pb-league')) return;
-        const t = (b.innerText || '').trim();
-        if (/^(claim|reclamar|领取|collect)(\s|$)/i.test(t) || /claim\s*\+?\d/i.test(t)) out.push(b);
-      });
+      document.querySelectorAll('button').forEach((b) => { if (isRealClaimBtn(b)) out.push(b); });
     } catch {}
     return out;
   }
 
-  function isAchScreenOpen() {
+  function findAchContainer() {
     try {
+      // 1) Look for a visible Achievements heading and walk up to its panel/modal root
       const heads = document.querySelectorAll('h1, h2, h3, [class*="head"], [class*="title"], [class*="hdr"]');
       for (const h of heads) {
         if (!h.offsetParent || h.closest('#pb-bot, #pb-league')) continue;
         const t = (h.innerText || '').trim();
-        if (t.length <= 48 && /achievements?|logros?|成就|troph(?:y|ies)|milestones?|missions?|quests?/i.test(t)) return true;
+        if (t.length <= 48 && /achievements?|logros?|成就|troph(?:y|ies)|milestones?|missions?|quests?/i.test(t)) {
+          let cur = h.parentElement;
+          while (cur && cur !== document.body && cur !== document.documentElement) {
+            const r = cur.getBoundingClientRect();
+            if (r.width >= 300 && r.height >= 220) return cur;
+            cur = cur.parentElement;
+          }
+          return h.parentElement || document.body;
+        }
       }
-      if ([...document.querySelectorAll('[class*="ach"], [class*="achievement"], [class*="trophy"]')].some((e) => e.offsetParent && !e.closest('#pb-bot, #pb-league') && e.getBoundingClientRect().height > 120)) return true;
+      // 2) Fallback: visible container with achievement/trophy class
+      const els = [...document.querySelectorAll('[class*="ach"], [class*="achievement"], [class*="trophy"]')].filter((e) => e.offsetParent && !e.closest('#pb-bot, #pb-league') && e.getBoundingClientRect().width >= 260 && e.getBoundingClientRect().height >= 160);
+      if (els.length) return els.sort((a, b) => (b.getBoundingClientRect().height * b.getBoundingClientRect().width) - (a.getBoundingClientRect().height * a.getBoundingClientRect().width))[0];
     } catch {}
-    return false;
+    return null;
   }
 
-  function findAchCardsDOM() {
+  function isAchScreenOpen() { return !!findAchContainer(); }
+
+  function findAchCardsDOM(root = null) {
+    const scope = root || findAchContainer() || document;
     const seen = new Set();
     const candidates = [];
-    const achOpen = isAchScreenOpen();
+    const achOpen = !!root || isAchScreenOpen();
     const sels = [
       '[class*="ach"] [class*="card"], [class*="ach"] [class*="item"], [class*="ach"] [class*="row"], [class*="achievement"] > *',
       '.ac-card, .ac-item, .ac-row, .ach-card, .ach-item, .ach-row',
@@ -2713,29 +2733,29 @@
     const addCand = (el) => {
       if (seen.has(el) || !el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
       const cls = String(el.className || '').toLowerCase();
-      if (/\btab\b|\bnav\b|\bfilter\b|\bheader\b/.test(cls)) return;
+      if (/\btab\b|\bnav\b|\bfilter\b|\bheader\b|\bhdr\b/.test(cls)) return;
       const r = el.getBoundingClientRect();
-      if (r.width < 120 || r.height < 36 || r.height > 260) return;
+      if (r.width < 120 || r.height < 30 || r.height > 320) return;
       const txt = (el.innerText || '').trim();
-      if (txt.length < 8 || txt.length > 420) return;
+      if (txt.length < 8 || txt.length > 460) return;
       seen.add(el); candidates.push(el);
     };
     for (const sel of sels) {
-      try { document.querySelectorAll(sel).forEach(addCand); } catch {}
+      try { scope.querySelectorAll(sel).forEach(addCand); } catch {}
     }
-    // Structural fallback 1: when Achievements screen is open, find any grid/list with >= 3 similar multi-line cards (even if Dust is an SVG/img icon!)
+    // Structural fallback 1: when Achievements screen is open, find the grid/list with >= 2 similar cards inside the Achievements container
     if (candidates.length < 3 && achOpen) {
       try {
         let bestGroup = [];
-        document.querySelectorAll('div, ul, section').forEach((box) => {
+        scope.querySelectorAll('div, ul, section').forEach((box) => {
           if (!box.offsetParent || box.closest('#pb-bot, #pb-league')) return;
           const kids = [...box.children].filter((k) => {
             if (!k.offsetParent) return false;
             const r = k.getBoundingClientRect();
             const t = (k.innerText || '').trim();
-            return r.width >= 130 && r.height >= 38 && r.height <= 240 && t.length >= 10 && t.length <= 420 && t.includes('\n');
+            return r.width >= 130 && r.height >= 32 && r.height <= 300 && t.length >= 10 && t.length <= 460 && (t.includes('\n') || /\d+\s*\/\s*\d+|\+\s*\d+/.test(t));
           });
-          if (kids.length >= 3 && kids.length > bestGroup.length) bestGroup = kids;
+          if (kids.length >= 2 && kids.length > bestGroup.length) bestGroup = kids;
         });
         bestGroup.forEach(addCand);
       } catch {}
@@ -2743,12 +2763,12 @@
     // Structural fallback 2: any leaf card showing explicit dust/reward markers
     if (candidates.length < 3) {
       try {
-        document.querySelectorAll('div, li').forEach((el) => {
+        scope.querySelectorAll('div, li').forEach((el) => {
           if (seen.has(el) || !el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
           const r = el.getBoundingClientRect();
-          if (r.width < 140 || r.width > 760 || r.height < 42 || r.height > 220) return;
+          if (r.width < 140 || r.width > 820 || r.height < 34 || r.height > 260) return;
           const txt = (el.innerText || '').trim();
-          if (txt.length < 14 || txt.length > 380) return;
+          if (txt.length < 14 || txt.length > 420) return;
           if (!/(?:stardust|dust|polvo|星尘|✦|✧|✨|⭐|🌟)/i.test(txt)) return;
           const childDust = [...el.children].filter((ch) => /(?:stardust|dust|polvo|星尘|✦|✧|✨|⭐|🌟)/i.test(ch.innerText || '')).length;
           if (childDust >= 2) return;
@@ -2759,23 +2779,56 @@
     return candidates;
   }
 
-  function findAchTabsDOM() {
-    if (!isAchScreenOpen()) return [];
-    const seen = new Set(), out = [];
+  function findAchTabsDOM(root = null) {
+    const scope = root || findAchContainer();
+    if (!scope) return [];
+    const scopeRect = scope.getBoundingClientRect();
+    const DANGER_BTN = /back|close|exit|menu|home|play|start|league|lab|shop|settings|profile|dex|claim|collect|reset|clear|cancel|reclamar|volver|cerrar|salir|menú|返回|关闭|主菜单|领取|[←→✕×✖]/i;
+    const DANGER_CLS = /close|back|exit|claim|play|start|cancel|leave|dismiss/;
+    // Group candidate tab buttons by parentElement and pick ONLY the single cleanest horizontal tab bar inside scope
+    const byParent = new Map();
     try {
-      document.querySelectorAll('button, [role="tab"], [class*="tab"], [class*="cat"], [class*="pill"], [class*="filter"]').forEach((el) => {
-        if (seen.has(el) || !el.offsetParent || el.disabled || el.closest('#pb-bot, #pb-league')) return;
+      scope.querySelectorAll('button, [role="tab"]').forEach((el) => {
+        if (!el.offsetParent || el.disabled || el.closest('#pb-bot, #pb-league')) return;
+        const cls = String(el.className || '').toLowerCase();
+        if (DANGER_CLS.test(cls)) return;
         const r = el.getBoundingClientRect();
-        if (r.width < 28 || r.width > 220 || r.height < 18 || r.height > 54) return;
+        // Category tabs sit in the upper half of the Achievements panel and have modest pill/tab dimensions
+        if (r.width < 28 || r.width > 190 || r.height < 18 || r.height > 48) return;
+        if (r.top > scopeRect.top + Math.min(260, scopeRect.height * 0.45)) return;
         const t = (el.innerText || '').trim();
-        if (!t || t.length > 28) return;
-        if (/^(back|close|exit|claim|claim all|volver|cerrar|返回|关闭|✕|×)$/i.test(t)) return;
-        // Must share a parent with >= 2 similarly-sized sibling buttons/tabs
-        const sibs = el.parentElement ? [...el.parentElement.children].filter((s) => s.offsetParent && s.getBoundingClientRect().height <= 56 && (s.innerText || '').trim().length > 0 && (s.innerText || '').trim().length <= 28) : [];
-        if (sibs.length >= 2 && sibs.length <= 14) { seen.add(el); out.push(el); }
+        if (!t || t.length < 2 || t.length > 24 || !/[a-zA-Z\u00C0-\u024F\u4E00-\u9FFF]/.test(t)) return;
+        if (DANGER_BTN.test(t)) return;
+        const p = el.parentElement;
+        if (!p) return;
+        if (!byParent.has(p)) byParent.set(p, []);
+        byParent.get(p).push(el);
       });
     } catch {}
-    return out;
+    let bestBar = [];
+    for (const group of byParent.values()) {
+      if (group.length < 2 || group.length > 14) continue;
+      // Verify it's a horizontal tab strip (or compact wrapping chip strip) and NOT a vertical list of cards
+      const ys = group.map((g) => Math.round(g.getBoundingClientRect().top / 16));
+      const uniqueRows = new Set(ys).size;
+      if (uniqueRows > 2) continue;
+      if (group.length > bestBar.length) bestBar = group;
+    }
+    return bestBar;
+  }
+
+  function findAchScroller(root) {
+    if (!root) return null;
+    let best = null, bestOverflow = 0;
+    try {
+      const all = [root, ...root.querySelectorAll('div, ul, section')];
+      for (const el of all) {
+        if (!el.offsetParent || el.closest('#pb-bot, #pb-league')) continue;
+        const ov = el.scrollHeight - el.clientHeight;
+        if (ov > 30 && el.clientHeight >= 140 && ov > bestOverflow) { bestOverflow = ov; best = el; }
+      }
+    } catch {}
+    return best;
   }
 
   function harvestAchDOM(cache) {
@@ -2803,7 +2856,7 @@
       }
       if (dust > 500000) dust = 0;
       const cls = String(el.className || '').toLowerCase();
-      const claimBtn = [...el.querySelectorAll('button')].find((b) => !b.disabled && /claim|reclamar|领取|collect/i.test(b.innerText || ''));
+      const claimBtn = [...el.querySelectorAll('button')].find(isRealClaimBtn);
       const claimable = !!claimBtn;
       const claimed = /\bclaimed\b/.test(cls) || /\bclaimed\b|reclamado|已领取/i.test(txt);
       const done = claimed || claimable || /\bdone\b|\bcomplete|\bunlocked\b/.test(cls) || /completed|completado|已完成|✓|✔/i.test(txt);
@@ -3039,8 +3092,7 @@
       <div class="lbody">
         <div class="lstats" id="pbl-stats"></div>
         <div class="lbar">
-          <button type="button" class="lbtn pri" id="pbl-scan" title="Scan save data, League, and Achievements screen">Scan</button>
-          <button type="button" class="lbtn" id="pbl-autoscan" title="While on The League screen, auto-clicks cards to pull every live challenge">Auto-Scan League</button>
+          <button type="button" class="lbtn pri" id="pbl-scan" title="Quick-scan save data & current screen">Scan Save & Screen</button>
           <button type="button" class="lbtn sm" id="pbl-clear" title="Clear scan cache & rescan live">↺</button>
         </div>
         <div class="ltabs" id="pbl-tabs">
@@ -3060,10 +3112,118 @@
     harvestSaveAndBundle(cache);
     harvestAchSaveAndBundle(cache);
     saveLeagueCache(cache);
-    let scanning = false;
+    let scanning = null;                         // null | 'league' | 'ach'
     let query = '';
     let dustQuery = '';
     let pickerKind = cfg.leagueGoal?.kind || 'all_league';
+
+    const runLeagueAutoScan = () => {
+      if (scanning === 'league') { scanning = null; render(); return; }
+      if (scanning) return;
+      harvestSaveAndBundle(cache);
+      harvestLeagueDOM(cache);
+      const allCards = findLeagueCardsDOM();
+      if (!allCards.length) {
+        saveLeagueCache(cache);
+        render();
+        log('Open "The League" screen first to Auto-Scan League');
+        return;
+      }
+      const origSelected = allCards.find((c) => /\bon\b|\bactive\b|\bsel/.test(String(c.className || '').toLowerCase()));
+      const isCardLocked = (c) => {
+        const cls = String(c.className || '').toLowerCase();
+        const txt = (c.innerText || '');
+        return /\block|gray|grey|dim|unowned|missing/.test(cls) || c.dataset?.locked === 'true' || txt.includes('🔒') || /locked|bloqueado|未解锁/i.test(txt) || parseFloat(getComputedStyle(c).opacity) < 0.72;
+      };
+      const lockedCards = allCards.filter(isCardLocked);
+      const queue = lockedCards.length ? lockedCards : allCards;
+      scanning = 'league';
+      let idx = 0;
+      render();
+      const step = () => {
+        if (scanning !== 'league' || idx >= queue.length || el.style.display === 'none') {
+          scanning = null;
+          if (origSelected && origSelected.isConnected) { try { origSelected.click(); } catch {} }
+          saveLeagueCache(cache);
+          render();
+          log(`League Auto-Scan done (${idx} cards read)`);
+          return;
+        }
+        const card = queue[idx++];
+        const snap = snapshotDetailCandidates();
+        try { if (card.isConnected) card.click(); } catch {}
+        setTimeout(() => {
+          try { harvestLeagueDOM(cache, snap, card); } catch {}
+          if (idx % 5 === 0) render();
+          setTimeout(step, 50);
+        }, 55);
+      };
+      step();
+    };
+
+    const runAchAutoScan = () => {
+      if (scanning === 'ach') { scanning = null; render(); return; }
+      if (scanning) return;
+      harvestAchSaveAndBundle(cache);
+      const root = findAchContainer();
+      const achHits0 = harvestAchDOM(cache);
+      if (!root && findAchCardsDOM().length < 2) {
+        saveLeagueCache(cache);
+        render();
+        log('Open "Achievements" screen first to Auto-Scan Achievements');
+        return;
+      }
+      // Stay on the "All" filter (it already contains every achievement) instead of clicking through other filter buttons
+      const tabs = findAchTabsDOM(root);
+      const allTab = tabs.find((t) => /^(all|todos|todas|全部|所有)(\s*[\(\[]?\d+[\)\]]?)?$/i.test((t.innerText || '').trim()));
+      const alreadyOnAll = allTab && (/\bon\b|\bactive\b|\bsel/.test(String(allTab.className || '').toLowerCase()) || allTab.getAttribute('aria-selected') === 'true');
+      scanning = 'ach';
+      let totalNew = achHits0;
+      render();
+
+      const finish = () => {
+        scanning = null;
+        saveLeagueCache(cache);
+        render();
+        log(`Achievements Auto-Scan done: ${Object.keys(cache.achs || {}).length} total (+${totalNew} new)`);
+      };
+
+      const scanScroll = () => {
+        if (scanning !== 'ach' || el.style.display === 'none' || !isAchScreenOpen()) { finish(); return; }
+        const curRoot = findAchContainer() || root;
+        const scroller = findAchScroller(curRoot);
+        try { totalNew += harvestAchDOM(cache); } catch {}
+        if (!scroller) { finish(); return; }
+        const origTop = scroller.scrollTop;
+        let pos = 0;
+        const stepH = Math.max(120, Math.floor(scroller.clientHeight * 0.75));
+        let hops = 0;
+        const scrollStep = () => {
+          if (scanning !== 'ach' || el.style.display === 'none' || !scroller.isConnected || !isAchScreenOpen()) { finish(); return; }
+          scroller.scrollTop = pos;
+          setTimeout(() => {
+            try { totalNew += harvestAchDOM(cache); } catch {}
+            const maxTop = scroller.scrollHeight - scroller.clientHeight;
+            if (pos >= maxTop || hops >= 40) {
+              try { scroller.scrollTop = origTop; } catch {}
+              finish();
+              return;
+            }
+            pos = Math.min(maxTop, pos + stepH);
+            hops++;
+            scrollStep();
+          }, 75);
+        };
+        scrollStep();
+      };
+
+      if (allTab && allTab.isConnected && !alreadyOnAll) {
+        try { allTab.click(); } catch {}
+        setTimeout(scanScroll, 180);
+      } else {
+        scanScroll();
+      }
+    };
 
     const placeLeague = () => {
       if (cfg.leagueX != null && cfg.leagueY != null) {
@@ -3189,6 +3349,11 @@
 
       if (tab === 'target') {
         const wrap = document.createElement('div'); wrap.className = 'llist';
+        // Dedicated League Auto-Scan button for Target section
+        const lScanBar = document.createElement('div'); lScanBar.className = 'lbar';
+        lScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'league' ? 'stop' : ''}" title="While on The League screen, scans all locked Pokémon challenges">${scanning === 'league' ? '⏹ Stop League Scan' : '🔍 Auto-Scan League'}</button>`;
+        lScanBar.querySelector('button').onclick = runLeagueAutoScan;
+        wrap.appendChild(lScanBar);
         // 1) Pinned quick-switch target chips
         const pins = Array.isArray(cfg.pinnedTargets) ? cfg.pinnedTargets : [];
         if (pins.length) {
@@ -3309,6 +3474,11 @@
         pane.appendChild(wrap);
       } else if (tab === 'runs') {
         const wrap = document.createElement('div'); wrap.className = 'llist';
+        // Dedicated League Auto-Scan button for Runs section
+        const rScanBar = document.createElement('div'); rScanBar.className = 'lbar';
+        rScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'league' ? 'stop' : ''}" title="While on The League screen, scans all locked Pokémon challenges">${scanning === 'league' ? '⏹ Stop League Scan' : '🔍 Auto-Scan League'}</button>`;
+        rScanBar.querySelector('button').onclick = runLeagueAutoScan;
+        wrap.appendChild(rScanBar);
         const subViews = [['recommend', 'Best Runs'], ['byMon', 'By Pokémon'], ['doable', 'Doable'], ['catches', 'Catch/Shiny'], ['blocked', 'Blocked']];
         const vBar = document.createElement('div'); vBar.className = 'lpills';
         const view = cfg.leagueView || 'recommend';
@@ -3419,6 +3589,11 @@
       } else if (tab === 'dust') {
         const achData = analyzeAchievements(cache, data);
         const wrap = document.createElement('div'); wrap.className = 'llist';
+        // Dedicated Achievements Auto-Scan button for Dust section
+        const aScanBar = document.createElement('div'); aScanBar.className = 'lbar';
+        aScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'ach' ? 'stop' : ''}" title="While on Achievements screen, scans all category tabs for Stardust rewards">${scanning === 'ach' ? '⏹ Stop Achievement Scan' : '🔍 Auto-Scan Achievements'}</button>`;
+        aScanBar.querySelector('button').onclick = runAchAutoScan;
+        wrap.appendChild(aScanBar);
         // Stardust summary + 1-click Stardust Grind & Auto-Run buttons
         const grindActive = cfg.goalMode === 'stardust';
         const dustAutoOn = cfg.autoPlan === 'stardust';
@@ -3567,18 +3742,17 @@
       const cardsOnScreen = findLeagueCardsDOM().length;
       const achOnScreen = findAchCardsDOM().length;
       const achOpen = isAchScreenOpen();
-      if (!scanning) {
-        L('pbl-autoscan').textContent = (achOpen || achOnScreen >= 3) ? 'Auto-Scan Ach.' : 'Auto-Scan League';
-      }
-      L('pbl-note').textContent = scanning
-        ? 'Auto-scanning screen…'
-        : (achOpen || achOnScreen >= 3)
-          ? `Detected ${achOnScreen} achievements on screen (auto-scanned). Click "Auto-Scan Ach." to scan all tabs.`
-          : cardsOnScreen >= 4
-            ? `Found ${cardsOnScreen} tiles on screen — click "Auto-Scan League" to harvest all live unlocks & progress.`
-            : data.allMons.length || Object.keys(cache.achs || {}).length
-              ? `Loaded ${data.allMons.length} Pokémon & ${Object.keys(cache.achs || {}).length} Achievements. Open League or Achievements anytime to auto-refresh.`
-              : 'Open "The League" or "Achievements" in the menu to auto-scan your live roster, challenges & Stardust.';
+      L('pbl-note').textContent = scanning === 'league'
+        ? 'Auto-scanning League cards…'
+        : scanning === 'ach'
+          ? 'Auto-scanning Achievement tabs…'
+          : (achOpen || achOnScreen >= 3)
+            ? `Detected ${achOnScreen} achievements on screen (auto-scanned). Use "Auto-Scan Achievements" in ⭐ Dust to sweep all tabs.`
+            : cardsOnScreen >= 4
+              ? `Found ${cardsOnScreen} tiles on screen — use "Auto-Scan League" to harvest all live unlocks & progress.`
+              : data.allMons.length || Object.keys(cache.achs || {}).length
+                ? `Loaded ${data.allMons.length} Pokémon & ${Object.keys(cache.achs || {}).length} Achievements. Open League or Achievements anytime to auto-refresh.`
+                : 'Open "The League" or "Achievements" in the menu to auto-scan your live roster, challenges & Stardust.';
     };
 
     // Instant auto-scan whenever Achievements or The League opens (debounced MutationObserver, menu-only)
@@ -3628,86 +3802,6 @@
       saveLeagueCache(cache);
       render();
       log('League & Achievement cache cleared & rescanned');
-    };
-    L('pbl-autoscan').onclick = () => {
-      if (scanning) { scanning = false; render(); return; }
-      harvestSaveAndBundle(cache);
-      harvestAchSaveAndBundle(cache);
-      const achHits0 = harvestAchDOM(cache);
-      harvestLeagueDOM(cache);
-      // If Achievements screen is open: scan current view + cycle through every category tab to harvest all achievements!
-      if (isAchScreenOpen() || findAchCardsDOM().length >= 3) {
-        const tabs = findAchTabsDOM();
-        if (!tabs.length) {
-          saveLeagueCache(cache);
-          render();
-          log(`Achievements scanned: ${Object.keys(cache.achs || {}).length} total (${achHits0} new)`);
-          return;
-        }
-        const origTab = tabs.find((t) => /\bon\b|\bactive\b|\bsel/.test(String(t.className || '').toLowerCase()) || t.getAttribute('aria-selected') === 'true');
-        scanning = true;
-        let idx = 0, totalNew = achHits0;
-        L('pbl-autoscan').textContent = 'Stop';
-        render();
-        const stepAch = () => {
-          if (!scanning || idx >= tabs.length || el.style.display === 'none') {
-            scanning = false;
-            if (origTab && origTab.isConnected) { try { origTab.click(); } catch {} }
-            saveLeagueCache(cache);
-            render();
-            log(`Achievements Auto-Scan done: ${Object.keys(cache.achs || {}).length} total (+${totalNew} new)`);
-            return;
-          }
-          const tb = tabs[idx++];
-          try { if (tb.isConnected) tb.click(); } catch {}
-          setTimeout(() => {
-            try { totalNew += harvestAchDOM(cache); } catch {}
-            render();
-            setTimeout(stepAch, 80);
-          }, 120);
-        };
-        stepAch();
-        return;
-      }
-      const allCards = findLeagueCardsDOM();
-      if (!allCards.length) {
-        saveLeagueCache(cache);
-        render();
-        log('Open "The League" or "Achievements" screen first to Auto-Scan');
-        return;
-      }
-      const origSelected = allCards.find((c) => /\bon\b|\bactive\b|\bsel/.test(String(c.className || '').toLowerCase()));
-      const isCardLocked = (c) => {
-        const cls = String(c.className || '').toLowerCase();
-        const txt = (c.innerText || '');
-        return /\block|gray|grey|dim|unowned|missing/.test(cls) || c.dataset?.locked === 'true' || txt.includes('🔒') || /locked|bloqueado|未解锁/i.test(txt) || parseFloat(getComputedStyle(c).opacity) < 0.72;
-      };
-      const lockedCards = allCards.filter(isCardLocked);
-      const queue = lockedCards.length ? lockedCards : allCards;
-      scanning = true;
-      let idx = 0;
-      L('pbl-autoscan').textContent = 'Stop';
-      render();
-      const step = () => {
-        if (!scanning || idx >= queue.length || el.style.display === 'none') {
-          scanning = false;
-          L('pbl-autoscan').textContent = 'Auto-Scan League';
-          if (origSelected && origSelected.isConnected) { try { origSelected.click(); } catch {} }
-          saveLeagueCache(cache);
-          render();
-          log(`League Auto-Scan done (${idx} cards read)`);
-          return;
-        }
-        const card = queue[idx++];
-        const snap = snapshotDetailCandidates();
-        try { if (card.isConnected) card.click(); } catch {}
-        setTimeout(() => {
-          try { harvestLeagueDOM(cache, snap, card); } catch {}
-          if (idx % 5 === 0) render();
-          setTimeout(step, 50);
-        }, 55);
-      };
-      step();
     };
 
     // Header dragging (independent of #pb-bot)
