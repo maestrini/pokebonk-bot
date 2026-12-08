@@ -3080,8 +3080,60 @@
     return diff;
   }
 
+  function isElemActive(el) {
+    if (!el) return false;
+    const cls = String(el.className || '').toLowerCase();
+    return /\bon\b|\bactive\b|\bsel|\bcur|\bchecked\b/.test(cls) || el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-pressed') === 'true';
+  }
+
+  // Locate a visible "Builds" subscreen button / tab inside the current screen (Lab, Classic pre-match, Main Menu, or a Builds hub)
+  function findBuildsSubscreenBtn(scope = document) {
+    try {
+      const stripSym = (s) => String(s || '').replace(/[^\p{L}\p{N}\s\(\)\[\]-]/gu, ' ').replace(/\s+/g, ' ').trim();
+      const EXACT_RE = /^(?:builds?|build\s*plans?|build\s*planner|my\s*builds?|loadouts?|构筑|配装|方案)(\s*[\(\[]?\d+[\)\]]?)?$/i;
+      const LOOSE_RE = /\b(?:builds?|build\s*plans?|build\s*planner|loadouts?)\b|构筑|配装/i;
+      const SKIP_RE = /start|launch|play|back|close|exit|delete|remove|reset|clear|save|new|create|add|import|export|buy|unlock|claim|equip|apply|copy|share|ranked|classic/i;
+      const cands = [...(scope || document).querySelectorAll('button, [role="tab"], [role="button"], a')].filter((b) => {
+        if (!b.offsetParent || b.disabled || b.closest('#pb-bot, #pb-league')) return false;
+        if (b.classList.contains('red') || b.classList.contains('play')) return false;
+        const r = b.getBoundingClientRect();
+        return r.width >= 28 && r.width <= 360 && r.height >= 18 && r.height <= 96;
+      });
+      // Pass 1: exact "Builds" label on first line or full text
+      for (const b of cands) {
+        const raw = (b.innerText || '').trim();
+        const first = stripSym(raw.split(/\n/)[0] || '');
+        const full = stripSym(raw);
+        if ((first && EXACT_RE.test(first)) || (full && EXACT_RE.test(full))) return b;
+      }
+      // Pass 2: short label containing "Builds" (e.g. "Builds · Plan")
+      for (const b of cands) {
+        const full = stripSym((b.innerText || '').replace(/\n/g, ' '));
+        if (full && full.length <= 28 && LOOSE_RE.test(full) && !SKIP_RE.test(full)) return b;
+      }
+    } catch {}
+    return null;
+  }
+
+  function hasActiveBuildsSubscreen() {
+    try {
+      const subBtn = findBuildsSubscreenBtn(document);
+      if (subBtn && isElemActive(subBtn)) return true;
+      const heads = document.querySelectorAll('h1, h2, h3, [class*="head"], [class*="title"], [class*="hdr"]');
+      for (const h of heads) {
+        if (!h.offsetParent || h.closest('#pb-bot, #pb-league')) continue;
+        const t = (h.innerText || '').replace(/[^\p{L}\p{N}\s\(\)\[\]-]/gu, ' ').replace(/\s+/g, ' ').trim();
+        if (t.length >= 4 && t.length <= 48 && /^(?:builds?|build\s*plans?|build\s*planner|my\s*builds?|loadouts?|构筑|配装|方案)(\s*[\(\[]?\d+[\)\]]?)?$/i.test(t)) return true;
+      }
+      const bEls = [...document.querySelectorAll('[class*="bplan"], [class*="build-plan"], [class*="builds-panel"], [class*="builds-view"], [class*="builds-screen"], [class*="loadout"]')]
+        .filter((e) => e.offsetParent && !e.closest('#pb-bot, #pb-league') && e.tagName !== 'BUTTON' && e.getAttribute('role') !== 'tab' && e.getBoundingClientRect().width >= 260 && e.getBoundingClientRect().height >= 160);
+      if (bEls.length) return true;
+    } catch {}
+    return false;
+  }
+
   function findLabContainer() {
-    if (isAchScreenOpen()) return null;
+    if (isAchScreenOpen() || hasActiveBuildsSubscreen()) return null;
     try {
       const heads = document.querySelectorAll('h1, h2, h3, [class*="head"], [class*="title"], [class*="hdr"]');
       for (const h of heads) {
@@ -3212,25 +3264,39 @@
     return best;
   }
 
-  // ---- Builds Screen Scanner (automatically scans Builds & their item/move checklists when opened) ----
+  // ---- Builds Subscreen Scanner (automatically scans Builds & their item/move checklists inside the "Builds" subscreen) ----
   function findBuildContainer() {
-    if (isAchScreenOpen() || isLabScreenOpen()) return null;
+    if (isAchScreenOpen()) return null;
     try {
+      const walkPanel = (node) => {
+        let cur = node?.parentElement;
+        while (cur && cur !== document.body && cur !== document.documentElement) {
+          const r = cur.getBoundingClientRect();
+          if (r.width >= 280 && r.height >= 200) return cur;
+          cur = cur.parentElement;
+        }
+        return node?.parentElement || document.body;
+      };
+      // 1) Explicit active "Builds" subscreen tab/button (works even when Builds is a subscreen inside Lab or Classic)
+      const subBtn = findBuildsSubscreenBtn(document);
+      if (subBtn && isElemActive(subBtn)) {
+        const bPanels = [...document.querySelectorAll('[class*="bplan"], [class*="build"], [class*="loadout"]')].filter((e) => e.offsetParent && !e.closest('#pb-bot, #pb-league') && e.tagName !== 'BUTTON' && e.getAttribute('role') !== 'tab' && e.getBoundingClientRect().width >= 260 && e.getBoundingClientRect().height >= 160);
+        if (bPanels.length) return bPanels.sort((a, b) => (b.getBoundingClientRect().height * b.getBoundingClientRect().width) - (a.getBoundingClientRect().height * a.getBoundingClientRect().width))[0];
+        return walkPanel(subBtn);
+      }
+      // 2) Explicit "Builds" screen heading
       const heads = document.querySelectorAll('h1, h2, h3, [class*="head"], [class*="title"], [class*="hdr"]');
       for (const h of heads) {
         if (!h.offsetParent || h.closest('#pb-bot, #pb-league')) continue;
         const t = (h.innerText || '').trim();
-        if (t.length <= 48 && /build\s*plans?|builds?|loadouts?|plan\s*de\s*construcci|构筑|配装|方案/i.test(t)) {
-          let cur = h.parentElement;
-          while (cur && cur !== document.body && cur !== document.documentElement) {
-            const r = cur.getBoundingClientRect();
-            if (r.width >= 300 && r.height >= 220) return cur;
-            cur = cur.parentElement;
-          }
-          return h.parentElement || document.body;
+        if (t.length <= 48 && /build\s*plans?|build\s*planner|\bbuilds?\b|loadouts?|plan\s*de\s*construcci|构筑|配装|方案/i.test(t) && !/achievement|league/i.test(t)) {
+          return walkPanel(h);
         }
       }
-      const els = [...document.querySelectorAll('[class*="build"], [class*="bplan"], [class*="loadout"]')].filter((e) => e.offsetParent && !e.closest('#pb-bot, #pb-league') && e.getBoundingClientRect().width >= 280 && e.getBoundingClientRect().height >= 180);
+      // 3) If an INACTIVE "Builds" subscreen button is visible and no Builds heading is shown, we are on a parent screen (e.g., Lab/Main/Classic) — wait until inside "Builds"
+      if (subBtn && !isElemActive(subBtn)) return null;
+      // 4) Fallback: visible builds/bplan/loadout container (excluding buttons/tabs)
+      const els = [...document.querySelectorAll('[class*="build"], [class*="bplan"], [class*="loadout"]')].filter((e) => e.offsetParent && !e.closest('#pb-bot, #pb-league') && e.tagName !== 'BUTTON' && e.getAttribute('role') !== 'tab' && e.getBoundingClientRect().width >= 280 && e.getBoundingClientRect().height >= 180);
       if (els.length) return els.sort((a, b) => (b.getBoundingClientRect().height * b.getBoundingClientRect().width) - (a.getBoundingClientRect().height * a.getBoundingClientRect().width))[0];
     } catch {}
     return null;
@@ -3241,6 +3307,7 @@
     const scope = root || findBuildContainer();
     if (!scope) return [];
     const DANGER_BTN = /back|close|exit|menu|home|play|start|delete|remove|reset|clear|save|new|create|add|import|export|cancel|volver|cerrar|borrar|返回|关闭|删除|[←→✕×✖+]/i;
+    const SCREEN_NAV_RE = /^(?:lab|laboratory|upgrades?|shop|stats?|archive|collection|dex|pokedex|builds?|build\s*plans?|league|achievements?|all|items?|moves?|vitamins?|relics?|fusions?|classic|ranked)$/i;
     const byParent = new Map();
     try {
       scope.querySelectorAll('button, [role="tab"], [class*="preset"], [class*="build-item"], [class*="bp-tab"]').forEach((el) => {
@@ -3256,7 +3323,13 @@
       });
     } catch {}
     let best = [];
-    for (const g of byParent.values()) if (g.length >= 2 && g.length <= 24 && g.length > best.length) best = g;
+    for (const g of byParent.values()) {
+      if (g.length < 2 || g.length > 24) continue;
+      // Skip outer screen-level navigation tab bars (e.g. Lab | Upgrades | Builds | Archive) so we never click out of the "Builds" subscreen!
+      const navHits = g.filter((b) => SCREEN_NAV_RE.test((b.innerText || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim())).length;
+      if (navHits >= 2 || g.some((b) => /^(?:lab|upgrades?|builds?|shop|archive)$/i.test((b.innerText || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim()))) continue;
+      if (g.length > best.length) best = g;
+    }
     return best;
   }
 
@@ -3264,62 +3337,119 @@
     const root = findBuildContainer();
     if (!root) return 0;
     let hits = 0;
-    // Detect active build name from active tab / input / heading
-    const tabs = findBuildTabsDOM(root);
-    const activeTab = tabs.find((t) => /\bon\b|\bactive\b|\bsel/.test(String(t.className || '').toLowerCase()) || t.getAttribute('aria-selected') === 'true');
-    const nameInput = root.querySelector('input[type="text"]');
-    const buildName = (activeTab?.innerText || '').split(/\n/)[0].trim()
-      || (nameInput?.value || '').trim()
-      || (root.querySelector('h2, h3, [class*="build-name"], [class*="plan-name"]')?.innerText || '').trim()
-      || 'Active Build Plan';
-    // Scan item / move / relic / vitamin tiles inside the Builds screen
-    const items = [];
-    const seen = new Set();
-    const scanTile = (el) => {
-      if (seen.has(el) || !el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
-      if (tabs.includes(el)) return;
+    const GENERIC_BLD_RE = /^(?:builds?|build\s*plans?|build\s*planner|my\s*builds?|loadouts?|lab|upgrades?|shop|items?|moves?|all|active\s*build\s*plan|构筑|配装|方案)$/i;
+    const parseTileItem = (el, buildNameNorm) => {
+      if (!el || !el.offsetParent || el.closest('#pb-bot, #pb-league')) return null;
       const cls = String(el.className || '').toLowerCase();
-      if (/\btab\b|\bnav\b|\bheader\b|\bhdr\b/.test(cls)) return;
+      if (/\btab\b|\bnav\b|\bheader\b|\bhdr\b/.test(cls)) return null;
       const r = el.getBoundingClientRect();
-      if (r.width < 32 || r.height < 28 || r.width > 420 || r.height > 220) return;
+      if (r.width < 22 || r.height < 22 || r.width > 420 || r.height > 220) return null;
       const txt = (el.innerText || '').trim();
-      const alt = el.querySelector('img')?.alt || el.dataset?.name || el.dataset?.item || el.dataset?.id || '';
-      const nm = (el.querySelector('h3, h4, b, [class*="name"], [class*="title"]')?.innerText || txt.split(/\n/)[0] || alt || '').replace(/[✓✔🔒✨★☆]/g, '').trim();
-      if (!nm || nm.length < 2 || nm.length > 36 || LEAGUE_UI_SKIP.test(nm) || /^\d+$/.test(nm)) return;
-      if (normId(nm) === normId(buildName)) return;
+      const attrNm = el.getAttribute('title') || el.getAttribute('aria-label') || el.querySelector('img')?.alt || el.querySelector('[title]')?.getAttribute('title') || el.dataset?.name || el.dataset?.item || el.dataset?.id || '';
+      const nm = (el.querySelector('h3, h4, b, [class*="name"], [class*="title"]')?.innerText || txt.split(/\n/)[0] || attrNm || '').replace(/[✓✔🔒✨★☆]/g, '').trim();
+      if (!nm || nm.length < 2 || nm.length > 38 || LEAGUE_UI_SKIP.test(nm) || /^\d+$/.test(nm) || GENERIC_BLD_RE.test(nm)) return null;
+      const k = normId(el.dataset?.id || nm);
+      if (!k || k === buildNameNorm) return null;
       const isPlannedOrSelected = /\bon\b|\bsel|\bactive\b|\bbp-on\b|\bplanned\b|\bin-plan\b|\bequip/.test(cls) || !!el.querySelector('.bp-on, .bp-badge, [class*="check"], [class*="selected"]');
       const isLocked = /\block|unowned|missing|buy/.test(cls) || txt.includes('🔒') || /locked|buy|unlock|stardust|dust/i.test(txt) || (parseFloat(getComputedStyle(el).opacity) < 0.72 && !isPlannedOrSelected);
-      // Only include items that are either explicitly part of this build (selected/planned/in build slots) OR locked items inside a build slot
-      const inSlotArea = !!el.closest('[class*="slot"], [class*="selected"], [class*="plan"], [class*="build"], [class*="list"], [class*="grid"]');
-      if (!isPlannedOrSelected && !inSlotArea) return;
       const cm = /(\d[\d,]*)\s*(?:stardust|dust|polvo|星尘|✦)?/i.exec(txt);
       const cost = isLocked && cm ? +cm[1].replace(/,/g, '') : 0;
-      const k = normId(el.dataset?.id || nm);
-      seen.add(el);
-      if (!items.some((x) => x.key === k)) {
-        const labEntry = cache.lab?.[k];
-        items.push({ key: k, name: nm, owned: !isLocked && !(labEntry && !labEntry.maxed && labEntry.level === 0), locked: isLocked, cost: cost || labEntry?.cost || 0 });
-      }
+      const labEntry = cache.lab?.[k];
+      return {
+        key: k,
+        name: nm,
+        owned: !isLocked && !(labEntry && !labEntry.maxed && labEntry.level === 0),
+        locked: isLocked,
+        cost: cost || labEntry?.cost || 0,
+        isPlannedOrSelected,
+      };
     };
-    for (const sel of ['[class*="bp-"] [class*="card"], [class*="build"] [class*="card"], [class*="build"] [class*="item"], [class*="build"] [class*="slot"], [class*="plan"] [class*="card"], [class*="plan"] [class*="item"]']) {
-      try { root.querySelectorAll(sel).forEach(scanTile); } catch {}
-    }
-    if (items.length < 2) {
-      try {
-        root.querySelectorAll('div, button, li').forEach((el) => {
-          const r = el.getBoundingClientRect();
-          if (r.width >= 36 && r.width <= 320 && r.height >= 32 && r.height <= 160 && el.querySelector('img, canvas, svg')) scanTile(el);
+
+    // Pass 1: Multi-build cards layout inside the "Builds" subscreen (each card = 1 Build with title + nested item/move chips)
+    let multiCardCount = 0;
+    try {
+      const cardGroups = new Map();
+      root.querySelectorAll('div, li, article, section').forEach((box) => {
+        if (!box.offsetParent || box.closest('#pb-bot, #pb-league')) return;
+        const kids = [...box.children].filter((k) => {
+          if (!k.offsetParent) return false;
+          const r = k.getBoundingClientRect();
+          const t = (k.innerText || '').trim();
+          return r.width >= 150 && r.height >= 64 && r.height <= 460 && t.length >= 6 && t.length <= 700;
         });
-      } catch {}
+        if (kids.length >= 2) cardGroups.set(box, kids);
+      });
+      for (const kids of cardGroups.values()) {
+        const parsedCards = [];
+        for (const card of kids) {
+          const headEl = card.querySelector('h2, h3, h4, b, strong, [class*="title"], [class*="name"]');
+          const cTitle = ((headEl?.innerText || (card.innerText || '').split(/\n/)[0] || '').replace(/[✓✔🔒✨★☆]/g, '').trim());
+          if (!cTitle || cTitle.length < 2 || cTitle.length > 42 || LEAGUE_UI_SKIP.test(cTitle) || GENERIC_BLD_RE.test(cTitle)) continue;
+          const ck = normId(cTitle);
+          const subItems = [];
+          const seenK = new Set();
+          card.querySelectorAll('[class*="item"], [class*="move"], [class*="slot"], [class*="chip"], [class*="tag"], [class*="relic"], [class*="vit"], [class*="icon"], [title], img[alt]').forEach((sub) => {
+            if (sub === card || sub === headEl) return;
+            const target = sub.tagName === 'IMG' ? (sub.parentElement && sub.parentElement !== card ? sub.parentElement : sub) : sub;
+            const it = parseTileItem(target, ck);
+            if (it && !seenK.has(it.key)) { seenK.add(it.key); subItems.push(it); }
+          });
+          if (subItems.length >= 2) parsedCards.push({ id: cTitle, name: cTitle, items: subItems });
+        }
+        if (parsedCards.length >= 2) {
+          for (const pc of parsedCards) {
+            if (upsertBuild(cache, pc)) hits++;
+            if (!cfg.targetBuild) { cfg.targetBuild = normId(pc.name); save(); }
+            multiCardCount++;
+          }
+          break;
+        }
+      }
+    } catch {}
+
+    // Pass 2: Active / tabbed Build view inside the "Builds" subscreen
+    const tabs = findBuildTabsDOM(root);
+    const activeTab = tabs.find((t) => isElemActive(t));
+    const nameInput = root.querySelector('input[type="text"]');
+    const rawHeading = (root.querySelector('h2, h3, [class*="build-name"], [class*="plan-name"]')?.innerText || '').trim();
+    const buildName = (activeTab?.innerText || '').split(/\n/)[0].trim()
+      || (nameInput?.value || '').trim()
+      || (rawHeading && !GENERIC_BLD_RE.test(rawHeading) ? rawHeading : '')
+      || (multiCardCount ? '' : 'Active Build Plan');
+
+    if (buildName) {
+      const items = [];
+      const seen = new Set();
+      const bNorm = normId(buildName);
+      const scanTile = (el) => {
+        if (seen.has(el) || tabs.includes(el)) return;
+        const it = parseTileItem(el, bNorm);
+        if (!it) return;
+        const inSlotArea = !!el.closest('[class*="slot"], [class*="selected"], [class*="plan"], [class*="build"], [class*="list"], [class*="grid"]');
+        if (!it.isPlannedOrSelected && !inSlotArea) return;
+        seen.add(el);
+        if (!items.some((x) => x.key === it.key)) items.push(it);
+      };
+      for (const sel of ['[class*="bp-"] [class*="card"], [class*="build"] [class*="card"], [class*="build"] [class*="item"], [class*="build"] [class*="slot"], [class*="plan"] [class*="card"], [class*="plan"] [class*="item"]']) {
+        try { root.querySelectorAll(sel).forEach(scanTile); } catch {}
+      }
+      if (items.length < 2) {
+        try {
+          root.querySelectorAll('div, button, li').forEach((el) => {
+            const r = el.getBoundingClientRect();
+            if (r.width >= 32 && r.width <= 320 && r.height >= 28 && r.height <= 160 && el.querySelector('img, canvas, svg')) scanTile(el);
+          });
+        } catch {}
+      }
+      if (items.length) {
+        if (upsertBuild(cache, { id: buildName, name: buildName, items })) hits++;
+        if (!cfg.targetBuild) { cfg.targetBuild = normId(buildName); save(); }
+      }
     }
-    if (items.length) {
-      if (upsertBuild(cache, { id: buildName, name: buildName, items })) hits++;
-      if (!cfg.targetBuild) { cfg.targetBuild = normId(buildName); save(); }
-    }
-    // Also register discovered build tab names so they appear in the dropdown
+    // Also register discovered build preset tab names so they appear in the dropdown
     for (const tb of tabs) {
       const tn = (tb.innerText || '').split(/\n/)[0].trim();
-      if (tn && tn.length >= 2 && tn.length <= 34 && upsertBuild(cache, { id: tn, name: tn, items: [] })) hits++;
+      if (tn && tn.length >= 2 && tn.length <= 34 && !GENERIC_BLD_RE.test(tn) && upsertBuild(cache, { id: tn, name: tn, items: [] })) hits++;
     }
     return hits;
   }
@@ -3550,12 +3680,13 @@
       const alive = () => scanning === 'all' && myId === scanRunId && el.style.display !== 'none';
       const isVisBtn = (b) => !!b && b.offsetParent !== null && !b.disabled && !b.closest('#pb-bot, #pb-league');
       const findMenuBtn = (re) => [...document.querySelectorAll('button, [role="button"]')].find((b) => isVisBtn(b) && re.test((b.innerText || '').replace(/\n/g, ' ').trim()));
-      const findBackBtn = () => [...document.querySelectorAll('button')].find((b) => {
+      const findBackBtn = () => [...document.querySelectorAll('button, [role="button"]')].find((b) => {
         if (!isVisBtn(b)) return false;
         const t = (b.innerText || '').trim();
+        const aria = (b.getAttribute('aria-label') || '').trim();
         const cls = String(b.className || '').toLowerCase();
         if (/start|launch|play|empezar|出发/i.test(t)) return false;
-        return /^(back|menu|main menu|close|exit|volver|menú|cerrar|返回|主菜单|关闭|✕|×|←)$/i.test(t) || /\bback\b|\bclose\b/.test(cls);
+        return /^([←‹<]\s*)?(back|menu|main menu|close|exit|volver|menú|cerrar|返回|主菜单|关闭|✕|×|←)$/i.test(t) || /^(back|close|exit)$/i.test(aria) || /\bback\b|\bclose\b/.test(cls);
       });
 
       const finishAll = (msg) => {
@@ -3567,7 +3698,7 @@
         if (typeof onComplete === 'function') { try { onComplete(); } catch {} }
       };
 
-      const toMainMenu = (cb, tries = 5) => {
+      const toMainMenu = (cb, tries = 7) => {
         if (!alive()) return;
         if (document.querySelector('button.mm-item.play')?.offsetParent) { setTimeout(() => { if (alive()) cb(); }, 250); return; }
         if (tries <= 0) { cb(); return; }
@@ -3604,6 +3735,52 @@
         tickScroll();
       };
 
+      let buildsScanned = false;
+
+      // Helper: ensures we are strictly inside the "Builds" subscreen, scrolls all visible builds/items, and cycles build preset tabs
+      const scanOpenBuildsSubscreen = (onDone) => {
+        if (!alive()) return;
+        const enterIfSub = (cb) => {
+          const subBtn = findBuildsSubscreenBtn(document);
+          if (subBtn && !isElemActive(subBtn) && !findBuildContainer()) {
+            try { subBtn.click(); } catch {}
+            setTimeout(() => { if (alive()) cb(); }, 480);
+            return;
+          }
+          cb();
+        };
+        enterIfSub(() => {
+          if (!alive()) return;
+          const root = findBuildContainer();
+          if (!root) { onDone(false); return; }
+          scrollAndHarvest(root, harvestBuildsDOM, () => {
+            if (!alive()) return;
+            const curRoot = findBuildContainer() || root;
+            const tabs = findBuildTabsDOM(curRoot);
+            if (tabs.length < 2) {
+              saveLeagueCache(cache); render();
+              onDone(Object.keys(cache.builds || {}).length > 0);
+              return;
+            }
+            let bi = 0;
+            const stepB = () => {
+              if (!alive() || bi >= tabs.length || !isBuildScreenOpen()) {
+                saveLeagueCache(cache); render();
+                onDone(Object.keys(cache.builds || {}).length > 0);
+                return;
+              }
+              const tb = tabs[bi++];
+              try { if (tb.isConnected) tb.click(); } catch {}
+              setTimeout(() => {
+                if (!alive()) return;
+                scrollAndHarvest(findBuildContainer() || curRoot, harvestBuildsDOM, () => setTimeout(stepB, 90));
+              }, 160);
+            };
+            stepB();
+          });
+        });
+      };
+
       // Stage 1: Achievements ("All" filter + smooth scroll)
       const stageAch = () => {
         if (!alive()) return;
@@ -3618,7 +3795,7 @@
             if (!root) { stageLab(); return; }
             const tabs = findAchTabsDOM(root);
             const allTab = tabs.find((t) => /^(all|todos|todas|全部|所有)(\s*[\(\[]?\d+[\)\]]?)?$/i.test((t.innerText || '').trim()));
-            const onAll = allTab && (/\bon\b|\bactive\b|\bsel/.test(String(allTab.className || '').toLowerCase()) || allTab.getAttribute('aria-selected') === 'true');
+            const onAll = allTab && isElemActive(allTab);
             const doScroll = () => scrollAndHarvest(findAchContainer() || root, harvestAchDOM, () => {
               saveLeagueCache(cache); render();
               toMainMenu(stageLab);
@@ -3629,7 +3806,7 @@
         });
       };
 
-      // Stage 2: Lab
+      // Stage 2: Lab (and if "Builds" is a subscreen inside Lab, enter & scan the "Builds" subscreen before leaving Lab)
       const stageLab = () => {
         if (!alive()) return;
         scanStage = 'Lab'; render();
@@ -3643,56 +3820,74 @@
             if (!root) { toMainMenu(stageBuilds); return; }
             scrollAndHarvest(root, harvestLabDOM, () => {
               saveLeagueCache(cache); render();
+              // Check if "Builds" is a subscreen/tab inside Lab
+              const subBuilds = findBuildsSubscreenBtn(document);
+              if (subBuilds && !isElemActive(subBuilds)) {
+                scanStage = 'Builds'; render();
+                try { subBuilds.click(); } catch {}
+                setTimeout(() => {
+                  if (!alive()) return;
+                  scanOpenBuildsSubscreen((ok) => {
+                    if (ok) buildsScanned = true;
+                    toMainMenu(ok ? stageLeague : stageBuilds);
+                  });
+                }, 520);
+                return;
+              }
               toMainMenu(stageBuilds);
             });
           }, 550);
         });
       };
 
-      // Stage 3: Builds / Build Plan
+      // Stage 3: Builds subscreen (from Main Menu, if not already scanned inside Lab)
       const stageBuilds = () => {
         if (!alive()) return;
+        if (buildsScanned) { stageLeague(); return; }
         scanStage = 'Builds'; render();
         toMainMenu(() => {
-          const btn = findMenuBtn(/build\s*plans?|builds?|loadouts?|构筑|配装/i);
+          const btn = findBuildsSubscreenBtn(document) || findMenuBtn(/build\s*plans?|builds?|loadouts?|构筑|配装/i);
           if (!btn) { stageLeague(); return; }
           try { btn.click(); } catch {}
           setTimeout(() => {
             if (!alive()) return;
-            const root = findBuildContainer();
-            if (!root) { toMainMenu(stageLeague); return; }
-            try { harvestBuildsDOM(cache); } catch {}
-            const tabs = findBuildTabsDOM(root);
-            if (tabs.length < 2) { saveLeagueCache(cache); render(); toMainMenu(stageLeague); return; }
-            let bi = 0;
-            const stepB = () => {
-              if (!alive() || bi >= tabs.length || !isBuildScreenOpen()) {
-                saveLeagueCache(cache); render();
-                toMainMenu(stageLeague);
-                return;
-              }
-              const tb = tabs[bi++];
-              try { if (tb.isConnected) tb.click(); } catch {}
-              setTimeout(() => {
-                if (!alive()) return;
-                try { harvestBuildsDOM(cache); } catch {}
-                setTimeout(stepB, 90);
-              }, 150);
-            };
-            stepB();
+            scanOpenBuildsSubscreen((ok) => {
+              if (ok) buildsScanned = true;
+              toMainMenu(stageLeague);
+            });
           }, 550);
         });
       };
 
-      // Stage 4: The League (direct League menu OR via Play -> Casual/Classic pre-match screen — never clicks Start Run)
+      // Stage 4: The League (direct League menu OR via Play -> Classic pre-match screen — also checks for "Builds" subscreen here before returning to Menu)
       const stageLeague = () => {
         if (!alive()) return;
         scanStage = 'League'; render();
+        const afterLeague = () => {
+          if (!alive()) return;
+          // If "Builds" lives as a subscreen inside the Classic / League pre-match screen, open & scan it before returning to Main Menu
+          if (!buildsScanned || Object.keys(cache.builds || {}).length === 0) {
+            const subBuilds = findBuildsSubscreenBtn(document);
+            if (subBuilds) {
+              scanStage = 'Builds'; render();
+              try { if (!isElemActive(subBuilds)) subBuilds.click(); } catch {}
+              setTimeout(() => {
+                if (!alive()) return;
+                scanOpenBuildsSubscreen((ok) => {
+                  if (ok) buildsScanned = true;
+                  toMainMenu(() => finishAll());
+                });
+              }, 550);
+              return;
+            }
+          }
+          toMainMenu(() => finishAll());
+        };
         const scanVisibleLeagueCards = () => {
           if (!alive()) return;
           try { harvestLeagueDOM(cache); } catch {}
           const allCards = findLeagueCardsDOM();
-          if (!allCards.length) { toMainMenu(() => finishAll()); return; }
+          if (!allCards.length) { afterLeague(); return; }
           const isCardLocked = (c) => {
             const cls = String(c.className || '').toLowerCase();
             const txt = (c.innerText || '');
@@ -3704,7 +3899,7 @@
           const stepL = () => {
             if (!alive() || li >= queue.length) {
               saveLeagueCache(cache); render();
-              toMainMenu(() => finishAll());
+              afterLeague();
               return;
             }
             const card = queue[li++];
@@ -3884,43 +4079,96 @@
     const runBuildsAutoScan = () => {
       if (scanning === 'builds') { scanning = null; render(); return; }
       if (scanning) return;
-      const root = findBuildContainer();
-      const hits0 = harvestBuildsDOM(cache);
-      if (!root) {
-        saveLeagueCache(cache);
-        render();
-        log('Open the "Builds / Build Plan" screen first to Auto-Scan Builds');
-        return;
-      }
-      const tabs = findBuildTabsDOM(root);
-      if (tabs.length < 2) {
-        saveLeagueCache(cache);
-        render();
-        log(`Builds scanned: ${Object.keys(cache.builds || {}).length} build(s) (+${hits0} updated)`);
-        return;
-      }
-      const origTab = tabs.find((t) => /\bon\b|\bactive\b|\bsel/.test(String(t.className || '').toLowerCase()) || t.getAttribute('aria-selected') === 'true');
-      scanning = 'builds';
-      let idx = 0, total = hits0;
-      render();
-      const stepB = () => {
-        if (scanning !== 'builds' || idx >= tabs.length || el.style.display === 'none' || !isBuildScreenOpen()) {
+      const startInsideBuilds = () => {
+        const root = findBuildContainer();
+        if (!root) {
           scanning = null;
-          if (origTab && origTab.isConnected && isBuildScreenOpen()) { try { origTab.click(); } catch {} }
           saveLeagueCache(cache);
           render();
-          log(`Builds Auto-Scan done: ${Object.keys(cache.builds || {}).length} build(s)`);
+          log('Open the "Builds" subscreen first (or use "Scan All Screens")');
           return;
         }
-        const tb = tabs[idx++];
-        try { if (tb.isConnected) tb.click(); } catch {}
-        setTimeout(() => {
-          try { total += harvestBuildsDOM(cache); } catch {}
-          render();
-          setTimeout(stepB, 90);
-        }, 140);
+        const scrollBuildsOnce = (curRoot, onDone) => {
+          try { harvestBuildsDOM(cache); } catch {}
+          const scroller = findAchScroller(curRoot);
+          if (!scroller) { onDone(); return; }
+          const origTop = scroller.scrollTop;
+          let pos = 0, hops = 0;
+          const stepH = Math.max(120, Math.floor(scroller.clientHeight * 0.75));
+          const tick = () => {
+            if (scanning !== 'builds' || el.style.display === 'none' || !scroller.isConnected || !isBuildScreenOpen()) {
+              try { scroller.scrollTop = origTop; } catch {}
+              onDone();
+              return;
+            }
+            scroller.scrollTop = pos;
+            setTimeout(() => {
+              try { harvestBuildsDOM(cache); } catch {}
+              const maxTop = scroller.scrollHeight - scroller.clientHeight;
+              if (pos >= maxTop || hops >= 36) {
+                try { scroller.scrollTop = origTop; } catch {}
+                onDone();
+                return;
+              }
+              pos = Math.min(maxTop, pos + stepH);
+              hops++;
+              tick();
+            }, 70);
+          };
+          tick();
+        };
+
+        scanning = 'builds';
+        render();
+        scrollBuildsOnce(root, () => {
+          if (scanning !== 'builds' || el.style.display === 'none' || !isBuildScreenOpen()) {
+            scanning = null; saveLeagueCache(cache); render();
+            log(`Builds Auto-Scan done: ${Object.keys(cache.builds || {}).length} build(s)`);
+            return;
+          }
+          const curRoot = findBuildContainer() || root;
+          const tabs = findBuildTabsDOM(curRoot);
+          if (tabs.length < 2) {
+            scanning = null;
+            saveLeagueCache(cache);
+            render();
+            log(`Builds Auto-Scan done: ${Object.keys(cache.builds || {}).length} build(s)`);
+            return;
+          }
+          const origTab = tabs.find((t) => isElemActive(t));
+          let idx = 0;
+          const stepB = () => {
+            if (scanning !== 'builds' || idx >= tabs.length || el.style.display === 'none' || !isBuildScreenOpen()) {
+              scanning = null;
+              if (origTab && origTab.isConnected && isBuildScreenOpen()) { try { origTab.click(); } catch {} }
+              saveLeagueCache(cache);
+              render();
+              log(`Builds Auto-Scan done: ${Object.keys(cache.builds || {}).length} build(s)`);
+              return;
+            }
+            const tb = tabs[idx++];
+            try { if (tb.isConnected) tb.click(); } catch {}
+            setTimeout(() => {
+              scrollBuildsOnce(findBuildContainer() || curRoot, () => { render(); setTimeout(stepB, 90); });
+            }, 150);
+          };
+          stepB();
+        });
       };
-      stepB();
+
+      // If we are on a parent screen (Lab, Classic pre-match, or Main Menu) with a visible "Builds" subscreen button, enter it first
+      const subBtn = findBuildsSubscreenBtn(document);
+      if (!findBuildContainer() && subBtn && !isElemActive(subBtn)) {
+        scanning = 'builds';
+        render();
+        try { subBtn.click(); } catch {}
+        setTimeout(() => {
+          if (scanning !== 'builds' || el.style.display === 'none') { scanning = null; render(); return; }
+          startInsideBuilds();
+        }, 520);
+        return;
+      }
+      startInsideBuilds();
     };
 
     const buyNextLab = () => {
@@ -4034,7 +4282,8 @@
       // Only auto-scan all screens if Auto-Run is missing the scanned data it needs
       const needScan = (mode === 'league' && Object.keys(cache.mons || {}).length < 5)
         || (mode === 'stardust' && Object.keys(cache.achs || {}).length < 3)
-        || (cfg.autoLab && Object.keys(cache.lab || {}).length < 2);
+        || (cfg.autoLab && Object.keys(cache.lab || {}).length < 2)
+        || (cfg.autoLab && (cfg.labMode === 'build_only' || cfg.labMode === 'build_roi') && Object.keys(cache.builds || {}).length < 1);
       if (needScan && !scanning) {
         state.autoPlanRecomputed = false;
         save(); if (typeof syncBot === 'function') syncBot();
@@ -4667,7 +4916,7 @@
       passiveTick: () => {
         if (scanning) return;
         const h1 = harvestSaveAndBundle(cache) + harvestAchSaveAndBundle(cache);
-        const h2 = harvestLeagueDOM(cache) + harvestAchDOM(cache);
+        const h2 = harvestLeagueDOM(cache) + harvestAchDOM(cache) + harvestLabDOM(cache) + harvestBuildsDOM(cache);
         if (h1 || h2) {
           saveLeagueCache(cache);
           if (cfg.goalMode === 'stardust' && cfg.leagueTarget?.achKey) {
