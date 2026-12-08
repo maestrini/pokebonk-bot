@@ -35,6 +35,8 @@
     autoBless: true,      // Auto-pick altar blessings
     autoModal: true,      // Auto-pick first option on other card modals stuck for >3s
     prefer: 'farm',       // Card strategy: farm (rewards) | rarity | moves | stats
+    goalMode: 'auto',     // Smart Goal / Build Synergy: auto | heal | gold | fusion | catch | clear | runs | off
+    leagueTarget: null,   // Tuned League challenge target { name, reqText, partner, tags, types, oneRun }
     usePlan: true,        // Prioritize cards and items in your Build Plan
     prioStats: [],        // Custom priority stats (e.g. ['luck', 'xpGain']): boosted on level-up, items, blessings, and shop
     allowCurse: false,    // Allow difficulty/curse/enemy-count stats without applying the -2000 penalty
@@ -71,7 +73,11 @@
     maxRuns: 0,           // Max auto-runs (0 = unlimited)
     collapsed: false,     // Whether panel is collapsed
     secClosed: {},        // Persisted collapsed state per UI section title
+    leagueOpen: false,    // Whether the separate menu-only League Planner dropdown is expanded
+    leagueView: 'recommend', // Active League Planner tab: recommend | byMon | doable | catches | blocked | build
+    leagueMon: '',        // Selected unlocked Pokémon in "By Available Pokémon" view
     x: null, y: null,     // Saved panel position after dragging
+    leagueX: null, leagueY: null, // Saved position of the separate League Planner dropdown
   };
   let cfg = { ...defaults };                     // Active config initialized from defaults
   try { Object.assign(cfg, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch {} // Load saved settings over defaults
@@ -192,16 +198,18 @@
       case 'freechest': return cfg.openFree ? 15 : 0;                           // Free Great Ball
       case 'chest': {
         if (o.data?.gift) return cfg.openFree ? 15 : 0;                         // Gifted Poké Ball (free)
+        if (cfg.goalMode === 'gold') return 0;                                  // Gold Hoarder goal: never spend gold
         let cost = Infinity; try { cost = ia.chestCost(); } catch {}
         return cfg.openPaid && gold >= cost ? 15 : 0;                           // Paid Poké Ball: only if gold is enough
       }
       case 'cage': {                                                            // Caged Pokémon: pay to free
+        if (cfg.goalMode === 'gold') return 0;
         let cost = Infinity; try { cost = ia.cageCost(); } catch {}
         return cfg.freeCage && gold >= cost ? 15 : 0;                           // Free caged Pokémon: same tier as altars & Poké Balls
       }
       case 'magnet': return cfg.useMisc ? 14 : 0;                               // Magnemite: pulls all XP on the map
-      case 'berry': return cfg.useMisc && hp < 0.7 ? 4 + (1 - hp) * 6 : 0;      // Berry: restores 50% HP, higher priority at lower HP
-      case 'rock': return cfg.useMisc ? 14 : 0;                                 // Rock: break for coins
+      case 'berry': return cfg.useMisc && (hp < 0.7 || (cfg.goalMode === 'heal' && hp < 0.96)) ? (cfg.goalMode === 'heal' ? 16 : 4 + (1 - hp) * 6) : 0; // Berry: restores 50% HP (always prioritized in Heal goal)
+      case 'rock': return cfg.useMisc ? (cfg.goalMode === 'gold' ? 18 : 14) : 0; // Rock: break for coins
       case 'snorlax': return cfg.useMisc ? 15 : 0;                              // Snorlax
       case 'altar': return cfg.useMisc && !o.data?.sealed && (!isPurple(o) || purpleOk(run)) && !((state.altarBan.get(o) || 0) > performance.now()) ? 15 : 0; // Blessing altar: stand inside circle to charge
       case 'challenge': return cfg.useMisc && hp > 0.5 && (run.player.level || 0) >= 30 ? 15 : 0; // Challenge altar: lv 30+ and sufficient HP (rewards Great Ball)
@@ -213,11 +221,11 @@
       case 'portal':                                                            // Portal (ignored while camping at portal until HP drops below portalLeaveHp%)
         return cfg.portal && (!cfg.stayAtPortal || state.portalEscape) ? 6 : 0;
       case 'ditto': return cfg.useNpc && run.player.items?.size ? 14 : 0;       // Ditto: duplicate an item (only if holding items)
-      case 'meowth': return cfg.useNpc ? 14 : 0;                                // Meowth shop: buy affordable items
+      case 'meowth': return cfg.useNpc && cfg.goalMode !== 'gold' ? 14 : 0;     // Meowth shop: buy affordable items (skipped in Gold Hoarder mode)
       case 'dojo': return cfg.useNpc && (run.player.level || 0) >= 30 ? 15 : 0; // Dojo challenge: lv 30+ only
       case 'bill': return cfg.useNpc && fuseReady(run) ? 25 : 0;                // Bill's Fusion Machine: only when 2 moves are lv 8+
       case 'porygon': case 'nest': return cfg.useNpc ? 14 : 0;                  // Porygon, Nest: pick best option
-      case 'slots': return cfg.useNpc && cfg.slotsMode !== 'off' ? 6 : 0;       // Slot machine: controlled by slotsMode
+      case 'slots': return cfg.useNpc && cfg.slotsMode !== 'off' && cfg.goalMode !== 'gold' ? 6 : 0; // Slot machine: controlled by slotsMode
       case 'fossil': return cfg.useNpc && hp > 0.6 ? 15 : 0;                    // Fossil (Aerodactyl): pick 2nd option; costs max HP so require high HP
       case 'hypno': return cfg.useNpc ? 6 : 0;                                  // Hypno: open and click "Done" without forgetting moves
       default: return 0;                         // Ignore tower/expedition-only objects
@@ -588,7 +596,8 @@
         if (!pk.alive[i]) continue;
         const kind = PICKUP_KINDS[pk.kind[i]];
         let w = PICKUP_W[kind] ?? 2;
-        if (kind === 'heal') w = lowHp ? 9 : state.wantHeal && hp < 0.65 ? 8 : hurt ? 7 : hp < 0.8 ? 3 : 0.5; // Heal: highest priority when low HP or preparing for boss; skip at full HP
+        if (kind === 'heal') w = lowHp ? 9 : cfg.goalMode === 'heal' && hp < 0.96 ? 11 : state.wantHeal && hp < 0.65 ? 8 : hurt ? 7 : hp < 0.8 ? 3 : 0.5; // Heal: boosted in Heal goal or low HP
+        if (kind === 'coin' && cfg.goalMode === 'gold') w = 14;                  // Gold Hoarder goal: prioritize coins strongly
         if (kind === 'xp') w = cfg.xpW;          // XP orb weight
         consider(pk.x[i], pk.z[i], w, kind, false, 0, (kind === 'xp' || kind === 'coin') && !hurt ? 0.2 : 0.5); // Slight crowd penalty for XP/coins when healthy; avoid crowds when hurt
       }
@@ -943,34 +952,132 @@
   const curseAllowed = () => !!cfg.allowCurse || prioList().includes('curse');
   const farmBonus = (stats) => Math.max(0, ...(stats || []).map((s) => FARM[s] || 0));
 
-  // Card priority (farm mode): Build Plan > Favorite > Priority Stat (+4500) > new move (3000) > gold/XP (1000) > rarity*100 > damage 50 > speed 20 > survival 10
+  // ---- Build & Item Synergy Analyzer (Physical vs Special, Types, Lv 8 Fusion Push, Goal Mode, League Target) ----
+  const BUILD_KEY = 'pbBot.lastBuild.v1';
+  function analyzeBuild(run) {
+    const pl = run?.player;
+    if (!pl) return null;
+    const moves = (pl.moves || []).filter(Boolean);
+    let physMoves = 0, specMoves = 0, fusibleReadyCount = 0;
+    const nearFuseSlots = new Set();
+    const types = new Set();
+    if (Array.isArray(pl.types)) pl.types.forEach((t) => t && types.add(String(t).toLowerCase()));
+    (pl.moves || []).forEach((m, idx) => {
+      if (!m) return;
+      const d = m.def || {};
+      if (d.type) types.add(String(d.type).toLowerCase());
+      if (Array.isArray(d.types)) d.types.forEach((t) => t && types.add(String(t).toLowerCase()));
+      const cat = String(d.cat || d.category || d.split || d.dmgType || d.kind || '').toLowerCase();
+      const nm = String(d.name || d.id || '').toLowerCase();
+      if (/spec|sp\.?atk/.test(cat)) specMoves++;
+      else if (/phys|atk/.test(cat)) physMoves++;
+      else if (/beam|pulse|psychic|fire|flame|ember|thunder|bolt|ice|blizzard|shadow|water|surf|hydro|solar|hyper|blast|aura|energy|wave|storm|ray|sphere|wind|leaf|petal|spore|sludge|acid|dragon\s*breath|meteor|moon|dazzl|flash/.test(nm)) specMoves++;
+      else if (/punch|kick|claw|slash|bite|crunch|tackle|slam|fang|crush|smash|strike|chop|throw|horn|tail|wing|peck|drill|quake|rock|stone|iron|steel|blade|hammer|whip|vine|seed|quick|extreme|aerial|acro/.test(nm)) physMoves++;
+      const standalone = !d.fusion && !m.link && !(m.parents?.length) && !['random', 'weather', 'fusion'].includes(d.arch);
+      if (standalone) {
+        if ((m.level || 0) >= 8) fusibleReadyCount++;
+        else if ((m.level || 0) >= 4) nearFuseSlots.add(idx);
+      }
+    });
+    const dominant = specMoves > physMoves ? 'special' : physMoves > specMoves ? 'physical' : 'mixed';
+    const slots = pl.moveSlots ?? pl.moves?.length ?? 5;
+    const emptySlots = (pl.moves || []).filter((m, i) => i < slots && !m).length;
+    const itemCount = pl.items?.size ?? (Array.isArray(pl.items) ? pl.items.length : 0);
+    const needSustain = (run.stage || 1) >= 2 && (pl.armor || 0) < 3 && (pl.maxHp || 100) < 170;
+    const summary = {
+      species: String(pl.species || pl.name || pl.id || 'Partner'),
+      level: pl.level || 1,
+      stage: run.stage || 1,
+      dominant, physMoves, specMoves,
+      types: [...types],
+      moveCount: moves.length, emptySlots, itemCount,
+      nearFuse: nearFuseSlots.size, fusibleReadyCount, needSustain,
+      moves: (pl.moves || []).filter(Boolean).map((m) => ({ name: m.def?.name || m.def?.id || 'Move', level: m.level || 1, type: m.def?.type || '' })),
+      at: Date.now(),
+    };
+    state.lastBuild = summary;
+    try { localStorage.setItem(BUILD_KEY, JSON.stringify(summary)); } catch {}
+    return { ...summary, nearFuseSlots };
+  }
+  function goalBonus(stats, text, o, run) {
+    const gm = cfg.goalMode || 'auto';
+    const tgt = cfg.leagueTarget;
+    if (gm === 'off' && !tgt) return 0;
+    const st = stats || [];
+    const txt = (text || '').toLowerCase();
+    const b = run ? analyzeBuild(run) : null;
+    let g = 0;
+    // 1) Auto Build Synergy: match Physical/Special scaling, push Lv 4-7 moves toward Lv 8 fusion, patch low sustain
+    if (gm !== 'off' && b) {
+      const hasSpec = st.includes('special') || /\bspecial\b|sp\.?\s*atk|choice\s*specs|twisted\s*spoon|soul\s*dew|特攻/i.test(txt);
+      const hasPhys = st.includes('physical') || /\bphysical\b|choice\s*band|muscle\s*band|protein|物攻/i.test(txt);
+      if (b.dominant === 'special') {
+        if (hasSpec) g += 1200;
+        if (hasPhys && !hasSpec) g -= 800;
+      } else if (b.dominant === 'physical') {
+        if (hasPhys) g += 1200;
+        if (hasSpec && !hasPhys) g -= 800;
+      }
+      if (o?.kind === 'upMove' && b.nearFuseSlots?.has(o.slot)) g += gm === 'fusion' ? 3500 : 1800;
+      if (gm === 'fusion' && o?.kind === 'newMove' && (b.nearFuseSlots.size + b.fusibleReadyCount) >= 2) g -= 1500;
+      if (b.needSustain && (st.some((x) => LIVE.has(x)) || /max\s*hp|armor|regen|lifesteal|shield|vida|armadura|血量|护甲/i.test(txt))) g += 600;
+    }
+    // 2) Active Goal Mode boosts
+    if (gm === 'heal' && (st.some((x) => LIVE.has(x)) || /heal|regen|lifesteal|overheal|max\s*hp|curar|vida|恢复|生命/i.test(txt))) g += 3500;
+    if (gm === 'gold' && (st.includes('gold') || st.includes('luck') || /\bgold\b|coin|luck|oro|suerte|金币|幸运/i.test(txt))) g += 3500;
+    if (gm === 'catch' && (st.includes('luck') || /\bluck\b|catch|capture|shiny|suerte|幸运|捕获/i.test(txt))) g += 3500;
+    if (gm === 'fusion' && (st.includes('xpGain') || /\bxp\b|\bexp\b|fusion|经验|融合/i.test(txt))) g += 2000;
+    if (gm === 'clear') {
+      if (st.some((x) => DMG.has(x))) g += 1500;
+      if (st.some((x) => LIVE.has(x))) g += 900;
+    }
+    // 3) Specific Tuned League Challenge boosts (elemental type / status / mechanic keywords)
+    if (tgt) {
+      if (Array.isArray(tgt.types) && tgt.types.some((tp) => txt.includes(tp))) g += 3500;
+      const tags = tgt.tags || [];
+      if (tags.includes('heal') && (st.some((x) => LIVE.has(x)) || /heal|regen|lifesteal|overheal|hp/i.test(txt))) g += 3000;
+      if (tags.includes('gold') && (st.includes('gold') || /\bgold\b|coin|pay\s*day/i.test(txt))) g += 3000;
+      if (tags.includes('crit') && (st.includes('critChance') || st.includes('critDamage') || /\bcrit/i.test(txt))) g += 3000;
+      if (tags.includes('burn') && /burn|fire|flame|ember|inferno|quemar|灼烧/i.test(txt)) g += 3000;
+      if (tags.includes('poison') && /poison|toxic|venom|sludge|veneno|中毒/i.test(txt)) g += 3000;
+      if (tags.includes('freeze') && /freeze|frost|ice|blizzard|congel|冰冻/i.test(txt)) g += 3000;
+      if (tags.includes('paralyze') && /paraly|thunder|electric|shock|volt|paral|麻痹/i.test(txt)) g += 3000;
+      if (tags.includes('catch') && (st.includes('luck') || /\bluck\b|ball|catch|shiny/i.test(txt))) g += 2500;
+    }
+    return g;
+  }
+
+  // Card priority (farm mode): Build Plan > Favorite > Priority Stat (+4500) > Goal/Build Synergy > new move (3000) > gold/XP (1000) > rarity*100 > damage 50 > speed 20 > survival 10
   const ECO = new Set(['gold', 'xpGain']);
   const DMG = new Set(['damage', 'attackSpeed', 'critChance', 'critDamage', 'area', 'projectiles', 'special', 'physical', 'duration', 'statusChance', 'pierce', 'cooldown']);
   const SPD = new Set(['moveSpeed', 'speed']);
   const LIVE = new Set(['maxHp', 'armor', 'regen', 'shieldMax', 'overheal', 'lifesteal', 'evasion', 'heal']);
-  function tier(stats, noBad = false) {          // noBad = true: do not penalize difficulty stats (blessings or allowCurse)
+  function tier(stats, noBad = false, text = '', o = null, run = state.run) { // noBad = true: do not penalize difficulty stats (blessings or allowCurse)
     let t = 0;
     for (const st of stats || []) t = Math.max(t, ECO.has(st) ? 1000 : DMG.has(st) ? 50 : SPD.has(st) ? 20 : LIVE.has(st) ? 10 : st === 'luck' || st === 'pickupRange' ? 5 : 0);
     if (prioStatMatch(stats)) t += 4500;
+    t += goalBonus(stats, text, o, run);
     if (!noBad && !curseAllowed() && (stats || []).some((st) => BAD[st])) t -= 2000;
     return t;
   }
-  function score(o, stat) {                      // Score a level-up card; stat = vitamin stat boosted
+  function score(o, stat, domEl = null, run = state.run) { // Score a level-up card; stat = vitamin stat boosted
     const r = (o.rarity ?? 0);
     const move = o.kind === 'newMove' || o.kind === 'upMove';
     const isStat = o.kind === 'newVit' || o.kind === 'upVit';
-    const prio = prioStatMatch([stat]) ? 4500 : 0;
+    const txt = domEl?.textContent || '';
+    const prio = (prioStatMatch([stat]) || prioTextMatch(txt)) ? 4500 : 0;
+    const gb = goalBonus(stat ? [stat] : [], txt, o, run);
     if (cfg.prefer === 'farm') {                 // Farm rewards while staying strong
-      const pl = state.run?.player;
+      const pl = run?.player;
       const freeSlot = pl ? pl.moves.filter((m, i) => i < (pl.moveSlots ?? pl.moves.length) && !m).length > 0 : true; // Open move slot available
-      let s = r * 100 + tier([stat]);            // Priority Stat > Gold/XP > rarity > damage > speed > survival
+      let s = r * 100 + tier(stat ? [stat] : [], false, txt, o, run); // Priority Stat > Build/Goal Synergy > Gold/XP > rarity > damage > speed > survival
       if (o.kind === 'newMove') s += freeSlot ? 3000 : 0;        // Learn new move: high priority when an empty slot exists
       if (o.kind === 'upMove') s += 50;
       return s;
     }
-    if (cfg.prefer === 'moves') return (move ? 100 : 0) + r * 10 + (o.kind === 'upMove' ? 5 : 0) + prio;
-    if (cfg.prefer === 'stats') return (isStat ? 100 : 0) + r * 10 + farmBonus([stat]) + prio;
-    return r * 10 + (o.kind === 'upMove' ? 3 : 0) + (o.kind === 'newMove' ? 2 : 0) + prio;
+    if (cfg.prefer === 'moves') return (move ? 100 : 0) + r * 10 + (o.kind === 'upMove' ? 5 : 0) + prio + gb;
+    if (cfg.prefer === 'stats') return (isStat ? 100 : 0) + r * 10 + farmBonus([stat]) + prio + gb;
+    return r * 10 + (o.kind === 'upMove' ? 3 : 0) + (o.kind === 'newMove' ? 2 : 0) + prio + gb;
   }
 
   function clickCard(selector, index, tries = 20) { // Click card at index inside modal; retry while DOM renders
@@ -1041,12 +1148,12 @@
               return;
             }
           }
-          // Priority tiers: Build Plan (20000) > Favorite (10000) > Priority Stat (4500 inside score/tier) > New Move / Strategy / Rarity
+          // Priority tiers: Build Plan (20000) > Favorite (10000) > Priority Stat (4500) > Build/Goal Synergy > New Move / Strategy / Rarity
           const best = pickBest(offers, (o, i) => {
             let bonus = 0;
             if (inPlan(run, o, domCards[i])) bonus = 20000;            // Tier 1: Build Plan card / fusion ingredient
             else if (isFav(run, o, domCards[i])) bonus = 10000;        // Tier 2: Favorite move
-            return score(o, stats?.[i]) + bonus;                       // Tier 3+: Priority Stat > Quality
+            return score(o, stats?.[i], domCards[i], run) + bonus;     // Tier 3+: Priority Stat > Build Synergy > Quality
           });
           log(`Level-up pick #${best + 1}: ` + offers.map((o, i) => `${o.kind}${o.rarity ? '★' + o.rarity : ''}${stats?.[i] ? '/' + stats[i] : ''}${inPlan(run, o, domCards[i]) ? '[Plan]' : isFav(run, o, domCards[i]) ? '[Fav]' : prioStatMatch([stats?.[i]]) ? '[Prio]' : ''}`).join(' '));
           setTimeout(() => clickCard('.cards .card.offer', best), 150);
@@ -1072,6 +1179,7 @@
     }
     const txt = el.textContent || '';
     if (prioTextMatch(txt)) s += 4500;
+    s += goalBonus([], txt, null, state.run);
     if (!curseAllowed() && /difficulty|curse|elite\s*spawn|enemy\s*amount|dificultad|maldición|难度|诅咒/i.test(txt)) s -= 2000;
     if (usePlan) {
       if (el.classList.contains('bp-on') || el.querySelector('.bp-badge:not(.fav), .fh-line.planned')) s += 20000;
@@ -1091,7 +1199,7 @@
       const [ok] = checkAllowed(run);            // Ranked check
       if (!ok || !cfg.autoItem || !items?.length) return;
       if (info && Array.isArray(info) && info.length === items.length) {
-        const best = pickBest(info, (d, i) => (itemInPlan(run, items[i]) ? 10000 : 0) + (d?.rarity ?? 0) * 100 + tier(d?.stats)); // Planned & priority-stat items first
+        const best = pickBest(info, (d, i) => (itemInPlan(run, items[i]) ? 10000 : 0) + (d?.rarity ?? 0) * 100 + tier(d?.stats, false, String(items[i] || ''), null, run)); // Planned, build-synergy & priority-stat items first
         log(`Picked item #${best + 1}`);
         setTimeout(() => clickCard('.cards button.card, .cards .card:not(.offer)', best), 400);
       } else {
@@ -1682,9 +1790,9 @@
       btn.onclick = () => {
         const p = btn.dataset.pre;
         if (p === 'reset') {
-          const keepX = cfg.x, keepY = cfg.y;
+          const keepX = cfg.x, keepY = cfg.y, keepLX = cfg.leagueX, keepLY = cfg.leagueY;
           Object.keys(cfg).forEach((k) => delete cfg[k]);
-          Object.assign(cfg, { ...defaults, prioStats: [], secClosed: {}, x: keepX, y: keepY });
+          Object.assign(cfg, { ...defaults, prioStats: [], secClosed: {}, x: keepX, y: keepY, leagueX: keepLX, leagueY: keepLY });
           log('Settings reset to defaults');
         } else if (PRESETS[p]) {
           Object.assign(cfg, PRESETS[p], { prioStats: [...PRESETS[p].prioStats] });
@@ -1785,7 +1893,10 @@
     };
     addEventListener('keydown', onKey, true); keyHandlers.push(onKey);
 
-    // Refresh status bar, current target, stats, and log every 0.3s
+    // Refresh status bar, current target, stats, log, and menu-only League Planner visibility every 0.3s
+    let leagueApi = null;
+    try { leagueApi = initLeaguePlanner(sync); } catch {}
+    let lastPassiveScan = 0, lastBuildSnap = 0;
     every(() => {
       const st = $('pb-st'), run = state.run;
       // frame() is not called while a modal is open or paused, so check run state and modals in addition to frame freshness
@@ -1803,14 +1914,829 @@
         cell('Level', run?.player?.level ?? '-') + cell('Gold', run ? Math.floor(run.gold || 0) : '-') +
         cell('Kills', run?.stats?.kills ?? '-') + cell('Runs Done', state.runsDone) + cell('Total Kills', state.totalKills);
       $('pb-log').textContent = state.log.join('\n');
+      const now = performance.now();
+      if (inRun && run && now - lastBuildSnap > 8000) { lastBuildSnap = now; try { analyzeBuild(run); } catch {} }
+      if (leagueApi) {
+        leagueApi.setVisible(!inRun);            // Strictly hidden during runs; visible only in menus / post-run
+        if (!inRun && now - lastPassiveScan > 1500) {
+          lastPassiveScan = now;
+          leagueApi.passiveTick();
+        }
+      }
     }, 300);
   }
 
-  function stop() {                              // Tear down this instance: clear timers, hotkeys, and panel (for hot-reload)
+  // ==================== Separate Menu-Only League Planner & Build Optimizer ====================
+  const LEAGUE_KEY = 'pbBot.leagueCache.v1';
+  const ELEM_TYPES = ['fire', 'water', 'grass', 'electric', 'ice', 'psychic', 'ghost', 'poison', 'ground', 'rock', 'fighting', 'flying', 'dragon', 'dark', 'steel', 'fairy', 'bug', 'normal'];
+  // Known core League seed milestones (immediately overwritten by live bundle/save/DOM scan whenever available)
+  const SEED_LEAGUE = [
+    { id: 'bulbasaur', name: 'Bulbasaur', types: ['grass', 'poison'], reqText: 'Starter or complete 2 runs', seed: true },
+    { id: 'charmander', name: 'Charmander', types: ['fire'], reqText: 'Starter or complete 2 runs', seed: true },
+    { id: 'squirtle', name: 'Squirtle', types: ['water'], reqText: 'Starter or complete 2 runs', seed: true },
+    { id: 'pidgey', name: 'Pidgey', types: ['normal', 'flying'], reqText: 'Complete 4 runs', seed: true },
+    { id: 'eevee', name: 'Eevee', types: ['normal'], reqText: 'Unlock 15 League members and play 10 different partners', seed: true },
+    { id: 'lickitung', name: 'Lickitung', types: ['normal'], reqText: 'Recover 7,000 HP in one run', seed: true },
+    { id: 'articuno', name: 'Articuno', types: ['ice', 'flying'], reqText: 'Legendary Bird challenge (check League screen)', seed: true },
+    { id: 'zapdos', name: 'Zapdos', types: ['electric', 'flying'], reqText: 'Legendary Bird challenge (check League screen)', seed: true },
+    { id: 'moltres', name: 'Moltres', types: ['fire', 'flying'], reqText: 'Legendary Bird challenge (check League screen)', seed: true },
+    { id: 'mewtwo', name: 'Mewtwo', types: ['psychic'], reqText: 'Unlock 60 League members, capture Articuno, Zapdos, Moltres, and clear Rocky Desert Hard', seed: true },
+    { id: 'mew', name: 'Mew', types: ['psychic'], reqText: 'Unlock all other League members', seed: true },
+  ];
+  const normId = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const titleCase = (s) => String(s || '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim();
+  const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function loadLeagueCache() {
+    let c = { updatedAt: 0, mons: {}, meta: { runs: 0, maps: [], diffs: [], played: [] } };
+    try { const raw = JSON.parse(localStorage.getItem(LEAGUE_KEY) || '{}'); if (raw && typeof raw === 'object') c = { ...c, ...raw, mons: { ...(raw.mons || {}) }, meta: { ...c.meta, ...(raw.meta || {}) } }; } catch {}
+    for (const s of SEED_LEAGUE) {
+      const k = normId(s.id);
+      if (!c.mons[k]) c.mons[k] = { ...s, unlocked: false, eligible: false, shiny: false, played: false, cur: 0, max: 0 };
+      else if (!c.mons[k].types?.length && s.types?.length) c.mons[k].types = [...s.types];
+    }
+    return c;
+  }
+  function saveLeagueCache(c) { c.updatedAt = Date.now(); try { localStorage.setItem(LEAGUE_KEY, JSON.stringify(c)); } catch {} }
+  function upsertMon(cache, patch) {
+    const k = normId(patch.id || patch.name);
+    if (!k || k.length < 2) return false;
+    const existed = !!cache.mons[k];
+    const prev = cache.mons[k] || { id: k, name: titleCase(patch.name || patch.id), types: [], reqText: '', unlocked: false, eligible: false, shiny: false, played: false, cur: 0, max: 0 };
+    const next = { ...prev };
+    let diff = !existed;
+    if (patch.name && (!prev.name || prev.seed || patch.name.length > prev.name.length)) { if (next.name !== patch.name) { next.name = patch.name; diff = true; } }
+    if (patch.types?.length) {
+      const merged = [...new Set([...(prev.types || []), ...patch.types.map((t) => String(t).toLowerCase())])];
+      if (merged.length !== (prev.types || []).length) { next.types = merged; diff = true; }
+    }
+    if (patch.reqText && (prev.seed || !prev.reqText || (!patch.seed && patch.reqText !== prev.reqText))) {
+      if (next.reqText !== patch.reqText || next.seed !== !!patch.seed) { next.reqText = patch.reqText; next.seed = !!patch.seed; diff = true; }
+    }
+    if (patch.unlocked != null) { const v = prev.unlocked || !!patch.unlocked; if (next.unlocked !== v) { next.unlocked = v; diff = true; } }
+    if (patch.eligible != null) { const v = !!patch.eligible; if (next.eligible !== v) { next.eligible = v; diff = true; } }
+    if (patch.shiny != null) { const v = prev.shiny || !!patch.shiny; if (next.shiny !== v) { next.shiny = v; diff = true; } }
+    if (patch.played != null) { const v = prev.played || !!patch.played; if (next.played !== v) { next.played = v; diff = true; } }
+    if (Number.isFinite(patch.cur) && patch.cur >= 0 && next.cur !== patch.cur) { next.cur = patch.cur; diff = true; }
+    if (Number.isFinite(patch.max) && patch.max > 0 && next.max !== patch.max) { next.max = patch.max; diff = true; }
+    if (patch.seed === false && next.seed) { next.seed = false; diff = true; }
+    if (diff) cache.mons[k] = next;
+    return diff;
+  }
+
+  // Harvest League data from (1) live JS bundle extract, (2) localStorage save profile, (3) current run.meta
+  function harvestSaveAndBundle(cache) {
+    let changed = 0;
+    // 1) Live JS bundle definitions extracted by launcher.mjs
+    if (Array.isArray(window.__pbLeagueBundle)) {
+      for (const b of window.__pbLeagueBundle) {
+        if (!b?.id && !b?.name) continue;
+        if (upsertMon(cache, { id: b.id || b.name, name: b.name || titleCase(b.id), types: b.types || [], reqText: b.reqText || '', seed: false })) changed++;
+      }
+    }
+    // 2) Scan localStorage for PokéBonk meta / profile / dex / league save keys
+    const addIdList = (val, flag) => {
+      if (!val) return;
+      const list = Array.isArray(val) ? val : (typeof val === 'object' ? Object.keys(val).filter((k) => val[k]) : []);
+      for (const item of list) {
+        const id = typeof item === 'string' ? item : (item?.id || item?.species || item?.name);
+        if (!id || typeof id !== 'string' || id.length < 2 || id.length > 32 || /^\d+$/.test(id)) continue;
+        if (upsertMon(cache, { id, name: titleCase(id), [flag]: true, seed: false })) changed++;
+      }
+    };
+    const scanObj = (obj, depth = 0) => {
+      if (!obj || typeof obj !== 'object' || depth > 4) return;
+      for (const [k, v] of Object.entries(obj)) {
+        if (v == null) continue;
+        const kl = k.toLowerCase();
+        if (/^(unlocked|owned|league|roster|starters|partners|caught|captured|dex|unlockedmons|unlockedspecies)$/.test(kl)) addIdList(v, 'unlocked');
+        else if (/^(shinies|shiny|shinymons|shinyspecies|unlockedshinies)$/.test(kl)) { addIdList(v, 'shiny'); addIdList(v, 'unlocked'); }
+        else if (/^(eligible|ready|catchable|unlockable)$/.test(kl)) addIdList(v, 'eligible');
+        else if (/^(played|used|playedmons|playedpartners)$/.test(kl)) {
+          addIdList(v, 'played');
+          const arr = Array.isArray(v) ? v : Object.keys(v);
+          cache.meta.played = [...new Set([...(cache.meta.played || []), ...arr.map(normId).filter(Boolean)])];
+        } else if (/^(runs|totalruns|completedruns|runcount)$/.test(kl) && typeof v === 'number') {
+          cache.meta.runs = Math.max(cache.meta.runs || 0, v);
+        } else if (/^(biomes|maps|clearedmaps|clears|difficulties)$/.test(kl)) {
+          const arr = Array.isArray(v) ? v : (typeof v === 'object' ? Object.keys(v) : []);
+          cache.meta.maps = [...new Set([...(cache.meta.maps || []), ...arr.map((x) => String(x).toLowerCase())])];
+        } else if (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length <= 80) {
+          scanObj(v, depth + 1);
+        }
+      }
+    };
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key || /^(pbBot\.|pbg\.|pb\.runauto\.)/i.test(key)) continue;
+        const raw = localStorage.getItem(key);
+        if (!raw || raw.length > 250000 || raw[0] !== '{') continue;
+        try { scanObj(JSON.parse(raw), 0); } catch {}
+      }
+    } catch {}
+    // 3) Check live run.meta if available
+    try { if (state.run?.meta) scanObj(state.run.meta, 0); } catch {}
+    return changed;
+  }
+
+  // Passive & active League / Starter-Select DOM harvester (reads live rendered Pokémon cards + challenge details)
+  const LEAGUE_UI_SKIP = /^(all|locked|unlocked|shiny|shinies|kanto|johto|hoenn|sinnoh|filter|sort|search|back|close|cancel|confirm|select|play|start|launch|reset|clear|stats|moves|items|abilities|skills|info|details|overview|league|the league|challenges|evolution|mega|form|forms|normal|hard|nightmare|classic|ranked|co-?op|duel|equipped|favorite|favorites|plan|build|build plan|claim|rewards|continue|retry|settings|lab|shop|gen\s*\d+|lv\.?\s*\d+)$/i;
+
+  function findLeagueCardsDOM() {
+    // Match League / Starter selection tiles while excluding in-run level-up / item cards and generic tab/action buttons
+    const sels = [
+      '[class*="league"] [class*="card"], [class*="league"] [class*="tile"], [class*="league"] [class*="slot"], [class*="league"] [class*="item"]',
+      '.lg-grid > *, .lg-list > *, .ls-grid > *, .ls-list > *, .dex-grid > *, .char-grid > *, .roster-grid > *',
+      '[class*="dex"] [class*="card"], [class*="starter"] [class*="card"], [class*="partner"] [class*="card"]',
+    ];
+    const seen = new Set();
+    const out = [];
+    for (const sel of sels) {
+      try {
+        document.querySelectorAll(sel).forEach((el) => {
+          if (seen.has(el) || el.closest('#pb-bot, #pb-league')) return;
+          if (!el.offsetParent) return;
+          const cls = String(el.className || '').toLowerCase();
+          if (/\btab\b|\bnav\b|\bfilter\b|\bsort\b|\bclose\b|\bback\b/.test(cls)) return;
+          const r = el.getBoundingClientRect();
+          if (r.width < 36 || r.height < 36 || r.width > 420 || r.height > 260) return;
+          const txt = (el.innerText || '').trim();
+          const hasImg = !!el.querySelector('img, canvas, svg');
+          if (!hasImg && txt.length < 2) return;
+          const first = (txt.split(/\n/)[0] || '').replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆✓✔]/g, '').trim();
+          if (first && LEAGUE_UI_SKIP.test(first)) return;
+          seen.add(el);
+          out.push(el);
+        });
+      } catch {}
+    }
+    return out;
+  }
+
+  function extractDetailPanelText() {
+    const sels = [
+      '[class*="league"] [class*="detail"], [class*="league"] [class*="info"], [class*="league"] [class*="req"], [class*="league"] [class*="chal"]',
+      '.lg-detail, .lg-info, .lg-side, .ls-detail, .ls-info, .dex-detail, .unlock-box, .challenge-box, .modal',
+    ];
+    for (const sel of sels) {
+      try {
+        const el = [...document.querySelectorAll(sel)].find((e) => e.offsetParent && !e.closest('#pb-bot, #pb-league') && (e.innerText || '').trim().length > 12);
+        if (el) return (el.innerText || '').trim();
+      } catch {}
+    }
+    return '';
+  }
+
+  function harvestLeagueDOM(cache) {
+    let hits = 0;
+    const cards = findLeagueCardsDOM();
+    for (const el of cards) {
+      const cls = String(el.className || '').toLowerCase();
+      const raw = (el.innerText || '').trim();
+      const alt = el.querySelector('img')?.alt || el.dataset?.name || el.dataset?.species || el.dataset?.id || '';
+      const firstLine = (raw.split(/\n/)[0] || alt || '').replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆✓✔]/g, '').trim();
+      if (!firstLine || firstLine.length < 2 || firstLine.length > 28 || /^\d/.test(firstLine)) continue;
+      if (LEAGUE_UI_SKIP.test(firstLine)) continue;
+      const isLocked = /\block|gray|grey|dim|unowned|missing/.test(cls) || el.dataset?.locked === 'true' || raw.includes('🔒') || /locked|bloqueado|未解锁/i.test(raw) || (parseFloat(getComputedStyle(el).opacity) < 0.72 && !/\bon\b|\bactive\b|\bsel/.test(cls));
+      const isShiny = /\bshiny\b/.test(cls) || raw.includes('✨') || !!el.querySelector('[class*="shiny"]');
+      const isEligible = /\beligible\b|\bready\b|\bcatchable\b/.test(cls) || /ready to catch|eligible|capturar|可捕捉/i.test(raw);
+      const types = ELEM_TYPES.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(raw + ' ' + cls));
+      const pm = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)/.exec(raw);
+      const cur = pm ? +pm[1].replace(/,/g, '') : undefined;
+      const max = pm ? +pm[2].replace(/,/g, '') : undefined;
+      if (upsertMon(cache, {
+        id: el.dataset?.id || firstLine,
+        name: firstLine,
+        unlocked: !isLocked && !isEligible,
+        eligible: isEligible,
+        shiny: isShiny || undefined,
+        types, cur, max, seed: false,
+      })) hits++;
+    }
+    // Also read currently visible detail panel (captures exact challenge wording for whichever card is selected)
+    const det = extractDetailPanelText();
+    if (det) {
+      const lines = det.split(/\n/).map((l) => l.trim()).filter(Boolean);
+      const head = (lines[0] || '').replace(/[🔒✨★☆✓✔]/g, '').trim();
+      const reqLine = lines.find((l) => /unlock|challenge|req|complete|clear|heal|recover|deal|damage|gold|coin|capture|catch|fuse|evolve|level|survive|run|partner|member|defeat|kill|win|burn|poison|crit|freeze|paraly|seal|rift|hard|nightmare|desbloqu|desafío|解锁|挑战/i.test(l)) || lines.slice(1, 4).join(' · ');
+      const pm = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)/.exec(det);
+      const cur = pm ? +pm[1].replace(/,/g, '') : undefined;
+      const max = pm ? +pm[2].replace(/,/g, '') : undefined;
+      const types = ELEM_TYPES.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(det));
+      const eligible = /ready to catch|eligible|encounter.*catch|可捕捉/i.test(det) || (max > 0 && cur >= max);
+      if (head && head.length >= 2 && head.length <= 28 && reqLine) {
+        const k = normId(head);
+        if (cache.mons[k] || /unlock|challenge|in one run|runs|member|capture|heal|damage|clear/i.test(reqLine)) {
+          if (upsertMon(cache, { id: head, name: head, reqText: reqLine.slice(0, 220), types, cur, max, eligible: eligible || undefined, seed: false })) hits++;
+        }
+      }
+    }
+    return hits;
+  }
+
+  // Parse a challenge description into structured requirements, tags, and recommended goal mode
+  function parseChallenge(mon, allMons) {
+    const txt = String(mon.reqText || '');
+    const low = txt.toLowerCase();
+    const oneRun = /in (a |one |1 )?single run|in one run|en una (sola )?partida|单局/i.test(txt);
+    const reqCountM = /(\d+)\s*(?:\+\s*)?(?:league\s*members?|pok[eé]mon\s*unlocked|unlocked\s*pok[eé]mon|miembros)/i.exec(txt);
+    const reqCount = reqCountM ? +reqCountM[1] : (/all\s*(?:other\s*)?league\s*members?/i.test(txt) ? 999 : 0);
+    const reqDiffM = /(\d+)\s*different\s*(?:partners?|pok[eé]mon|members?)/i.exec(txt);
+    const reqDiffPartners = reqDiffM ? +reqDiffM[1] : 0;
+    const reqRunsM = /(\d+)\s*(?:completed\s*|solo\s*)?runs?/i.exec(txt);
+    const reqRuns = reqRunsM ? +reqRunsM[1] : 0;
+    const reqTypes = ELEM_TYPES.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(low));
+    const reqMapM = /(viridian\s*forest|rocky\s*desert|volcano|magma|snow|tundra|ice\s*cave|cave|forest|desert|sanctuary|cerulean|lavender|mt\.?\s*moon)/i.exec(txt);
+    const reqMap = reqMapM ? titleCase(reqMapM[1]) : '';
+    const reqDiff = /\bnightmare\b|pesadilla|噩梦/i.test(txt) ? 'Nightmare' : /\bhard\b|difícil|困难/i.test(txt) ? 'Hard' : /\bclassic\b|clásico|经典/i.test(txt) ? 'Classic' : '';
+    // Detect other Pokémon names referenced as prerequisites in the challenge text
+    const reqPartners = [];
+    const selfKey = normId(mon.name || mon.id);
+    for (const other of allMons) {
+      const ok = normId(other.name || other.id);
+      if (!ok || ok === selfKey || (other.name || '').length < 3) continue;
+      if (new RegExp(`\\b${other.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(txt)) reqPartners.push(ok);
+    }
+    const tags = [];
+    if (/heal|recover|regen|hp|lifesteal|curar|恢复/i.test(low)) tags.push('heal');
+    if (/\bgold\b|coin|₽|oro|金币/i.test(low)) tags.push('gold');
+    if (/fuse|fusion|bill|evolv|融合|进化/i.test(low)) tags.push('fusion');
+    if (/catch|capture|ball|shiny|captur|捕捉|闪光/i.test(low)) tags.push('catch');
+    if (/\bcrit|crít|暴击/i.test(low)) tags.push('crit');
+    if (/burn|灼烧|quemar/i.test(low)) tags.push('burn');
+    if (/poison|toxic|veneno|中毒/i.test(low)) tags.push('poison');
+    if (/freeze|frost|congel|冰冻/i.test(low)) tags.push('freeze');
+    if (/paraly|paral|麻痹/i.test(low)) tags.push('paralyze');
+    if (/level\s*\d|reach\s*lv/i.test(low)) tags.push('level');
+    if (/survive|minute|overtime|stay|portal/i.test(low)) tags.push('survive');
+    if (/boss|clear|hard|nightmare|seal|rift/i.test(low)) tags.push('clear');
+    if (reqRuns > 0 || reqDiffPartners > 0) tags.push('runs');
+    const goalMode = tags.includes('heal') ? 'heal'
+      : tags.includes('gold') ? 'gold'
+      : tags.includes('fusion') ? 'fusion'
+      : tags.includes('catch') ? 'catch'
+      : (reqDiff || reqMap || tags.includes('clear')) ? 'clear'
+      : tags.includes('runs') ? 'runs'
+      : 'auto';
+    return { oneRun, reqCount, reqDiffPartners, reqRuns, reqTypes, reqMap, reqDiff, reqPartners, tags, goalMode };
+  }
+
+  // Analyze full League dependency graph + rank best available Pokémon to run next
+  function analyzeLeague(cache) {
+    const allMons = Object.values(cache.mons || {});
+    const owned = allMons.filter((m) => m.unlocked);
+    const ownedSet = new Set(owned.map((m) => normId(m.id || m.name)));
+    const unlockedCount = owned.length;
+    const shinyCount = allMons.filter((m) => m.shiny).length;
+    const entries = allMons.map((m) => ({ mon: m, key: normId(m.id || m.name), p: parseChallenge(m, allMons) }));
+    const byKey = new Map(entries.map((e) => [e.key, e]));
+
+    // Classify every entry: unlocked | eligible | doable | blocked
+    for (const e of entries) {
+      const m = e.mon, p = e.p;
+      const blockers = [];
+      if (m.unlocked) {
+        e.status = 'unlocked';
+      } else if (m.eligible || (m.max > 0 && m.cur >= m.max)) {
+        e.status = 'eligible';
+      } else {
+        const missingPartners = p.reqPartners.filter((pk) => !ownedSet.has(pk));
+        if (missingPartners.length) blockers.push('Needs: ' + missingPartners.map((pk) => byKey.get(pk)?.mon.name || titleCase(pk)).join(', '));
+        const targetCnt = p.reqCount === 999 ? Math.max(allMons.length - 1, unlockedCount + 1) : p.reqCount;
+        if (targetCnt > unlockedCount) blockers.push(`Needs ${targetCnt - unlockedCount} more League members (${unlockedCount}/${targetCnt})`);
+        if (p.reqDiffPartners > unlockedCount) blockers.push(`Needs ${p.reqDiffPartners - unlockedCount} more unlocked partners`);
+        e.status = blockers.length ? 'blocked' : 'doable';
+      }
+      e.blockers = blockers;
+      e.chainValue = 0;
+    }
+    // Compute downstream chain value (how many locked Pokémon depend on unlocking this one)
+    const countBlocked = entries.filter((e) => e.status === 'blocked' && e.p.reqCount > unlockedCount).length;
+    for (const e of entries) {
+      if (e.status === 'unlocked') continue;
+      let cv = 0;
+      for (const other of entries) {
+        if (other.key === e.key || other.status === 'unlocked') continue;
+        if (other.p.reqPartners.includes(e.key)) cv += 3;
+      }
+      if (countBlocked > 0) cv += 1; // Unlocks also progress total League member milestones
+      e.chainValue = cv;
+    }
+
+    const doable = entries.filter((e) => e.status === 'doable').sort((a, b) => {
+      const pa = a.mon.max > 0 ? a.mon.cur / a.mon.max : 0;
+      const pb = b.mon.max > 0 ? b.mon.cur / b.mon.max : 0;
+      return (b.chainValue - a.chainValue) || (pb - pa) || (a.mon.name || '').localeCompare(b.mon.name || '');
+    });
+    const eligible = entries.filter((e) => e.status === 'eligible');
+    const missingShinies = owned.filter((m) => !m.shiny);
+    const blocked = entries.filter((e) => e.status === 'blocked').sort((a, b) => a.blockers.length - b.blockers.length);
+
+    // Match each doable challenge to the best available (unlocked) Pokémon
+    const monFit = (avail, ch) => {
+      const ak = normId(avail.id || avail.name);
+      const p = ch.p;
+      const reasons = [];
+      let pts = 0;
+      if (p.reqPartners.length) {
+        if (!p.reqPartners.includes(ak)) return { pts: 0, reasons }; // Strictly requires a different partner
+        pts += 60; reasons.push('Required partner');
+      }
+      if (p.reqTypes.length) {
+        const at = new Set((avail.types || []).map((t) => t.toLowerCase()));
+        const matchT = p.reqTypes.filter((t) => at.has(t));
+        if (matchT.length) { pts += 30; reasons.push(`Type: ${matchT.map(titleCase).join('/')}`); }
+        else if (at.size) return { pts: 0, reasons }; // Has known types that don't match required element
+      }
+      if (p.reqDiffPartners > 0 && !avail.played) { pts += 25; reasons.push('Unplayed partner'); }
+      if (p.tags.includes('heal') && (avail.types || []).some((t) => /grass|water|fairy/.test(t))) { pts += 18; reasons.push('High sustain'); }
+      if (p.tags.includes('burn') && (avail.types || []).includes('fire')) { pts += 20; reasons.push('Fire/Burn kit'); }
+      if (p.tags.includes('poison') && (avail.types || []).includes('poison')) { pts += 20; reasons.push('Poison kit'); }
+      if (p.tags.includes('paralyze') && (avail.types || []).includes('electric')) { pts += 20; reasons.push('Electric kit'); }
+      if (p.tags.includes('freeze') && (avail.types || []).includes('ice')) { pts += 20; reasons.push('Ice kit'); }
+      if (!p.reqPartners.length && !p.reqTypes.length) { pts += 12; reasons.push('Any partner'); }
+      return { pts, reasons };
+    };
+
+    // Rank available unlocked Pokémon by how many doable challenges they can multi-task in one run
+    const recommendations = owned.map((avail) => {
+      const matched = [];
+      let totalScore = 0;
+      for (const ch of doable) {
+        const fit = monFit(avail, ch);
+        if (fit.pts > 0) {
+          const s = fit.pts + ch.chainValue * 6 + (ch.mon.max > 0 ? Math.round((ch.mon.cur / ch.mon.max) * 15) : 0);
+          totalScore += s;
+          matched.push({ ch, pts: s, reasons: fit.reasons });
+        }
+      }
+      matched.sort((a, b) => b.pts - a.pts);
+      const needsShiny = !avail.shiny;
+      if (needsShiny) totalScore += 5;
+      return { mon: avail, key: normId(avail.id || avail.name), matched, totalScore, needsShiny };
+    }).sort((a, b) => (b.matched.length - a.matched.length) || (b.totalScore - a.totalScore) || (a.mon.name || '').localeCompare(b.mon.name || ''));
+
+    // Attach best unlocked Pokémon hint to each doable challenge
+    for (const ch of doable) {
+      let best = null, bestPts = 0;
+      for (const avail of owned) {
+        const f = monFit(avail, ch);
+        if (f.pts > bestPts) { bestPts = f.pts; best = avail; }
+      }
+      ch.bestMon = best;
+    }
+
+    return { allMons, owned, unlockedCount, shinyCount, doable, eligible, missingShinies, blocked, recommendations };
+  }
+
+  // One-click tune bot settings for a chosen League challenge or recommended multi-task run
+  function applyLeagueTune(target, syncBot) {
+    if (!target) {
+      cfg.leagueTarget = null;
+      if (cfg.preTuneSnap && typeof cfg.preTuneSnap === 'object') {
+        Object.assign(cfg, cfg.preTuneSnap, { prioStats: Array.isArray(cfg.preTuneSnap.prioStats) ? [...cfg.preTuneSnap.prioStats] : [] });
+        cfg.preTuneSnap = null;
+      } else {
+        cfg.goalMode = 'auto';
+      }
+      save();
+      if (typeof syncBot === 'function') syncBot();
+      log('Cleared League target (restored settings)');
+      return;
+    }
+    // Snapshot user's settings before first tune so Clear restores them cleanly
+    if (!cfg.preTuneSnap) {
+      cfg.preTuneSnap = {
+        goalMode: cfg.goalMode || 'auto',
+        prioStats: [...prioList()],
+        stayAtPortal: !!cfg.stayAtPortal,
+        portalLeaveHp: cfg.portalLeaveHp ?? 40,
+        bossAtMin: cfg.bossAtMin ?? 4,
+        autoRestart: !!cfg.autoRestart,
+        autoDifficulty: !!cfg.autoDifficulty,
+      };
+    }
+    const tags = target.tags || [];
+    const types = target.types || [];
+    cfg.leagueTarget = {
+      name: target.name,
+      partner: target.partner || '',
+      reqText: target.reqText || '',
+      tags, types, oneRun: !!target.oneRun,
+      goalMode: target.goalMode || 'auto',
+    };
+    cfg.goalMode = target.goalMode || 'auto';
+    const prio = new Set();
+    if (cfg.goalMode === 'heal' || tags.includes('heal')) { prio.add('survival'); cfg.stayAtPortal = true; cfg.portalLeaveHp = 35; }
+    if (cfg.goalMode === 'gold' || tags.includes('gold')) { prio.add('gold'); prio.add('luck'); cfg.stayAtPortal = true; cfg.portalLeaveHp = 40; }
+    if (cfg.goalMode === 'catch' || tags.includes('catch')) { prio.add('luck'); cfg.getMons = true; cfg.hunt = true; cfg.stayAtPortal = true; }
+    if (cfg.goalMode === 'fusion' || tags.includes('fusion')) { prio.add('xpGain'); cfg.useNpc = true; }
+    if (cfg.goalMode === 'clear' || tags.includes('clear')) { prio.add('damage'); prio.add('attackSpeed'); prio.add('survival'); cfg.autoDifficulty = true; }
+    if (cfg.goalMode === 'runs') { cfg.bossAtMin = 10; cfg.autoRestart = true; cfg.stayAtPortal = false; }
+    if (tags.includes('crit')) prio.add('crit');
+    if (tags.includes('survive') || target.oneRun) cfg.stayAtPortal = true;
+    if (prio.size) cfg.prioStats = [...prio];
+    save();
+    if (typeof syncBot === 'function') syncBot();
+    log(`League tuned: ${target.name} (${cfg.goalMode})`);
+  }
+
+  function initLeaguePlanner(syncBot) {
+    if (document.getElementById('pb-league')) return null;
+    const el = document.createElement('div');
+    el.id = 'pb-league';
+    el.innerHTML = `
+      <style>
+        #pb-league{position:fixed;top:12px;left:12px;z-index:2147483646;width:328px;max-height:calc(100vh - 24px);overflow:hidden;display:flex;flex-direction:column;
+          background:rgba(16,19,29,.94);color:#e8eaf2;font:12px/1.42 system-ui,"Segoe UI",sans-serif;border-radius:10px;
+          box-shadow:0 8px 28px rgba(0,0,0,.5);border:1px solid rgba(110,168,255,.24);user-select:none;box-sizing:border-box}
+        #pb-league *{box-sizing:border-box}
+        #pb-league button{width:auto;min-width:0;max-width:none;height:auto;margin:0;line-height:1.25;white-space:nowrap;font-family:inherit;display:inline-flex;align-items:center;justify-content:center}
+        #pb-league .lhd{display:flex;align-items:center;gap:6px;padding:8px 10px;cursor:move;background:rgba(66,120,255,.14);border-bottom:1px solid rgba(255,255,255,.07)}
+        #pb-league .lhd b{flex:1;font-size:12.5px;color:#dce8ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-league .lhd .lbadge{flex:0 0 auto;font-size:10.5px;padding:1px 6px;border-radius:10px;background:rgba(47,158,90,.28);color:#b9f6cd;border:1px solid rgba(47,158,90,.45);white-space:nowrap}
+        #pb-league .lhd button{flex:0 0 auto;background:none;border:0;color:#c9d6f5;font-size:13px;cursor:pointer;padding:0 4px}
+        #pb-league.closed .lbody{display:none}
+        #pb-league .lbody{padding:8px 10px;display:flex;flex-direction:column;gap:7px;overflow-y:auto;max-height:calc(100vh - 76px)}
+        #pb-league .lbar{display:flex;gap:5px;align-items:center}
+        #pb-league .lbtn{padding:4px 8px;border-radius:6px;border:1px solid #445070;background:#252c40;color:#dce8ff;font-size:11px;cursor:pointer;flex:1 1 auto}
+        #pb-league .lbtn:hover{background:#313b56;border-color:#6d84bd}
+        #pb-league .lbtn.pri{background:#1d5e36;border-color:#2f9e5a;color:#eafff0;font-weight:600}
+        #pb-league .lbtn.pri:hover{background:#257444}
+        #pb-league .lbtn.act{background:#29497a;border-color:#6ea8ff;color:#e8f2ff;font-weight:600}
+        #pb-league .lbtn.sm{flex:0 0 auto;width:auto;padding:2px 8px;font-size:10.5px;border-radius:5px}
+        #pb-league .lrow{display:flex;align-items:center;justify-content:space-between;gap:6px}
+        #pb-league .lrow span{color:#9aa5c4;font-size:11px;flex:0 0 auto}
+        #pb-league select,#pb-league .lsearch{flex:1;min-width:0;width:100%;background:#22283a;color:#e8eaf2;border:1px solid #424d6b;border-radius:5px;padding:3px 6px;font:11.5px system-ui;margin:0}
+        #pb-league .lsearch::placeholder{color:#7682a4}
+        #pb-league .lstats{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;text-align:center}
+        #pb-league .lstat{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);border-radius:6px;padding:4px 2px}
+        #pb-league .lstat b{display:block;font-size:13px;color:#fff}
+        #pb-league .lstat span{font-size:9.5px;color:#8f9bb8}
+        #pb-league .ltgt{background:rgba(47,158,90,.16);border:1px solid rgba(47,158,90,.4);border-radius:6px;padding:5px 7px;display:flex;align-items:center;gap:6px;font-size:11px}
+        #pb-league .ltgt div{flex:1;min-width:0;overflow:hidden}
+        #pb-league .ltgt b{color:#c9f7d8}
+        #pb-league .llist{display:flex;flex-direction:column;gap:5px}
+        #pb-league .lcard{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:7px;padding:6px 8px;display:flex;flex-direction:column;gap:3px}
+        #pb-league .lcard.hi{border-color:rgba(110,168,255,.35);background:rgba(66,120,255,.08)}
+        #pb-league .lcard.tuned{border-color:rgba(63,215,105,.55);background:rgba(47,158,90,.12)}
+        #pb-league .lcard-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+        #pb-league .lcard-top b{flex:1;min-width:0;font-size:12px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-league .lprog{height:4px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:2px}
+        #pb-league .lprog i{display:block;height:100%;background:linear-gradient(90deg,#2f9e5a,#6ea8ff)}
+        #pb-league .ltags{display:flex;flex-wrap:wrap;gap:3px}
+        #pb-league .ltag{font-size:9.5px;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.08);color:#c2cbe6}
+        #pb-league .ltag.ok{background:rgba(47,158,90,.24);color:#b9f6cd}
+        #pb-league .ltag.warn{background:rgba(245,166,35,.22);color:#ffd98e}
+        #pb-league .ltag.blk{background:rgba(214,69,69,.24);color:#ffb3b3}
+        #pb-league .lsub{font-size:11px;color:#a9b3cf;line-height:1.35}
+        #pb-league .lhint{font-size:10.5px;color:#8b96b5;background:rgba(255,255,255,.03);border:1px dashed rgba(255,255,255,.12);border-radius:6px;padding:5px 7px}
+      </style>
+      <div class="lhd"><b>🏆 League Planner</b><span class="lbadge" id="pbl-badge">Menu Only</span><button id="pbl-tog" title="Expand / Collapse">▸</button></div>
+      <div class="lbody">
+        <div class="lstats" id="pbl-stats"></div>
+        <div class="lbar">
+          <button type="button" class="lbtn pri" id="pbl-scan" title="Scan save data + current League screen">Scan</button>
+          <button type="button" class="lbtn" id="pbl-autoscan" title="While on The League screen, auto-clicks locked cards to read all challenges">Auto-Scan Cards</button>
+          <button type="button" class="lbtn sm" id="pbl-clear" title="Clear cached League scan and rescan from save">↺</button>
+        </div>
+        <div class="lrow"><span>Run Goal</span>
+          <select id="pbl-goal">
+            <option value="auto">Auto Build Synergy (Phys/Spec/Lv8)</option>
+            <option value="heal">League: Sustain / Heal Run</option>
+            <option value="gold">League: Gold Hoarder (No Spend)</option>
+            <option value="fusion">League: Fusion / Lv 8 Push</option>
+            <option value="catch">League: Capture & Shiny Hunter</option>
+            <option value="clear">League: Boss / Difficulty Clear</option>
+            <option value="runs">League: Fast Run Counter</option>
+            <option value="off">Off (Manual settings only)</option>
+          </select>
+        </div>
+        <div class="lrow"><span>View</span>
+          <select id="pbl-view">
+            <option value="recommend">⭐ Best Next Runs (Multi-Task)</option>
+            <option value="byMon">🎯 By Available Pokémon</option>
+            <option value="doable">✅ All Doable Challenges</option>
+            <option value="catches">✨ Ready to Catch & Shinies</option>
+            <option value="blocked">🔒 Blocked & Dependency Chains</option>
+            <option value="build">🧪 Build & Item Synergy Audit</option>
+          </select>
+        </div>
+        <div class="lrow" id="pbl-mon-row" style="display:none"><span>Pokémon</span><select id="pbl-mon"></select></div>
+        <input type="text" class="lsearch" id="pbl-q" placeholder="Filter Pokémon, type, map, or challenge…">
+        <div id="pbl-tgt"></div>
+        <div class="llist" id="pbl-list"></div>
+        <div class="lhint" id="pbl-note"></div>
+      </div>`;
+    document.documentElement.appendChild(el);
+    const L = (id) => el.querySelector('#' + id);
+
+    let cache = loadLeagueCache();
+    harvestSaveAndBundle(cache);
+    saveLeagueCache(cache);
+    let scanning = false;
+    let query = '';
+
+    const placeLeague = () => {
+      if (cfg.leagueX != null && cfg.leagueY != null) {
+        cfg.leagueX = Math.max(0, Math.min(innerWidth - 100, cfg.leagueX));
+        cfg.leagueY = Math.max(0, Math.min(innerHeight - 60, cfg.leagueY));
+        el.style.left = cfg.leagueX + 'px'; el.style.top = cfg.leagueY + 'px';
+      }
+      const top = el.getBoundingClientRect().top;
+      el.style.maxHeight = Math.max(120, innerHeight - top - 8) + 'px';
+    };
+    const matchesQ = (...parts) => !query || parts.join(' ').toLowerCase().includes(query);
+    const progBar = (m) => m.max > 0 ? `<div class="lprog"><i style="width:${Math.min(100, Math.round((m.cur / m.max) * 100))}%"></i></div>` : '';
+    const isTuned = (nm) => !!cfg.leagueTarget && cfg.leagueTarget.name === nm;
+
+    const render = () => {
+      el.classList.toggle('closed', !cfg.leagueOpen);
+      L('pbl-tog').textContent = cfg.leagueOpen ? '▾' : '▸';
+      L('pbl-goal').value = cfg.goalMode || 'auto';
+      L('pbl-view').value = cfg.leagueView || 'recommend';
+      const data = analyzeLeague(cache);
+      L('pbl-badge').textContent = `${data.unlockedCount} owned · ${data.doable.length} doable`;
+      L('pbl-stats').innerHTML =
+        `<div class="lstat"><b>${data.unlockedCount}/${data.allMons.length}</b><span>Unlocked</span></div>` +
+        `<div class="lstat"><b>${data.doable.length}</b><span>Doable Now</span></div>` +
+        `<div class="lstat"><b>${data.eligible.length}</b><span>Catchable</span></div>` +
+        `<div class="lstat"><b>${data.shinyCount}</b><span>Shinies</span></div>`;
+
+      // Active tuned challenge banner
+      if (cfg.leagueTarget) {
+        L('pbl-tgt').innerHTML = `<div class="ltgt"><div><b>Active Goal: ${escHtml(cfg.leagueTarget.name)}</b><br>${escHtml((cfg.leagueTarget.reqText || cfg.leagueTarget.goalMode).slice(0, 88))}</div><button type="button" class="lbtn sm" id="pbl-clr-tgt">Clear</button></div>`;
+        L('pbl-clr-tgt').onclick = () => { applyLeagueTune(null, syncBot); render(); };
+      } else {
+        L('pbl-tgt').innerHTML = '';
+      }
+
+      const view = cfg.leagueView || 'recommend';
+      L('pbl-mon-row').style.display = view === 'byMon' ? 'flex' : 'none';
+      L('pbl-q').style.display = view === 'build' ? 'none' : '';
+      const listEl = L('pbl-list');
+      listEl.innerHTML = '';
+
+      if (view === 'byMon') {
+        const monSel = L('pbl-mon');
+        const prevVal = cfg.leagueMon || monSel.value;
+        monSel.innerHTML = data.owned.length
+          ? data.owned.map((m) => `<option value="${escHtml(normId(m.id || m.name))}">${escHtml(m.name)}${m.shiny ? ' ✨' : ''}</option>`).join('')
+          : '<option value="">No unlocked Pokémon scanned yet</option>';
+        if (prevVal && [...monSel.options].some((o) => o.value === prevVal)) monSel.value = prevVal;
+        cfg.leagueMon = monSel.value;
+        const rec = data.recommendations.find((r) => r.key === cfg.leagueMon);
+        const filtered = rec ? rec.matched.filter((it) => matchesQ(it.ch.mon.name, it.ch.mon.reqText, ...(it.ch.p.reqTypes || []), it.ch.p.reqMap, it.ch.p.reqDiff)) : [];
+        if (!rec) {
+          listEl.innerHTML = '<div class="lcard"><div class="lsub">Open <b>The League</b> in-game and click <b>Scan</b> to detect your unlocked Pokémon.</div></div>';
+        } else if (!filtered.length) {
+          listEl.innerHTML = `<div class="lcard"><b>${escHtml(rec.mon.name)}</b><div class="lsub">No matching doable challenges${rec.needsShiny ? ' (still needs Shiny ✨)' : ''}.</div></div>`;
+        } else {
+          for (const item of filtered.slice(0, 50)) {
+            const ch = item.ch, m = ch.mon, act = isTuned(m.name);
+            const c = document.createElement('div'); c.className = 'lcard' + (act ? ' tuned' : '');
+            const prog = m.max > 0 ? `${m.cur}/${m.max}` : '';
+            c.innerHTML = `<div class="lcard-top"><b>Unlock ${escHtml(m.name)}</b><button type="button" class="lbtn sm ${act ? 'act' : 'pri'}">${act ? 'Active ✓' : 'Tune'}</button></div>` +
+              `<div class="lsub">${escHtml(m.reqText || 'Open League card to scan exact challenge')}</div>` + progBar(m) +
+              `<div class="ltags">${item.reasons.map((r) => `<span class="ltag ok">${escHtml(r)}</span>`).join('')}` +
+              `${ch.p.oneRun ? '<span class="ltag warn">One-Run</span>' : ''}${ch.p.reqMap ? `<span class="ltag">${escHtml(ch.p.reqMap)}</span>` : ''}${ch.p.reqDiff ? `<span class="ltag warn">${escHtml(ch.p.reqDiff)}</span>` : ''}${prog ? `<span class="ltag">${escHtml(prog)}</span>` : ''}${ch.chainValue > 1 ? `<span class="ltag ok">Chain +${ch.chainValue}</span>` : ''}</div>`;
+            c.querySelector('button').onclick = () => { applyLeagueTune(act ? null : { name: m.name, partner: rec.mon.name, reqText: m.reqText, tags: ch.p.tags, types: ch.p.reqTypes, oneRun: ch.p.oneRun, goalMode: ch.p.goalMode }, syncBot); render(); };
+            listEl.appendChild(c);
+          }
+        }
+      } else if (view === 'recommend') {
+        const recs = data.recommendations.filter((r) => matchesQ(r.mon.name, ...(r.mon.types || []), ...r.matched.map((x) => x.ch.mon.name + ' ' + x.ch.mon.reqText)));
+        if (!recs.length) {
+          listEl.innerHTML = '<div class="lcard"><div class="lsub">No unlocked Pokémon matched. Open <b>The League</b> (or Starter Select) and click <b>Scan</b>.</div></div>';
+        } else {
+          for (const rec of recs.slice(0, 30)) {
+            const top = rec.matched.slice(0, 3);
+            const primary = top[0]?.ch;
+            const tgtName = `${rec.mon.name} (${rec.matched.length} goals)`;
+            const act = isTuned(tgtName);
+            const c = document.createElement('div'); c.className = 'lcard' + (act ? ' tuned' : top.length >= 2 ? ' hi' : '');
+            const names = top.map((x) => x.ch.mon.name).join(', ') + (rec.matched.length > 3 ? ` +${rec.matched.length - 3} more` : '');
+            c.innerHTML = `<div class="lcard-top"><b>${escHtml(rec.mon.name)}${rec.mon.shiny ? ' ✨' : ''}</b><button type="button" class="lbtn sm ${act ? 'act' : 'pri'}">${act ? 'Active ✓' : 'Tune'}</button></div>` +
+              `<div class="ltags"><span class="ltag ok">${rec.matched.length} doable challenge${rec.matched.length === 1 ? '' : 's'}</span>` +
+              `${rec.needsShiny ? '<span class="ltag warn">Needs Shiny</span>' : ''}` +
+              `${(rec.mon.types || []).map((t) => `<span class="ltag">${escHtml(titleCase(t))}</span>`).join('')}</div>` +
+              `<div class="lsub">${names ? 'Advances: ' + escHtml(names) : 'No specific challenge overlaps yet.'}</div>`;
+            c.querySelector('button').onclick = () => {
+              const allTags = [...new Set(top.flatMap((x) => x.ch.p.tags))];
+              const allTypes = [...new Set([...(rec.mon.types || []), ...top.flatMap((x) => x.ch.p.reqTypes)])];
+              applyLeagueTune(act ? null : {
+                name: tgtName,
+                partner: rec.mon.name,
+                reqText: primary?.mon.reqText || names,
+                tags: allTags, types: allTypes,
+                oneRun: top.some((x) => x.ch.p.oneRun),
+                goalMode: primary?.p.goalMode || 'auto',
+              }, syncBot);
+              render();
+            };
+            listEl.appendChild(c);
+          }
+        }
+      } else if (view === 'doable') {
+        const list = data.doable.filter((ch) => matchesQ(ch.mon.name, ch.mon.reqText, ch.bestMon?.name || '', ...(ch.p.reqTypes || []), ch.p.reqMap, ch.p.reqDiff));
+        if (!list.length) {
+          listEl.innerHTML = '<div class="lcard"><div class="lsub">No matching doable challenges. Open <b>The League</b> and click <b>Auto-Scan Cards</b> to load all locked challenges.</div></div>';
+        } else {
+          for (const ch of list.slice(0, 50)) {
+            const m = ch.mon, p = ch.p, act = isTuned(m.name);
+            const prog = m.max > 0 ? `${m.cur}/${m.max}` : '';
+            const c = document.createElement('div'); c.className = 'lcard' + (act ? ' tuned' : '');
+            c.innerHTML = `<div class="lcard-top"><b>${escHtml(m.name)}</b><button type="button" class="lbtn sm ${act ? 'act' : 'pri'}">${act ? 'Active ✓' : 'Tune'}</button></div>` +
+              `<div class="lsub">${escHtml(m.reqText || 'Click card in League to scan requirement')}</div>` + progBar(m) +
+              `<div class="ltags">${ch.bestMon ? `<span class="ltag ok">Best: ${escHtml(ch.bestMon.name)}</span>` : ''}` +
+              `${p.oneRun ? '<span class="ltag warn">One-Run</span>' : ''}${p.reqMap ? `<span class="ltag">${escHtml(p.reqMap)}</span>` : ''}${p.reqDiff ? `<span class="ltag warn">${escHtml(p.reqDiff)}</span>` : ''}${prog ? `<span class="ltag">${escHtml(prog)}</span>` : ''}${ch.chainValue > 1 ? `<span class="ltag ok">Chain +${ch.chainValue}</span>` : ''}</div>`;
+            c.querySelector('button').onclick = () => { applyLeagueTune(act ? null : { name: m.name, partner: ch.bestMon?.name || '', reqText: m.reqText, tags: p.tags, types: p.reqTypes, oneRun: p.oneRun, goalMode: p.goalMode }, syncBot); render(); };
+            listEl.appendChild(c);
+          }
+        }
+      } else if (view === 'catches') {
+        const huntAct = isTuned('Catch & Shiny Hunt');
+        const btnCard = document.createElement('div'); btnCard.className = 'lcard ' + (huntAct ? 'tuned' : 'hi');
+        btnCard.innerHTML = `<div class="lcard-top"><b>Catch & Shiny Hunt</b><button type="button" class="lbtn sm ${huntAct ? 'act' : 'pri'}">${huntAct ? 'Active ✓' : 'Tune'}</button></div>` +
+          `<div class="lsub">${data.eligible.length} eligible to catch now · ${data.missingShinies.length} unlocked Pokémon missing Shiny ✨</div>`;
+        btnCard.querySelector('button').onclick = () => { applyLeagueTune(huntAct ? null : { name: 'Catch & Shiny Hunt', reqText: 'Luck + Capture + Stay at Portal', tags: ['catch'], types: [], oneRun: false, goalMode: 'catch' }, syncBot); render(); };
+        listEl.appendChild(btnCard);
+        for (const ch of data.eligible.filter((x) => matchesQ(x.mon.name)).slice(0, 30)) {
+          const c = document.createElement('div'); c.className = 'lcard';
+          c.innerHTML = `<div class="lcard-top"><b>${escHtml(ch.mon.name)}</b><span class="ltag ok">Ready to Catch!</span></div><div class="lsub">Challenge complete — encounter & catch in a solo run.</div>`;
+          listEl.appendChild(c);
+        }
+        const missSh = data.missingShinies.filter((m) => matchesQ(m.name, ...(m.types || [])));
+        if (missSh.length) {
+          const sc = document.createElement('div'); sc.className = 'lcard';
+          sc.innerHTML = `<b>Missing Shinies (${missSh.length})</b><div class="lsub">${escHtml(missSh.slice(0, 40).map((m) => m.name).join(', '))}${missSh.length > 40 ? '…' : ''}</div>`;
+          listEl.appendChild(sc);
+        }
+      } else if (view === 'blocked') {
+        const list = data.blocked.filter((ch) => matchesQ(ch.mon.name, ch.mon.reqText, ...ch.blockers));
+        if (!list.length) {
+          listEl.innerHTML = '<div class="lcard"><div class="lsub">No matching blocked challenges — everything scanned is unlocked or doable now!</div></div>';
+        } else {
+          for (const ch of list.slice(0, 50)) {
+            const c = document.createElement('div'); c.className = 'lcard';
+            c.innerHTML = `<div class="lcard-top"><b>🔒 ${escHtml(ch.mon.name)}</b>${ch.chainValue > 1 ? `<span class="ltag">Chain +${ch.chainValue}</span>` : ''}</div>` +
+              `<div class="lsub">${escHtml(ch.mon.reqText)}</div>` + progBar(ch.mon) +
+              `<div class="ltags">${ch.blockers.map((b) => `<span class="ltag blk">${escHtml(b)}</span>`).join('')}</div>`;
+            listEl.appendChild(c);
+          }
+        }
+      } else if (view === 'build') {
+        let lastB = state.lastBuild;
+        if (!lastB) { try { lastB = JSON.parse(localStorage.getItem(BUILD_KEY) || 'null'); } catch {} }
+        const c1 = document.createElement('div'); c1.className = 'lcard hi';
+        c1.innerHTML = `<b>Live Build & Item Synergy Engine</b>` +
+          `<div class="lsub">• Detects <b>Physical vs. Special</b> moves and boosts matching items/vitamins (+1200) while penalizing dead off-stat items (-800).<br>` +
+          `• Pushes standalone Lv 4–7 moves toward <b>Lv 8 Bill Fusion</b> (+1800 / +3500 in Fusion goal).<br>` +
+          `• Patches low Stage 2+ sustain (+600 HP/Armor) and enforces <b>Gold Hoarder</b> no-spend rules.</div>`;
+        listEl.appendChild(c1);
+        const c2 = document.createElement('div'); c2.className = 'lcard';
+        if (lastB) {
+          c2.innerHTML = `<b>Last Run Build: ${escHtml(titleCase(lastB.species))} (Lv ${lastB.level} · Stage ${lastB.stage})</b>` +
+            `<div class="ltags"><span class="ltag ok">Scaling: ${escHtml(titleCase(lastB.dominant))} (${lastB.specMoves} Sp / ${lastB.physMoves} Ph)</span>` +
+            `<span class="ltag">Items: ${lastB.itemCount}</span><span class="ltag">Lv8 Ready: ${lastB.fusibleReadyCount}</span>` +
+            `${lastB.needSustain ? '<span class="ltag warn">Low Sustain</span>' : ''}</div>` +
+            `<div class="lsub">Moves: ${escHtml((lastB.moves || []).map((m) => `${m.name} Lv${m.level}`).join(', ') || 'None')}</div>`;
+        } else {
+          c2.innerHTML = `<b>Last Run Build</b><div class="lsub">Start a run to capture your live move scaling, items, and Lv 8 fusion progress.</div>`;
+        }
+        listEl.appendChild(c2);
+      }
+
+      const cardsOnScreen = findLeagueCardsDOM().length;
+      L('pbl-note').textContent = scanning
+        ? 'Scanning locked League cards…'
+        : cardsOnScreen >= 3
+          ? `Detected ${cardsOnScreen} Pokémon tiles — click "Auto-Scan Cards" to pull all locked challenges.`
+          : 'Tip: Open "The League" in the menu and click "Auto-Scan Cards" to harvest all live challenges.';
+    };
+
+    // Button & dropdown events
+    L('pbl-tog').onclick = () => { cfg.leagueOpen = !cfg.leagueOpen; save(); render(); };
+    L('pbl-goal').onchange = () => { cfg.goalMode = L('pbl-goal').value; save(); if (typeof syncBot === 'function') syncBot(); render(); };
+    L('pbl-view').onchange = () => { cfg.leagueView = L('pbl-view').value; save(); render(); };
+    L('pbl-mon').onchange = () => { cfg.leagueMon = L('pbl-mon').value; save(); render(); };
+    L('pbl-q').oninput = () => { query = (L('pbl-q').value || '').trim().toLowerCase(); render(); };
+    L('pbl-scan').onclick = () => {
+      harvestSaveAndBundle(cache);
+      const domHits = harvestLeagueDOM(cache);
+      saveLeagueCache(cache);
+      render();
+      log(`League scan: ${Object.keys(cache.mons).length} entries (${domHits} updated)`);
+    };
+    L('pbl-clear').onclick = () => {
+      try { localStorage.removeItem(LEAGUE_KEY); } catch {}
+      cache = loadLeagueCache();
+      harvestSaveAndBundle(cache);
+      harvestLeagueDOM(cache);
+      saveLeagueCache(cache);
+      render();
+      log('League scan cache reset');
+    };
+    L('pbl-autoscan').onclick = () => {
+      if (scanning) { scanning = false; render(); return; }
+      harvestSaveAndBundle(cache);
+      harvestLeagueDOM(cache);
+      const allCards = findLeagueCardsDOM();
+      if (!allCards.length) {
+        saveLeagueCache(cache);
+        render();
+        log('League Auto-Scan: open "The League" screen first');
+        return;
+      }
+      // Remember currently selected card so we restore it afterward; scan locked cards first
+      const origSelected = allCards.find((c) => /\bon\b|\bactive\b|\bsel/.test(String(c.className || '').toLowerCase()));
+      const isCardLocked = (c) => {
+        const cls = String(c.className || '').toLowerCase();
+        const txt = (c.innerText || '');
+        return /\block|gray|grey|dim|unowned|missing/.test(cls) || c.dataset?.locked === 'true' || txt.includes('🔒') || /locked|bloqueado|未解锁/i.test(txt) || parseFloat(getComputedStyle(c).opacity) < 0.72;
+      };
+      const lockedCards = allCards.filter(isCardLocked);
+      const queue = lockedCards.length ? lockedCards : allCards;
+      scanning = true;
+      let idx = 0;
+      L('pbl-autoscan').textContent = 'Stop';
+      render();
+      const step = () => {
+        if (!scanning || idx >= queue.length || el.style.display === 'none') {
+          scanning = false;
+          L('pbl-autoscan').textContent = 'Auto-Scan Cards';
+          if (origSelected && origSelected.isConnected) { try { origSelected.click(); } catch {} }
+          saveLeagueCache(cache);
+          render();
+          log(`League Auto-Scan finished (${idx} cards checked)`);
+          return;
+        }
+        const card = queue[idx++];
+        try { if (card.isConnected) card.click(); } catch {}
+        setTimeout(() => {
+          try { harvestLeagueDOM(cache); } catch {}
+          if (idx % 5 === 0) render();
+          setTimeout(step, 45);
+        }, 45);
+      };
+      step();
+    };
+
+    // Header dragging (independent of #pb-bot)
+    const lhd = el.querySelector('.lhd');
+    lhd.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.tagName === 'BUTTON') return;
+      const r = el.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top;
+      let moved = false, done = false;
+      try { lhd.setPointerCapture(e.pointerId); } catch {}
+      const end = () => {
+        if (done) return; done = true;
+        lhd.removeEventListener('pointermove', mv); lhd.removeEventListener('pointerup', end);
+        lhd.removeEventListener('pointercancel', end); lhd.removeEventListener('lostpointercapture', end);
+        removeEventListener('blur', end);
+        try { lhd.releasePointerCapture(e.pointerId); } catch {}
+        if (!moved) { cfg.leagueOpen = !cfg.leagueOpen; render(); }
+        save();
+      };
+      const mv = (ev) => {
+        if (!(ev.buttons & 1)) return end();
+        if (Math.hypot(ev.clientX - ox - r.left, ev.clientY - oy - r.top) > 4) moved = true;
+        cfg.leagueX = Math.max(0, Math.min(innerWidth - 80, ev.clientX - ox));
+        cfg.leagueY = Math.max(0, Math.min(innerHeight - 40, ev.clientY - oy));
+        placeLeague();
+      };
+      lhd.addEventListener('pointermove', mv); lhd.addEventListener('pointerup', end);
+      lhd.addEventListener('pointercancel', end); lhd.addEventListener('lostpointercapture', end);
+      addEventListener('blur', end);
+      e.preventDefault();
+    });
+    for (const ev of ['mousedown', 'mouseup', 'click', 'keydown', 'pointerdown', 'wheel']) el.addEventListener(ev, (e) => e.stopPropagation());
+    placeLeague();
+    render();
+    return {
+      setVisible: (vis) => {
+        const want = vis ? '' : 'none';
+        if (el.style.display !== want) {
+          el.style.display = want;
+          if (vis) { harvestSaveAndBundle(cache); saveLeagueCache(cache); render(); }
+        }
+      },
+      passiveTick: () => {
+        if (scanning) return;
+        const h1 = harvestSaveAndBundle(cache);
+        const h2 = harvestLeagueDOM(cache);
+        if (h1 || h2) { saveLeagueCache(cache); if (cfg.leagueOpen) render(); }
+      },
+    };
+  }
+
+  function stop() {                              // Tear down this instance: clear timers, hotkeys, and panels (for hot-reload)
     timers.forEach(clearInterval); keyHandlers.forEach((h) => removeEventListener('keydown', h, true));
     if (state.onResize) { removeEventListener('resize', state.onResize); state.onResize = null; }
     if (state.restartTimer) clearTimeout(state.restartTimer);
     document.getElementById('pb-bot')?.remove();
+    document.getElementById('pb-league')?.remove();
   }
   window.__pbBot = { frame, levelUp, itemChoice, blessing, cfg, state, stop }; // Exposed for launcher conditional breakpoints
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', panel); else panel(); // Build panel once DOM is ready
