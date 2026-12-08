@@ -607,7 +607,21 @@
       state.lastFrame = now;                     // Used by panel to check if actively in a run
       if (state.run !== run) {                   // Started a new run
         state.run = run;                         // Track current run (for auto-restart and panel)
-        state.billSkipSig = null;                // 2026-12-04: reset Bill skip signature across runs so fusible moves aren't permanently skipped
+        state.billSkipSig = null;                // Reset per-run transient state so nothing leaks from previous run
+        state.billModal = null;
+        state.altar = null;
+        state.wantRift = null;
+        state.escapeFrom = null;
+        state.sidestep = null;
+        state.curTarget = null;
+        state.stuckFor = 0;
+        state.clearedAt = 0;
+        state.diveSince = 0;
+        state.diveBanUntil = 0;
+        state.wdAt = 0;
+        state.wdModalSince = 0;
+        state.lockSet = false;
+        state.lastRift = 0;
         const orig = run.dispose;                // Wrap dispose() so we know when the run exits to the main menu
         if (typeof orig === 'function' && !run.__pbWrapped) {
           run.__pbWrapped = true;
@@ -811,8 +825,15 @@
       const right = dir[0] * Math.cos(yaw) + dir[1] * -Math.sin(yaw);
       input.stickX = right; input.stickY = fwd;  // Write virtual stick; keyboard arrows/WASD override it
     } catch (e) {
-      // Never crash the game; record a throttled error fingerprint so silent breakage after updates can be spotted
-      try { if (now - (state.lastErrLog || 0) > 30000) { state.lastErrLog = now; state.lastError = String(e?.message || e).slice(0, 120); } } catch {}
+      // Never crash the game; record a throttled error fingerprint and log it to the panel so breakage after updates is visible
+      try {
+        const tNow = performance.now();
+        if (tNow - (state.lastErrLog || 0) > 30000) {
+          state.lastErrLog = tNow;
+          state.lastError = String(e?.message || e).slice(0, 120);
+          log('Err: ' + state.lastError.slice(0, 60));
+        }
+      } catch {}
     }
   }
 
@@ -1240,7 +1261,7 @@
   }
   // Stuck modal check: if run is halted on a non-pause modal for > watchMin minutes -> restart
   function watchModal(run, now) {
-    const m = document.querySelector('.modal');
+    const m = document.querySelector('.modal, .rc-card, .rl-wrap');
     const stuckModal = run && run.state !== 'play' && run.state !== 'over' && !run.__pbDisposed && m && !m.querySelector('.pz-end') && !m.classList.contains('sm-modal');
     if (!stuckModal) { state.wdModalSince = 0; return; }
     if (!state.wdModalSince) state.wdModalSince = now;
@@ -1250,8 +1271,14 @@
   // ==================== Periodic Checks: Modals & Auto-Restart ====================
   every(() => {
     try {
+      if (state.run?.__pbDisposed) state.run = null; // Clear disposed run so menu auto-start & save recovery can activate
       const run = state.run, now = performance.now();
       handleModal(run, now);                     // Handle other modals
+      // Auto-click disconnect Retry button when autoRestart is enabled
+      if (cfg.autoRestart && now - (state.reconnAt || 0) > 2000) {
+        const lbtn = [...document.querySelectorAll('.loading button')].find((b) => /retry|reconnect|reintentar|重试/i.test((b.textContent || '').trim()));
+        if (lbtn && !lbtn.disabled) { state.reconnAt = now; lbtn.click(); log('Disconnect: clicked Retry'); }
+      }
       if (run) {                                 // Detect Pokémon catch: captured/shiny count increased or throwing -> done
         const n = (run.stats?.captured?.length || 0) + (run.stats?.shinies?.length || 0);
         const cs = run.capture?.state, thrownOk = state.capWas === 'throwing' && cs === 'done'; // throwing -> done = caught (fleeing transitions from another state)
@@ -1441,6 +1468,7 @@
       el.style.maxHeight = Math.max(120, innerHeight - top - 8) + 'px'; el.style.overflowY = 'auto';
     };
     place();
+    state.onResize = place;
     addEventListener('resize', place);           // Reposition on window resize
     // Use pointer capture on header so dragging reliably ends on release, cancel, blur, or lost capture.
     hd.addEventListener('pointerdown', (e) => {
@@ -1471,6 +1499,7 @@
 
     // Hotkeys (capture phase, intercepted before the game)
     const onKey = (e) => {
+      if (e.repeat || (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || ''))) return;
       const map = { F6: 'autoJump', F7: 'collapsed', F8: 'autoMove', F9: 'autoPick', F10: 'autoRestart' };
       const k = map[e.code];
       if (!k) return;
@@ -1484,13 +1513,13 @@
       const st = $('pb-st'), run = state.run;
       // frame() is not called while a modal is open or paused, so check run state and modals in addition to frame freshness
       const fresh = performance.now() - state.lastFrame < 1500;
-      const inRun = !!run && run.state !== 'over' && !run.__pbDisposed && (fresh || run.state !== 'play' || !!document.querySelector('.modal'));
+      const inRun = !!run && run.state !== 'over' && !run.__pbDisposed && (fresh || run.state !== 'play' || !!document.querySelector('.modal, .rc-card, .rl-wrap'));
       const busy = inRun && !fresh;              // In run but paused / choosing
       st.textContent = state.restartTimer ? 'Starting next run...' : inRun ? state.reason + (busy ? ' (choosing)' : '') : 'Not in a run';
       st.className = 'st ' + ((inRun && state.allowed) || state.restartTimer ? 'on' : 'off');
       $('pb-tg').textContent = inRun && state.allowed && state.target ? 'Target: ' + cn(state.target) : '';
       const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-      const left = run && !run.endless && !run.tower && !run.expedition ? fmt(Math.max(0, 600 - (run.stageTime || 0))) : '-';
+      const left = run && !isEndless(run) && !run.tower && !run.expedition ? fmt(Math.max(0, 600 - (run.stageTime || 0))) : '-';
       const cell = (k, v) => `<div><span>${k}</span><b>${v}</b></div>`;
       $('pb-stats').innerHTML =
         cell('Run Time', run ? fmt(run.time || 0) : '-') + cell('Zone Left', left) +
@@ -1502,6 +1531,7 @@
 
   function stop() {                              // Tear down this instance: clear timers, hotkeys, and panel (for hot-reload)
     timers.forEach(clearInterval); keyHandlers.forEach((h) => removeEventListener('keydown', h, true));
+    if (state.onResize) { removeEventListener('resize', state.onResize); state.onResize = null; }
     if (state.restartTimer) clearTimeout(state.restartTimer);
     document.getElementById('pb-bot')?.remove();
   }
