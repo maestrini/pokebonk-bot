@@ -159,13 +159,15 @@ async function main() {
       if (!/pokebonk\.com\/.*\.js/i.test(url) || /three/i.test(url) || length > 20e6) return;
       let src;
       try { src = (await send('Debugger.getScriptSource', { scriptId })).scriptSource; } catch { return; }
-      // Auto-discover obfuscated capture / ally throw method names from the live game bundle
-      const capM = /\.hit\(['"]KeyE['"]\)[^;]{0,120}\.capture\.([\w$]+)\(/.exec(src) || /\.capture\.(\$[\w$]+|throwBall)\(/.exec(src);
-      const allyM = /\.hit\(['"]KeyE['"]\)[^;]{0,120}\.allies\.([\w$]+)\(/.exec(src) || /\.allies\.(\$[\w$]+|throwBall)\(/.exec(src);
-      if (capM || allyM) {
+      // Auto-discover obfuscated capture / ally throw / rift inspect method names from the live game bundle
+      const capM = /\.capture\.(\$[\w$]+|throwBall)\(/.exec(src) || /\.hit\(['"]KeyE['"]\)[^;]{0,160}\.capture\.(?!canThrow\b|update\b|reset\b|clear\b|dispose\b)([\w$]+)\(/.exec(src);
+      const allyM = /\.allies\.(\$[\w$]+|throwBall)\(/.exec(src) || /\.hit\(['"]KeyE['"]\)[^;]{0,160}\.allies\.(?!canThrow\b|update\b|reset\b|clear\b|dispose\b)([\w$]+)\(/.exec(src);
+      const riftM = /\.rifts\.(\$[\w$]+|inspect)\(/.exec(src) || /\.hit\(['"]KeyE['"]\)[^;]{0,160}\.rifts\.(?!nearEntrance\b|use\b|update\b|reset\b|clear\b|dispose\b)([\w$]+)\(/.exec(src);
+      if (capM || allyM || riftM) {
         const patch = {};
         if (capM) patch.capThrow = capM[1];
         if (allyM) patch.allyThrow = allyM[1];
+        if (riftM) patch.riftInspect = riftM[1];
         send('Runtime.evaluate', { expression: `window.__pbHooks=Object.assign(window.__pbHooks||{},${JSON.stringify(patch)})` }).catch(() => {});
         console.log(`  ✓ Detected methods: ${Object.entries(patch).map(([k, v]) => `${k}=${v}`).join(', ')} (${url.split('/').pop()})`);
       }

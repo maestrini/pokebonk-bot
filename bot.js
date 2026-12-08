@@ -159,7 +159,7 @@
   // Whether fusion is ready: at least two standalone moves (non-fusion, unlinked, not random/weather) at level 8+ (Bill's Machine requirement)
   const moveSig = (run) => (run.player?.moves || []).map((m) => m ? (m.def?.id ?? '?') + ':' + (m.level || 0) : '-').join(','); // Move lineup fingerprint
   // Whether ally team is full (game: cap = meta team slots + ticket item; catching when full triggers a "replace ally" modal)
-  const teamFull = (run) => { const al = run.allies; try { return !!al && (al.team?.length ?? 0) >= al.cap; } catch { return false; } };
+  const teamFull = (run) => { const al = run.allies; try { return !!al && typeof al.cap === 'number' && al.cap > 0 && (al.team?.length ?? 0) >= al.cap; } catch { return false; } };
   function fuseReady(run) {
     if (state.billSkipSig && state.billSkipSig === moveSig(run)) return false;   // Current moves only fuse into MissingNo. -> skip until moves change
     const mv = run.player?.moves || [];
@@ -251,7 +251,19 @@
     let capFight = cap && (cap.state === 'fight' || cap.state === 'roaming') ? cap.index : -1; // Needs to be weakened first
     // Catching Pokémon has top priority: no timeout on capture targets until ball can be thrown (only yields to flee or stage end)
     // Friend Ball (Amigo Ball): downed Alpha Pokémon within 9m -> press E to throw Friend Ball and recruit as ally
-    const al = run.allies, amigoIdx = cfg.getMons && !teamFull(run) && al?.state === 'down' && al.down >= 0 && en.alive[al.down] ? al.down : -1;
+    const al = run.allies;
+    const amigoPos = (() => {
+      if (!cfg.getMons || teamFull(run) || !al) return null;
+      const canThrowNow = typeof al.canThrow === 'function' && (() => { try { return !!al.canThrow(); } catch { return false; } })();
+      const isDown = al.state === 'down' || al.state === 'downed' || canThrowNow;
+      if (!isDown) return null;
+      if (typeof al.down === 'number' && al.down >= 0 && Number.isFinite(en.x?.[al.down]) && Number.isFinite(en.z?.[al.down])) return { x: en.x[al.down], z: en.z[al.down], idx: al.down };
+      if (al.down && Number.isFinite(al.down.x) && Number.isFinite(al.down.z)) return { x: al.down.x, z: al.down.z, idx: -1 };
+      if (al.downPos && Number.isFinite(al.downPos.x) && Number.isFinite(al.downPos.z)) return { x: al.downPos.x, z: al.downPos.z, idx: -1 };
+      if (Number.isFinite(al.x) && Number.isFinite(al.z)) return { x: al.x, z: al.z, idx: -1 };
+      return null;
+    })();
+    const amigoIdx = amigoPos ? amigoPos.idx : -1;
     let alphaIdx = -1;                           // Alpha Pokémon moved to regular hunting tier (see hunts below) instead of forced
     if (false) {
       let ad = 40;
@@ -263,7 +275,7 @@
     // 2026-12-04: Don't chase catches while boss is active — capturing previously overrode the forced "Fight Boss" target.
     //   Boss dust/run is 2.5-4x higher than catching, so prioritize boss. Rift alphas are fought naturally in the field.
     const bossInField = run.boss?.alive && run.boss.bossIndex >= 0;
-    const capturing = cfg.getMons && !bossInField && (capIdx >= 0 || capFight >= 0 || amigoIdx >= 0 || alphaIdx >= 0) && (run.stageTime || 0) < 565;
+    const capturing = cfg.getMons && !bossInField && (capIdx >= 0 || capFight >= 0 || !!amigoPos || alphaIdx >= 0) && (run.stageTime || 0) < 565;
     const bossIdx = run.boss?.alive ? run.boss.bossIndex : -1;                      // Active boss on field
     let rx = 0, rz = 0, danger = 0, close = 0;   // rx/rz: repulsion vector; danger: threat level; close: melee enemy count
     let nearD = Infinity, nx = 0, nz = 0;        // Distance and vector to nearest enemy
@@ -472,7 +484,9 @@
         // Inside trigger radius (game checks 3.4m; press slightly early for safety): open rift card
         state.wantRift = null;
         let opened = false;
-        if (typeof run.rifts?.inspect === 'function') { try { run.rifts.inspect(); opened = true; } catch {} }
+        const rHook = window.__pbHooks?.riftInspect;
+        const rFn = (rHook && run.rifts?.[rHook]) || run.rifts?.inspect;
+        if (typeof rFn === 'function') { try { rFn.call(run.rifts); opened = true; } catch {} }
         if (!opened) tapKey(input, 'e', 'KeyE', 69);
         state.target = 'Interact with Rift Entrance';
         log('Reached rift entrance, pressing E for rift card');
@@ -490,9 +504,9 @@
     if (billObj && bossIdx < 0 && !(cfg.bossAt3 && bossTime(run) && !run.bossSpawned)) forced = { x: billObj.x, z: billObj.z, label: 'bill' };
     if (capturing) {                             // Catching Pokémon: overrides all other targets
       if (capIdx >= 0) forced = { x: en.x[capIdx], z: en.z[capIdx], label: 'Catch Pokémon: throw Poké Ball', keep: 0 };
-      else if (amigoIdx >= 0) forced = { x: en.x[amigoIdx], z: en.z[amigoIdx], label: 'Catch Pokémon: throw Friend Ball', keep: 0 };
+      else if (amigoPos) forced = { x: amigoPos.x, z: amigoPos.z, label: 'Catch Alpha: throw Friend Ball', keep: 0 };
       else if (capFight >= 0) forced = { x: en.x[capFight], z: en.z[capFight], label: 'Catch Pokémon: weaken', keep: 2.5, noOrbit: true };
-      else forced = { x: en.x[alphaIdx], z: en.z[alphaIdx], label: 'Catch Pokémon: defeat Alpha (Friend Ball)', keep: 6 };
+      else forced = { x: en.x[alphaIdx], z: en.z[alphaIdx], label: 'Catch Alpha: defeat for Friend Ball', keep: 6 };
     }
     const lockIdx = capturing ? (capFight >= 0 ? capFight : alphaIdx >= 0 ? alphaIdx : -1) : -1;
     if (lockIdx >= 0) { run.lockTarget = lockIdx; state.lockSet = true; }           // Lock onto Pokémon being weakened to focus attacks
@@ -697,20 +711,20 @@
       const capIdxNow = cap?.state === 'weakened' ? cap.index : -1;
       const capDist = capIdxNow >= 0 && run.player?.pos && run.enemies
         ? Math.hypot(run.enemies.x[capIdxNow] - run.player.pos.x, run.enemies.z[capIdxNow] - run.player.pos.z) : Infinity;
-      const canCapThrow = capIdxNow >= 0 && (typeof cap.canThrow === 'function'
-        ? (() => { try { return !!cap.canThrow(); } catch { return capDist < 9.5; } })()
-        : capDist < 9.5);
+      const canCapThrow = !!cap && (typeof cap.canThrow === 'function'
+        ? (() => { try { return !!cap.canThrow(); } catch { return capIdxNow >= 0 && capDist < 9.5; } })()
+        : (capIdxNow >= 0 && capDist < 9.5));
       if (cfg.getMons && canCapThrow && now - state.lastThrow > 1000) {
         state.lastThrow = now;
         tryThrow(cap, 'capThrow', 'Poké Ball');
       }
       const al = run.allies;
-      const alIdxNow = al?.state === 'down' ? al.down : -1;
+      const alIdxNow = (al?.state === 'down' || al?.state === 'downed') && typeof al.down === 'number' ? al.down : -1;
       const alDist = alIdxNow >= 0 && run.player?.pos && run.enemies
         ? Math.hypot(run.enemies.x[alIdxNow] - run.player.pos.x, run.enemies.z[alIdxNow] - run.player.pos.z) : Infinity;
-      const canAllyThrow = alIdxNow >= 0 && !teamFull(run) && (typeof al.canThrow === 'function'
-        ? (() => { try { return !!al.canThrow(); } catch { return alDist < 9.5; } })()
-        : alDist < 9.5);
+      const canAllyThrow = !!al && !teamFull(run) && (typeof al.canThrow === 'function'
+        ? (() => { try { return !!al.canThrow(); } catch { return alIdxNow >= 0 && alDist < 9.5; } })()
+        : (alIdxNow >= 0 && alDist < 9.5));
       if (cfg.getMons && canAllyThrow && now - state.lastThrow > 1000) { // Skip if ally team is full; throw Friend Ball at downed Alpha
         state.lastThrow = now;
         tryThrow(al, 'allyThrow', 'Friend Ball');
@@ -924,25 +938,79 @@
   //   Hypno: never pick (would forget a move).
   // Step 2 (after another 2.5s if still open): click exit button (Done / Leave / Not now). Only closes modals opened by the bot.
   function handleModal(run, now) {
-    const m = document.querySelector('.modal');  // All game modals use .modal
+    if (!run || run.state === 'over' || !checkAllowed(run)[0]) { // Ranked check
+      state.modalEl = null; state.modalOurs = false; return;
+    }
+    // ===== Rift Card Modal (.rc-card / .rc-modal, stage 2 of two-stage rifts) =====
+    // Checked before .modal so it works whether nested inside .modal or rendered standalone.
+    // Picks highest-star .rc-opt affix (most .rc-star.on), then clicks .rc-go to start. Never cancels.
+    const rcCard = document.querySelector('.rc-card, .rc-modal');
+    if (rcCard && rcCard.offsetParent !== null) {
+      if (cfg.rifts === false && !cfg.autoModal) return;
+      if (state.modalEl !== rcCard) { state.modalEl = rcCard; state.modalSeen = now; return; }
+      if (now - state.modalSeen < 700) return;                     // Wait for DOM to settle
+      const opts = [...rcCard.querySelectorAll('.rc-opt')];
+      if (opts.length > 1) {
+        let bestOpt = opts[0], bestStars = -1;
+        for (const o of opts) {
+          const st = o.querySelectorAll('.rc-star.on').length;
+          if (st > bestStars) { bestStars = st; bestOpt = o; }
+        }
+        if (bestOpt && !bestOpt.classList.contains('on')) {
+          bestOpt.click();
+          state.modalSeen = now - 300; // Brief settle before clicking .rc-go
+          log(`Rift card: selected ${bestStars}★ affix`);
+          return;
+        }
+      } else if (opts.length === 1 && !opts[0].classList.contains('on')) {
+        opts[0].click();
+        state.modalSeen = now - 300;
+        log('Rift card: selected affix');
+        return;
+      }
+      const go = rcCard.querySelector('.rc-go');
+      if (go && !go.disabled) { go.click(); log('Rift card: starting field'); }
+      return;
+    }
+
+    // ===== Rift Loot / Relic Modal (.rl-wrap) =====
+    // Always picks highest rarity (r4 > r3 > r2 > r1 > r0); when slots are full (.rl-swap), replaces lowest rarity.
+    const rlWrap = document.querySelector('.rl-wrap');
+    if (rlWrap && rlWrap.offsetParent !== null) {
+      if (!cfg.autoItem && !cfg.autoModal) return;
+      if (state.modalEl !== rlWrap) { state.modalEl = rlWrap; state.modalSeen = now; state.relicActAt = 0; return; }
+      if (now - state.modalSeen < 600 || now - (state.relicActAt || 0) < 700) return;
+      const rlTier = (el) => { const mm = /\br([0-4])\b/.exec(el.className || ''); return mm ? +mm[1] : -1; };
+      const swaps = [...rlWrap.querySelectorAll('.rl-card.rl-swap')];
+      if (swaps.length) {
+        let worst = swaps[0], wt = rlTier(worst);
+        for (let i = 1; i < swaps.length; i++) { const tt = rlTier(swaps[i]); if (tt < wt) { worst = swaps[i]; wt = tt; } }
+        state.relicActAt = now;
+        worst.click();
+        log(`Rift relic slots full: replacing lowest (r${wt})`);
+        return;
+      }
+      const rcards = [...rlWrap.querySelectorAll('.rl-cards .rl-card:not(.rl-swap), .rl-card:not(.rl-swap)')];
+      if (rcards.length) {
+        let best = rcards[0], bt = rlTier(best);
+        for (let i = 1; i < rcards.length; i++) { const tt = rlTier(rcards[i]); if (tt > bt) { best = rcards[i]; bt = tt; } }
+        state.relicActAt = now;
+        best.click();
+        log(`Rift relic: picked highest rarity (r${bt})`);
+        return;
+      }
+      const takeRelic = rlWrap.querySelector('button.btn.green');
+      if (takeRelic && !takeRelic.disabled) { state.relicActAt = now; takeRelic.click(); log('Rift loot: confirmed'); }
+      return;
+    }
+
+    const m = document.querySelector('.modal');  // All other game modals use .modal
     if (state.modalEl && state.modalEl !== m && state.modalOurs) state.oursGoneAt = now; // Bot-opened modal just closed (e.g. shop refreshes after purchase)
-    if (!m || !run || run.state === 'over' || m.classList.contains('sm-modal') || !checkAllowed(run)[0]) { // Ranked check
+    if (!m || m.classList.contains('sm-modal')) {
       state.modalEl = m || null; if (!m) state.modalOurs = false; return;
     }
     if (m.querySelector('.card.offer')) return;  // Level-up modal handled by levelUp()
     if (m.querySelector('.pz-end')) return;      // Pause menu: never touch
-    // ===== 2026-12-05: Rift Card Modal (rc-modal, stage 2 of 0.11.5 two-stage rifts) =====
-    //   inspect() opens rc-modal: normal rift = direct "Open Rift" (.rc-go); mythic rift = multiple .rc-opt affixes.
-    //   Never click "Not now" / Esc (incense is already spent).
-    if (m.classList.contains('rc-modal')) {
-      if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }
-      if (now - state.modalSeen < 700) return;                     // Wait for DOM to settle
-      const opt = m.querySelector('.rc-opt');
-      if (opt && !opt.classList.contains('on')) { opt.click(); log('Rift card: selected affix #1'); return; }
-      const go = m.querySelector('.rc-go');
-      if (go && !go.disabled) { go.click(); log('Rift card: starting field'); }
-      return;
-    }
     const visible = (b) => !b.disabled && b.style.opacity !== '0.45';  // Skip disabled/greyed-out buttons (unaffordable/maxed)
     const isShop = !!m.querySelector('.price'), isSlots = !!m.querySelector('.sl-msg');
     // Single item drop (from free Poké Ball / Great Ball): "Take" (big green button) vs "Sell" -> always take, never sell
@@ -1011,7 +1079,7 @@
         return;
       }
       const ok = m.querySelector('.price.ok');                         // Shop: affordable price tag
-      const cards = [...m.querySelectorAll('.cards button.card')].filter(visible);
+      const cards = [...m.querySelectorAll('.cards button.card, .cards .card:not(.offer)')].filter(visible);
       const fossil = ours && ses.kind === 'fossil' && cards.length >= 2;              // Fossil (Aerodactyl): pick 2nd option
       // ===== 2026-12-04 Fix: Sanctuary modals have reversed card order — do not blindly pick card[1] =====
       // Goal: always leave/end after boss and never enter Overtime (infinite waves, low yield, traps farming loop).
@@ -1141,7 +1209,7 @@
     ['Priority Loot', [['getMeta', 'Meta resources (Bonk, leads)'], ['getMons', 'Catch weakened Pokémon'], ['freeCage', 'Free caged Pokémon (paid)'],
       ['openFree', 'Free Poké Balls'], ['getLoot', 'Coins / Items / XP'], ['openPaid', 'Paid Poké Balls (if affordable)']]],
     ['Interactables', [['useMisc', 'Magnemite / Berries / Rocks / Altars'], ['risky', 'Cursed / Gengar / Rhydon (risky)'],
-      ['useNpc', 'Shop / Slots / Ditto / Dojo etc.'], ['bossAt3', 'Summon boss at 3 min left'], ['portal', 'Enter portal when ready']]],
+      ['useNpc', 'Shop / Slots / Ditto / Dojo etc.'], ['rifts', 'Rift automation (open & enter)'], ['bossAt3', 'Summon boss at 3 min left'], ['portal', 'Enter portal when ready']]],
     ['Combat', [['fight', 'Fight to level up (approach & orbit)'], ['autoUlt', 'Auto Ultimate (R) on crowds'], ['autoForm', 'Forma Máxima (F) during boss'], ['ultDive', 'Dive into crowd for Ult, then retreat'], ['clearMob', 'Clear large crowds (orbit edge)'], ['hunt', 'Hunt: capture / shiny / treasure / elite / boss']]],
     ['Survival', [['flee', 'Flee + seek heal at low HP']]],
     ['Choices', [['autoPick', 'Auto-pick level-up cards', 'F9'], ['usePlan', 'Prioritize Build Plan cards/items'], ['autoReroll', 'Reroll if all 3 cards are junk'], ['autoBanish', 'Banish recurring junk cards'], ['autoItem', 'Auto-pick Poké Ball items'], ['autoBless', 'Auto-pick blessings'], ['autoModal', 'Auto-handle other modals']]],

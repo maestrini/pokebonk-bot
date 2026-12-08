@@ -937,14 +937,41 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
           var bestOpt = opts[0], bestStars = -1;
           for (var oi = 0; oi < opts.length; oi++) {
             var st = opts[oi].querySelectorAll('.rc-star.on').length;
-            if (!opts[oi].classList.contains('on')) { if (st > bestStars) { bestStars = st; bestOpt = opts[oi]; } }
+            if (st > bestStars) { bestStars = st; bestOpt = opts[oi]; }
           }
-          if (!bestOpt.classList.contains('on')) { bestOpt.click(); return; }
+          if (bestOpt && !bestOpt.classList.contains('on')) { bestOpt.click(); return; }
         }
         var goBtn = rcCard.querySelector('.rc-go');
         if (goBtn && !goBtn.disabled) {
           pbToastOnce('riftOpen', 6000, '🌀 Rift: picked highest-star affix, starting field', '#36c96a');
           try { goBtn.click(); } catch (e) {}
+          return;
+        }
+      }
+    } catch (e) {}
+
+    // Standalone Rift Relic modal check (works even if .rl-wrap is not inside .modal)
+    try {
+      var rlTop = document.querySelector('.rl-wrap');
+      if (rlTop && rlTop.offsetParent !== null) {
+        function rlTierTop(el) {
+          var mm = /\br([0-4])\b/.exec(el.className || '');
+          return mm ? +mm[1] : -1;
+        }
+        var swapsTop = [].slice.call(rlTop.querySelectorAll('.rl-card.rl-swap'));
+        if (swapsTop.length) {
+          var worstTop = swapsTop[0], wtTop = rlTierTop(worstTop);
+          for (var wi2 = 1; wi2 < swapsTop.length; wi2++) { var tt2 = rlTierTop(swapsTop[wi2]); if (tt2 < wtTop) { worstTop = swapsTop[wi2]; wtTop = tt2; } }
+          pbToastOnce('relicReplace', 5000, '💎 Relic slots full: replacing lowest rarity (r' + wtTop + ')', '#a35cff');
+          try { worstTop.click(); } catch (e) {}
+          return;
+        }
+        var rcardsTop = [].slice.call(rlTop.querySelectorAll('.rl-cards .rl-card:not(.rl-swap), .rl-card:not(.rl-swap)'));
+        var bestTop = null, btTop = -1;
+        for (var ci2 = 0; ci2 < rcardsTop.length; ci2++) { var ct3 = rlTierTop(rcardsTop[ci2]); if (ct3 > btTop) { bestTop = rcardsTop[ci2]; btTop = ct3; } }
+        if (bestTop) {
+          pbToastOnce('relicPick', 5000, '💎 Rift Relic: picked highest rarity (r' + btTop + ')', '#a35cff');
+          try { bestTop.click(); } catch (e) {}
           return;
         }
       }
