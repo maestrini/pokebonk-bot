@@ -1,5 +1,7 @@
 # PokéBonk Auto-Bot (YG Maintained Fork)
 
+THIS FORK ONLY AIMS AT TRANSLATING THE ORIGINAL PROJECT! ALL RIGHTS AT THE ORIGINAL CREATOR!
+
 AFK farming bot for PokéBonk Desktop: automatic movement, looting, catching Pokémon, Rift automation, Casino all-in betting, and auto-restart between runs.
 
 > **This repository is a heavily modified fork**, not the original version. See "Upstreams & Credits" below for upstream and related projects.
@@ -10,10 +12,10 @@ AFK farming bot for PokéBonk Desktop: automatic movement, looting, catching Pok
 
 This repository is built upon the following open-source projects. Thanks to the original authors:
 
-| Project | Relationship | What Was Absorbed |
-| --- | --- | --- |
+| Project                                                                 | Relationship                                            | What Was Absorbed                                                                                                                                                                                                               |
+| ----------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [geekRoy0126/pokebonk-bot](https://github.com/geekRoy0126/pokebonk-bot) | **Direct upstream** (origin of this repo's git history) | Page injection architecture (`launcher.mjs` conditional breakpoint injection), movement/looting/modal handling framework, `start.bat` one-click launcher, README usage skeleton. Original version stopped around late November. |
-| [Ikaros-521/pokebonk-afk](https://github.com/Ikaros-521/pokebonk-afk) | Reference implementation (no direct code imported) | Background AFK concepts (spoofing `document.hidden`, Web Worker rAF keep-alive). This repo uses desktop client injection and does not require Tampermonkey. |
+| [Ikaros-521/pokebonk-afk](https://github.com/Ikaros-521/pokebonk-afk)   | Reference implementation (no direct code imported)      | Background AFK concepts (spoofing `document.hidden`, Web Worker rAF keep-alive). This repo uses desktop client injection and does not require Tampermonkey.                                                                     |
 
 Other researched but unabsorbed projects: `Insomnia-7/pokebonk-afk-helper` (broken after 0.10), `pkeios/PokebonkBotardo` (Playwright automation), `YileinaPiFa/PokeBonkModifier` (cheat modifier).
 
@@ -83,13 +85,13 @@ Future updates: Tampermonkey automatically checks the raw link for new versions,
 
 Start an offline run and the bot will begin automatically. Every option in the panel can be toggled, and settings are saved automatically.
 
-| Hotkey | Action |
-| --- | --- |
-| F6 | Toggle Auto-Jump |
-| F7 | Collapse/Expand Panel |
-| F8 | Toggle Auto-Move |
-| F9 | Toggle Auto-Pick Level-Up Cards |
-| F10 | Toggle Auto-Restart After Run |
+| Hotkey | Action                          |
+| ------ | ------------------------------- |
+| F6     | Toggle Auto-Jump                |
+| F7     | Collapse/Expand Panel           |
+| F8     | Toggle Auto-Move                |
+| F9     | Toggle Auto-Pick Level-Up Cards |
+| F10    | Toggle Auto-Restart After Run   |
 
 ## 4. FAQ
 
@@ -119,12 +121,12 @@ Rift tears only last 30 seconds. Make sure "Rift Automation" is enabled in the p
 
 ## Files
 
-| File | Purpose |
-| --- | --- |
-| `start.bat` | Double-click this to launch |
-| `launcher.mjs` | Launcher: locates the game, launches with debugging port, injects bot |
-| `bot.js` | Core bot logic (movement, card picking, UI panel) |
-| `game-path.txt` | Auto-generated; remembers the game path |
+| File            | Purpose                                                               |
+| --------------- | --------------------------------------------------------------------- |
+| `start.bat`     | Double-click this to launch                                           |
+| `launcher.mjs`  | Launcher: locates the game, launches with debugging port, injects bot |
+| `bot.js`        | Core bot logic (movement, card picking, UI panel)                     |
+| `game-path.txt` | Auto-generated; remembers the game path                               |
 
 The bot does not modify any game files. Close the console window and restart the game to return completely to normal.
 
