@@ -209,6 +209,31 @@ async function main() {
           send('Runtime.evaluate', { expression: `window.__pbLeagueBundle=(window.__pbLeagueBundle||[]).concat(${JSON.stringify(arr)})` }).catch(() => {});
           console.log(`  ✓ Extracted ${arr.length} League definitions (${url.split('/').pop()})`);
         }
+        // Best-effort extraction of Achievement & Stardust reward definitions from the live game bundle (zero hardcoding)
+        const achMap = new Map();
+        const achRe = /\{[^{}]{12,500}\}/g;
+        let am;
+        while ((am = achRe.exec(src)) && achMap.size < 400) {
+          const chunk = am[0];
+          const dustM = /\b(?:dust|stardust|rewardDust|reward|polvo)\s*:\s*(\d{1,6})\b/i.exec(chunk);
+          if (!dustM) continue;
+          const idM = /\bid\s*:\s*['"]([a-z0-9_.-]{2,48})['"]/i.exec(chunk);
+          const nameM = /\b(?:title|name)\s*:\s*['"]([^'"\\]{2,64})['"]/i.exec(chunk);
+          const descM = /\b(?:desc|description|text|hint|goal|req)\s*:\s*['"]([^'"\\]{4,220})['"]/i.exec(chunk);
+          if (!nameM && !descM) continue;
+          const targetM = /\b(?:target|goal|max|count|need|amount)\s*:\s*(\d{1,9})\b/i.exec(chunk);
+          const id = idM ? idM[1] : (nameM ? nameM[1] : descM[1]);
+          const k = id.toLowerCase().replace(/[^a-z0-9]/g, '');
+          if (!k || k.length < 2) continue;
+          const dust = +dustM[1];
+          if (!(dust > 0 && dust <= 500000)) continue;
+          achMap.set(k, { id, name: nameM ? nameM[1] : id, desc: descM ? descM[1] : '', dust, max: targetM ? +targetM[1] : 0 });
+        }
+        if (achMap.size >= 3) {
+          const aArr = [...achMap.values()];
+          send('Runtime.evaluate', { expression: `window.__pbAchBundle=(window.__pbAchBundle||[]).concat(${JSON.stringify(aArr)})` }).catch(() => {});
+          console.log(`  ✓ Extracted ${aArr.length} Achievement definitions (${url.split('/').pop()})`);
+        }
       } catch {}
       for (const h of HOOKS) {
         const m = h.re.exec(src);

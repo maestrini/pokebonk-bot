@@ -74,8 +74,9 @@
     collapsed: false,     // Whether panel is collapsed
     secClosed: {},        // Persisted collapsed state per UI section title
     leagueOpen: false,    // Whether the separate menu-only League Planner dropdown is expanded
-    leagueTab: 'target',  // Active top tab: target | runs | build
+    leagueTab: 'target',  // Active top tab: target | runs | dust | build
     leagueView: 'recommend', // Active sub-filter in Next Run tab: recommend | byMon | doable | catches | blocked
+    dustSort: 'value',    // Active sort in Dust tab: value | dust | progress | byMon
     leagueMon: '',        // Selected unlocked Pokémon in "By Pokémon" view
     leagueGoal: { kind: 'all_league', key: '', label: 'Complete The League' }, // Active long-term target (unlock_mon | shiny_mon | all_league | all_shinies | custom)
     pinnedTargets: [],    // User-pinned quick-switch targets [{ kind, key, label }]
@@ -1034,6 +1035,12 @@
       if (st.some((x) => DMG.has(x))) g += 1500;
       if (st.some((x) => LIVE.has(x))) g += 900;
     }
+    if (gm === 'stardust') {
+      // Stardust Grind: maximize reliable Hard/Nightmare + 3-Seal Boss + Fused Rift clears + achievement progression
+      if (st.some((x) => DMG.has(x))) g += 1500;
+      if (st.includes('xpGain') || st.includes('luck') || /\bluck\b|\bxp\b|stardust|dust/i.test(txt)) g += 1000;
+      if (st.some((x) => LIVE.has(x))) g += 700;
+    }
     // 3) Specific Tuned League Challenge boosts (elemental type / status / mechanic keywords)
     if (tgt) {
       if (Array.isArray(tgt.types) && tgt.types.some((tp) => txt.includes(tp))) g += 3500;
@@ -1938,8 +1945,8 @@
   const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   function loadLeagueCache() {
-    let c = { updatedAt: 0, mons: {}, meta: { runs: 0, maps: [], diffs: [], played: [] } };
-    try { const raw = JSON.parse(localStorage.getItem(LEAGUE_KEY) || '{}'); if (raw && typeof raw === 'object') c = { ...c, ...raw, mons: { ...(raw.mons || {}) }, meta: { ...c.meta, ...(raw.meta || {}) } }; } catch {}
+    let c = { updatedAt: 0, mons: {}, achs: {}, meta: { runs: 0, maps: [], diffs: [], played: [] } };
+    try { const raw = JSON.parse(localStorage.getItem(LEAGUE_KEY) || '{}'); if (raw && typeof raw === 'object') c = { ...c, ...raw, mons: { ...(raw.mons || {}) }, achs: { ...(raw.achs || {}) }, meta: { ...c.meta, ...(raw.meta || {}) } }; } catch {}
     return c;
   }
   function saveLeagueCache(c) { c.updatedAt = Date.now(); try { localStorage.setItem(LEAGUE_KEY, JSON.stringify(c)); } catch {} }
@@ -2484,6 +2491,254 @@
     return { done: false, title, next, steps };
   }
 
+  // ==================== Achievement & Stardust Planner (Zero Hardcoding) ====================
+  function upsertAch(cache, patch) {
+    if (!cache.achs) cache.achs = {};
+    const k = normId(patch.id || patch.name || patch.desc);
+    if (!k || k.length < 2 || k.length > 48) return false;
+    const existed = !!cache.achs[k];
+    const prev = cache.achs[k] || { id: k, name: titleCase(patch.name || patch.id), desc: '', dust: 0, cur: 0, max: 0, done: false, claimed: false, claimable: false };
+    const next = { ...prev };
+    let diff = !existed;
+    if (patch.name && (!prev.name || patch.name.length > prev.name.length)) { if (next.name !== patch.name) { next.name = patch.name; diff = true; } }
+    if (patch.desc && patch.desc.length > (prev.desc || '').length) { next.desc = patch.desc; diff = true; }
+    if (Number.isFinite(patch.dust) && patch.dust > 0 && next.dust !== patch.dust) { next.dust = patch.dust; diff = true; }
+    if (Number.isFinite(patch.cur) && patch.cur >= 0 && patch.cur !== next.cur) { next.cur = patch.cur; diff = true; }
+    if (Number.isFinite(patch.max) && patch.max > 0 && patch.max !== next.max) { next.max = patch.max; diff = true; }
+    if (patch.done != null) { const v = prev.done || !!patch.done; if (next.done !== v) { next.done = v; diff = true; } }
+    if (patch.claimed != null) { const v = prev.claimed || !!patch.claimed; if (next.claimed !== v) { next.claimed = v; next.done = next.done || v; diff = true; } }
+    if (patch.claimable != null) { const v = !!patch.claimable; if (next.claimable !== v) { next.claimable = v; diff = true; } }
+    if (diff) cache.achs[k] = next;
+    return diff;
+  }
+
+  function harvestAchSaveAndBundle(cache) {
+    let changed = 0;
+    if (Array.isArray(window.__pbAchBundle)) {
+      for (const a of window.__pbAchBundle) {
+        if (!a?.id && !a?.name) continue;
+        if (upsertAch(cache, { id: a.id || a.name, name: a.name || titleCase(a.id), desc: a.desc || '', dust: a.dust || 0, max: a.max || 0 })) changed++;
+      }
+    }
+    const scanAchObj = (obj, depth = 0) => {
+      if (!obj || typeof obj !== 'object' || depth > 4) return;
+      for (const [k, v] of Object.entries(obj)) {
+        if (v == null) continue;
+        const kl = k.toLowerCase();
+        if (/^(achievements|achs|claimedachievements|completedachievements|unlockedachievements|milestones)$/.test(kl)) {
+          if (Array.isArray(v)) {
+            for (const item of v) {
+              if (typeof item === 'string') { if (upsertAch(cache, { id: item, name: titleCase(item), done: true, claimed: kl.includes('claim') })) changed++; }
+              else if (item && typeof item === 'object') {
+                if (upsertAch(cache, {
+                  id: item.id || item.key || item.name || item.title,
+                  name: item.title || item.name || titleCase(item.id || ''),
+                  desc: item.desc || item.description || '',
+                  dust: +(item.dust ?? item.stardust ?? item.reward ?? 0) || undefined,
+                  cur: Number.isFinite(+item.cur) ? +item.cur : Number.isFinite(+item.progress) ? +item.progress : undefined,
+                  max: Number.isFinite(+item.max) ? +item.max : Number.isFinite(+item.target) ? +item.target : undefined,
+                  done: !!(item.done || item.completed || item.unlocked),
+                  claimed: !!item.claimed,
+                })) changed++;
+              }
+            }
+          } else if (typeof v === 'object') {
+            for (const [ak, av] of Object.entries(v)) {
+              if (typeof av === 'boolean' && av) { if (upsertAch(cache, { id: ak, name: titleCase(ak), done: true, claimed: kl.includes('claim') })) changed++; }
+              else if (typeof av === 'number') { if (upsertAch(cache, { id: ak, name: titleCase(ak), cur: av })) changed++; }
+              else if (av && typeof av === 'object') {
+                if (upsertAch(cache, {
+                  id: ak, name: av.title || av.name || titleCase(ak), desc: av.desc || av.description || '',
+                  dust: +(av.dust ?? av.stardust ?? av.reward ?? 0) || undefined,
+                  cur: Number.isFinite(+av.cur) ? +av.cur : Number.isFinite(+av.progress) ? +av.progress : undefined,
+                  max: Number.isFinite(+av.max) ? +av.max : Number.isFinite(+av.target) ? +av.target : undefined,
+                  done: !!(av.done || av.completed || av.unlocked), claimed: !!av.claimed,
+                })) changed++;
+              }
+            }
+          }
+        } else if (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length <= 120) {
+          scanAchObj(v, depth + 1);
+        }
+      }
+    };
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key || /^(pbBot\.|pbg\.|pb\.runauto\.)/i.test(key)) continue;
+        const raw = localStorage.getItem(key);
+        if (!raw || raw.length > 300000 || raw[0] !== '{') continue;
+        try { scanAchObj(JSON.parse(raw), 0); } catch {}
+      }
+    } catch {}
+    try { if (state.run?.meta) scanAchObj(state.run.meta, 0); } catch {}
+    return changed;
+  }
+
+  function findClaimableAchButtons() {
+    const out = [];
+    try {
+      document.querySelectorAll('button').forEach((b) => {
+        if (!b.offsetParent || b.disabled || b.closest('#pb-bot, #pb-league')) return;
+        const t = (b.innerText || '').trim();
+        if (/^(claim|reclamar|领取|collect)(\s|$)/i.test(t) || /claim\s*\+?\d/i.test(t)) out.push(b);
+      });
+    } catch {}
+    return out;
+  }
+
+  function harvestAchDOM(cache) {
+    let hits = 0;
+    const seen = new Set();
+    const candidates = [];
+    const dustRe = /(?:\+\s*(\d[\d,]*)\s*(?:stardust|dust|polvo|星尘|✦|★)?)|(?:(\d[\d,]*)\s*(?:stardust|dust|polvo|星尘|✦))|(?:(?:stardust|dust|polvo|星尘|✦)\s*\+?\s*(\d[\d,]*))/i;
+    const sels = [
+      '[class*="ach"] [class*="card"], [class*="ach"] [class*="item"], [class*="ach"] [class*="row"], [class*="achievement"] > *',
+      '[class*="quest"] [class*="card"], [class*="quest"] [class*="item"], [class*="quest"] [class*="row"]',
+      '[class*="trophy"] [class*="card"], [class*="milestone"] [class*="card"]',
+    ];
+    for (const sel of sels) {
+      try {
+        document.querySelectorAll(sel).forEach((el) => {
+          if (seen.has(el) || !el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
+          const r = el.getBoundingClientRect();
+          if (r.width < 120 || r.height < 36 || r.height > 260) return;
+          seen.add(el); candidates.push(el);
+        });
+      } catch {}
+    }
+    // Structural fallback: find any leaf-ish card containers showing Stardust rewards on an Achievements screen
+    if (candidates.length < 3) {
+      try {
+        document.querySelectorAll('div, li').forEach((el) => {
+          if (seen.has(el) || !el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
+          const r = el.getBoundingClientRect();
+          if (r.width < 140 || r.width > 720 || r.height < 42 || r.height > 220) return;
+          const txt = (el.innerText || '').trim();
+          if (txt.length < 14 || txt.length > 360) return;
+          if (!/(?:stardust|dust|polvo|星尘|✦)/i.test(txt)) return;
+          // Skip outer wrappers that contain multiple child cards with dust
+          const childDust = [...el.children].filter((ch) => /(?:stardust|dust|polvo|星尘|✦)/i.test(ch.innerText || '')).length;
+          if (childDust >= 2) return;
+          seen.add(el); candidates.push(el);
+        });
+      } catch {}
+    }
+    for (const el of candidates) {
+      const txt = (el.innerText || '').trim();
+      const lines = txt.split(/\n/).map((l) => l.trim()).filter(Boolean);
+      if (lines.length < 2) continue;
+      const dm = dustRe.exec(txt);
+      const dust = dm ? +(dm[1] || dm[2] || dm[3] || '0').replace(/,/g, '') : 0;
+      const cls = String(el.className || '').toLowerCase();
+      const claimBtn = [...el.querySelectorAll('button')].find((b) => !b.disabled && /claim|reclamar|领取|collect/i.test(b.innerText || ''));
+      const claimable = !!claimBtn;
+      const claimed = /\bclaimed\b/.test(cls) || /\bclaimed\b|reclamado|已领取/i.test(txt);
+      const done = claimed || claimable || /\bdone\b|\bcomplete|\bunlocked\b/.test(cls) || /completed|completado|已完成|✓|✔/i.test(txt);
+      const pm = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)/.exec(txt);
+      const cur = pm ? +pm[1].replace(/,/g, '') : undefined;
+      const max = pm ? +pm[2].replace(/,/g, '') : undefined;
+      const title = (el.querySelector('h3, h4, b, strong, [class*="title"], [class*="name"]')?.innerText || lines[0] || '').replace(/[✓✔🔒✨★☆]/g, '').trim();
+      if (!title || title.length < 2 || title.length > 64 || LEAGUE_UI_SKIP.test(title)) continue;
+      const desc = lines.filter((l) => l !== title && !/^\+?\d[\d,]*\s*(stardust|dust|polvo|星尘|✦)?$/i.test(l) && !/^(claim|claimed|done|completed)$/i.test(l)).join(' · ').slice(0, 220);
+      if (!dust && !desc && !max) continue;
+      if (upsertAch(cache, { id: el.dataset?.id || title, name: title, desc, dust: dust || undefined, cur, max, done, claimed, claimable })) hits++;
+    }
+    return hits;
+  }
+
+  function analyzeAchievements(cache, leagueData) {
+    const all = Object.values(cache.achs || {});
+    const ownedSet = new Set((leagueData?.owned || []).map((m) => normId(m.id || m.name)));
+    const items = all.map((a) => {
+      const fakeMon = { id: a.id, name: a.name, reqText: `${a.name} ${a.desc || ''}`, types: [] };
+      const p = parseChallenge(fakeMon, leagueData?.allMons || []);
+      const missingPartners = p.reqPartners.filter((pk) => !ownedSet.has(pk));
+      const pct = a.done || a.claimed ? 1 : (a.max > 0 ? Math.min(1, (a.cur || 0) / a.max) : 0);
+      const status = a.claimed ? 'claimed' : (a.claimable || (a.done && !a.claimed)) ? 'claimable' : missingPartners.length ? 'blocked' : 'doable';
+      // Best-value score: high Stardust reward weighted by how close to completion it already is
+      const baseDust = a.dust || 100;
+      const valueScore = Math.round(baseDust * (1 + pct * 1.6) * (status === 'blocked' ? 0.15 : 1) + (p.oneRun ? 0 : 15));
+      let bestMon = null, bestPts = 0;
+      for (const avail of (leagueData?.owned || [])) {
+        const f = leagueData.monFit(avail, { p, mon: fakeMon });
+        if (f.pts > bestPts) { bestPts = f.pts; bestMon = avail; }
+      }
+      return { ach: a, key: normId(a.id || a.name), p, missingPartners, pct, status, valueScore, bestMon };
+    });
+    const claimable = items.filter((x) => x.status === 'claimable').sort((a, b) => (b.ach.dust || 0) - (a.ach.dust || 0));
+    const incomplete = items.filter((x) => x.status === 'doable' || x.status === 'blocked');
+    const doable = items.filter((x) => x.status === 'doable').sort((a, b) => (b.valueScore - a.valueScore) || ((b.ach.dust || 0) - (a.ach.dust || 0)));
+    const totalAvailDust = incomplete.reduce((s, x) => s + (x.ach.dust || 0), 0);
+    const totalClaimDust = claimable.reduce((s, x) => s + (x.ach.dust || 0), 0);
+    // Best Stardust yield per unlocked Pokémon (sum of doable overlapping achievements' Stardust)
+    const dustRuns = (leagueData?.owned || []).map((avail) => {
+      const matched = [];
+      let totalDust = 0, totalVal = 0;
+      for (const it of doable) {
+        const f = leagueData.monFit(avail, { p: it.p, mon: { id: it.ach.id, name: it.ach.name, reqText: it.ach.desc } });
+        if (f.pts > 0) {
+          matched.push({ it, pts: f.pts + it.valueScore });
+          totalDust += (it.ach.dust || 0);
+          totalVal += it.valueScore;
+        }
+      }
+      matched.sort((a, b) => b.pts - a.pts);
+      return { mon: avail, matched, totalDust, totalVal };
+    }).sort((a, b) => (b.totalDust - a.totalDust) || (b.totalVal - a.totalVal));
+    return { all, items, claimable, incomplete, doable, totalAvailDust, totalClaimDust, dustRuns };
+  }
+
+  function startStardustGrind(leagueData, achData, syncBot, specificItem = null) {
+    if (!cfg.preTuneSnap) {
+      cfg.preTuneSnap = {
+        goalMode: cfg.goalMode || 'auto',
+        prioStats: [...prioList()],
+        stayAtPortal: !!cfg.stayAtPortal,
+        portalLeaveHp: cfg.portalLeaveHp ?? 40,
+        bossAtMin: cfg.bossAtMin ?? 4,
+        bossSeals: cfg.bossSeals ?? 3,
+        rifts: !!cfg.rifts,
+        saveIncense3: !!cfg.saveIncense3,
+        autoRestart: !!cfg.autoRestart,
+        autoDifficulty: !!cfg.autoDifficulty,
+      };
+    }
+    const topItem = specificItem || achData.doable[0] || null;
+    const topRun = !specificItem ? achData.dustRuns[0] : null;
+    const tags = topItem ? [...topItem.p.tags] : [];
+    const types = topItem ? [...topItem.p.reqTypes] : [];
+    const partner = topItem?.bestMon?.name || topRun?.mon?.name || '';
+    const dustLbl = topItem?.ach.dust ? `+${topItem.ach.dust} Dust` : (topRun?.totalDust ? `+${topRun.totalDust} Dust` : 'Boss + Rift Dust');
+    cfg.goalMode = 'stardust';
+    cfg.autoDifficulty = true;                   // Hard / Nightmare multiply Stardust
+    cfg.bossSeals = 3;                           // 3 Seals maximize Boss Stardust
+    cfg.rifts = true;
+    cfg.saveIncense3 = true;
+    cfg.autoRestart = true;
+    cfg.bossAtMin = tags.includes('runs') ? 10 : 4;
+    cfg.stayAtPortal = !!(tags.includes('heal') || tags.includes('survive') || tags.includes('catch') || topItem?.p.oneRun);
+    const prio = new Set(['damage', 'attackSpeed']);
+    if (tags.includes('heal')) prio.add('survival');
+    if (tags.includes('gold')) { prio.add('gold'); prio.add('luck'); }
+    if (tags.includes('catch')) prio.add('luck');
+    if (tags.includes('crit')) prio.add('crit');
+    if (tags.includes('fusion') || tags.includes('level')) prio.add('xpGain');
+    cfg.prioStats = [...prio];
+    cfg.leagueTarget = {
+      name: topItem ? `⭐ ${topItem.ach.name} (${dustLbl})` : `⭐ Stardust Grind (${dustLbl})`,
+      achKey: topItem?.key || '',
+      partner,
+      reqText: topItem ? (topItem.ach.desc || topItem.ach.name) : 'Hard/Nightmare + 3 Seals + Fused Rifts for max Stardust',
+      tags, types,
+      oneRun: !!topItem?.p.oneRun,
+      goalMode: 'stardust',
+    };
+    save();
+    if (typeof syncBot === 'function') syncBot();
+    log(`Stardust Grind active: ${cfg.leagueTarget.name}`);
+  }
+
   // One-click tune bot settings for a chosen League challenge or roadmap step
   function applyLeagueTune(target, syncBot) {
     if (!target) {
@@ -2506,6 +2761,9 @@
         stayAtPortal: !!cfg.stayAtPortal,
         portalLeaveHp: cfg.portalLeaveHp ?? 40,
         bossAtMin: cfg.bossAtMin ?? 4,
+        bossSeals: cfg.bossSeals ?? 3,
+        rifts: !!cfg.rifts,
+        saveIncense3: !!cfg.saveIncense3,
         autoRestart: !!cfg.autoRestart,
         autoDifficulty: !!cfg.autoDifficulty,
       };
@@ -2559,8 +2817,8 @@
         #pb-league .lbtn.pri:hover{background:#257444}
         #pb-league .lbtn.act{background:#29497a;border-color:#6ea8ff;color:#e8f2ff;font-weight:600}
         #pb-league .lbtn.sm{flex:0 0 auto;width:auto;padding:2px 8px;font-size:10.5px;border-radius:5px}
-        #pb-league .ltabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:rgba(255,255,255,.04);padding:3px;border-radius:7px}
-        #pb-league .ltab{padding:4px 4px;border-radius:5px;border:0;background:transparent;color:#9aa5c4;font-size:11px;font-weight:600;cursor:pointer}
+        #pb-league .ltabs{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;background:rgba(255,255,255,.04);padding:3px;border-radius:7px}
+        #pb-league .ltab{padding:4px 2px;border-radius:5px;border:0;background:transparent;color:#9aa5c4;font-size:10.5px;font-weight:600;cursor:pointer}
         #pb-league .ltab.on{background:#2c3652;color:#fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
         #pb-league .lpills{display:flex;flex-wrap:wrap;gap:4px}
         #pb-league .lpill{padding:2px 7px;border-radius:12px;border:1px solid #3c4663;background:#202638;color:#b2bddb;font-size:10.5px;cursor:pointer}
@@ -2596,20 +2854,22 @@
         #pb-league .ltag.ok{background:rgba(47,158,90,.24);color:#b9f6cd}
         #pb-league .ltag.warn{background:rgba(245,166,35,.22);color:#ffd98e}
         #pb-league .ltag.blk{background:rgba(214,69,69,.24);color:#ffb3b3}
+        #pb-league .ltag.dust{background:rgba(192,132,252,.22);color:#e9d5ff;border:1px solid rgba(192,132,252,.35);font-weight:600}
         #pb-league .lsub{font-size:11px;color:#a9b3cf;line-height:1.35}
         #pb-league .lhint{font-size:10.5px;color:#8b96b5;background:rgba(255,255,255,.03);border:1px dashed rgba(255,255,255,.12);border-radius:6px;padding:5px 7px}
       </style>
-      <div class="lhd"><b>🏆 League Planner</b><span class="lbadge" id="pbl-badge">Menu Only</span><button id="pbl-tog" title="Expand / Collapse">▸</button></div>
+      <div class="lhd"><b>🏆 League & Dust</b><span class="lbadge" id="pbl-badge">Menu Only</span><button id="pbl-tog" title="Expand / Collapse">▸</button></div>
       <div class="lbody">
         <div class="lstats" id="pbl-stats"></div>
         <div class="lbar">
-          <button type="button" class="lbtn pri" id="pbl-scan" title="Scan save data + current screen">Scan</button>
+          <button type="button" class="lbtn pri" id="pbl-scan" title="Scan save data, League, and Achievements screen">Scan</button>
           <button type="button" class="lbtn" id="pbl-autoscan" title="While on The League screen, auto-clicks cards to pull every live challenge">Auto-Scan League</button>
           <button type="button" class="lbtn sm" id="pbl-clear" title="Clear scan cache & rescan live">↺</button>
         </div>
         <div class="ltabs" id="pbl-tabs">
           <button type="button" class="ltab" data-tab="target">🎯 Target</button>
-          <button type="button" class="ltab" data-tab="runs">▶ Next Run</button>
+          <button type="button" class="ltab" data-tab="runs">▶ Runs</button>
+          <button type="button" class="ltab" data-tab="dust">⭐ Dust</button>
           <button type="button" class="ltab" data-tab="build">🔧 Build</button>
         </div>
         <div id="pbl-tgt"></div>
@@ -2621,9 +2881,11 @@
 
     let cache = loadLeagueCache();
     harvestSaveAndBundle(cache);
+    harvestAchSaveAndBundle(cache);
     saveLeagueCache(cache);
     let scanning = false;
     let query = '';
+    let dustQuery = '';
     let pickerKind = cfg.leagueGoal?.kind || 'all_league';
 
     const placeLeague = () => {
@@ -2892,11 +3154,113 @@
         fillRunsList();
         wrap.appendChild(listEl);
         pane.appendChild(wrap);
+      } else if (tab === 'dust') {
+        const achData = analyzeAchievements(cache, data);
+        const wrap = document.createElement('div'); wrap.className = 'llist';
+        // Stardust summary + 1-click Stardust Grind mode toggle
+        const grindActive = cfg.goalMode === 'stardust';
+        const topItem = achData.doable[0] || null;
+        const topRun = achData.dustRuns[0] || null;
+        const gCard = document.createElement('div'); gCard.className = 'lcard ' + (grindActive ? 'tuned' : 'hi');
+        gCard.innerHTML = `<div class="lcard-top"><b>⭐ Stardust Grind Mode</b><button type="button" class="lbtn sm ${grindActive ? 'act' : 'pri'}">${grindActive ? 'Active ✓' : 'Grind'}</button></div>` +
+          `<div class="ltags"><span class="ltag dust">+${achData.totalAvailDust.toLocaleString()} Dust Left</span><span class="ltag ok">${achData.doable.length} doable</span>` +
+          `${topItem?.bestMon ? `<span class="ltag ok">Play: ${escHtml(topItem.bestMon.name)}</span>` : topRun?.mon ? `<span class="ltag ok">Play: ${escHtml(topRun.mon.name)}</span>` : ''}</div>` +
+          `<div class="lsub">${topItem ? `Next target: <b>${escHtml(topItem.ach.name)}</b> (+${(topItem.ach.dust || 0).toLocaleString()} Dust) · Hard/Nightmare + 3 Seals + Fused Rifts` : 'Maximizes Stardust/hr: Hard/Nightmare + 3 Seals + Fused Rifts + auto-rotates top Dust achievements.'}</div>`;
+        gCard.querySelector('button').onclick = () => {
+          if (grindActive) applyLeagueTune(null, syncBot);
+          else startStardustGrind(data, achData, syncBot);
+          render();
+        };
+        wrap.appendChild(gCard);
+
+        // Claimable achievements quick bar (if any claimable buttons or completed achievements exist)
+        const claimBtns = findClaimableAchButtons();
+        if (achData.claimable.length || claimBtns.length) {
+          const cc = document.createElement('div'); cc.className = 'lcard tuned';
+          cc.innerHTML = `<div class="lcard-top"><b>🎁 Claimable Now${achData.totalClaimDust ? ` (+${achData.totalClaimDust.toLocaleString()} Dust)` : ''}</b>` +
+            `${claimBtns.length ? `<button type="button" class="lbtn sm pri" id="pbl-claim-all">Claim All (${claimBtns.length})</button>` : ''}</div>` +
+            `<div class="lsub">${achData.claimable.length ? escHtml(achData.claimable.slice(0, 5).map((x) => `${x.ach.name}${x.ach.dust ? ` (+${x.ach.dust})` : ''}`).join(', ')) : 'Claim buttons detected on Achievements screen.'}</div>`;
+          if (claimBtns.length) {
+            cc.querySelector('#pbl-claim-all').onclick = () => {
+              findClaimableAchButtons().forEach((b, i) => setTimeout(() => { try { if (b.isConnected && !b.disabled) b.click(); } catch {} }, i * 140));
+              setTimeout(() => { harvestAchDOM(cache); saveLeagueCache(cache); render(); }, claimBtns.length * 140 + 250);
+              log(`Claimed ${claimBtns.length} achievement(s)`);
+            };
+          }
+          wrap.appendChild(cc);
+        }
+
+        // Sort pills + search input (no focus loss)
+        const dSorts = [['value', 'Best Value'], ['dust', 'Most Dust'], ['progress', 'Almost Done'], ['byMon', 'By Pokémon']];
+        const dBar = document.createElement('div'); dBar.className = 'lpills';
+        const dSort = cfg.dustSort || 'value';
+        dSorts.forEach(([k, lbl]) => {
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'lpill' + (dSort === k ? ' on' : '');
+          b.textContent = lbl;
+          b.onclick = () => { cfg.dustSort = k; save(); render(); };
+          dBar.appendChild(b);
+        });
+        wrap.appendChild(dBar);
+
+        const dqInp = document.createElement('input'); dqInp.type = 'text'; dqInp.className = 'lsearch';
+        dqInp.placeholder = 'Filter achievements, Pokémon, or reward…'; dqInp.value = dustQuery;
+        wrap.appendChild(dqInp);
+
+        const dList = document.createElement('div'); dList.className = 'llist';
+        const fillDustList = () => {
+          dList.innerHTML = '';
+          const dq = (s) => !dustQuery || String(s || '').toLowerCase().includes(dustQuery);
+          if (!achData.all.length) {
+            dList.innerHTML = '<div class="lcard"><div class="lsub">No achievements scanned yet. Open <b>Achievements</b> in the game menu and click <b>Scan</b> to load live Stardust rewards & progress!</div></div>';
+            return;
+          }
+          if (dSort === 'byMon') {
+            const runs = achData.dustRuns.filter((r) => r.matched.length && dq(r.mon.name + ' ' + r.matched.map((x) => x.it.ach.name + ' ' + x.it.ach.desc).join(' ')));
+            if (!runs.length) dList.innerHTML = '<div class="lcard"><div class="lsub">No unlocked Pokémon matched doable achievements. Scan both League & Achievements screens.</div></div>';
+            for (const r of runs.slice(0, 30)) {
+              const topA = r.matched[0]?.it;
+              const c = document.createElement('div'); c.className = 'lcard hi';
+              c.innerHTML = `<div class="lcard-top"><b>${escHtml(r.mon.name)}</b><button type="button" class="lbtn sm pri">Grind</button></div>` +
+                `<div class="ltags"><span class="ltag dust">+${r.totalDust.toLocaleString()} Dust potential</span><span class="ltag ok">${r.matched.length} achievements</span></div>` +
+                `<div class="lsub">Top: ${escHtml(r.matched.slice(0, 3).map((x) => `${x.it.ach.name}${x.it.ach.dust ? ` (+${x.it.ach.dust})` : ''}`).join(', '))}</div>`;
+              c.querySelector('button').onclick = () => { startStardustGrind(data, achData, syncBot, topA); render(); };
+              dList.appendChild(c);
+            }
+            return;
+          }
+          let items = achData.incomplete.filter((it) => dq(`${it.ach.name} ${it.ach.desc} ${it.bestMon?.name || ''} ${it.ach.dust}`));
+          if (dSort === 'dust') items = [...items].sort((a, b) => ((b.ach.dust || 0) - (a.ach.dust || 0)) || (b.pct - a.pct));
+          else if (dSort === 'progress') items = [...items].sort((a, b) => (b.pct - a.pct) || ((b.ach.dust || 0) - (a.ach.dust || 0)));
+          else items = [...items].sort((a, b) => (b.valueScore - a.valueScore) || ((b.ach.dust || 0) - (a.ach.dust || 0)));
+          if (!items.length) dList.innerHTML = '<div class="lcard"><div class="lsub">No matching incomplete achievements!</div></div>';
+          for (const it of items.slice(0, 50)) {
+            const a = it.ach, act = cfg.goalMode === 'stardust' && cfg.leagueTarget?.achKey === it.key;
+            const c = document.createElement('div'); c.className = 'lcard' + (act ? ' tuned' : '');
+            c.innerHTML = `<div class="lcard-top"><b>${escHtml(a.name)}</b><button type="button" class="lbtn sm ${act ? 'act' : 'pri'}">${act ? 'Active ✓' : 'Grind'}</button></div>` +
+              `<div class="lsub">${escHtml(a.desc || 'Complete achievement for Stardust')}</div>` + progBar(a) +
+              `<div class="ltags">${a.dust ? `<span class="ltag dust">+${a.dust.toLocaleString()} Dust</span>` : ''}` +
+              `${a.max > 0 ? `<span class="ltag">${a.cur.toLocaleString()}/${a.max.toLocaleString()} (${Math.round(it.pct * 100)}%)</span>` : ''}` +
+              `${it.bestMon ? `<span class="ltag ok">Play: ${escHtml(it.bestMon.name)}</span>` : ''}` +
+              `${it.missingPartners.length ? `<span class="ltag blk">Needs ${escHtml(it.missingPartners.map(titleCase).join(', '))}</span>` : ''}` +
+              `${it.p.oneRun ? '<span class="ltag warn">One-Run</span>' : ''}</div>`;
+            c.querySelector('button').onclick = () => {
+              if (act) applyLeagueTune(null, syncBot);
+              else startStardustGrind(data, achData, syncBot, it);
+              render();
+            };
+            dList.appendChild(c);
+          }
+        };
+        dqInp.oninput = () => { dustQuery = (dqInp.value || '').trim().toLowerCase(); fillDustList(); };
+        fillDustList();
+        wrap.appendChild(dList);
+        pane.appendChild(wrap);
       } else if (tab === 'build') {
         const wrap = document.createElement('div'); wrap.className = 'llist';
         const gRow = document.createElement('div'); gRow.className = 'lrow';
         gRow.innerHTML = `<span>Run Goal</span><select id="pbl-goal">
           <option value="auto">Auto Build Synergy (Phys/Spec/Lv8)</option>
+          <option value="stardust">⭐ Stardust Grind (Achievements + Boss Dust)</option>
           <option value="heal">League: Sustain / Heal Run</option>
           <option value="gold">League: Gold Hoarder (No Spend)</option>
           <option value="fusion">League: Fusion / Lv 8 Push</option>
@@ -2905,7 +3269,11 @@
           <option value="runs">League: Fast Run Counter</option>
           <option value="off">Off (Manual settings only)</option></select>`;
         const gSel = gRow.querySelector('select'); gSel.value = cfg.goalMode || 'auto';
-        gSel.onchange = () => { cfg.goalMode = gSel.value; save(); if (typeof syncBot === 'function') syncBot(); render(); };
+        gSel.onchange = () => {
+          if (gSel.value === 'stardust') startStardustGrind(data, analyzeAchievements(cache, data), syncBot);
+          else { cfg.goalMode = gSel.value; save(); if (typeof syncBot === 'function') syncBot(); }
+          render();
+        };
         wrap.appendChild(gRow);
 
         let lastB = state.lastBuild;
@@ -2945,19 +3313,22 @@
     el.querySelectorAll('.ltab').forEach((b) => { b.onclick = () => { cfg.leagueTab = b.dataset.tab; save(); render(); }; });
     L('pbl-scan').onclick = () => {
       harvestSaveAndBundle(cache);
-      const domHits = harvestLeagueDOM(cache);
+      harvestAchSaveAndBundle(cache);
+      const domHits = harvestLeagueDOM(cache) + harvestAchDOM(cache);
       saveLeagueCache(cache);
       render();
-      log(`League scan: ${Object.keys(cache.mons).length} Pokémon (${domHits} updated)`);
+      log(`Scan: ${Object.keys(cache.mons).length} Pokémon, ${Object.keys(cache.achs || {}).length} Achievements (${domHits} new)`);
     };
     L('pbl-clear').onclick = () => {
       try { localStorage.removeItem(LEAGUE_KEY); } catch {}
       cache = loadLeagueCache();
       harvestSaveAndBundle(cache);
+      harvestAchSaveAndBundle(cache);
       harvestLeagueDOM(cache);
+      harvestAchDOM(cache);
       saveLeagueCache(cache);
       render();
-      log('League cache cleared & rescanned');
+      log('League & Achievement cache cleared & rescanned');
     };
     L('pbl-autoscan').onclick = () => {
       if (scanning) { scanning = false; render(); return; }
@@ -3040,14 +3411,39 @@
         const want = vis ? '' : 'none';
         if (el.style.display !== want) {
           el.style.display = want;
-          if (vis) { harvestSaveAndBundle(cache); saveLeagueCache(cache); render(); }
+          if (vis) {
+            harvestSaveAndBundle(cache);
+            harvestAchSaveAndBundle(cache);
+            saveLeagueCache(cache);
+            // Auto-rotate Stardust Grind target if the active achievement just finished!
+            if (cfg.goalMode === 'stardust' && cfg.leagueTarget?.achKey) {
+              const curAch = cache.achs?.[cfg.leagueTarget.achKey];
+              if (curAch && (curAch.done || curAch.claimed || curAch.claimable)) {
+                const ld = analyzeLeague(cache);
+                const ad = analyzeAchievements(cache, ld);
+                startStardustGrind(ld, ad, syncBot);
+              }
+            }
+            render();
+          }
         }
       },
       passiveTick: () => {
         if (scanning) return;
-        const h1 = harvestSaveAndBundle(cache);
-        const h2 = harvestLeagueDOM(cache);
-        if (h1 || h2) { saveLeagueCache(cache); if (cfg.leagueOpen) render(); }
+        const h1 = harvestSaveAndBundle(cache) + harvestAchSaveAndBundle(cache);
+        const h2 = harvestLeagueDOM(cache) + harvestAchDOM(cache);
+        if (h1 || h2) {
+          saveLeagueCache(cache);
+          if (cfg.goalMode === 'stardust' && cfg.leagueTarget?.achKey) {
+            const curAch = cache.achs?.[cfg.leagueTarget.achKey];
+            if (curAch && (curAch.done || curAch.claimed || curAch.claimable)) {
+              const ld = analyzeLeague(cache);
+              const ad = analyzeAchievements(cache, ld);
+              startStardustGrind(ld, ad, syncBot);
+            }
+          }
+          if (cfg.leagueOpen) render();
+        }
       },
     };
   }
