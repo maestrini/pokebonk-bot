@@ -81,6 +81,10 @@
     leagueGoal: { kind: 'all_league', key: '', label: 'Complete The League' }, // Active long-term target (unlock_mon | shiny_mon | all_league | all_shinies | custom)
     pinnedTargets: [],    // User-pinned quick-switch targets [{ kind, key, label }]
     autoPlan: null,       // Autonomous planner loop: null | 'league' | 'stardust' (play casual -> menu -> recompute -> repeat)
+    autoClaimAch: true,   // Auto-claim completed achievements (on Achievements screen & between Auto-Runs)
+    autoLab: false,       // Optional: auto-buy Lab upgrades between Auto-Runs
+    labMode: 'build_roi', // Lab buy strategy: build_only | build_roi | roi | cheapest
+    targetBuild: '',      // Selected Build Plan key (scanned from Builds screen) for Complete Build mode
     x: null, y: null,     // Saved panel position after dragging
     leagueX: null, leagueY: null, // Saved position of the separate League Planner dropdown
   };
@@ -686,6 +690,9 @@
         state.portalEscape = false;
         state.autoPlanRecomputed = false;
         state.autoPickedStarter = null;
+        state.postRunClaimPending = false;
+        state.postRunLabPending = false;
+        state.postRunPhase = null;
         state.diveSince = 0;
         state.diveBanUntil = 0;
         state.wdAt = 0;
@@ -1588,17 +1595,103 @@
       }
       watchModal(run, now);                      // Watchdog: restart if stuck on modal
 
+      // Passive Auto-Claim Achievements whenever Achievements screen is open & cfg.autoClaimAch is enabled
+      if (!run && cfg.autoClaimAch && isAchScreenOpen() && now - (state.lastClaimClick || 0) > 450) {
+        const claims = findClaimableAchButtons();
+        if (claims.length) {
+          state.lastClaimClick = now;
+          claims[0].click();
+          log('Auto-claimed achievement!');
+          return;
+        }
+      }
+
       // 2026-12-04: Main menu auto-start + Auto-Run Planner loop (Casual/Classic mode only, never Ranked).
-      //   When cfg.autoPlan ('league' | 'stardust') is active: recompute the next suggestion on the menu,
-      //   select its recommended Map, Difficulty, and Starter Pokémon, then launch a Casual/Classic run.
+      //   When cfg.autoPlan ('league' | 'stardust') is active:
+      //   1) Optional post-run Auto-Claim Achievements -> 2) Optional post-run Lab Auto-Upgrader -> 3) Recompute next suggestion -> 4) Launch Casual/Classic match.
       const wantMenuAuto = cfg.autoRestart || !!cfg.autoPlan;
       if (!run && wantMenuAuto && !state.restartTimer && now - (state.autoStartAt || 0) > 850) {
+        const isVis = (el) => !!el && el.offsetParent !== null && !el.disabled && !el.closest('#pb-bot, #pb-league');
+        const clickMenuBack = (why) => {
+          const back = [...document.querySelectorAll('button')].find((b) => isVis(b) && (/^(back|menu|main menu|close|exit|volver|menú|cerrar|返回|主菜单|关闭|✕|×)$/i.test((b.innerText || '').trim()) || /\bback\b|\bclose\b/.test(String(b.className || '').toLowerCase())));
+          if (!back) return false;
+          back.click();
+          log(why);
+          return true;
+        };
+
+        // Phase A: Post-run Auto-Claim Achievements (when returning to menu in Auto-Run)
+        if (cfg.autoPlan && cfg.autoClaimAch && state.postRunClaimPending) {
+          if (isAchScreenOpen()) {
+            const claims = findClaimableAchButtons();
+            if (claims.length) {
+              claims[0].click();
+              state.autoStartAt = now;
+              log('Auto-Run: claimed achievement Stardust');
+              return;
+            }
+            if (now - (state.postRunEnteredAt || 0) > 700) {
+              try { state.refreshPlannerCache?.(); } catch {}
+              state.postRunClaimPending = false;
+              state.postRunPhase = null;
+              state.autoPlanRecomputed = false;
+              if (clickMenuBack('Auto-Run: finished claiming, back to menu')) state.autoStartAt = now;
+            }
+            return;
+          }
+          if (state.postRunPhase === 'claim' && now - (state.postRunEnteredAt || 0) > 4000) {
+            state.postRunClaimPending = false; state.postRunPhase = null;
+          } else if (document.querySelector('button.mm-item.play')) {
+            const achBtn = [...document.querySelectorAll('button')].find((b) => isVis(b) && /achievements?|logros?|成就|troph/i.test((b.innerText || '').trim()));
+            if (achBtn) {
+              achBtn.click();
+              state.postRunPhase = 'claim';
+              state.postRunEnteredAt = now;
+              state.autoStartAt = now;
+              log('Auto-Run: checking Achievements to claim');
+              return;
+            }
+            state.postRunClaimPending = false;
+          }
+        }
+
+        // Phase B: Post-run Optional Lab Auto-Upgrader (Complete Build / Best ROI / Cheapest)
+        if (cfg.autoPlan && cfg.autoLab && !state.postRunClaimPending && state.postRunLabPending) {
+          if (isLabScreenOpen()) {
+            if (now - (state.postRunEnteredAt || 0) < 600) return;
+            const bought = (state.postRunLabBuys || 0) < 5 && state.buyNextLab?.();
+            if (bought) {
+              state.postRunLabBuys = (state.postRunLabBuys || 0) + 1;
+              state.autoStartAt = now;
+              return;
+            }
+            state.postRunLabPending = false;
+            state.postRunPhase = null;
+            if (clickMenuBack('Auto-Run: Lab upgrades done, back to menu')) state.autoStartAt = now;
+            return;
+          }
+          if (state.postRunPhase === 'lab' && now - (state.postRunEnteredAt || 0) > 4000) {
+            state.postRunLabPending = false; state.postRunPhase = null;
+          } else if (document.querySelector('button.mm-item.play')) {
+            const labBtn = [...document.querySelectorAll('button')].find((b) => isVis(b) && /\blab\b|laboratory|laboratorio|实验室|upgrades?/i.test((b.innerText || '').trim()));
+            if (labBtn) {
+              labBtn.click();
+              state.postRunPhase = 'lab';
+              state.postRunEnteredAt = now;
+              state.postRunLabBuys = 0;
+              state.autoStartAt = now;
+              log('Auto-Run: opening Lab for upgrades');
+              return;
+            }
+            state.postRunLabPending = false;
+          }
+        }
+
         if (cfg.autoPlan && !state.autoPlanRecomputed && state.recomputeAutoPlan) {
           state.autoPlanRecomputed = true;
           try { state.recomputeAutoPlan(); } catch {}
         }
         const plan = cfg.autoPlan ? state.autoPlanTarget : null;
-        const isVis = (el) => !!el && el.offsetParent !== null && !el.disabled && !el.closest('#pb-bot, #pb-league');
         const flow = [
           // 1) Main Menu -> Play
           ['button.mm-item.play', null],
@@ -1733,6 +1826,10 @@
           state.run = null;
           state.autoPlanRecomputed = false;
           state.autoPickedStarter = null;
+          state.postRunClaimPending = !!(cfg.autoPlan && cfg.autoClaimAch);
+          state.postRunLabPending = !!(cfg.autoPlan && cfg.autoLab);
+          state.postRunLabBuys = 0;
+          state.postRunPhase = null;
           btn.click();
         }
       }, cfg.restartDelay * 1000);
@@ -2045,8 +2142,8 @@
   const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   function loadLeagueCache() {
-    let c = { updatedAt: 0, mons: {}, achs: {}, meta: { runs: 0, maps: [], diffs: [], played: [] } };
-    try { const raw = JSON.parse(localStorage.getItem(LEAGUE_KEY) || '{}'); if (raw && typeof raw === 'object') c = { ...c, ...raw, mons: { ...(raw.mons || {}) }, achs: { ...(raw.achs || {}) }, meta: { ...c.meta, ...(raw.meta || {}) } }; } catch {}
+    let c = { updatedAt: 0, mons: {}, achs: {}, lab: {}, builds: {}, meta: { runs: 0, maps: [], diffs: [], played: [] } };
+    try { const raw = JSON.parse(localStorage.getItem(LEAGUE_KEY) || '{}'); if (raw && typeof raw === 'object') c = { ...c, ...raw, mons: { ...(raw.mons || {}) }, achs: { ...(raw.achs || {}) }, lab: { ...(raw.lab || {}) }, builds: { ...(raw.builds || {}) }, meta: { ...c.meta, ...(raw.meta || {}) } }; } catch {}
     return c;
   }
   function saveLeagueCache(c) { c.updatedAt = Date.now(); try { localStorage.setItem(LEAGUE_KEY, JSON.stringify(c)); } catch {} }
@@ -2914,6 +3011,300 @@
     return { all, items, claimable, incomplete, doable, totalAvailDust, totalClaimDust, dustRuns };
   }
 
+  // ==================== Lab Upgrader & Builds Screen Scanners (Zero Hardcoding) ====================
+  function upsertLab(cache, patch) {
+    if (!cache.lab) cache.lab = {};
+    const k = normId(patch.id || patch.name);
+    if (!k || k.length < 2 || k.length > 48) return false;
+    const existed = !!cache.lab[k];
+    const prev = cache.lab[k] || { id: k, name: titleCase(patch.name || patch.id), desc: '', level: 0, maxLevel: 0, cost: 0, maxed: false, locked: false, affordable: false };
+    const next = { ...prev };
+    let diff = !existed;
+    if (patch.name && (!prev.name || patch.name.length > prev.name.length)) { if (next.name !== patch.name) { next.name = patch.name; diff = true; } }
+    if (patch.desc && patch.desc.length > (prev.desc || '').length) { next.desc = patch.desc; diff = true; }
+    if (Number.isFinite(patch.level) && patch.level >= 0 && next.level !== patch.level) { next.level = patch.level; diff = true; }
+    if (Number.isFinite(patch.maxLevel) && patch.maxLevel > 0 && next.maxLevel !== patch.maxLevel) { next.maxLevel = patch.maxLevel; diff = true; }
+    if (Number.isFinite(patch.cost) && patch.cost >= 0 && next.cost !== patch.cost) { next.cost = patch.cost; diff = true; }
+    if (patch.maxed != null && next.maxed !== !!patch.maxed) { next.maxed = !!patch.maxed; diff = true; }
+    if (patch.locked != null && next.locked !== !!patch.locked) { next.locked = !!patch.locked; diff = true; }
+    if (patch.affordable != null && next.affordable !== !!patch.affordable) { next.affordable = !!patch.affordable; diff = true; }
+    if (diff) cache.lab[k] = next;
+    return diff;
+  }
+
+  function upsertBuild(cache, patch) {
+    if (!cache.builds) cache.builds = {};
+    const k = normId(patch.id || patch.name);
+    if (!k || k.length < 2 || k.length > 48) return false;
+    const existed = !!cache.builds[k];
+    const prev = cache.builds[k] || { id: k, name: patch.name || titleCase(k), partner: '', items: [] };
+    const next = { ...prev, items: Array.isArray(prev.items) ? prev.items.map((x) => ({ ...x })) : [] };
+    let diff = !existed;
+    if (patch.name && (!prev.name || patch.name.length > prev.name.length)) { if (next.name !== patch.name) { next.name = patch.name; diff = true; } }
+    if (patch.partner && next.partner !== patch.partner) { next.partner = patch.partner; diff = true; }
+    if (Array.isArray(patch.items) && patch.items.length) {
+      const byK = new Map(next.items.map((x) => [x.key, x]));
+      for (const it of patch.items) {
+        const ik = normId(it.key || it.name);
+        if (!ik || ik.length < 2) continue;
+        const ex = byK.get(ik);
+        if (!ex) { byK.set(ik, { key: ik, name: it.name || titleCase(ik), owned: !!it.owned, locked: !!it.locked, cost: it.cost || 0 }); diff = true; }
+        else {
+          if (it.owned != null && ex.owned !== !!it.owned) { ex.owned = !!it.owned; diff = true; }
+          if (it.locked != null && ex.locked !== !!it.locked) { ex.locked = !!it.locked; diff = true; }
+          if (it.cost > 0 && ex.cost !== it.cost) { ex.cost = it.cost; diff = true; }
+        }
+      }
+      next.items = [...byK.values()];
+    }
+    if (diff) cache.builds[k] = next;
+    return diff;
+  }
+
+  function findLabContainer() {
+    if (isAchScreenOpen()) return null;
+    try {
+      const heads = document.querySelectorAll('h1, h2, h3, [class*="head"], [class*="title"], [class*="hdr"]');
+      for (const h of heads) {
+        if (!h.offsetParent || h.closest('#pb-bot, #pb-league')) continue;
+        const t = (h.innerText || '').trim();
+        if (t.length <= 48 && /\b(lab|laboratory|laboratorio|upgrades?|stardust\s*shop|shop)\b|实验室|升级|mejoras/i.test(t) && !/build|league|achievement/i.test(t)) {
+          let cur = h.parentElement;
+          while (cur && cur !== document.body && cur !== document.documentElement) {
+            const r = cur.getBoundingClientRect();
+            if (r.width >= 300 && r.height >= 220) return cur;
+            cur = cur.parentElement;
+          }
+          return h.parentElement || document.body;
+        }
+      }
+      const els = [...document.querySelectorAll('[class*="lab"], [class*="upgrade"]')].filter((e) => e.offsetParent && !e.closest('#pb-bot, #pb-league') && e.getBoundingClientRect().width >= 280 && e.getBoundingClientRect().height >= 180);
+      if (els.length) return els.sort((a, b) => (b.getBoundingClientRect().height * b.getBoundingClientRect().width) - (a.getBoundingClientRect().height * a.getBoundingClientRect().width))[0];
+    } catch {}
+    return null;
+  }
+  function isLabScreenOpen() { return !!findLabContainer(); }
+
+  function findLabCardsDOM(root = null) {
+    const scope = root || findLabContainer();
+    if (!scope) return [];
+    const seen = new Set(), out = [];
+    const add = (el) => {
+      if (seen.has(el) || !el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
+      const cls = String(el.className || '').toLowerCase();
+      if (/\btab\b|\bnav\b|\bfilter\b|\bheader\b|\bhdr\b/.test(cls)) return;
+      const r = el.getBoundingClientRect();
+      if (r.width < 90 || r.height < 40 || r.height > 320) return;
+      const txt = (el.innerText || '').trim();
+      if (txt.length < 4 || txt.length > 420) return;
+      seen.add(el); out.push(el);
+    };
+    for (const sel of ['[class*="lab"] [class*="card"], [class*="lab"] [class*="item"], [class*="up"] [class*="card"], .lab-card, .up-card, .shop-card']) {
+      try { scope.querySelectorAll(sel).forEach(add); } catch {}
+    }
+    if (out.length < 3) {
+      try {
+        let best = [];
+        scope.querySelectorAll('div, ul, section').forEach((box) => {
+          if (!box.offsetParent || box.closest('#pb-bot, #pb-league')) return;
+          const kids = [...box.children].filter((k) => {
+            if (!k.offsetParent) return false;
+            const r = k.getBoundingClientRect();
+            const t = (k.innerText || '').trim();
+            return r.width >= 90 && r.height >= 44 && r.height <= 300 && t.length >= 4 && t.length <= 420 && (t.includes('\n') || /\d/.test(t));
+          });
+          if (kids.length >= 3 && kids.length > best.length) best = kids;
+        });
+        best.forEach(add);
+      } catch {}
+    }
+    return out;
+  }
+
+  function parseLabCard(el) {
+    const txt = (el.innerText || '').trim();
+    const lines = txt.split(/\n/).map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return null;
+    const title = (el.querySelector('h3, h4, b, strong, [class*="title"], [class*="name"]')?.innerText || lines[0] || '').replace(/[✓✔🔒✨★☆⭐]/g, '').trim();
+    if (!title || title.length < 2 || title.length > 48 || LEAGUE_UI_SKIP.test(title)) return null;
+    const cls = String(el.className || '').toLowerCase();
+    const lm = /(?:lv\.?\s*)?(\d+)\s*\/\s*(\d+)/i.exec(txt);
+    const level = lm ? +lm[1] : 0;
+    const maxLevel = lm ? +lm[2] : 0;
+    const maxed = /\bmax\b|已满|máx/i.test(txt) || (maxLevel > 0 && level >= maxLevel) || /\bmax\b/.test(cls);
+    const locked = /\block/.test(cls) || txt.includes('🔒');
+    const buyBtn = [...el.querySelectorAll('button')].find((b) => b.offsetParent && !/back|close|cancel|info/i.test(b.innerText || '')) || (el.tagName === 'BUTTON' ? el : null);
+    let cost = 0;
+    const costSrc = (buyBtn?.innerText || '') + ' ' + (el.querySelector('[class*="cost"], [class*="price"], [class*="dust"]')?.innerText || '') + ' ' + txt;
+    const cm = /(?:buy|unlock|upgrade|comprar|desbloquear|升级|购买)?\s*(?:✦|✧|✨|⭐|🌟)?\s*(\d[\d,]*)\s*(?:stardust|dust|polvo|星尘|✦|✧)?/i.exec(buyBtn?.innerText || '')
+      || /(\d[\d,]*)\s*(?:stardust|dust|polvo|星尘|✦|✧)/i.exec(costSrc)
+      || /(?:✦|✧)\s*(\d[\d,]*)/i.exec(costSrc);
+    if (cm) cost = +cm[1].replace(/,/g, '');
+    if (cost > 1000000) cost = 0;
+    const dim = parseFloat(getComputedStyle(buyBtn || el).opacity) < 0.65;
+    const affordable = !maxed && !locked && !!buyBtn && !buyBtn.disabled && !/\bdisabled\b|\boff\b|\bcant\b|\bno-gold\b|\bno-dust\b/.test(String(buyBtn.className || '').toLowerCase()) && !dim;
+    const desc = lines.filter((l) => l !== title && l !== (buyBtn?.innerText || '').trim()).join(' · ').slice(0, 180);
+    return { id: el.dataset?.id || title, name: title, desc, level, maxLevel, cost, maxed, locked, affordable, el, buyBtn };
+  }
+
+  function harvestLabDOM(cache) {
+    const root = findLabContainer();
+    if (!root) return 0;
+    let hits = 0;
+    for (const el of findLabCardsDOM(root)) {
+      const info = parseLabCard(el);
+      if (info && upsertLab(cache, info)) hits++;
+    }
+    return hits;
+  }
+
+  function pickBestLabUpgrade(cache, root = null) {
+    const scope = root || findLabContainer();
+    if (!scope) return null;
+    const mode = cfg.labMode || 'build_roi';
+    const tgtBuild = cfg.targetBuild ? cache.builds?.[cfg.targetBuild] : null;
+    const missingBuildKeys = new Set((tgtBuild?.items || []).filter((it) => !it.owned || it.locked).map((it) => normId(it.key || it.name)));
+    const cards = findLabCardsDOM(scope).map(parseLabCard).filter((c) => c && c.affordable && !c.maxed);
+    if (!cards.length) return null;
+
+    const roiBase = (c) => {
+      const s = `${c.name} ${c.desc}`.toLowerCase();
+      if (/slot|reroll|banish|skip|team|ally|fusion|bill|mega|form|incense|rift/.test(s)) return 5000;
+      if (/luck|xp|exp|gold|dust|stardust|magnet|pickup/.test(s)) return 3200;
+      if (/damage|attack\s*speed|crit|area|projectile|special|physical|cooldown/.test(s)) return 2200;
+      return 1300;
+    };
+
+    let best = null, bestScore = -Infinity;
+    for (const c of cards) {
+      const ck = normId(c.id || c.name);
+      const isBuildItem = missingBuildKeys.size > 0 && ([...missingBuildKeys].some((bk) => ck === bk || ck.includes(bk) || bk.includes(ck)));
+      if (mode === 'build_only' && !isBuildItem) continue;
+      let sc = 0;
+      if (isBuildItem && (mode === 'build_only' || mode === 'build_roi')) {
+        sc = 100000 - (c.cost || 0);
+      } else if (mode === 'cheapest') {
+        sc = 50000 - (c.cost || 999999);
+      } else {
+        sc = roiBase(c) / Math.max(50, c.cost || 100) * 100;
+      }
+      if (sc > bestScore) { bestScore = sc; best = { ...c, isBuildItem }; }
+    }
+    return best;
+  }
+
+  // ---- Builds Screen Scanner (automatically scans Builds & their item/move checklists when opened) ----
+  function findBuildContainer() {
+    if (isAchScreenOpen() || isLabScreenOpen()) return null;
+    try {
+      const heads = document.querySelectorAll('h1, h2, h3, [class*="head"], [class*="title"], [class*="hdr"]');
+      for (const h of heads) {
+        if (!h.offsetParent || h.closest('#pb-bot, #pb-league')) continue;
+        const t = (h.innerText || '').trim();
+        if (t.length <= 48 && /build\s*plans?|builds?|loadouts?|plan\s*de\s*construcci|构筑|配装|方案/i.test(t)) {
+          let cur = h.parentElement;
+          while (cur && cur !== document.body && cur !== document.documentElement) {
+            const r = cur.getBoundingClientRect();
+            if (r.width >= 300 && r.height >= 220) return cur;
+            cur = cur.parentElement;
+          }
+          return h.parentElement || document.body;
+        }
+      }
+      const els = [...document.querySelectorAll('[class*="build"], [class*="bplan"], [class*="loadout"]')].filter((e) => e.offsetParent && !e.closest('#pb-bot, #pb-league') && e.getBoundingClientRect().width >= 280 && e.getBoundingClientRect().height >= 180);
+      if (els.length) return els.sort((a, b) => (b.getBoundingClientRect().height * b.getBoundingClientRect().width) - (a.getBoundingClientRect().height * a.getBoundingClientRect().width))[0];
+    } catch {}
+    return null;
+  }
+  function isBuildScreenOpen() { return !!findBuildContainer(); }
+
+  function findBuildTabsDOM(root = null) {
+    const scope = root || findBuildContainer();
+    if (!scope) return [];
+    const DANGER_BTN = /back|close|exit|menu|home|play|start|delete|remove|reset|clear|save|new|create|add|import|export|cancel|volver|cerrar|borrar|返回|关闭|删除|[←→✕×✖+]/i;
+    const byParent = new Map();
+    try {
+      scope.querySelectorAll('button, [role="tab"], [class*="preset"], [class*="build-item"], [class*="bp-tab"]').forEach((el) => {
+        if (!el.offsetParent || el.disabled || el.closest('#pb-bot, #pb-league')) return;
+        const r = el.getBoundingClientRect();
+        if (r.width < 32 || r.width > 260 || r.height < 20 || r.height > 64) return;
+        const t = (el.innerText || '').trim().split(/\n/)[0].trim();
+        if (!t || t.length < 2 || t.length > 34 || DANGER_BTN.test(t) || LEAGUE_UI_SKIP.test(t)) return;
+        const p = el.parentElement;
+        if (!p) return;
+        if (!byParent.has(p)) byParent.set(p, []);
+        byParent.get(p).push(el);
+      });
+    } catch {}
+    let best = [];
+    for (const g of byParent.values()) if (g.length >= 2 && g.length <= 24 && g.length > best.length) best = g;
+    return best;
+  }
+
+  function harvestBuildsDOM(cache) {
+    const root = findBuildContainer();
+    if (!root) return 0;
+    let hits = 0;
+    // Detect active build name from active tab / input / heading
+    const tabs = findBuildTabsDOM(root);
+    const activeTab = tabs.find((t) => /\bon\b|\bactive\b|\bsel/.test(String(t.className || '').toLowerCase()) || t.getAttribute('aria-selected') === 'true');
+    const nameInput = root.querySelector('input[type="text"]');
+    const buildName = (activeTab?.innerText || '').split(/\n/)[0].trim()
+      || (nameInput?.value || '').trim()
+      || (root.querySelector('h2, h3, [class*="build-name"], [class*="plan-name"]')?.innerText || '').trim()
+      || 'Active Build Plan';
+    // Scan item / move / relic / vitamin tiles inside the Builds screen
+    const items = [];
+    const seen = new Set();
+    const scanTile = (el) => {
+      if (seen.has(el) || !el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
+      if (tabs.includes(el)) return;
+      const cls = String(el.className || '').toLowerCase();
+      if (/\btab\b|\bnav\b|\bheader\b|\bhdr\b/.test(cls)) return;
+      const r = el.getBoundingClientRect();
+      if (r.width < 32 || r.height < 28 || r.width > 420 || r.height > 220) return;
+      const txt = (el.innerText || '').trim();
+      const alt = el.querySelector('img')?.alt || el.dataset?.name || el.dataset?.item || el.dataset?.id || '';
+      const nm = (el.querySelector('h3, h4, b, [class*="name"], [class*="title"]')?.innerText || txt.split(/\n/)[0] || alt || '').replace(/[✓✔🔒✨★☆]/g, '').trim();
+      if (!nm || nm.length < 2 || nm.length > 36 || LEAGUE_UI_SKIP.test(nm) || /^\d+$/.test(nm)) return;
+      if (normId(nm) === normId(buildName)) return;
+      const isPlannedOrSelected = /\bon\b|\bsel|\bactive\b|\bbp-on\b|\bplanned\b|\bin-plan\b|\bequip/.test(cls) || !!el.querySelector('.bp-on, .bp-badge, [class*="check"], [class*="selected"]');
+      const isLocked = /\block|unowned|missing|buy/.test(cls) || txt.includes('🔒') || /locked|buy|unlock|stardust|dust/i.test(txt) || (parseFloat(getComputedStyle(el).opacity) < 0.72 && !isPlannedOrSelected);
+      // Only include items that are either explicitly part of this build (selected/planned/in build slots) OR locked items inside a build slot
+      const inSlotArea = !!el.closest('[class*="slot"], [class*="selected"], [class*="plan"], [class*="build"], [class*="list"], [class*="grid"]');
+      if (!isPlannedOrSelected && !inSlotArea) return;
+      const cm = /(\d[\d,]*)\s*(?:stardust|dust|polvo|星尘|✦)?/i.exec(txt);
+      const cost = isLocked && cm ? +cm[1].replace(/,/g, '') : 0;
+      const k = normId(el.dataset?.id || nm);
+      seen.add(el);
+      if (!items.some((x) => x.key === k)) {
+        const labEntry = cache.lab?.[k];
+        items.push({ key: k, name: nm, owned: !isLocked && !(labEntry && !labEntry.maxed && labEntry.level === 0), locked: isLocked, cost: cost || labEntry?.cost || 0 });
+      }
+    };
+    for (const sel of ['[class*="bp-"] [class*="card"], [class*="build"] [class*="card"], [class*="build"] [class*="item"], [class*="build"] [class*="slot"], [class*="plan"] [class*="card"], [class*="plan"] [class*="item"]']) {
+      try { root.querySelectorAll(sel).forEach(scanTile); } catch {}
+    }
+    if (items.length < 2) {
+      try {
+        root.querySelectorAll('div, button, li').forEach((el) => {
+          const r = el.getBoundingClientRect();
+          if (r.width >= 36 && r.width <= 320 && r.height >= 32 && r.height <= 160 && el.querySelector('img, canvas, svg')) scanTile(el);
+        });
+      } catch {}
+    }
+    if (items.length) {
+      if (upsertBuild(cache, { id: buildName, name: buildName, items })) hits++;
+      if (!cfg.targetBuild) { cfg.targetBuild = normId(buildName); save(); }
+    }
+    // Also register discovered build tab names so they appear in the dropdown
+    for (const tb of tabs) {
+      const tn = (tb.innerText || '').split(/\n/)[0].trim();
+      if (tn && tn.length >= 2 && tn.length <= 34 && upsertBuild(cache, { id: tn, name: tn, items: [] })) hits++;
+    }
+    return hits;
+  }
+
   function startStardustGrind(leagueData, achData, syncBot, specificItem = null) {
     if (!cfg.preTuneSnap) {
       cfg.preTuneSnap = {
@@ -3223,6 +3614,66 @@
       } else {
         scanScroll();
       }
+    };
+
+    const runBuildsAutoScan = () => {
+      if (scanning === 'builds') { scanning = null; render(); return; }
+      if (scanning) return;
+      const root = findBuildContainer();
+      const hits0 = harvestBuildsDOM(cache);
+      if (!root) {
+        saveLeagueCache(cache);
+        render();
+        log('Open the "Builds / Build Plan" screen first to Auto-Scan Builds');
+        return;
+      }
+      const tabs = findBuildTabsDOM(root);
+      if (tabs.length < 2) {
+        saveLeagueCache(cache);
+        render();
+        log(`Builds scanned: ${Object.keys(cache.builds || {}).length} build(s) (+${hits0} updated)`);
+        return;
+      }
+      const origTab = tabs.find((t) => /\bon\b|\bactive\b|\bsel/.test(String(t.className || '').toLowerCase()) || t.getAttribute('aria-selected') === 'true');
+      scanning = 'builds';
+      let idx = 0, total = hits0;
+      render();
+      const stepB = () => {
+        if (scanning !== 'builds' || idx >= tabs.length || el.style.display === 'none' || !isBuildScreenOpen()) {
+          scanning = null;
+          if (origTab && origTab.isConnected && isBuildScreenOpen()) { try { origTab.click(); } catch {} }
+          saveLeagueCache(cache);
+          render();
+          log(`Builds Auto-Scan done: ${Object.keys(cache.builds || {}).length} build(s)`);
+          return;
+        }
+        const tb = tabs[idx++];
+        try { if (tb.isConnected) tb.click(); } catch {}
+        setTimeout(() => {
+          try { total += harvestBuildsDOM(cache); } catch {}
+          render();
+          setTimeout(stepB, 90);
+        }, 140);
+      };
+      stepB();
+    };
+
+    const buyNextLab = () => {
+      const root = findLabContainer();
+      if (!root) return false;
+      harvestLabDOM(cache);
+      const best = pickBestLabUpgrade(cache, root);
+      if (!best || !best.buyBtn || !best.buyBtn.isConnected) return false;
+      try { best.buyBtn.click(); } catch { return false; }
+      log(`Lab Auto-Buy: ${best.name}${best.cost ? ` (${best.cost} Dust)` : ''}${best.isBuildItem ? ' [Build]' : ''}`);
+      setTimeout(() => { try { harvestLabDOM(cache); saveLeagueCache(cache); render(); } catch {} }, 350);
+      return true;
+    };
+    state.buyNextLab = buyNextLab;
+    state.refreshPlannerCache = () => {
+      harvestSaveAndBundle(cache); harvestAchSaveAndBundle(cache);
+      harvestLeagueDOM(cache); harvestAchDOM(cache); harvestLabDOM(cache); harvestBuildsDOM(cache);
+      saveLeagueCache(cache);
     };
 
     const placeLeague = () => {
@@ -3589,10 +4040,12 @@
       } else if (tab === 'dust') {
         const achData = analyzeAchievements(cache, data);
         const wrap = document.createElement('div'); wrap.className = 'llist';
-        // Dedicated Achievements Auto-Scan button for Dust section
+        // Dedicated Achievements Auto-Scan + Auto-Claim toggle for Dust section
         const aScanBar = document.createElement('div'); aScanBar.className = 'lbar';
-        aScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'ach' ? 'stop' : ''}" title="While on Achievements screen, scans all category tabs for Stardust rewards">${scanning === 'ach' ? '⏹ Stop Achievement Scan' : '🔍 Auto-Scan Achievements'}</button>`;
+        aScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'ach' ? 'stop' : ''}" title="While on Achievements screen, scrolls through All to capture Stardust rewards">${scanning === 'ach' ? '⏹ Stop Achievement Scan' : '🔍 Auto-Scan Achievements'}</button>` +
+          `<button type="button" class="lbtn sm ${cfg.autoClaimAch ? 'pri' : ''}" id="pbl-ac-tog" title="Automatically claim completed achievements when Achievements opens or between Auto-Runs">Auto-Claim: ${cfg.autoClaimAch ? 'ON' : 'OFF'}</button>`;
         aScanBar.querySelector('button').onclick = runAchAutoScan;
+        aScanBar.querySelector('#pbl-ac-tog').onclick = () => { cfg.autoClaimAch = !cfg.autoClaimAch; save(); render(); };
         wrap.appendChild(aScanBar);
         // Stardust summary + 1-click Stardust Grind & Auto-Run buttons
         const grindActive = cfg.goalMode === 'stardust';
@@ -3698,6 +4151,12 @@
         pane.appendChild(wrap);
       } else if (tab === 'build') {
         const wrap = document.createElement('div'); wrap.className = 'llist';
+        // Dedicated Builds Auto-Scan bar
+        const bScanBar = document.createElement('div'); bScanBar.className = 'lbar';
+        bScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'builds' ? 'stop' : ''}" title="While on Builds / Build Plan screen, scans all builds & required items">${scanning === 'builds' ? '⏹ Stop Build Scan' : '🔍 Auto-Scan Builds'}</button>`;
+        bScanBar.querySelector('button').onclick = runBuildsAutoScan;
+        wrap.appendChild(bScanBar);
+
         const gRow = document.createElement('div'); gRow.className = 'lrow';
         gRow.innerHTML = `<span>Run Goal</span><select id="pbl-goal">
           <option value="auto">Auto Build Synergy (Phys/Spec/Lv8)</option>
@@ -3716,6 +4175,53 @@
           render();
         };
         wrap.appendChild(gRow);
+
+        // Optional Lab Auto-Upgrader + Complete Specific Build selector
+        const allBuilds = Object.values(cache.builds || {});
+        const labCard = document.createElement('div'); labCard.className = 'lcard ' + (cfg.autoLab ? 'tuned' : '');
+        labCard.innerHTML = `<div class="lcard-top"><b>🧪 Lab Auto-Upgrader (Optional)</b><span class="lacts">` +
+          `<button type="button" class="lbtn sm ${cfg.autoLab ? 'pri' : ''}" id="pbl-lab-tog">${cfg.autoLab ? 'ON ✓' : 'OFF'}</button>` +
+          `${isLabScreenOpen() ? '<button type="button" class="lbtn sm act" id="pbl-lab-now" title="Buy the top matching upgrade right now">Buy Next</button>' : ''}</span></div>` +
+          `<div class="lrow"><span>Strategy</span><select id="pbl-lab-mode">` +
+          `<option value="build_only">Complete Build Only (buy build items)</option>` +
+          `<option value="build_roi">Complete Build → then Best ROI</option>` +
+          `<option value="roi">Best ROI (Slots > Eco > DPS)</option>` +
+          `<option value="cheapest">Cheapest Affordable First</option></select></div>` +
+          `<div class="lrow" id="pbl-tb-row"><span>Build</span><select id="pbl-tbuild">${allBuilds.length ? allBuilds.map((b) => `<option value="${escHtml(b.id)}">${escHtml(b.name)} (${(b.items || []).length} items)</option>`).join('') : '<option value="">Open Builds screen to scan…</option>'}</select></div>`;
+        labCard.querySelector('#pbl-lab-tog').onclick = () => { cfg.autoLab = !cfg.autoLab; save(); render(); };
+        const buyNowBtn = labCard.querySelector('#pbl-lab-now');
+        if (buyNowBtn) buyNowBtn.onclick = () => { if (!buyNextLab()) log('Lab: no matching affordable upgrade found'); render(); };
+        const lmSel = labCard.querySelector('#pbl-lab-mode'); lmSel.value = cfg.labMode || 'build_roi';
+        lmSel.onchange = () => { cfg.labMode = lmSel.value; save(); render(); };
+        const tbSel = labCard.querySelector('#pbl-tbuild');
+        if (cfg.targetBuild && [...tbSel.options].some((o) => o.value === cfg.targetBuild)) tbSel.value = cfg.targetBuild;
+        else if (allBuilds.length) { cfg.targetBuild = allBuilds[0].id; tbSel.value = cfg.targetBuild; }
+        tbSel.onchange = () => { cfg.targetBuild = tbSel.value; save(); render(); };
+        labCard.querySelector('#pbl-tb-row').style.display = (lmSel.value === 'build_only' || lmSel.value === 'build_roi') ? 'flex' : 'none';
+
+        // Show Target Build item checklist + Lab availability
+        const activeBuild = cfg.targetBuild ? cache.builds?.[cfg.targetBuild] : null;
+        if (activeBuild && (lmSel.value === 'build_only' || lmSel.value === 'build_roi')) {
+          const items = activeBuild.items || [];
+          const missing = items.filter((it) => !it.owned || it.locked);
+          const needDust = missing.reduce((s, it) => s + (cache.lab?.[it.key]?.cost || it.cost || 0), 0);
+          const chk = document.createElement('div'); chk.className = 'ltags'; chk.style.marginTop = '3px';
+          chk.innerHTML = items.length
+            ? items.slice(0, 16).map((it) => {
+                const labIt = cache.lab?.[it.key];
+                const ok = it.owned && !it.locked;
+                const cost = labIt?.cost || it.cost || 0;
+                return `<span class="ltag ${ok ? 'ok' : cost ? 'dust' : 'warn'}">${ok ? '✓' : cost ? '🛒' : '🔒'} ${escHtml(it.name)}${!ok && cost ? ` (${cost})` : ''}</span>`;
+              }).join('')
+            : '<span class="lsub">Click this build on the Builds screen to scan its items.</span>';
+          labCard.appendChild(chk);
+          const sub = document.createElement('div'); sub.className = 'lsub';
+          sub.textContent = items.length
+            ? (missing.length ? `${missing.length} missing item(s)${needDust ? ` · Est. ${needDust.toLocaleString()} Dust` : ''}` : 'All scanned items in this build are unlocked ✓')
+            : '';
+          if (sub.textContent) labCard.appendChild(sub);
+        }
+        wrap.appendChild(labCard);
 
         let lastB = state.lastBuild;
         if (!lastB) { try { lastB = JSON.parse(localStorage.getItem(BUILD_KEY) || 'null'); } catch {} }
@@ -3742,20 +4248,26 @@
       const cardsOnScreen = findLeagueCardsDOM().length;
       const achOnScreen = findAchCardsDOM().length;
       const achOpen = isAchScreenOpen();
+      const bldOpen = isBuildScreenOpen();
+      const labOpen = isLabScreenOpen();
       L('pbl-note').textContent = scanning === 'league'
         ? 'Auto-scanning League cards…'
         : scanning === 'ach'
-          ? 'Auto-scanning Achievement tabs…'
-          : (achOpen || achOnScreen >= 3)
-            ? `Detected ${achOnScreen} achievements on screen (auto-scanned). Use "Auto-Scan Achievements" in ⭐ Dust to sweep all tabs.`
-            : cardsOnScreen >= 4
-              ? `Found ${cardsOnScreen} tiles on screen — use "Auto-Scan League" to harvest all live unlocks & progress.`
-              : data.allMons.length || Object.keys(cache.achs || {}).length
-                ? `Loaded ${data.allMons.length} Pokémon & ${Object.keys(cache.achs || {}).length} Achievements. Open League or Achievements anytime to auto-refresh.`
-                : 'Open "The League" or "Achievements" in the menu to auto-scan your live roster, challenges & Stardust.';
+          ? 'Auto-scanning Achievements (All)…'
+          : scanning === 'builds'
+            ? 'Auto-scanning Builds…'
+            : achOpen
+              ? `Achievements open (${achOnScreen} visible, auto-scanned).`
+              : bldOpen
+                ? `Builds screen open (${Object.keys(cache.builds || {}).length} build(s) scanned).`
+                : labOpen
+                  ? `Lab open (${Object.keys(cache.lab || {}).length} upgrade(s) scanned).`
+                  : cardsOnScreen >= 4
+                    ? `Found ${cardsOnScreen} tiles on screen — use "Auto-Scan League" to harvest all challenges.`
+                    : `Loaded: ${data.allMons.length} Pokémon · ${Object.keys(cache.achs || {}).length} Ach. · ${Object.keys(cache.builds || {}).length} Builds · ${Object.keys(cache.lab || {}).length} Lab.`;
     };
 
-    // Instant auto-scan whenever Achievements or The League opens (debounced MutationObserver, menu-only)
+    // Instant auto-scan whenever Achievements, The League, Builds, or Lab opens (debounced MutationObserver, menu-only)
     let mutTimer = null, lastAchToast = 0;
     const obs = new MutationObserver(() => {
       if (scanning || el.style.display === 'none') return;
@@ -3766,13 +4278,17 @@
         try {
           const ah = harvestAchDOM(cache);
           const lh = harvestLeagueDOM(cache);
-          if (ah || lh) {
+          const bh = harvestBuildsDOM(cache);
+          const uh = harvestLabDOM(cache);
+          if (ah || lh || bh || uh) {
             saveLeagueCache(cache);
             render();
             const tNow = performance.now();
             if (tNow - lastAchToast > 3000) {
               lastAchToast = tNow;
-              if (ah) log(`Auto-scanned ${ah} achievement(s) (total ${Object.keys(cache.achs || {}).length})`);
+              if (ah) log(`Auto-scanned ${ah} achievement(s)`);
+              else if (bh) log(`Auto-scanned ${bh} build(s)`);
+              else if (uh) log(`Auto-scanned ${uh} Lab upgrade(s)`);
               else if (lh) log(`Auto-scanned ${lh} League entry(s)`);
             }
           }
@@ -3787,10 +4303,10 @@
     L('pbl-scan').onclick = () => {
       harvestSaveAndBundle(cache);
       harvestAchSaveAndBundle(cache);
-      const domHits = harvestLeagueDOM(cache) + harvestAchDOM(cache);
+      const domHits = harvestLeagueDOM(cache) + harvestAchDOM(cache) + harvestBuildsDOM(cache) + harvestLabDOM(cache);
       saveLeagueCache(cache);
       render();
-      log(`Scan: ${Object.keys(cache.mons).length} Pokémon, ${Object.keys(cache.achs || {}).length} Achievements (${domHits} new)`);
+      log(`Scan: ${Object.keys(cache.mons).length} Mons, ${Object.keys(cache.achs || {}).length} Ach, ${Object.keys(cache.builds || {}).length} Builds, ${Object.keys(cache.lab || {}).length} Lab (+${domHits})`);
     };
     L('pbl-clear').onclick = () => {
       try { localStorage.removeItem(LEAGUE_KEY); } catch {}
@@ -3799,9 +4315,11 @@
       harvestAchSaveAndBundle(cache);
       harvestLeagueDOM(cache);
       harvestAchDOM(cache);
+      harvestBuildsDOM(cache);
+      harvestLabDOM(cache);
       saveLeagueCache(cache);
       render();
-      log('League & Achievement cache cleared & rescanned');
+      log('Planner cache cleared & rescanned');
     };
 
     // Header dragging (independent of #pb-bot)
