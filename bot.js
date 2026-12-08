@@ -1068,21 +1068,32 @@
     }
     if (m.querySelector('.pz-end')) return;      // Pause menu: never touch
     const visible = (b) => !b.disabled && b.style.opacity !== '0.45';  // Skip disabled/greyed-out buttons (unaffordable/maxed)
-    // Seal Challenge modal (before boss awakening): pick 1 seal (or 0 seals fallback) so boss HP stays killable.
-    // Must run BEFORE `take`, otherwise `take` clicks the big green button and awakens with all seals.
+    // Seal Challenge modal (before boss awakening): prefer highest seal count (all 3 seals), falling back to 0 seals / Later.
     const modalHeadTxt = (m.textContent || '').slice(0, 600);
     if (/挑战封印|唤醒|seal|sello|awaken|despertar/i.test(modalHeadTxt)) {
       const sbtns = [...m.querySelectorAll('button')].filter(visible);
-      const oneSeal = sbtns.find((b) => /带着\s*[1一]\s*个封印唤醒|despertar con\s*1\s*sello|awaken with\s*1\s*seal/i.test((b.textContent || '').trim()));
-      const noSeal = sbtns.find((b) => /不加封印唤醒|despertar sin sellos?|awaken without seals?/i.test((b.textContent || '').trim()));
-      const laterSeal = sbtns.find((b) => /以后再说|más tarde|later|esc$/i.test((b.textContent || '').trim()));
-      const pickSeal = oneSeal || noSeal || laterSeal;
+      let maxSealBtn = null, maxSeals = 0, anySealBtn = null, noSeal = null, laterSeal = null;
+      for (const b of sbtns) {
+        const st = (b.textContent || '').trim();
+        const sm = /带着\s*(\d+)\s*个封印唤醒|despertar con\s*(\d+)\s*sellos?|awaken with\s*(\d+)\s*seals?/i.exec(st);
+        if (sm) {
+          const n = +(sm[1] || sm[2] || sm[3] || 0);
+          if (n > maxSeals) { maxSeals = n; maxSealBtn = b; }
+        } else if (/带着.*封印唤醒|despertar con.*sello|awaken with.*seal/i.test(st)) {
+          anySealBtn = b;
+        } else if (/不加封印唤醒|despertar sin sellos?|awaken without seals?/i.test(st)) {
+          noSeal = b;
+        } else if (/以后再说|más tarde|later|esc$/i.test(st)) {
+          laterSeal = b;
+        }
+      }
+      const pickSeal = maxSealBtn || anySealBtn || noSeal || laterSeal;
       if (pickSeal) {
         if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }
         if (now - state.modalSeen > 600) {
           state.modalSeen = now;
           pickSeal.click();
-          log(oneSeal ? 'Seal Challenge: awakening with 1 seal' : noSeal ? 'Seal Challenge: awakening with 0 seals' : 'Seal Challenge: skipped');
+          log(maxSealBtn ? `Seal Challenge: awakening with ${maxSeals} seal(s)` : anySealBtn ? 'Seal Challenge: awakening with seals' : noSeal ? 'Seal Challenge: awakening with 0 seals' : 'Seal Challenge: skipped');
         }
         return;
       }

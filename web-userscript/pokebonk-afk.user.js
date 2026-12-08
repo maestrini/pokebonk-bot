@@ -1025,28 +1025,34 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         const pick = [...document.querySelectorAll(".modal button")].find((b) => /拾取|Pick up|Recoger/i.test(b.textContent) && b.className.includes("green"));
         if (pick) { pick.click(); pbToastOnce('pickup', 6000, '🎁 Item modal: auto-picked up', '#7ec8ff'); }
       }
-      // d) Seal challenge modal (before awakening boss): pick exactly 1 seal (or 0 seals fallback)
-      //    Each seal adds +30% boss HP; 1 seal keeps boss killable while earning bonus rewards.
+      // d) Seal challenge modal (before awakening boss): prefer highest seal count (all 3 seals), falling back to 0 seals / Later.
       var sealTxt = '';
       try { sealTxt = (mEl.textContent || '').slice(0, 600); } catch (e) {}
-      if (/挑战封印|唤醒|seal/i.test(sealTxt)) {
+      if (/挑战封印|唤醒|seal|sello|awaken|despertar/i.test(sealTxt)) {
         var sbtns = mEl.querySelectorAll('button');
-        var oneSealBtn = null, noSealBtn = null, laterSeal = null;
+        var maxSealBtn = null, maxSeals = 0, anySealBtn = null, noSealBtn = null, laterSeal = null;
         for (var si = 0; si < sbtns.length; si++) {
+          if (sbtns[si].disabled) continue;
           var st = (sbtns[si].textContent || '').trim();
-          // Exactly 1 seal (Chinese / Spanish / English)
-          if (/带着\s*[1一]\s*个封印唤醒|despertar con\s*1\s*sello|awaken with\s*1\s*seal/i.test(st)) oneSealBtn = sbtns[si];
-          // 0 seals (fallback)
-          else if (/不加封印唤醒|despertar sin sellos|awaken without seals|despertar sin sello/i.test(st)) noSealBtn = sbtns[si];
-          else if (/以后再说|más tarde|later|esc$/i.test(st)) laterSeal = sbtns[si];
+          var sm = /带着\s*(\d+)\s*个封印唤醒|despertar con\s*(\d+)\s*sellos?|awaken with\s*(\d+)\s*seals?/i.exec(st);
+          if (sm) {
+            var sn = +(sm[1] || sm[2] || sm[3] || 0);
+            if (sn > maxSeals) { maxSeals = sn; maxSealBtn = sbtns[si]; }
+          } else if (/带着.*封印唤醒|despertar con.*sello|awaken with.*seal/i.test(st)) {
+            anySealBtn = sbtns[si];
+          } else if (/不加封印唤醒|despertar sin sellos?|awaken without seals?/i.test(st)) {
+            noSealBtn = sbtns[si];
+          } else if (/以后再说|más tarde|later|esc$/i.test(st)) {
+            laterSeal = sbtns[si];
+          }
         }
-        var sealBtn = oneSealBtn || noSealBtn;
+        var sealBtn = maxSealBtn || anySealBtn || noSealBtn;
         if (sealBtn) {
-          var sealLabel = oneSealBtn ? '1 seal' : 'no seals';
-          pbToastOnce('seal', 8000, '⚔ Seal Challenge: awakening with ' + sealLabel + ' (capping boss HP)', '#ff9f43');
+          var sealLabel = maxSealBtn ? (maxSeals + ' seal(s)') : anySealBtn ? 'all seals' : 'no seals';
+          pbToastOnce('seal', 8000, '⚔ Seal Challenge: awakening with ' + sealLabel, '#ff9f43');
           try { sealBtn.click(); } catch (e) {}
           return;
-        } else if (laterSeal && /挑战封印|seal/i.test(sealTxt)) {
+        } else if (laterSeal && /挑战封印|seal|sello/i.test(sealTxt)) {
           // No seals available -> skip
           pbToastOnce('sealSkip', 5000, '⚔ Seal Challenge: no seals available, skipping', '#8d99ae');
           try { laterSeal.click(); } catch (e) {}
