@@ -90,6 +90,7 @@
   };
   let cfg = { ...defaults };                     // Active config initialized from defaults
   try { Object.assign(cfg, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch {} // Load saved settings over defaults
+  cfg.autoPlan = null;                           // Never auto-start menu navigation or scanning on launch; only on explicit Auto-Run click
   if (cfg.xpW === 4 && !cfg.xpWSet) cfg.xpW = 2;
   if (cfg.fightW === 6 && !cfg.fightWSet) cfg.fightW = 3;  // Migrate old defaults (fightW 6->3, xpW 4->2) unless user customized them
   const save = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(cfg)); } catch {} }; // Persist settings to localStorage
@@ -1610,7 +1611,7 @@
       //   When cfg.autoPlan ('league' | 'stardust') is active:
       //   1) Optional post-run Auto-Claim Achievements -> 2) Optional post-run Lab Auto-Upgrader -> 3) Recompute next suggestion -> 4) Launch Casual/Classic match.
       const wantMenuAuto = cfg.autoRestart || !!cfg.autoPlan;
-      if (!run && wantMenuAuto && !state.restartTimer && now - (state.autoStartAt || 0) > 850) {
+      if (!run && wantMenuAuto && !state.scanningAll && !state.restartTimer && now - (state.autoStartAt || 0) > 850) {
         const isVis = (el) => !!el && el.offsetParent !== null && !el.disabled && !el.closest('#pb-bot, #pb-league');
         const clickMenuBack = (why) => {
           const back = [...document.querySelectorAll('button')].find((b) => isVis(b) && (/^(back|menu|main menu|close|exit|volver|menú|cerrar|返回|主菜单|关闭|✕|×)$/i.test((b.innerText || '').trim()) || /\bback\b|\bclose\b/.test(String(b.className || '').toLowerCase())));
@@ -1693,15 +1694,22 @@
         }
         const plan = cfg.autoPlan ? state.autoPlanTarget : null;
         const flow = [
-          // 1) Main Menu -> Play
-          ['button.mm-item.play', null],
-          // 2) Mode Select -> Classic / Casual (explicitly never Ranked / Co-op / Duel)
+          // 1) Main Menu -> Play (pause ~1s afterward so Mode Hub finishes mounting before clicking Classic)
           { action: () => {
-            const pills = [...document.querySelectorAll('.mh-pill, button')].filter((b) => isVis(b) && /经典模式|clásico|classic|casual|unranked/i.test((b.innerText || '').replace(/\n/g, ' ')) && !/ranked|clasificatoria|排位|co-?op|duel/i.test(b.innerText || ''));
-            const pill = pills.find((b) => b.classList.contains('mh-pill')) || (document.querySelector('.mh-pill') ? pills[0] : null);
-            if (!pill || pill.classList.contains('on') || pill.classList.contains('active')) return false;
+            const p = [...document.querySelectorAll('button.mm-item.play')].find(isVis);
+            if (!p) return false;
+            p.click();
+            state.autoStartAt = now + 250; // Extra pause (~1.1s total) before clicking Classic
+            log('Auto-start: Play');
+            return true;
+          } },
+          // 2) Mode Select -> Classic Mode (explicitly never Ranked / Co-op / Duel; click even if highlighted .on since .mh-pill navigates into Classic)
+          { action: () => {
+            const pill = [...document.querySelectorAll('.mh-pill')].find((b) => isVis(b) && /经典模式|clásico|classic/i.test((b.innerText || '').replace(/\n/g, ' ')) && !/ranked|clasificatoria|排位|co-?op|duel/i.test(b.innerText || ''));
+            if (!pill) return false;
             pill.click();
-            log('Auto-start: Classic / Casual mode');
+            state.autoStartAt = now + 250; // Pause (~1.1s total) for Classic screen to mount
+            log('Auto-start: Classic mode');
             return true;
           } },
           // 3) Optional Map / Region selection if suggested by League / Dust planner
@@ -3483,7 +3491,7 @@
       <div class="lbody">
         <div class="lstats" id="pbl-stats"></div>
         <div class="lbar">
-          <button type="button" class="lbtn pri" id="pbl-scan" title="Quick-scan save data & current screen">Scan Save & Screen</button>
+          <button type="button" class="lbtn pri" id="pbl-scan" title="Auto-cycle Achievements, Lab, Builds, and The League (before Classic match) and return to menu">🔍 Scan All Screens</button>
           <button type="button" class="lbtn sm" id="pbl-clear" title="Clear scan cache & rescan live">↺</button>
         </div>
         <div class="ltabs" id="pbl-tabs">
@@ -3503,10 +3511,256 @@
     harvestSaveAndBundle(cache);
     harvestAchSaveAndBundle(cache);
     saveLeagueCache(cache);
-    let scanning = null;                         // null | 'league' | 'ach'
+    let scanning = null;                         // null | 'league' | 'ach' | 'builds' | 'all'
+    let scanStage = '';                          // Current stage label during Scan All Screens
+    let scanRunId = 0;
     let query = '';
     let dustQuery = '';
     let pickerKind = cfg.leagueGoal?.kind || 'all_league';
+
+    // Full automated multi-screen scanner: Achievements -> Lab -> Builds -> The League (before Classic match) -> Main Menu
+    // Runs ONLY on explicit user click or when Auto-Run is started without scanned data (never on startup).
+    const runScanAllScreens = (onComplete = null) => {
+      if (scanning === 'all') {
+        scanning = null; state.scanningAll = false; scanStage = ''; scanRunId++;
+        saveLeagueCache(cache); render();
+        log('Scan All Screens stopped');
+        return;
+      }
+      if (scanning) return;
+      const myId = ++scanRunId;
+      scanning = 'all';
+      state.scanningAll = true;
+      scanStage = 'Init';
+      harvestSaveAndBundle(cache);
+      harvestAchSaveAndBundle(cache);
+      render();
+
+      const alive = () => scanning === 'all' && myId === scanRunId && el.style.display !== 'none';
+      const isVisBtn = (b) => !!b && b.offsetParent !== null && !b.disabled && !b.closest('#pb-bot, #pb-league');
+      const findMenuBtn = (re) => [...document.querySelectorAll('button, [role="button"]')].find((b) => isVisBtn(b) && re.test((b.innerText || '').replace(/\n/g, ' ').trim()));
+      const findBackBtn = () => [...document.querySelectorAll('button')].find((b) => {
+        if (!isVisBtn(b)) return false;
+        const t = (b.innerText || '').trim();
+        const cls = String(b.className || '').toLowerCase();
+        if (/start|launch|play|empezar|出发/i.test(t)) return false;
+        return /^(back|menu|main menu|close|exit|volver|menú|cerrar|返回|主菜单|关闭|✕|×|←)$/i.test(t) || /\bback\b|\bclose\b/.test(cls);
+      });
+
+      const finishAll = (msg) => {
+        if (myId !== scanRunId) return;
+        scanning = null; state.scanningAll = false; scanStage = '';
+        saveLeagueCache(cache);
+        render();
+        log(msg || `Scan All done: ${Object.keys(cache.mons).length} Mons · ${Object.keys(cache.achs || {}).length} Ach · ${Object.keys(cache.builds || {}).length} Builds · ${Object.keys(cache.lab || {}).length} Lab`);
+        if (typeof onComplete === 'function') { try { onComplete(); } catch {} }
+      };
+
+      const toMainMenu = (cb, tries = 5) => {
+        if (!alive()) return;
+        if (document.querySelector('button.mm-item.play')?.offsetParent) { setTimeout(() => { if (alive()) cb(); }, 250); return; }
+        if (tries <= 0) { cb(); return; }
+        const bk = findBackBtn();
+        if (bk) { try { bk.click(); } catch {} setTimeout(() => toMainMenu(cb, tries - 1), 480); }
+        else setTimeout(() => toMainMenu(cb, tries - 1), 350);
+      };
+
+      const scrollAndHarvest = (root, harvestFn, onDone) => {
+        if (!alive()) return;
+        try { harvestFn(cache); } catch {}
+        const scroller = findAchScroller(root);
+        if (!scroller) { onDone(); return; }
+        const origTop = scroller.scrollTop;
+        let pos = 0, hops = 0;
+        const stepH = Math.max(120, Math.floor(scroller.clientHeight * 0.75));
+        const tickScroll = () => {
+          if (!alive() || !scroller.isConnected) { onDone(); return; }
+          scroller.scrollTop = pos;
+          setTimeout(() => {
+            if (!alive()) return;
+            try { harvestFn(cache); } catch {}
+            const maxTop = scroller.scrollHeight - scroller.clientHeight;
+            if (pos >= maxTop || hops >= 36) {
+              try { scroller.scrollTop = origTop; } catch {}
+              onDone();
+              return;
+            }
+            pos = Math.min(maxTop, pos + stepH);
+            hops++;
+            tickScroll();
+          }, 70);
+        };
+        tickScroll();
+      };
+
+      // Stage 1: Achievements ("All" filter + smooth scroll)
+      const stageAch = () => {
+        if (!alive()) return;
+        scanStage = 'Achievements'; render();
+        toMainMenu(() => {
+          const btn = findMenuBtn(/achievements?|logros?|成就|troph/i);
+          if (!btn) { stageLab(); return; }
+          try { btn.click(); } catch {}
+          setTimeout(() => {
+            if (!alive()) return;
+            const root = findAchContainer();
+            if (!root) { stageLab(); return; }
+            const tabs = findAchTabsDOM(root);
+            const allTab = tabs.find((t) => /^(all|todos|todas|全部|所有)(\s*[\(\[]?\d+[\)\]]?)?$/i.test((t.innerText || '').trim()));
+            const onAll = allTab && (/\bon\b|\bactive\b|\bsel/.test(String(allTab.className || '').toLowerCase()) || allTab.getAttribute('aria-selected') === 'true');
+            const doScroll = () => scrollAndHarvest(findAchContainer() || root, harvestAchDOM, () => {
+              saveLeagueCache(cache); render();
+              toMainMenu(stageLab);
+            });
+            if (allTab && allTab.isConnected && !onAll) { try { allTab.click(); } catch {} setTimeout(doScroll, 220); }
+            else doScroll();
+          }, 550);
+        });
+      };
+
+      // Stage 2: Lab
+      const stageLab = () => {
+        if (!alive()) return;
+        scanStage = 'Lab'; render();
+        toMainMenu(() => {
+          const btn = findMenuBtn(/\blab\b|laboratory|laboratorio|实验室|upgrades?/i);
+          if (!btn) { stageBuilds(); return; }
+          try { btn.click(); } catch {}
+          setTimeout(() => {
+            if (!alive()) return;
+            const root = findLabContainer();
+            if (!root) { toMainMenu(stageBuilds); return; }
+            scrollAndHarvest(root, harvestLabDOM, () => {
+              saveLeagueCache(cache); render();
+              toMainMenu(stageBuilds);
+            });
+          }, 550);
+        });
+      };
+
+      // Stage 3: Builds / Build Plan
+      const stageBuilds = () => {
+        if (!alive()) return;
+        scanStage = 'Builds'; render();
+        toMainMenu(() => {
+          const btn = findMenuBtn(/build\s*plans?|builds?|loadouts?|构筑|配装/i);
+          if (!btn) { stageLeague(); return; }
+          try { btn.click(); } catch {}
+          setTimeout(() => {
+            if (!alive()) return;
+            const root = findBuildContainer();
+            if (!root) { toMainMenu(stageLeague); return; }
+            try { harvestBuildsDOM(cache); } catch {}
+            const tabs = findBuildTabsDOM(root);
+            if (tabs.length < 2) { saveLeagueCache(cache); render(); toMainMenu(stageLeague); return; }
+            let bi = 0;
+            const stepB = () => {
+              if (!alive() || bi >= tabs.length || !isBuildScreenOpen()) {
+                saveLeagueCache(cache); render();
+                toMainMenu(stageLeague);
+                return;
+              }
+              const tb = tabs[bi++];
+              try { if (tb.isConnected) tb.click(); } catch {}
+              setTimeout(() => {
+                if (!alive()) return;
+                try { harvestBuildsDOM(cache); } catch {}
+                setTimeout(stepB, 90);
+              }, 150);
+            };
+            stepB();
+          }, 550);
+        });
+      };
+
+      // Stage 4: The League (direct League menu OR via Play -> Casual/Classic pre-match screen — never clicks Start Run)
+      const stageLeague = () => {
+        if (!alive()) return;
+        scanStage = 'League'; render();
+        const scanVisibleLeagueCards = () => {
+          if (!alive()) return;
+          try { harvestLeagueDOM(cache); } catch {}
+          const allCards = findLeagueCardsDOM();
+          if (!allCards.length) { toMainMenu(() => finishAll()); return; }
+          const isCardLocked = (c) => {
+            const cls = String(c.className || '').toLowerCase();
+            const txt = (c.innerText || '');
+            return /\block|gray|grey|dim|unowned|missing/.test(cls) || c.dataset?.locked === 'true' || txt.includes('🔒') || /locked|bloqueado|未解锁/i.test(txt) || parseFloat(getComputedStyle(c).opacity) < 0.72;
+          };
+          const locked = allCards.filter(isCardLocked);
+          const queue = locked.length ? locked : allCards.slice(0, 40);
+          let li = 0;
+          const stepL = () => {
+            if (!alive() || li >= queue.length) {
+              saveLeagueCache(cache); render();
+              toMainMenu(() => finishAll());
+              return;
+            }
+            const card = queue[li++];
+            const snap = snapshotDetailCandidates();
+            try { if (card.isConnected) card.click(); } catch {}
+            setTimeout(() => {
+              if (!alive()) return;
+              try { harvestLeagueDOM(cache, snap, card); } catch {}
+              if (li % 5 === 0) render();
+              setTimeout(stepL, 45);
+            }, 55);
+          };
+          stepL();
+        };
+
+        toMainMenu(() => {
+          // 1) Try direct League button if present on Main Menu
+          const directLeague = findMenuBtn(/the\s*league|\bleague\b|\bliga\b|联盟/i);
+          if (directLeague) {
+            try { directLeague.click(); } catch {}
+            setTimeout(scanVisibleLeagueCards, 600);
+            return;
+          }
+          // 2) Otherwise navigate Play -> (pause & wait for Mode Hub) -> Classic Mode (pre-match League/starter roster, never starting the match)
+          const playBtn = document.querySelector('button.mm-item.play');
+          if (!playBtn || !isVisBtn(playBtn)) { finishAll(); return; }
+          try { playBtn.click(); } catch {}
+          // Poll up to ~3.5s after clicking Play so the Mode Hub animation finishes before clicking Classic
+          const waitForClassic = (tries = 14) => {
+            if (!alive()) return;
+            const classicBtn = [...document.querySelectorAll('.mh-pill')].find((b) => isVisBtn(b) && /经典模式|clásico|classic/i.test((b.innerText || '').replace(/\n/g, ' ')) && !/ranked|clasificatoria|排位|co-?op|duel/i.test(b.innerText || ''));
+            if (!classicBtn) {
+              if (tries > 0) { setTimeout(() => waitForClassic(tries - 1), 250); return; }
+              scanVisibleLeagueCards();
+              return;
+            }
+            // Brief settle pause before clicking Classic so the transition registers cleanly
+            setTimeout(() => {
+              if (!alive()) return;
+              try { if (classicBtn.isConnected) classicBtn.click(); } catch {}
+              // Poll up to ~3.5s for the League / starter cards to appear (never clicking Start Run)
+              const waitForCards = (ctries = 14) => {
+                if (!alive()) return;
+                if (findLeagueCardsDOM().length >= 3) { setTimeout(scanVisibleLeagueCards, 300); return; }
+                // If Classic pill is still on screen after ~750ms (first click only focused/selected it), click it a 2nd time
+                if (ctries === 11) {
+                  const stillPill = [...document.querySelectorAll('.mh-pill')].find((b) => isVisBtn(b) && /经典模式|clásico|classic/i.test((b.innerText || '').replace(/\n/g, ' ')) && !/ranked|clasificatoria|排位|co-?op|duel/i.test(b.innerText || ''));
+                  if (stillPill) { try { stillPill.click(); } catch {} }
+                }
+                if (ctries > 0) { setTimeout(() => waitForCards(ctries - 1), 250); return; }
+                const openRoster = [...document.querySelectorAll('button')].find((b) => isVisBtn(b) && !b.classList.contains('red') && /league|roster|starter|partner|select|choose|pok[eé]mon|next|continue/i.test(b.innerText || '') && !/start|launch|play|empezar|出发/i.test(b.innerText || ''));
+                if (openRoster) {
+                  try { openRoster.click(); } catch {}
+                  setTimeout(scanVisibleLeagueCards, 700);
+                } else {
+                  scanVisibleLeagueCards();
+                }
+              };
+              setTimeout(() => waitForCards(14), 300);
+            }, 350);
+          };
+          setTimeout(() => waitForClassic(14), 450);
+        });
+      };
+
+      stageAch();
+    };
 
     const runLeagueAutoScan = () => {
       if (scanning === 'league') { scanning = null; render(); return; }
@@ -3750,6 +4004,7 @@
         state.autoPlanTarget = null;
         state.autoPlanRecomputed = false;
         state.autoPickedStarter = null;
+        if (scanning === 'all') { scanning = null; state.scanningAll = false; scanStage = ''; scanRunId++; }
         if (state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; }
         applyLeagueTune(null, syncBot);
         save(); if (typeof syncBot === 'function') syncBot();
@@ -3759,9 +4014,25 @@
       }
       cfg.autoPlan = mode;
       cfg.autoRestart = true;
-      state.autoPlanRecomputed = true;
       state.autoPickedStarter = null;
       state.autoStartAt = 0;
+      // Only auto-scan all screens if Auto-Run is missing the scanned data it needs
+      const needScan = (mode === 'league' && Object.keys(cache.mons || {}).length < 5)
+        || (mode === 'stardust' && Object.keys(cache.achs || {}).length < 3)
+        || (cfg.autoLab && Object.keys(cache.lab || {}).length < 2);
+      if (needScan && !scanning) {
+        state.autoPlanRecomputed = false;
+        save(); if (typeof syncBot === 'function') syncBot();
+        log(`Auto-Run (${mode}): scanning missing screens first…`);
+        runScanAllScreens(() => {
+          if (cfg.autoPlan !== mode) return;
+          state.autoPlanRecomputed = true;
+          recomputeAutoPlan();
+          state.autoStartAt = 0;
+        });
+        return;
+      }
+      state.autoPlanRecomputed = true;
       recomputeAutoPlan();
       save();
       if (typeof syncBot === 'function') syncBot();
@@ -3785,8 +4056,8 @@
       if (cfg.autoPlan) {
         const ap = state.autoPlanTarget;
         const lbl = cfg.autoPlan === 'stardust' ? 'Stardust Auto-Run' : 'League Auto-Run';
-        const sub = ap ? `Next: ${ap.partner || 'Current'}${ap.map ? ` · ${ap.map}` : ''}${ap.diff ? ` (${ap.diff})` : ''} → ${ap.title}` : 'Entering Casual match…';
-        L('pbl-tgt').innerHTML = `<div class="ltgt" style="background:rgba(90,55,150,.22);border-color:rgba(155,114,242,.55)"><div><b>🔄 ${lbl} (Casual)</b><br>${escHtml(sub.slice(0, 100))}</div><button type="button" class="lbtn sm stop" id="pbl-stop-ap">Stop</button></div>`;
+        const sub = state.scanningAll ? `Scanning ${scanStage || 'screens'} before launching Classic match…` : (ap ? `Next: ${ap.partner || 'Current'}${ap.map ? ` · ${ap.map}` : ''}${ap.diff ? ` (${ap.diff})` : ''} → ${ap.title}` : 'Entering Classic match…');
+        L('pbl-tgt').innerHTML = `<div class="ltgt" style="background:rgba(90,55,150,.22);border-color:rgba(155,114,242,.55)"><div><b>🔄 ${lbl} (Classic)</b><br>${escHtml(sub.slice(0, 100))}</div><button type="button" class="lbtn sm stop" id="pbl-stop-ap">Stop</button></div>`;
         L('pbl-stop-ap').onclick = () => toggleAutoPlan(cfg.autoPlan);
       } else if (cfg.leagueTarget) {
         L('pbl-tgt').innerHTML = `<div class="ltgt"><div><b>Tuned: ${escHtml(cfg.leagueTarget.name)}</b><br>${escHtml((cfg.leagueTarget.partner ? `Play ${cfg.leagueTarget.partner} · ` : '') + (cfg.leagueTarget.reqText || cfg.leagueTarget.goalMode)).slice(0, 92)}</div><button type="button" class="lbtn sm" id="pbl-clr-tgt">Clear</button></div>`;
@@ -4245,26 +4516,33 @@
         pane.appendChild(wrap);
       }
 
+      const scanBtn = L('pbl-scan');
+      if (scanBtn) {
+        scanBtn.textContent = scanning === 'all' ? `⏹ Stop (${scanStage || 'Scan'})` : '🔍 Scan All Screens';
+        scanBtn.className = 'lbtn ' + (scanning === 'all' ? 'stop' : 'pri');
+      }
       const cardsOnScreen = findLeagueCardsDOM().length;
       const achOnScreen = findAchCardsDOM().length;
       const achOpen = isAchScreenOpen();
       const bldOpen = isBuildScreenOpen();
       const labOpen = isLabScreenOpen();
-      L('pbl-note').textContent = scanning === 'league'
-        ? 'Auto-scanning League cards…'
-        : scanning === 'ach'
-          ? 'Auto-scanning Achievements (All)…'
-          : scanning === 'builds'
-            ? 'Auto-scanning Builds…'
-            : achOpen
-              ? `Achievements open (${achOnScreen} visible, auto-scanned).`
-              : bldOpen
-                ? `Builds screen open (${Object.keys(cache.builds || {}).length} build(s) scanned).`
-                : labOpen
-                  ? `Lab open (${Object.keys(cache.lab || {}).length} upgrade(s) scanned).`
-                  : cardsOnScreen >= 4
-                    ? `Found ${cardsOnScreen} tiles on screen — use "Auto-Scan League" to harvest all challenges.`
-                    : `Loaded: ${data.allMons.length} Pokémon · ${Object.keys(cache.achs || {}).length} Ach. · ${Object.keys(cache.builds || {}).length} Builds · ${Object.keys(cache.lab || {}).length} Lab.`;
+      L('pbl-note').textContent = scanning === 'all'
+        ? `Scanning all screens: ${scanStage}…`
+        : scanning === 'league'
+          ? 'Auto-scanning League cards…'
+          : scanning === 'ach'
+            ? 'Auto-scanning Achievements (All)…'
+            : scanning === 'builds'
+              ? 'Auto-scanning Builds…'
+              : achOpen
+                ? `Achievements open (${achOnScreen} visible, auto-scanned).`
+                : bldOpen
+                  ? `Builds screen open (${Object.keys(cache.builds || {}).length} build(s) scanned).`
+                  : labOpen
+                    ? `Lab open (${Object.keys(cache.lab || {}).length} upgrade(s) scanned).`
+                    : cardsOnScreen >= 4
+                      ? `Found ${cardsOnScreen} tiles on screen — use "Auto-Scan League" to harvest all challenges.`
+                      : `Loaded: ${data.allMons.length} Pokémon · ${Object.keys(cache.achs || {}).length} Ach. · ${Object.keys(cache.builds || {}).length} Builds · ${Object.keys(cache.lab || {}).length} Lab.`;
     };
 
     // Instant auto-scan whenever Achievements, The League, Builds, or Lab opens (debounced MutationObserver, menu-only)
@@ -4300,14 +4578,7 @@
     // Tab & button handlers
     L('pbl-tog').onclick = () => { cfg.leagueOpen = !cfg.leagueOpen; save(); render(); };
     el.querySelectorAll('.ltab').forEach((b) => { b.onclick = () => { cfg.leagueTab = b.dataset.tab; save(); render(); }; });
-    L('pbl-scan').onclick = () => {
-      harvestSaveAndBundle(cache);
-      harvestAchSaveAndBundle(cache);
-      const domHits = harvestLeagueDOM(cache) + harvestAchDOM(cache) + harvestBuildsDOM(cache) + harvestLabDOM(cache);
-      saveLeagueCache(cache);
-      render();
-      log(`Scan: ${Object.keys(cache.mons).length} Mons, ${Object.keys(cache.achs || {}).length} Ach, ${Object.keys(cache.builds || {}).length} Builds, ${Object.keys(cache.lab || {}).length} Lab (+${domHits})`);
-    };
+    L('pbl-scan').onclick = () => runScanAllScreens();
     L('pbl-clear').onclick = () => {
       try { localStorage.removeItem(LEAGUE_KEY); } catch {}
       cache = loadLeagueCache();
