@@ -61,6 +61,8 @@
     bossAtMin: 4,         // Minutes remaining in zone when boss summoning begins (10 = immediately, 4 = default)
     bossSeals: 3,         // Number of Challenge Seals to awaken boss with (0, 1, 2, or 3)
     portal: true,         // Enter portal once available
+    stayAtPortal: false,  // Stay in the map as long as possible: camp at portal after clearing until HP <= portalLeaveHp%
+    portalLeaveHp: 40,    // HP % threshold to stop camping and immediately enter the portal
     enterOvertime: false, // Enter Overtime after Sanctuary boss instead of leaving/ending the run
     autoRestart: false,   // Auto-start next run after run ends
     autoDifficulty: true, // Auto-select highest unlocked difficulty (Normal/Hard/Nightmare) on main menu auto-start
@@ -181,8 +183,8 @@
   const purpleOk = (run) => !!cfg.usePurpleAltars && !isFinal(run); // Golden & purple altars: controlled by usePurpleAltars toggle
   function objectWeight(run, o) {                // Weight for map interactables (0 = ignore)
     if (!o || (o.used && o.kind !== 'portal')) return 0;      // Skip already-used objects (except portals)
-    const seen = state.visited.get(o);                        // Cooldown for interacted objects: NPCs once per stage; Bill 60s; portals 1.5s; others 4s
-    if (seen && performance.now() - seen < (o.kind === 'bill' ? 60000 : NPC_KINDS.has(o.kind) ? Infinity : o.kind === 'portal' ? 1500 : 4000)) return 0; // Chests retry after 4s (1.7s open cooldown); portals retry after 1.5s (requires 2 presses if unopened Great Balls are nearby)
+    const seen = state.visited.get(o);                        // Cooldown for interacted objects: NPCs once per stage; Bill 60s; portals 1.5s (0.5s when escaping); others 4s
+    if (seen && performance.now() - seen < (o.kind === 'bill' ? 60000 : NPC_KINDS.has(o.kind) ? Infinity : o.kind === 'portal' ? (state.portalEscape ? 500 : 1500) : 4000)) return 0; // Chests retry after 4s (1.7s open cooldown); portals retry fast when escaping (requires 2 presses if unopened Great Balls are nearby)
     const ia = run.interactables, gold = run.gold || 0, hp = run.player.hp / run.player.maxHp;
     if (o.kind === 'bonk' || o.data?.lead) return cfg.getMeta ? 16 : 0;         // Meta resources: Bonk tokens, quest leads
     switch (o.kind) {
@@ -207,8 +209,8 @@
       case 'rhydon': return cfg.risky && hp > 0.6 ? 14 : 0;                     // Rhydon
       case 'boss': case 'shrine':                                               // Summon boss
         return cfg.bossAt3 && !run.bossSpawned && bossTime(run) ? 9 : 0;
-      case 'portal':                                                            // Portal
-        return cfg.portal ? 6 : 0;
+      case 'portal':                                                            // Portal (ignored while camping at portal until HP drops below portalLeaveHp%)
+        return cfg.portal && (!cfg.stayAtPortal || state.portalEscape) ? 6 : 0;
       case 'ditto': return cfg.useNpc && run.player.items?.size ? 14 : 0;       // Ditto: duplicate an item (only if holding items)
       case 'meowth': return cfg.useNpc ? 14 : 0;                                // Meowth shop: buy affordable items
       case 'dojo': return cfg.useNpc && (run.player.level || 0) >= 30 ? 15 : 0; // Dojo challenge: lv 30+ only
@@ -336,10 +338,34 @@
       return [ux, uz];
     }
 
+    // ---- Stay at Portal (farm as long as possible until HP <= portalLeaveHp%) ----
+    const ia0 = run.interactables;
+    const portalObj = cfg.portal && run.stageCleared ? (ia0?.list || []).find((o) => o.kind === 'portal' && !o.used) : null;
+    if (!run.stageCleared || !portalObj) { state.portalEscape = false; state.portalCamp = false; }
+    else if (cfg.stayAtPortal) {
+      if (!state.portalEscape && hp * 100 <= cfg.portalLeaveHp) {
+        state.portalEscape = true;
+        state.portalCamp = false;
+        log(`HP ${Math.round(hp * 100)}% <= ${cfg.portalLeaveHp}%, leaving via portal!`);
+      }
+      // Emergency portal exit: override low-HP flee and rush straight into the portal
+      if (state.portalEscape) {
+        const pdx = portalObj.x - p.x, pdz = portalObj.z - p.z, pd = Math.hypot(pdx, pdz) || 1;
+        info.escaping = true;
+        state.target = 'portal';
+        // Slight dodging only while far from portal; within 4m push straight onto the portal so enemies can't body-block exit
+        const dodgeK = pd > 4 ? 0.5 : 0;
+        const dx = pdx / pd + rx * dodgeK, dz = pdz / pd + rz * dodgeK;
+        const len = Math.hypot(dx, dz);
+        return len > 1e-3 ? [dx / len, dz / len] : null;
+      }
+    }
+
     // ---- Survival protection: HP below threshold with nearby enemies -> drop all goals, heal or flee ----
     const lim0 = run.terrain?.walkLim || 1e9;
     const fleeAt = bossIdx >= 0 ? Math.max(cfg.fleeHp, 45) : cfg.fleeHp; // Start fleeing at >=45% HP during boss fights
-    if (cfg.flee && hp < fleeAt / 100 && nearD < 15) {
+    const effFleeAt = state.portalCamp ? Math.min(fleeAt, cfg.portalLeaveHp) : fleeAt; // While camping at portal, let portalLeaveHp exit before fleeing away
+    if (cfg.flee && hp < effFleeAt / 100 && nearD < 15) {
       info.fleeing = true;
       if (state.altar) banAltar(state.altar.o, 'low HP, fleeing');  // Abandon altar charge if fleeing
       // 1) Safe heal pickup (heal orb / berry with no nearby enemies) within 25m -> go grab it
@@ -380,8 +406,8 @@
     // Priority 2: Summon boss at 3 min left / enter portal after boss -> skip ult dive and altars
     const billObj = cfg.useNpc && (run.stageTime || 0) < 560 && fuseReady(run) ?
       (run.interactables?.list || []).find((o) => o.kind === 'bill' && objectWeight(run, o) > 0) : null; // Moves ready to fuse and Bill's Machine is on the map
-    const urgent = !!billObj || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned) ||
-      (cfg.portal && run.stageCleared && state.clearedAt && performance.now() - state.clearedAt > 15000);
+    const urgent = !!billObj || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned) || state.portalCamp || state.portalEscape ||
+      (cfg.portal && !cfg.stayAtPortal && run.stageCleared && state.clearedAt && performance.now() - state.clearedAt > 15000);
 
     // ---- Priority 3: Ultimate dive: when Ult is ready and HP is healthy -> dive into densest cluster (fired in frame()), then retreat ----
     const u0 = run.ult, nowD = performance.now();
@@ -469,11 +495,25 @@
     } else if (cfg.portal && run.stageCleared) {
       if (!state.clearedAt) state.clearedAt = performance.now();         // After boss dies: spend 15s collecting its drops
       if (performance.now() - state.clearedAt > 15000) {
-        // Open nearby free Poké Balls within 45m before entering portal (game prompts otherwise); ignore after 570s to exit before 600s
-        const free = (ia?.list || []).filter((o) => !o.used && (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) && Math.hypot(o.x - p.x, o.z - p.z) < 45)
-          .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
-        const o = free && (run.stageTime || 0) < 570 ? free : nearestObj(['portal']);
-        if (o) forced = { x: o.x, z: o.z, label: o.kind };
+        if (cfg.stayAtPortal && !state.portalEscape) {
+          // Stay as long as possible: finish remaining map interactables first (before 570s), then camp right at the portal until HP <= portalLeaveHp%
+          const hasOtherWork = (run.stageTime || 0) < 570 && (ia?.list || []).some((o) => o.kind !== 'portal' && objectWeight(run, o) > 0);
+          if (!hasOtherWork && portalObj) {
+            if (!state.portalCamp) { state.portalCamp = true; log(`Everything done — camping at portal (leave <= ${cfg.portalLeaveHp}% HP)`); }
+            const pd = Math.hypot(portalObj.x - p.x, portalObj.z - p.z);
+            forced = pd > 5
+              ? { x: portalObj.x, z: portalObj.z, label: 'Portal Camp (returning)' }
+              : { x: portalObj.x, z: portalObj.z, label: `Portal Camp (leave <= ${cfg.portalLeaveHp}% HP)`, keep: 3.5 };
+          } else {
+            state.portalCamp = false;
+          }
+        } else {
+          // Normal exit: open nearby free Poké Balls within 45m before entering portal (game prompts otherwise); ignore after 570s to exit before 600s
+          const free = (ia?.list || []).filter((o) => !o.used && (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) && Math.hypot(o.x - p.x, o.z - p.z) < 45)
+            .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+          const o = free && (run.stageTime || 0) < 570 ? free : nearestObj(['portal']);
+          if (o) forced = { x: o.x, z: o.z, label: o.kind };
+        }
       }
     } else state.clearedAt = 0;
 
@@ -523,7 +563,7 @@
     const lockIdx = capturing ? (capFight >= 0 ? capFight : alphaIdx >= 0 ? alphaIdx : -1) : -1;
     if (lockIdx >= 0) { run.lockTarget = lockIdx; state.lockSet = true; }           // Lock onto Pokémon being weakened to focus attacks
     else if (state.lockSet) { if (run.lockTarget >= 0) run.lockTarget = -1; state.lockSet = false; } // Release bot lock once done
-    if (forced && !(lowHp && danger > 0.15)) {   // Forced target (still prioritize survival if low HP and in danger)
+    if (forced && (state.portalCamp || !(lowHp && danger > 0.15))) {   // Forced target (stay anchored while portal camping; otherwise prioritize survival if low HP and in danger)
       best = forced;
     } else {
       if (cfg.getMons && capIdx >= 0) consider(en.x[capIdx], en.z[capIdx], 10, 'Catch Pokémon'); // Weakened Pokémon: top priority to throw ball
@@ -627,6 +667,8 @@
         state.curTarget = null;
         state.stuckFor = 0;
         state.clearedAt = 0;
+        state.portalCamp = false;
+        state.portalEscape = false;
         state.diveSince = 0;
         state.diveBanUntil = 0;
         state.wdAt = 0;
@@ -771,7 +813,8 @@
       const ia = run.interactables, near = ia?.nearest;     // nearest = object currently in E range
       const busyForced = state.target === 'boss' || state.target === 'shrine' || state.target === 'portal'; // Rushing to summon boss or enter portal
       const throwingNow = cfg.getMons && (canCapThrow || canAllyThrow); // Prioritize ball throw over nearby interactables
-      if (!throwingNow && near && !NEEDS_STAY.has(near.kind) && !WALK_ONLY.has(near.kind) && !(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0 && now - state.lastUse > 800) {
+      const useCd = state.portalEscape && near?.kind === 'portal' ? 350 : 800; // Snappier E presses when escaping via portal
+      if (!throwingNow && near && !NEEDS_STAY.has(near.kind) && !WALK_ONLY.has(near.kind) && !(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0 && now - state.lastUse > useCd) {
         state.lastUse = now;
         state.visited.set(near, now);            // Remember to avoid repeating the same object
         state.session = { kind: near.kind, start: now, acted: false }; // Track who opened the modal and whether we acted
@@ -785,7 +828,7 @@
       // --- Watchdog: if player hasn't moved >3m in watchMin minutes -> genuinely stuck, restart run ---
       // 2026-12-04: moved before autoMove check so watchdog operates independently of autoMove toggle
       const wp = run.player.pos;
-      if (!state.wdAt || Math.hypot(wp.x - state.wdX, wp.z - state.wdZ) > 3) { state.wdX = wp.x; state.wdZ = wp.z; state.wdAt = now; }
+      if (state.portalCamp || !state.wdAt || Math.hypot(wp.x - state.wdX, wp.z - state.wdZ) > 3) { state.wdX = wp.x; state.wdZ = wp.z; state.wdAt = now; }
       else if (cfg.watchdog && now - state.wdAt > cfg.watchMin * 60000) { state.wdAt = now; restartRun(run, `no movement for ${cfg.watchMin} min`); return; }
 
       if (!cfg.autoMove) return;                 // Auto-move disabled -> do not take over movement
@@ -1477,7 +1520,7 @@
     ['Priority Loot', [['getMeta', 'Meta resources (Bonk, leads)'], ['getMons', 'Catch weakened Pokémon'], ['freeCage', 'Free caged Pokémon (paid)'],
       ['openFree', 'Free Poké Balls'], ['getLoot', 'Coins / Items / XP'], ['openPaid', 'Paid Poké Balls (if affordable)']]],
     ['Interactables', [['useMisc', 'Magnemite / Berries / Rocks / Altars'], ['risky', 'Cursed Altar / Ball / Rhydon (risky)'], ['usePurpleAltars', 'Purple / Golden / Gengar altars'],
-      ['useNpc', 'Shop / Ditto / Dojo / Bill etc.'], ['shopMultiBuy', 'Shop: buy multiple items'], ['rifts', 'Rift automation (open & enter)'], ['saveIncense3', 'Save 3 incense for Fused Rifts'], ['bossAt3', 'Auto-summon stage boss'], ['portal', 'Enter portal when ready'], ['enterOvertime', 'Enter Overtime after Sanctuary']]],
+      ['useNpc', 'Shop / Ditto / Dojo / Bill etc.'], ['shopMultiBuy', 'Shop: buy multiple items'], ['rifts', 'Rift automation (open & enter)'], ['saveIncense3', 'Save 3 incense for Fused Rifts'], ['bossAt3', 'Auto-summon stage boss'], ['portal', 'Enter portal when ready'], ['stayAtPortal', 'Stay at portal until low HP'], ['enterOvertime', 'Enter Overtime after Sanctuary']]],
     ['Combat', [['fight', 'Fight to level up (approach & orbit)'], ['autoUlt', 'Auto Ultimate (R) on crowds'], ['autoForm', 'Forma Máxima (F) during boss'], ['ultDive', 'Dive into crowd for Ult, then retreat'], ['clearMob', 'Clear large crowds (orbit edge)'], ['hunt', 'Hunt: capture / shiny / treasure / elite / boss']]],
     ['Survival', [['flee', 'Flee + seek heal at low HP']]],
     ['Choices', [['autoPick', 'Auto-pick level-up cards', 'F9'], ['usePlan', 'Prioritize Build Plan cards/items'], ['allowCurse', 'Allow Difficulty / Curse cards'], ['autoReroll', 'Reroll if all 3 cards are junk'], ['autoBanish', 'Banish recurring junk cards'], ['autoItem', 'Auto-pick Poké Ball items'], ['autoBless', 'Auto-pick blessings'], ['autoModal', 'Auto-handle other modals']]],
@@ -1552,6 +1595,7 @@
           <label class="row">Combat priority (0-10) <input type="number" id="pb-fw" min="0" max="10"></label>
           <label class="row">XP orb priority (0-10) <input type="number" id="pb-xpw" min="0" max="10"></label>
           <label class="row">Flee below HP % <input type="number" id="pb-flee" min="5" max="90"></label>
+          <label class="row">Leave portal below HP % <input type="number" id="pb-plhp" min="5" max="95"></label>
           <label class="row">Keep rerolls in reserve <input type="number" id="pb-kr" min="0" max="20"></label>
           <label class="row">Keep banishes in reserve <input type="number" id="pb-kb" min="0" max="20"></label>
           <label class="row">Watchdog: stuck min to restart <input type="number" id="pb-wd" min="1" max="30"></label>
@@ -1616,9 +1660,9 @@
     bindSections();
     // Quick presets & reset defaults
     const PRESETS = {
-      balanced: { prefer: 'farm', prioStats: [], allowCurse: false, bossAtMin: 4, bossSeals: 3, saveIncense3: true, usePurpleAltars: false, enterOvertime: false, shopMultiBuy: true, slotsMode: 'off' },
-      luck: { prefer: 'farm', prioStats: ['luck', 'xpGain', 'gold'], allowCurse: true, bossAtMin: 2, bossSeals: 3, saveIncense3: true, usePurpleAltars: true, shopMultiBuy: true, slotsMode: 'off' },
-      rush: { prefer: 'farm', prioStats: ['damage', 'attackSpeed', 'crit'], allowCurse: false, bossAtMin: 10, bossSeals: 3, saveIncense3: false, usePurpleAltars: false, enterOvertime: false, autoRestart: true, slotsMode: 'off' },
+      balanced: { prefer: 'farm', prioStats: [], allowCurse: false, bossAtMin: 4, bossSeals: 3, saveIncense3: true, usePurpleAltars: false, stayAtPortal: false, enterOvertime: false, shopMultiBuy: true, slotsMode: 'off' },
+      luck: { prefer: 'farm', prioStats: ['luck', 'xpGain', 'gold'], allowCurse: true, bossAtMin: 2, bossSeals: 3, saveIncense3: true, usePurpleAltars: true, stayAtPortal: true, portalLeaveHp: 40, shopMultiBuy: true, slotsMode: 'off' },
+      rush: { prefer: 'farm', prioStats: ['damage', 'attackSpeed', 'crit'], allowCurse: false, bossAtMin: 10, bossSeals: 3, saveIncense3: false, usePurpleAltars: false, stayAtPortal: false, enterOvertime: false, autoRestart: true, slotsMode: 'off' },
     };
     el.querySelectorAll('.pbtn').forEach((btn) => {
       btn.onclick = () => {
@@ -1656,7 +1700,7 @@
     const ult = $('pb-ult');
     ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // Ult enemy threshold
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
-    const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
+    const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), plhpIn = num('pb-plhp', 'portalLeaveHp', 5, 95, 40), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
       kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2);
     fwIn.addEventListener('change', () => { cfg.fightWSet = true; save(); });
     xpIn.addEventListener('change', () => { cfg.xpWSet = true; save(); });   // Mark user-customized weights; numeric inputs auto-clamp
@@ -1665,7 +1709,7 @@
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
       pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; ult.value = cfg.ultMin;
-      fleeIn.value = cfg.fleeHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
+      fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';
     }
