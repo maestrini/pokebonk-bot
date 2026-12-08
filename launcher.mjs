@@ -234,6 +234,23 @@ async function main() {
           send('Runtime.evaluate', { expression: `window.__pbAchBundle=(window.__pbAchBundle||[]).concat(${JSON.stringify(aArr)})` }).catch(() => {});
           console.log(`  ✓ Extracted ${aArr.length} Achievement definitions (${url.split('/').pop()})`);
         }
+        // Best-effort extraction of item / move / relic / vitamin ID -> display name mappings from the live bundle (zero hardcoding)
+        const itemMap = {};
+        const itemRe = /\{[^{}]{10,450}\}/g;
+        let im, itemCount = 0;
+        while ((im = itemRe.exec(src)) && itemCount < 1500) {
+          const chunk = im[0];
+          if (!/\bid\s*:/.test(chunk) || !/\bname\s*:/.test(chunk)) continue;
+          if (!/\b(?:rarity|mods|stat|dmg|power|cd|cooldown|cost|price|slot|desc|icon|color|cat|category|kind|type|effect)\s*:/.test(chunk)) continue;
+          const idM = /\bid\s*:\s*['"]([a-z0-9_.-]{2,40})['"]/i.exec(chunk);
+          const nameM = /\bname\s*:\s*['"]([^'"\\]{2,42})['"]/i.exec(chunk);
+          if (!idM || !nameM) continue;
+          const k = idM[1].toLowerCase().replace(/[^a-z0-9]/g, '');
+          if (k && k.length >= 2 && !itemMap[k]) { itemMap[k] = nameM[1]; itemCount++; }
+        }
+        if (itemCount >= 10) {
+          send('Runtime.evaluate', { expression: `window.__pbItemNames=Object.assign(window.__pbItemNames||{},${JSON.stringify(itemMap)})` }).catch(() => {});
+        }
       } catch {}
       for (const h of HOOKS) {
         const m = h.re.exec(src);
