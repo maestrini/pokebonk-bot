@@ -84,7 +84,9 @@
     autoClaimAch: true,   // Auto-claim completed achievements (on Achievements screen & between Auto-Runs)
     autoLab: false,       // Optional: auto-buy Lab upgrades between Auto-Runs
     labMode: 'build_roi', // Lab buy strategy: build_only | build_roi | roi | cheapest
-    targetBuild: '',      // Selected Build Plan key (scanned from Builds screen) for Complete Build mode
+    targetBuild: '',      // Legacy/fallback Build Plan key
+    targetBuildMon: '',   // Selected Pokémon key for Complete Build mode ('' = Auto: active/Auto-Run Pokémon)
+    targetBuildPlan: '',  // Selected Plan key within that Pokémon ('' = Use Pokémon's in-game Selected Plan)
     x: null, y: null,     // Saved panel position after dragging
     leagueX: null, leagueY: null, // Saved position of the separate League Planner dropdown
   };
@@ -3053,14 +3055,30 @@
 
   function upsertBuild(cache, patch) {
     if (!cache.builds) cache.builds = {};
-    const k = normId(patch.id || patch.name);
-    if (!k || k.length < 2 || k.length > 48) return false;
+    const pKey = normId(patch.partnerKey || patch.partner || '');
+    const rawId = String(patch.id || patch.name || '').trim();
+    const baseK = rawId.includes('::') ? rawId.toLowerCase().replace(/[^a-z0-9:]/g, '') : normId(rawId);
+    if (!baseK || baseK.length < 2 || baseK.length > 72) return false;
+    const k = pKey && !baseK.includes('::') ? `${pKey}::${baseK}` : baseK;
     const existed = !!cache.builds[k];
-    const prev = cache.builds[k] || { id: k, name: patch.name || titleCase(k), partner: '', items: [] };
-    const next = { ...prev, items: Array.isArray(prev.items) ? prev.items.map((x) => ({ ...x })) : [] };
+    const prev = cache.builds[k] || { id: k, name: patch.name || titleCase(baseK.split('::').pop() || baseK), partner: patch.partner || (pKey ? titleCase(pKey) : ''), partnerKey: pKey, selected: false, items: [] };
+    const next = { ...prev, id: k, items: Array.isArray(prev.items) ? prev.items.map((x) => ({ ...x })) : [] };
     let diff = !existed;
     if (patch.name && (!prev.name || patch.name.length > prev.name.length)) { if (next.name !== patch.name) { next.name = patch.name; diff = true; } }
     if (patch.partner && next.partner !== patch.partner) { next.partner = patch.partner; diff = true; }
+    if (pKey && next.partnerKey !== pKey) { next.partnerKey = pKey; diff = true; }
+    if (patch.selected === true) {
+      if (!next.selected) { next.selected = true; diff = true; }
+      if (next.partnerKey) {
+        for (const [ok, ob] of Object.entries(cache.builds)) {
+          if (ok !== k && (ob.partnerKey || normId(ob.partner || '')) === next.partnerKey && ob.selected) {
+            ob.selected = false; diff = true;
+          }
+        }
+      }
+    } else if (patch.selected === false && !existed) {
+      next.selected = false;
+    }
     if (Array.isArray(patch.items) && patch.items.length) {
       const byK = new Map(next.items.map((x) => [x.key, x]));
       for (const it of patch.items) {
@@ -3078,6 +3096,44 @@
     }
     if (diff) cache.builds[k] = next;
     return diff;
+  }
+
+  // Resolve active Target Build from (cfg.targetBuildMon, cfg.targetBuildPlan):
+  // - targetBuildMon === '' -> Auto-uses current Auto-Run / tuned / last-run Pokémon
+  // - targetBuildPlan === '' -> Uses that Pokémon's in-game Selected Plan
+  function resolveTargetBuild(cache) {
+    const allBuilds = Object.values(cache.builds || {});
+    const byMon = (mk) => allBuilds.filter((b) => (b.partnerKey || normId(b.partner || '')) === mk);
+    const isAutoMon = !cfg.targetBuildMon;
+    let monKey = normId(cfg.targetBuildMon || '');
+    if (!monKey) {
+      const cands = [
+        normId(state.autoPlanTarget?.partner || ''),
+        normId(cfg.leagueTarget?.partner || ''),
+        normId(state.lastBuild?.species || ''),
+      ].filter(Boolean);
+      monKey = cands.find((ck) => byMon(ck).length > 0) || cands[0] || '';
+      if (!monKey) {
+        const selB = allBuilds.find((b) => b.selected) || (cfg.targetBuild ? cache.builds?.[cfg.targetBuild] : null) || allBuilds[0];
+        monKey = selB ? (selB.partnerKey || normId(selB.partner || '')) : '';
+      }
+    }
+    const plansForMon = monKey ? byMon(monKey) : allBuilds;
+    const usingSelected = !cfg.targetBuildPlan;
+    let build = null;
+    if (cfg.targetBuildPlan && cache.builds?.[cfg.targetBuildPlan]) {
+      const b = cache.builds[cfg.targetBuildPlan];
+      if (!monKey || (b.partnerKey || normId(b.partner || '')) === monKey) build = b;
+    }
+    if (!build && plansForMon.length) {
+      build = plansForMon.find((b) => b.selected)
+        || [...plansForMon].sort((a, b) => (b.items?.length || 0) - (a.items?.length || 0))[0];
+    }
+    if (!build && !cfg.targetBuildMon && cfg.targetBuild && cache.builds?.[cfg.targetBuild]) {
+      build = cache.builds[cfg.targetBuild];
+    }
+    const monName = (monKey && (cache.mons?.[monKey]?.name || plansForMon[0]?.partner || titleCase(monKey))) || build?.partner || '';
+    return { monKey, monName, build, plansForMon, usingSelected, isAutoMon };
   }
 
   function isElemActive(el) {
@@ -3233,7 +3289,7 @@
     const scope = root || findLabContainer();
     if (!scope) return null;
     const mode = cfg.labMode || 'build_roi';
-    const tgtBuild = cfg.targetBuild ? cache.builds?.[cfg.targetBuild] : null;
+    const tgtBuild = resolveTargetBuild(cache).build;
     const missingBuildKeys = new Set((tgtBuild?.items || []).filter((it) => !it.owned || it.locked).map((it) => normId(it.key || it.name)));
     const cards = findLabCardsDOM(scope).map(parseLabCard).filter((c) => c && c.affordable && !c.maxed);
     if (!cards.length) return null;
@@ -3303,43 +3359,199 @@
   }
   function isBuildScreenOpen() { return !!findBuildContainer(); }
 
-  function findBuildTabsDOM(root = null) {
+  // Detect the Pokémon selector inside the "Builds" subscreen (dropdown or clickable Pokémon list/grid/strip)
+  function findBuildMonPickerDOM(root = null, cache = null) {
     const scope = root || findBuildContainer();
-    if (!scope) return [];
-    const DANGER_BTN = /back|close|exit|menu|home|play|start|delete|remove|reset|clear|save|new|create|add|import|export|cancel|volver|cerrar|borrar|返回|关闭|删除|[←→✕×✖+]/i;
-    const SCREEN_NAV_RE = /^(?:lab|laboratory|upgrades?|shop|stats?|archive|collection|dex|pokedex|builds?|build\s*plans?|league|achievements?|all|items?|moves?|vitamins?|relics?|fusions?|classic|ranked)$/i;
+    if (!scope) return null;
+    const known = new Map();
+    if (cache?.mons) {
+      for (const m of Object.values(cache.mons)) {
+        const k1 = normId(m.id || m.name), k2 = normId(m.name);
+        if (k1) known.set(k1, m.name || titleCase(k1));
+        if (k2) known.set(k2, m.name || titleCase(k2));
+      }
+    }
+    const extractMon = (el) => {
+      const img = el.querySelector?.('img');
+      const srcStem = img?.src ? (img.src.split('/').pop() || '').replace(/\.[a-z0-9]+(\?.*)?$/i, '') : '';
+      const rawCands = [
+        el.dataset?.species, el.dataset?.mon, el.dataset?.pokemon, el.dataset?.starter, el.dataset?.id,
+        el.getAttribute?.('title'), el.getAttribute?.('aria-label'), img?.alt, srcStem,
+        (el.innerText || '').trim().split(/\n/)[0],
+      ].filter(Boolean);
+      for (const raw of rawCands) {
+        const clean = String(raw).replace(/[✓✔🔒✨★☆⭐]/g, '').trim();
+        const nk = normId(clean);
+        if (!nk || nk.length < 2 || LEAGUE_UI_SKIP.test(clean)) continue;
+        if (known.has(nk)) return { key: nk, name: known.get(nk), knownHit: true };
+      }
+      // Fallback when League hasn't been scanned yet
+      const fallback = (el.getAttribute?.('title') || img?.alt || (el.innerText || '').trim().split(/\n/)[0] || '').replace(/[✓✔🔒✨★☆⭐]/g, '').trim();
+      const fk = normId(fallback);
+      if (fk && fk.length >= 2 && fk.length <= 28 && !LEAGUE_UI_SKIP.test(fallback) && !/^\d+$/.test(fallback)) {
+        return { key: fk, name: fallback, knownHit: false };
+      }
+      return null;
+    };
+    const isLockedMon = (el) => {
+      const cls = String(el.className || '').toLowerCase();
+      const txt = (el.innerText || '');
+      return /\block|unowned|missing|disabled/.test(cls) || el.disabled || txt.includes('🔒') || parseFloat(getComputedStyle(el).opacity) < 0.62;
+    };
+
+    // 1) Check <select> dropdowns for a Pokémon picker
+    try {
+      for (const sel of scope.querySelectorAll('select')) {
+        if (!sel.offsetParent || sel.disabled || sel.closest('#pb-bot, #pb-league')) continue;
+        const opts = [...sel.options].map((o) => {
+          const clean = (o.textContent || o.value || '').replace(/[✓✔🔒✨★☆⭐]/g, '').trim();
+          const nk = normId(o.value) || normId(clean);
+          const hit = known.has(nk) || known.has(normId(clean));
+          const k = known.has(nk) ? nk : (known.has(normId(clean)) ? normId(clean) : normId(clean || o.value));
+          return { el: sel, value: o.value, key: k, name: known.get(k) || clean, active: o.selected, locked: o.disabled, knownHit: hit };
+        }).filter((o) => o.key && o.name);
+        const hits = opts.filter((o) => o.knownHit).length;
+        const cls = `${sel.className || ''} ${sel.id || ''} ${sel.getAttribute('aria-label') || ''}`.toLowerCase();
+        if (hits >= 2 || (opts.length >= 3 && /mon|poke|species|partner|starter|char|roster/.test(cls))) {
+          return { kind: 'select', el: sel, container: sel, items: opts, activeItem: opts.find((o) => o.active) || opts[0] || null };
+        }
+      }
+    } catch {}
+
+    // 2) Check clickable Pokémon lists / grids / strips inside Builds subscreen
+    const DANGER_BTN = /back|close|exit|menu|home|play|start|delete|remove|reset|clear|save|new|create|add|import|export|cancel|buy|unlock|claim|plan\s*\d|preset|slot|volver|cerrar|返回|关闭|[←→✕×✖+]/i;
     const byParent = new Map();
     try {
-      scope.querySelectorAll('button, [role="tab"], [class*="preset"], [class*="build-item"], [class*="bp-tab"]').forEach((el) => {
-        if (!el.offsetParent || el.disabled || el.closest('#pb-bot, #pb-league')) return;
+      scope.querySelectorAll('button, li, [role="option"], [role="button"], [class*="mon"], [class*="poke"], [class*="char"], [class*="partner"], [class*="starter"], div').forEach((el) => {
+        if (!el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
         const r = el.getBoundingClientRect();
-        if (r.width < 32 || r.width > 260 || r.height < 20 || r.height > 64) return;
-        const t = (el.innerText || '').trim().split(/\n/)[0].trim();
-        if (!t || t.length < 2 || t.length > 34 || DANGER_BTN.test(t) || LEAGUE_UI_SKIP.test(t)) return;
+        if (r.width < 26 || r.width > 260 || r.height < 24 || r.height > 140) return;
+        const firstLine = (el.innerText || '').trim().split(/\n/)[0].trim();
+        if (firstLine && DANGER_BTN.test(firstLine)) return;
+        const info = extractMon(el);
+        if (!info) return;
+        // Require either a known Pokémon match OR Pokémon-like class + visual icon
+        const cls = `${el.className || ''} ${el.parentElement?.className || ''}`.toLowerCase();
+        if (!info.knownHit && !(/mon|poke|species|starter|partner|roster|char/.test(cls) && (el.querySelector('img, canvas') || firstLine.length >= 3))) return;
         const p = el.parentElement;
         if (!p) return;
         if (!byParent.has(p)) byParent.set(p, []);
-        byParent.get(p).push(el);
+        byParent.get(p).push({ el, ...info, active: isElemActive(el), locked: isLockedMon(el) });
       });
     } catch {}
-    let best = [];
-    for (const g of byParent.values()) {
-      if (g.length < 2 || g.length > 24) continue;
-      // Skip outer screen-level navigation tab bars (e.g. Lab | Upgrades | Builds | Archive) so we never click out of the "Builds" subscreen!
-      const navHits = g.filter((b) => SCREEN_NAV_RE.test((b.innerText || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim())).length;
-      if (navHits >= 2 || g.some((b) => /^(?:lab|upgrades?|builds?|shop|archive)$/i.test((b.innerText || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim()))) continue;
-      if (g.length > best.length) best = g;
+
+    let best = null, bestScore = 0;
+    for (const [parent, items] of byParent.entries()) {
+      if (items.length < 2) continue;
+      // Deduplicate by key inside the same parent
+      const uniq = [];
+      const seenK = new Set();
+      for (const it of items) { if (!seenK.has(it.key)) { seenK.add(it.key); uniq.push(it); } }
+      if (uniq.length < 2) continue;
+      const knownHits = uniq.filter((x) => x.knownHit).length;
+      const cls = String(parent.className || '').toLowerCase();
+      if (knownHits < 2 && !/mon|poke|species|starter|partner|roster|char/.test(cls)) continue;
+      const sc = knownHits * 10 + uniq.length + (/mon|poke|species|starter|partner|roster|char/.test(cls) ? 15 : 0);
+      if (sc > bestScore) { bestScore = sc; best = { kind: 'buttons', el: parent, container: parent, items: uniq, activeItem: uniq.find((x) => x.active) || null }; }
     }
     return best;
   }
 
-  function harvestBuildsDOM(cache) {
+  function detectActiveBuildMon(root = null, cache = null, picker = null) {
+    const scope = root || findBuildContainer();
+    if (!scope) return { key: '', name: '' };
+    const pk = picker || findBuildMonPickerDOM(scope, cache);
+    if (pk?.activeItem?.key) return { key: pk.activeItem.key, name: pk.activeItem.name };
+    if (cache?.mons) {
+      const known = new Map();
+      for (const m of Object.values(cache.mons)) {
+        const k1 = normId(m.id || m.name), k2 = normId(m.name);
+        if (k1) known.set(k1, m.name || titleCase(k1));
+        if (k2) known.set(k2, m.name || titleCase(k2));
+      }
+      try {
+        for (const el of scope.querySelectorAll('h1, h2, h3, h4, [class*="mon"], [class*="poke"], [class*="partner"], [class*="starter"], [class*="selected"], [class*="active"], img[alt]')) {
+          if (!el.offsetParent || el.closest('#pb-bot, #pb-league')) continue;
+          if (pk?.container && pk.container.contains(el) && !isElemActive(el)) continue;
+          const raw = el.tagName === 'IMG' ? el.alt : (el.innerText || '').trim().split(/\n/)[0];
+          const clean = String(raw || '').replace(/[✓✔🔒✨★☆⭐]/g, '').trim();
+          const nk = normId(clean);
+          if (nk && known.has(nk)) return { key: nk, name: known.get(nk) };
+        }
+      } catch {}
+    }
+    return { key: '', name: '' };
+  }
+
+  // Detect selectable Build Plans within the currently selected Pokémon (tabs, preset buttons, plan cards, or <select>)
+  function findBuildPlanControlsDOM(root = null, monPicker = null) {
+    const scope = root || findBuildContainer();
+    if (!scope) return { kind: 'none', items: [], activeItem: null };
+    const inMonPicker = (el) => !!(monPicker?.container && (monPicker.container === el || monPicker.container.contains(el)));
+    const DANGER_BTN = /back|close|exit|menu|home|play|start|delete|remove|reset|clear|save|new|create|add|import|export|cancel|buy|unlock|claim|volver|cerrar|borrar|返回|关闭|删除|[←→✕×✖+]/i;
+    const SCREEN_NAV_RE = /^(?:lab|laboratory|upgrades?|shop|stats?|archive|collection|dex|pokedex|builds?|build\s*plans?|league|achievements?|all|items?|moves?|vitamins?|relics?|fusions?|classic|ranked)$/i;
+    const isPlanSelected = (el) => {
+      if (!el) return false;
+      const t = (el.innerText || '');
+      return isElemActive(el) || /\b(?:selected|active|equipped|in\s*use)\b|已装备|使用中|✓|✔|★/i.test(t) || !!el.querySelector('[class*="active"], [class*="selected"], [class*="equip"], [class*="check"]');
+    };
+
+    // 1) Check for a plan <select> distinct from the Pokémon picker
+    try {
+      for (const sel of scope.querySelectorAll('select')) {
+        if (!sel.offsetParent || sel.disabled || sel.closest('#pb-bot, #pb-league') || inMonPicker(sel)) continue;
+        const opts = [...sel.options].map((o) => ({
+          el: sel, value: o.value, name: (o.textContent || o.value || '').replace(/[✓✔🔒✨★☆⭐]/g, '').trim(),
+          active: o.selected, selected: o.selected,
+        })).filter((o) => o.name && o.name.length >= 2 && !DANGER_BTN.test(o.name));
+        if (opts.length >= 1) return { kind: 'select', el: sel, items: opts, activeItem: opts.find((o) => o.active) || opts[0] };
+      }
+    } catch {}
+
+    // 2) Check clickable plan tabs / preset buttons / selectable plan rows
+    const byParent = new Map();
+    try {
+      scope.querySelectorAll('button, [role="tab"], [class*="plan"], [class*="preset"], [class*="build-item"], [class*="bp-tab"], [class*="loadout"]').forEach((el) => {
+        if (!el.offsetParent || el.disabled || el.closest('#pb-bot, #pb-league') || inMonPicker(el)) return;
+        const r = el.getBoundingClientRect();
+        if (r.width < 32 || r.width > 340 || r.height < 20 || r.height > 88) return;
+        const t = (el.innerText || '').trim().split(/\n/)[0].replace(/[✓✔🔒✨★☆⭐]/g, '').trim();
+        if (!t || t.length < 2 || t.length > 36 || DANGER_BTN.test(t) || LEAGUE_UI_SKIP.test(t)) return;
+        const p = el.parentElement;
+        if (!p || inMonPicker(p)) return;
+        if (!byParent.has(p)) byParent.set(p, []);
+        byParent.get(p).push({ el, name: t, active: isElemActive(el), selected: isPlanSelected(el) });
+      });
+    } catch {}
+    let best = [];
+    for (const g of byParent.values()) {
+      if (g.length < 1 || g.length > 24) continue;
+      // Skip outer screen-level navigation tab bars (e.g. Lab | Upgrades | Builds | Archive) so we never click out of the "Builds" subscreen!
+      const navHits = g.filter((b) => SCREEN_NAV_RE.test(b.name.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim())).length;
+      if (navHits >= 2 || g.some((b) => /^(?:lab|upgrades?|builds?|shop|archive)$/i.test(b.name.replace(/[^\p{L}\p{N}\s]/gu, ' ').trim()))) continue;
+      if (g.length > best.length) best = g;
+    }
+    return { kind: best.length ? 'tabs' : 'none', items: best, activeItem: best.find((x) => x.selected || x.active) || best[0] || null };
+  }
+
+  function findBuildTabsDOM(root = null, monPicker = null) {
+    return findBuildPlanControlsDOM(root, monPicker).items.map((x) => x.el).filter((e) => e && e.tagName !== 'SELECT');
+  }
+
+  function harvestBuildsDOM(cache, opts = {}) {
     const root = findBuildContainer();
     if (!root) return 0;
     let hits = 0;
+    const monPicker = findBuildMonPickerDOM(root, cache);
+    const inMonPicker = (el) => !!(monPicker?.container && (monPicker.container === el || monPicker.container.contains(el)));
+    const activeMon = (opts.partner || opts.partnerKey)
+      ? { key: normId(opts.partnerKey || opts.partner), name: opts.partner || titleCase(opts.partnerKey || '') }
+      : detectActiveBuildMon(root, cache, monPicker);
+    const partnerKey = activeMon.key;
+    const partnerName = activeMon.name;
     const GENERIC_BLD_RE = /^(?:builds?|build\s*plans?|build\s*planner|my\s*builds?|loadouts?|lab|upgrades?|shop|items?|moves?|all|active\s*build\s*plan|构筑|配装|方案)$/i;
     const parseTileItem = (el, buildNameNorm) => {
-      if (!el || !el.offsetParent || el.closest('#pb-bot, #pb-league')) return null;
+      if (!el || !el.offsetParent || el.closest('#pb-bot, #pb-league') || inMonPicker(el)) return null;
       const cls = String(el.className || '').toLowerCase();
       if (/\btab\b|\bnav\b|\bheader\b|\bhdr\b/.test(cls)) return null;
       const r = el.getBoundingClientRect();
@@ -3349,7 +3561,7 @@
       const nm = (el.querySelector('h3, h4, b, [class*="name"], [class*="title"]')?.innerText || txt.split(/\n/)[0] || attrNm || '').replace(/[✓✔🔒✨★☆]/g, '').trim();
       if (!nm || nm.length < 2 || nm.length > 38 || LEAGUE_UI_SKIP.test(nm) || /^\d+$/.test(nm) || GENERIC_BLD_RE.test(nm)) return null;
       const k = normId(el.dataset?.id || nm);
-      if (!k || k === buildNameNorm) return null;
+      if (!k || k === buildNameNorm || (partnerKey && k === partnerKey)) return null;
       const isPlannedOrSelected = /\bon\b|\bsel|\bactive\b|\bbp-on\b|\bplanned\b|\bin-plan\b|\bequip/.test(cls) || !!el.querySelector('.bp-on, .bp-badge, [class*="check"], [class*="selected"]');
       const isLocked = /\block|unowned|missing|buy/.test(cls) || txt.includes('🔒') || /locked|buy|unlock|stardust|dust/i.test(txt) || (parseFloat(getComputedStyle(el).opacity) < 0.72 && !isPlannedOrSelected);
       const cm = /(\d[\d,]*)\s*(?:stardust|dust|polvo|星尘|✦)?/i.exec(txt);
@@ -3365,14 +3577,14 @@
       };
     };
 
-    // Pass 1: Multi-build cards layout inside the "Builds" subscreen (each card = 1 Build with title + nested item/move chips)
+    // Pass 1: Multi-plan cards layout inside the selected Pokémon's "Builds" subscreen (each card = 1 Plan for this Pokémon)
     let multiCardCount = 0;
     try {
       const cardGroups = new Map();
       root.querySelectorAll('div, li, article, section').forEach((box) => {
-        if (!box.offsetParent || box.closest('#pb-bot, #pb-league')) return;
+        if (!box.offsetParent || box.closest('#pb-bot, #pb-league') || inMonPicker(box)) return;
         const kids = [...box.children].filter((k) => {
-          if (!k.offsetParent) return false;
+          if (!k.offsetParent || inMonPicker(k)) return false;
           const r = k.getBoundingClientRect();
           const t = (k.innerText || '').trim();
           return r.width >= 150 && r.height >= 64 && r.height <= 460 && t.length >= 6 && t.length <= 700;
@@ -3394,12 +3606,14 @@
             const it = parseTileItem(target, ck);
             if (it && !seenK.has(it.key)) { seenK.add(it.key); subItems.push(it); }
           });
-          if (subItems.length >= 2) parsedCards.push({ id: cTitle, name: cTitle, items: subItems });
+          if (subItems.length >= 2) {
+            const cardSel = isElemActive(card) || /\b(?:selected|active|equipped|in\s*use)\b|已装备|使用中|✓|✔|★/i.test(card.innerText || '');
+            parsedCards.push({ id: cTitle, name: cTitle, partner: partnerName, partnerKey, selected: cardSel ? true : undefined, items: subItems });
+          }
         }
         if (parsedCards.length >= 2) {
           for (const pc of parsedCards) {
             if (upsertBuild(cache, pc)) hits++;
-            if (!cfg.targetBuild) { cfg.targetBuild = normId(pc.name); save(); }
             multiCardCount++;
           }
           break;
@@ -3407,22 +3621,24 @@
       }
     } catch {}
 
-    // Pass 2: Active / tabbed Build view inside the "Builds" subscreen
-    const tabs = findBuildTabsDOM(root);
-    const activeTab = tabs.find((t) => isElemActive(t));
+    // Pass 2: Active / tabbed Plan view for the selected Pokémon
+    const planCtrl = findBuildPlanControlsDOM(root, monPicker);
+    const planTabEls = planCtrl.items.map((x) => x.el);
+    const activePlan = planCtrl.activeItem;
     const nameInput = root.querySelector('input[type="text"]');
-    const rawHeading = (root.querySelector('h2, h3, [class*="build-name"], [class*="plan-name"]')?.innerText || '').trim();
-    const buildName = (activeTab?.innerText || '').split(/\n/)[0].trim()
+    const rawHeading = (root.querySelector('h2, h3, [class*="build-name"], [class*="plan-name"]')?.innerText || '').replace(/[✓✔🔒✨★☆]/g, '').trim();
+    const buildName = opts.planName
+      || activePlan?.name
       || (nameInput?.value || '').trim()
-      || (rawHeading && !GENERIC_BLD_RE.test(rawHeading) ? rawHeading : '')
-      || (multiCardCount ? '' : 'Active Build Plan');
+      || (rawHeading && !GENERIC_BLD_RE.test(rawHeading) && normId(rawHeading) !== partnerKey ? rawHeading : '')
+      || (multiCardCount ? '' : (partnerName ? 'Selected Plan' : 'Active Build Plan'));
 
     if (buildName) {
       const items = [];
       const seen = new Set();
       const bNorm = normId(buildName);
       const scanTile = (el) => {
-        if (seen.has(el) || tabs.includes(el)) return;
+        if (seen.has(el) || planTabEls.includes(el) || inMonPicker(el)) return;
         const it = parseTileItem(el, bNorm);
         if (!it) return;
         const inSlotArea = !!el.closest('[class*="slot"], [class*="selected"], [class*="plan"], [class*="build"], [class*="list"], [class*="grid"]');
@@ -3441,15 +3657,18 @@
           });
         } catch {}
       }
-      if (items.length) {
-        if (upsertBuild(cache, { id: buildName, name: buildName, items })) hits++;
-        if (!cfg.targetBuild) { cfg.targetBuild = normId(buildName); save(); }
+      const selFlag = opts.markSelected === true ? true : (opts.markSelected === false ? false : (activePlan?.selected || (!planCtrl.items.length && !multiCardCount) ? true : undefined));
+      if (items.length || activePlan) {
+        if (upsertBuild(cache, { id: buildName, name: buildName, partner: partnerName, partnerKey, selected: selFlag, items })) hits++;
       }
     }
-    // Also register discovered build preset tab names so they appear in the dropdown
-    for (const tb of tabs) {
-      const tn = (tb.innerText || '').split(/\n/)[0].trim();
-      if (tn && tn.length >= 2 && tn.length <= 34 && !GENERIC_BLD_RE.test(tn) && upsertBuild(cache, { id: tn, name: tn, items: [] })) hits++;
+    // Also register discovered selectable plan names for this Pokémon
+    for (const pi of planCtrl.items) {
+      const tn = pi.name;
+      if (tn && tn.length >= 2 && tn.length <= 36 && !GENERIC_BLD_RE.test(tn) && normId(tn) !== partnerKey) {
+        const isSel = opts.markSelected === false ? undefined : (pi.selected ? true : undefined);
+        if (upsertBuild(cache, { id: tn, name: tn, partner: partnerName, partnerKey, selected: isSel, items: [] })) hits++;
+      }
     }
     return hits;
   }
@@ -3659,6 +3878,148 @@
     let dustQuery = '';
     let pickerKind = cfg.leagueGoal?.kind || 'all_league';
 
+    // Shared Builds subscreen scanner: enters "Builds" subscreen if needed, cycles Pokémon (or a single targetMonKey) and each Pokémon's selectable plans while preserving the in-game selected plan & Pokémon.
+    const scanBuildsSubscreenCore = ({ targetMonKey = '', alive, onProgress, onDone }) => {
+      const selectOption = (ctrl, item) => {
+        if (!item) return;
+        try {
+          if (ctrl.kind === 'select' && ctrl.el?.isConnected) {
+            ctrl.el.value = item.value;
+            ctrl.el.dispatchEvent(new Event('input', { bubbles: true }));
+            ctrl.el.dispatchEvent(new Event('change', { bubbles: true }));
+          } else if (item.el?.isConnected) {
+            item.el.click();
+          }
+        } catch {}
+      };
+      const scrollHarvestBuild = (rootEl, harvestOpts, cb) => {
+        if (!alive()) { cb(); return; }
+        try { harvestBuildsDOM(cache, harvestOpts); } catch {}
+        const scroller = findAchScroller(rootEl);
+        if (!scroller) { cb(); return; }
+        const origTop = scroller.scrollTop;
+        let pos = 0, hops = 0;
+        const stepH = Math.max(120, Math.floor(scroller.clientHeight * 0.75));
+        const tick = () => {
+          if (!alive() || !scroller.isConnected || !isBuildScreenOpen()) {
+            try { scroller.scrollTop = origTop; } catch {}
+            cb(); return;
+          }
+          scroller.scrollTop = pos;
+          setTimeout(() => {
+            if (!alive()) { cb(); return; }
+            try { harvestBuildsDOM(cache, harvestOpts); } catch {}
+            const maxTop = scroller.scrollHeight - scroller.clientHeight;
+            if (pos >= maxTop || hops >= 30) {
+              try { scroller.scrollTop = origTop; } catch {}
+              cb(); return;
+            }
+            pos = Math.min(maxTop, pos + stepH);
+            hops++;
+            tick();
+          }, 65);
+        };
+        tick();
+      };
+
+      const scanCurrentMonPlans = (monName, monKey, doneMon) => {
+        if (!alive() || !isBuildScreenOpen()) { doneMon(); return; }
+        const curRoot = findBuildContainer();
+        if (!curRoot) { doneMon(); return; }
+        const monPicker = findBuildMonPickerDOM(curRoot, cache);
+        const planCtrl = findBuildPlanControlsDOM(curRoot, monPicker);
+        const origPlan = planCtrl.activeItem;
+        // 1) Harvest currently active/selected plan FIRST and mark it as this Pokémon's in-game selected plan
+        scrollHarvestBuild(curRoot, { partner: monName, partnerKey: monKey, planName: origPlan?.name || '', markSelected: true }, () => {
+          if (!alive() || !isBuildScreenOpen()) { doneMon(); return; }
+          const others = planCtrl.items.filter((p) => p !== origPlan);
+          if (!others.length) { doneMon(); return; }
+          let pi = 0;
+          const stepP = () => {
+            if (!alive() || pi >= others.length || !isBuildScreenOpen()) {
+              // Restore the Pokémon's original in-game selected plan so scanning never changes user's selection
+              if (origPlan) selectOption(planCtrl, origPlan);
+              setTimeout(doneMon, 100);
+              return;
+            }
+            const pl = others[pi++];
+            selectOption(planCtrl, pl);
+            setTimeout(() => {
+              if (!alive()) { doneMon(); return; }
+              scrollHarvestBuild(findBuildContainer() || curRoot, { partner: monName, partnerKey: monKey, planName: pl.name, markSelected: false }, () => setTimeout(stepP, 75));
+            }, 140);
+          };
+          stepP();
+        });
+      };
+
+      const runInside = () => {
+        if (!alive()) { onDone(false); return; }
+        const root = findBuildContainer();
+        if (!root) { onDone(false); return; }
+        const picker = findBuildMonPickerDOM(root, cache);
+        if (!picker || !picker.items.length) {
+          scanCurrentMonPlans('', '', () => {
+            saveLeagueCache(cache); render();
+            onDone(Object.keys(cache.builds || {}).length > 0);
+          });
+          return;
+        }
+        const origMon = picker.activeItem;
+        const tgtK = normId(targetMonKey || '');
+        let queue = [];
+        if (tgtK) {
+          queue = picker.items.filter((m) => m.key === tgtK || normId(m.name) === tgtK);
+        } else {
+          // Scan unlocked/available Pokémon (prioritizing currently selected & configured targetBuildMon), capped for speed
+          const unlocked = picker.items.filter((m) => !m.locked);
+          const pool = unlocked.length ? unlocked : picker.items;
+          const prioK = normId(cfg.targetBuildMon || '');
+          const sorted = [...pool].sort((a, b) => {
+            const pa = (a.key === prioK ? 2 : 0) + (a === origMon ? 1 : 0);
+            const pb = (b.key === prioK ? 2 : 0) + (b === origMon ? 1 : 0);
+            return pb - pa;
+          });
+          queue = sorted.slice(0, 50);
+        }
+        if (!queue.length) {
+          scanCurrentMonPlans('', '', () => {
+            saveLeagueCache(cache); render();
+            onDone(Object.keys(cache.builds || {}).length > 0);
+          });
+          return;
+        }
+        let mi = 0;
+        const stepM = () => {
+          if (!alive() || mi >= queue.length || !isBuildScreenOpen()) {
+            if (origMon) selectOption(picker, origMon);
+            saveLeagueCache(cache); render();
+            onDone(Object.keys(cache.builds || {}).length > 0);
+            return;
+          }
+          const mon = queue[mi++];
+          if (typeof onProgress === 'function') onProgress(`Builds: ${mon.name} (${mi}/${queue.length})`);
+          selectOption(picker, mon);
+          setTimeout(() => {
+            if (!alive()) { onDone(false); return; }
+            scanCurrentMonPlans(mon.name, mon.key, () => {
+              if (mi % 3 === 0) { saveLeagueCache(cache); render(); }
+              setTimeout(stepM, 70);
+            });
+          }, 150);
+        };
+        stepM();
+      };
+
+      const subBtn = findBuildsSubscreenBtn(document);
+      if (!findBuildContainer() && subBtn && !isElemActive(subBtn)) {
+        try { subBtn.click(); } catch {}
+        setTimeout(runInside, 500);
+        return;
+      }
+      runInside();
+    };
+
     // Full automated multi-screen scanner: Achievements -> Lab -> Builds -> The League (before Classic match) -> Main Menu
     // Runs ONLY on explicit user click or when Auto-Run is started without scanned data (never on startup).
     const runScanAllScreens = (onComplete = null) => {
@@ -3737,47 +4098,12 @@
 
       let buildsScanned = false;
 
-      // Helper: ensures we are strictly inside the "Builds" subscreen, scrolls all visible builds/items, and cycles build preset tabs
+      // Helper: enters "Builds" subscreen and scans Pokémon + their selectable plans (preserving in-game selection)
       const scanOpenBuildsSubscreen = (onDone) => {
-        if (!alive()) return;
-        const enterIfSub = (cb) => {
-          const subBtn = findBuildsSubscreenBtn(document);
-          if (subBtn && !isElemActive(subBtn) && !findBuildContainer()) {
-            try { subBtn.click(); } catch {}
-            setTimeout(() => { if (alive()) cb(); }, 480);
-            return;
-          }
-          cb();
-        };
-        enterIfSub(() => {
-          if (!alive()) return;
-          const root = findBuildContainer();
-          if (!root) { onDone(false); return; }
-          scrollAndHarvest(root, harvestBuildsDOM, () => {
-            if (!alive()) return;
-            const curRoot = findBuildContainer() || root;
-            const tabs = findBuildTabsDOM(curRoot);
-            if (tabs.length < 2) {
-              saveLeagueCache(cache); render();
-              onDone(Object.keys(cache.builds || {}).length > 0);
-              return;
-            }
-            let bi = 0;
-            const stepB = () => {
-              if (!alive() || bi >= tabs.length || !isBuildScreenOpen()) {
-                saveLeagueCache(cache); render();
-                onDone(Object.keys(cache.builds || {}).length > 0);
-                return;
-              }
-              const tb = tabs[bi++];
-              try { if (tb.isConnected) tb.click(); } catch {}
-              setTimeout(() => {
-                if (!alive()) return;
-                scrollAndHarvest(findBuildContainer() || curRoot, harvestBuildsDOM, () => setTimeout(stepB, 90));
-              }, 160);
-            };
-            stepB();
-          });
+        scanBuildsSubscreenCore({
+          alive,
+          onProgress: (lbl) => { scanStage = lbl; render(); },
+          onDone,
         });
       };
 
@@ -4076,99 +4402,33 @@
       }
     };
 
-    const runBuildsAutoScan = () => {
-      if (scanning === 'builds') { scanning = null; render(); return; }
+    const runBuildsAutoScan = (targetMonKey = '') => {
+      const cleanMonKey = typeof targetMonKey === 'string' ? targetMonKey : '';
+      if (scanning === 'builds') { scanning = null; scanStage = ''; scanRunId++; saveLeagueCache(cache); render(); return; }
       if (scanning) return;
-      const startInsideBuilds = () => {
-        const root = findBuildContainer();
-        if (!root) {
-          scanning = null;
-          saveLeagueCache(cache);
-          render();
-          log('Open the "Builds" subscreen first (or use "Scan All Screens")');
-          return;
-        }
-        const scrollBuildsOnce = (curRoot, onDone) => {
-          try { harvestBuildsDOM(cache); } catch {}
-          const scroller = findAchScroller(curRoot);
-          if (!scroller) { onDone(); return; }
-          const origTop = scroller.scrollTop;
-          let pos = 0, hops = 0;
-          const stepH = Math.max(120, Math.floor(scroller.clientHeight * 0.75));
-          const tick = () => {
-            if (scanning !== 'builds' || el.style.display === 'none' || !scroller.isConnected || !isBuildScreenOpen()) {
-              try { scroller.scrollTop = origTop; } catch {}
-              onDone();
-              return;
-            }
-            scroller.scrollTop = pos;
-            setTimeout(() => {
-              try { harvestBuildsDOM(cache); } catch {}
-              const maxTop = scroller.scrollHeight - scroller.clientHeight;
-              if (pos >= maxTop || hops >= 36) {
-                try { scroller.scrollTop = origTop; } catch {}
-                onDone();
-                return;
-              }
-              pos = Math.min(maxTop, pos + stepH);
-              hops++;
-              tick();
-            }, 70);
-          };
-          tick();
-        };
-
-        scanning = 'builds';
+      const hasSubOrOpen = isBuildScreenOpen() || !!findBuildsSubscreenBtn(document);
+      if (!hasSubOrOpen) {
+        saveLeagueCache(cache);
         render();
-        scrollBuildsOnce(root, () => {
-          if (scanning !== 'builds' || el.style.display === 'none' || !isBuildScreenOpen()) {
-            scanning = null; saveLeagueCache(cache); render();
-            log(`Builds Auto-Scan done: ${Object.keys(cache.builds || {}).length} build(s)`);
-            return;
-          }
-          const curRoot = findBuildContainer() || root;
-          const tabs = findBuildTabsDOM(curRoot);
-          if (tabs.length < 2) {
-            scanning = null;
-            saveLeagueCache(cache);
-            render();
-            log(`Builds Auto-Scan done: ${Object.keys(cache.builds || {}).length} build(s)`);
-            return;
-          }
-          const origTab = tabs.find((t) => isElemActive(t));
-          let idx = 0;
-          const stepB = () => {
-            if (scanning !== 'builds' || idx >= tabs.length || el.style.display === 'none' || !isBuildScreenOpen()) {
-              scanning = null;
-              if (origTab && origTab.isConnected && isBuildScreenOpen()) { try { origTab.click(); } catch {} }
-              saveLeagueCache(cache);
-              render();
-              log(`Builds Auto-Scan done: ${Object.keys(cache.builds || {}).length} build(s)`);
-              return;
-            }
-            const tb = tabs[idx++];
-            try { if (tb.isConnected) tb.click(); } catch {}
-            setTimeout(() => {
-              scrollBuildsOnce(findBuildContainer() || curRoot, () => { render(); setTimeout(stepB, 90); });
-            }, 150);
-          };
-          stepB();
-        });
-      };
-
-      // If we are on a parent screen (Lab, Classic pre-match, or Main Menu) with a visible "Builds" subscreen button, enter it first
-      const subBtn = findBuildsSubscreenBtn(document);
-      if (!findBuildContainer() && subBtn && !isElemActive(subBtn)) {
-        scanning = 'builds';
-        render();
-        try { subBtn.click(); } catch {}
-        setTimeout(() => {
-          if (scanning !== 'builds' || el.style.display === 'none') { scanning = null; render(); return; }
-          startInsideBuilds();
-        }, 520);
+        log('Open the "Builds" subscreen first (or use "Scan All Screens")');
         return;
       }
-      startInsideBuilds();
+      const myId = ++scanRunId;
+      scanning = 'builds';
+      scanStage = cleanMonKey ? `Builds: ${titleCase(cleanMonKey)}` : 'Builds';
+      render();
+      scanBuildsSubscreenCore({
+        targetMonKey: cleanMonKey,
+        alive: () => scanning === 'builds' && myId === scanRunId && el.style.display !== 'none',
+        onProgress: (lbl) => { scanStage = lbl; render(); },
+        onDone: () => {
+          if (myId !== scanRunId) return;
+          scanning = null; scanStage = '';
+          saveLeagueCache(cache);
+          render();
+          log(`Builds Auto-Scan done: ${Object.keys(cache.builds || {}).length} plan(s)`);
+        },
+      });
     };
 
     const buyNextLab = () => {
@@ -4688,11 +4948,113 @@
         pane.appendChild(wrap);
       } else if (tab === 'build') {
         const wrap = document.createElement('div'); wrap.className = 'llist';
-        // Dedicated Builds Auto-Scan bar
+        const allBuilds = Object.values(cache.builds || {});
+        const resolved = resolveTargetBuild(cache);
+
+        // Group scanned plans by Pokémon + merge unlocked Pokémon so any Pokémon can be chosen
+        const plansByMon = new Map();
+        for (const b of allBuilds) {
+          const pk = b.partnerKey || normId(b.partner || '');
+          if (!pk) continue;
+          if (!plansByMon.has(pk)) plansByMon.set(pk, { key: pk, name: b.partner || cache.mons?.[pk]?.name || titleCase(pk), plans: [] });
+          plansByMon.get(pk).plans.push(b);
+        }
+        for (const m of data.owned) {
+          const mk = normId(m.id || m.name);
+          if (mk && !plansByMon.has(mk)) plansByMon.set(mk, { key: mk, name: m.name, plans: [] });
+        }
+        const monOptions = [...plansByMon.values()].sort((a, b) => (b.plans.length > 0) - (a.plans.length > 0) || a.name.localeCompare(b.name));
+        const globalPlans = allBuilds.filter((b) => !(b.partnerKey || normId(b.partner || '')));
+
+        // Dedicated Builds Auto-Scan bar (+ quick single-Pokémon scan when a specific Pokémon is selected)
         const bScanBar = document.createElement('div'); bScanBar.className = 'lbar';
-        bScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'builds' ? 'stop' : ''}" title="While on Builds / Build Plan screen, scans all builds & required items">${scanning === 'builds' ? '⏹ Stop Build Scan' : '🔍 Auto-Scan Builds'}</button>`;
-        bScanBar.querySelector('button').onclick = runBuildsAutoScan;
+        const specMonName = cfg.targetBuildMon ? (plansByMon.get(cfg.targetBuildMon)?.name || titleCase(cfg.targetBuildMon)) : '';
+        bScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'builds' ? 'stop' : ''}" id="pbl-bscan-all" title="Inside the Builds subscreen, scans Pokémon and their selectable plans (restores your in-game selection)">${scanning === 'builds' ? `⏹ Stop (${escHtml(scanStage || 'Scan')})` : '🔍 Auto-Scan Builds'}</button>` +
+          `${cfg.targetBuildMon && scanning !== 'builds' ? `<button type="button" class="lbtn sm pri" id="pbl-bscan-one" title="Scan only ${escHtml(specMonName)}'s plans inside the Builds subscreen">🔍 Scan ${escHtml(specMonName)}</button>` : ''}`;
+        bScanBar.querySelector('#pbl-bscan-all').onclick = () => runBuildsAutoScan('');
+        const bOne = bScanBar.querySelector('#pbl-bscan-one');
+        if (bOne) bOne.onclick = () => runBuildsAutoScan(cfg.targetBuildMon);
         wrap.appendChild(bScanBar);
+
+        // Pokémon + Plan Selector Card (select a specific Pokémon or Auto-Active, then pick a specific Plan or Use Pokémon's Selected Plan)
+        const planCard = document.createElement('div'); planCard.className = 'lcard hi';
+        const monSelOpts = `<option value="">✨ Auto (Active Pokémon${resolved.isAutoMon && resolved.monName ? `: ${escHtml(resolved.monName)}` : ''})</option>` +
+          monOptions.map((mo) => `<option value="${escHtml(mo.key)}">${escHtml(mo.name)}${mo.plans.length ? ` (${mo.plans.length} plan${mo.plans.length > 1 ? 's' : ''})` : ' (unscanned)'}</option>`).join('');
+        const activePlans = resolved.plansForMon.length ? resolved.plansForMon : (cfg.targetBuildMon ? [] : globalPlans);
+        const selPlanInMon = activePlans.find((b) => b.selected);
+        const planSelOpts = `<option value="">⭐ Use Pokémon's Selected Plan${selPlanInMon ? ` (${escHtml(selPlanInMon.name)})` : ''}</option>` +
+          activePlans.map((b) => `<option value="${escHtml(b.id)}">${b.selected ? '★ ' : ''}${escHtml(b.name)} (${(b.items || []).length} items)</option>`).join('');
+
+        planCard.innerHTML = `<div class="lcard-top"><b>📋 Pokémon Build Plan</b><span class="ltag ${resolved.build ? 'ok' : ''}">${resolved.usingSelected ? 'Selected Plan' : 'Custom Plan'}</span></div>` +
+          `<div class="lrow"><span>Pokémon</span><select id="pbl-tmon">${monSelOpts}</select></div>` +
+          `<div class="lrow"><span>Plan</span><select id="pbl-tplan">${planSelOpts}</select></div>` +
+          `<div class="lpills" id="pbl-plan-pills" style="margin-top:2px"></div>`;
+
+        const tMonSel = planCard.querySelector('#pbl-tmon');
+        if (cfg.targetBuildMon && [...tMonSel.options].some((o) => o.value === cfg.targetBuildMon)) tMonSel.value = cfg.targetBuildMon;
+        else tMonSel.value = '';
+        tMonSel.onchange = () => {
+          cfg.targetBuildMon = tMonSel.value;
+          cfg.targetBuildPlan = '';              // Reset to "Use Pokémon's Selected Plan" when switching Pokémon
+          save(); render();
+        };
+
+        const tPlanSel = planCard.querySelector('#pbl-tplan');
+        if (cfg.targetBuildPlan && [...tPlanSel.options].some((o) => o.value === cfg.targetBuildPlan)) tPlanSel.value = cfg.targetBuildPlan;
+        else tPlanSel.value = '';
+        tPlanSel.onchange = () => {
+          cfg.targetBuildPlan = tPlanSel.value;
+          if (tPlanSel.value) cfg.targetBuild = tPlanSel.value;
+          save(); render();
+        };
+
+        // Quick one-click Plan pills within the chosen Pokémon (Selected Plan + each individual plan)
+        const pBar = planCard.querySelector('#pbl-plan-pills');
+        if (activePlans.length) {
+          const addPill = (val, lbl, on) => {
+            const pb = document.createElement('button'); pb.type = 'button'; pb.className = 'lpill' + (on ? ' on' : '');
+            pb.textContent = lbl;
+            pb.onclick = () => { cfg.targetBuildPlan = val; if (val) cfg.targetBuild = val; save(); render(); };
+            pBar.appendChild(pb);
+          };
+          addPill('', '⭐ Selected Plan', !cfg.targetBuildPlan);
+          activePlans.forEach((b) => addPill(b.id, `${b.selected ? '★ ' : ''}${b.name}`, cfg.targetBuildPlan === b.id));
+        } else {
+          pBar.style.display = 'none';
+        }
+
+        // Active Build Plan checklist & missing Dust summary
+        const activeBuild = resolved.build;
+        if (activeBuild) {
+          const items = activeBuild.items || [];
+          const missing = items.filter((it) => !it.owned || it.locked);
+          const needDust = missing.reduce((s, it) => s + (cache.lab?.[it.key]?.cost || it.cost || 0), 0);
+          const hdr = document.createElement('div'); hdr.className = 'lsub'; hdr.style.marginTop = '2px';
+          hdr.innerHTML = `Targeting: <b>${escHtml(resolved.monName || activeBuild.partner || 'Current Pokémon')}</b> · <b>${escHtml(activeBuild.name)}</b>${activeBuild.selected ? ' ★' : ''}`;
+          planCard.appendChild(hdr);
+          const chk = document.createElement('div'); chk.className = 'ltags'; chk.style.marginTop = '2px';
+          chk.innerHTML = items.length
+            ? items.slice(0, 18).map((it) => {
+                const labIt = cache.lab?.[it.key];
+                const ok = it.owned && !it.locked;
+                const cost = labIt?.cost || it.cost || 0;
+                return `<span class="ltag ${ok ? 'ok' : cost ? 'dust' : 'warn'}">${ok ? '✓' : cost ? '🛒' : '🔒'} ${escHtml(it.name)}${!ok && cost ? ` (${cost})` : ''}</span>`;
+              }).join('')
+            : '<span class="lsub">No items captured for this plan yet — click Auto-Scan Builds inside the Builds subscreen.</span>';
+          planCard.appendChild(chk);
+          if (items.length) {
+            const sub = document.createElement('div'); sub.className = 'lsub';
+            sub.textContent = missing.length ? `${missing.length} missing item(s)${needDust ? ` · Est. ${needDust.toLocaleString()} Dust` : ''}` : 'All scanned items in this plan are unlocked ✓';
+            planCard.appendChild(sub);
+          }
+        } else {
+          const empty = document.createElement('div'); empty.className = 'lsub';
+          empty.textContent = specMonName
+            ? `No plans scanned for ${specMonName} yet — open Builds and click "Scan ${specMonName}" (or "Scan All Screens").`
+            : 'No builds scanned yet — click "Scan All Screens" or open the Builds subscreen and click "Auto-Scan Builds".';
+          planCard.appendChild(empty);
+        }
+        wrap.appendChild(planCard);
 
         const gRow = document.createElement('div'); gRow.className = 'lrow';
         gRow.innerHTML = `<span>Run Goal</span><select id="pbl-goal">
@@ -4713,9 +5075,10 @@
         };
         wrap.appendChild(gRow);
 
-        // Optional Lab Auto-Upgrader + Complete Specific Build selector
-        const allBuilds = Object.values(cache.builds || {});
+        // Optional Lab Auto-Upgrader (automatically completes the Target Pokémon Build Plan chosen above)
         const labCard = document.createElement('div'); labCard.className = 'lcard ' + (cfg.autoLab ? 'tuned' : '');
+        const missForLab = (activeBuild?.items || []).filter((it) => !it.owned || it.locked);
+        const dustForLab = missForLab.reduce((s, it) => s + (cache.lab?.[it.key]?.cost || it.cost || 0), 0);
         labCard.innerHTML = `<div class="lcard-top"><b>🧪 Lab Auto-Upgrader (Optional)</b><span class="lacts">` +
           `<button type="button" class="lbtn sm ${cfg.autoLab ? 'pri' : ''}" id="pbl-lab-tog">${cfg.autoLab ? 'ON ✓' : 'OFF'}</button>` +
           `${isLabScreenOpen() ? '<button type="button" class="lbtn sm act" id="pbl-lab-now" title="Buy the top matching upgrade right now">Buy Next</button>' : ''}</span></div>` +
@@ -4724,39 +5087,19 @@
           `<option value="build_roi">Complete Build → then Best ROI</option>` +
           `<option value="roi">Best ROI (Slots > Eco > DPS)</option>` +
           `<option value="cheapest">Cheapest Affordable First</option></select></div>` +
-          `<div class="lrow" id="pbl-tb-row"><span>Build</span><select id="pbl-tbuild">${allBuilds.length ? allBuilds.map((b) => `<option value="${escHtml(b.id)}">${escHtml(b.name)} (${(b.items || []).length} items)</option>`).join('') : '<option value="">Open Builds screen to scan…</option>'}</select></div>`;
+          `<div class="lsub" id="pbl-lab-sub"></div>`;
         labCard.querySelector('#pbl-lab-tog').onclick = () => { cfg.autoLab = !cfg.autoLab; save(); render(); };
         const buyNowBtn = labCard.querySelector('#pbl-lab-now');
         if (buyNowBtn) buyNowBtn.onclick = () => { if (!buyNextLab()) log('Lab: no matching affordable upgrade found'); render(); };
         const lmSel = labCard.querySelector('#pbl-lab-mode'); lmSel.value = cfg.labMode || 'build_roi';
         lmSel.onchange = () => { cfg.labMode = lmSel.value; save(); render(); };
-        const tbSel = labCard.querySelector('#pbl-tbuild');
-        if (cfg.targetBuild && [...tbSel.options].some((o) => o.value === cfg.targetBuild)) tbSel.value = cfg.targetBuild;
-        else if (allBuilds.length) { cfg.targetBuild = allBuilds[0].id; tbSel.value = cfg.targetBuild; }
-        tbSel.onchange = () => { cfg.targetBuild = tbSel.value; save(); render(); };
-        labCard.querySelector('#pbl-tb-row').style.display = (lmSel.value === 'build_only' || lmSel.value === 'build_roi') ? 'flex' : 'none';
-
-        // Show Target Build item checklist + Lab availability
-        const activeBuild = cfg.targetBuild ? cache.builds?.[cfg.targetBuild] : null;
-        if (activeBuild && (lmSel.value === 'build_only' || lmSel.value === 'build_roi')) {
-          const items = activeBuild.items || [];
-          const missing = items.filter((it) => !it.owned || it.locked);
-          const needDust = missing.reduce((s, it) => s + (cache.lab?.[it.key]?.cost || it.cost || 0), 0);
-          const chk = document.createElement('div'); chk.className = 'ltags'; chk.style.marginTop = '3px';
-          chk.innerHTML = items.length
-            ? items.slice(0, 16).map((it) => {
-                const labIt = cache.lab?.[it.key];
-                const ok = it.owned && !it.locked;
-                const cost = labIt?.cost || it.cost || 0;
-                return `<span class="ltag ${ok ? 'ok' : cost ? 'dust' : 'warn'}">${ok ? '✓' : cost ? '🛒' : '🔒'} ${escHtml(it.name)}${!ok && cost ? ` (${cost})` : ''}</span>`;
-              }).join('')
-            : '<span class="lsub">Click this build on the Builds screen to scan its items.</span>';
-          labCard.appendChild(chk);
-          const sub = document.createElement('div'); sub.className = 'lsub';
-          sub.textContent = items.length
-            ? (missing.length ? `${missing.length} missing item(s)${needDust ? ` · Est. ${needDust.toLocaleString()} Dust` : ''}` : 'All scanned items in this build are unlocked ✓')
-            : '';
-          if (sub.textContent) labCard.appendChild(sub);
+        const labSub = labCard.querySelector('#pbl-lab-sub');
+        if (lmSel.value === 'build_only' || lmSel.value === 'build_roi') {
+          labSub.textContent = activeBuild
+            ? `Completing: ${resolved.monName || activeBuild.partner || 'Active Pokémon'} → ${activeBuild.name}${resolved.usingSelected ? ' (Selected)' : ''} · ${missForLab.length} missing${dustForLab ? ` (${dustForLab.toLocaleString()} Dust)` : ''}`
+            : 'Select a Pokémon & Plan above (or scan Builds) to prioritize its Lab items.';
+        } else {
+          labSub.textContent = lmSel.value === 'cheapest' ? 'Buys the cheapest affordable Lab upgrade first.' : 'Buys highest-ROI Lab upgrades (Slots > Economy > DPS).';
         }
         wrap.appendChild(labCard);
 
