@@ -2197,16 +2197,18 @@
   }
 
   const STARTS_CAP_RE = /^\p{Lu}/u;
-  // Detect ALL-CAPS UI headers / section labels (e.g. "UNLOCK REQUIREMENT", "CHALLENGE", "PASSIVE", "LOCKED") while leaving normal mixed-case sentences & CJK intact
+  const REGIONS_LIST = ['kanto', 'johto', 'hoenn', 'sinnoh', 'unova', 'kalos', 'alola', 'galar', 'hisui', 'paldea'];
+  // Detect ALL-CAPS UI headers / section labels (e.g. "UNLOCK REQUIREMENT", "CHALLENGE TO ADD IT TO YOUR LEAGUE", "PASSIVE", "LOCKED")
   function isAllCapsText(s) {
     const letters = String(s || '').replace(/[^\p{L}]/gu, '');
     return letters.length >= 2 && letters === letters.toUpperCase() && letters !== letters.toLowerCase();
   }
+  const LEAGUE_BOILERPLATE_RE = /^(?:how\s+it\s+joins|complete\s+the\s+challenge\.?$|your\s+progress\s+is\s+saved|appears\s+in\s+the\s+wild|you'?ll\s+see\s+it\s+in\s+your\s+next\s+run|weaken\s+it\s+and\s+capture|throw\s+the\s+pok[eé]\s*ball|wanted\s+pok[eé]mon|mark\s+it\s+so\s+its\s+line|where\s+its\s+line\s+lives|look\s+for\s+it|class\s*&\s*kits?|its\s+passive\s+and\s+attack\s+kit|shares?\s+its\s+kit\s+with|can\s+learn\s+the\s+kits?\s+of|complete\s+its\s+challenge\s+so\s+it\s+appears|not\s+in\s+your\s+league(?:\s+yet)?|in\s+your\s+league|gen\s*\d+\s*[·•-]?|challenge\s+to\s+add\s+it\s+to\s+your\s+league|#\d+\b)/i;
   function cleanChallengeText(raw) {
     return String(raw || '')
       .split(/\s*(?:·|•|\r?\n)\s*/g)
       .map((seg) => seg.trim())
-      .filter((seg) => seg.length >= 3 && !isAllCapsText(seg))
+      .filter((seg) => seg.length >= 3 && !isAllCapsText(seg) && !LEAGUE_BOILERPLATE_RE.test(seg) && !/^\d[\d,]*\s*\/\s*\d[\d,]*$/.test(seg))
       .join(' · ')
       .trim();
   }
@@ -2423,6 +2425,7 @@
     const isMysteryKey = k.startsWith('mystery');
     if (patch.name && (!prev.name || isMysteryKey || patch.name.length > prev.name.length)) { if (next.name !== patch.name) { next.name = patch.name; diff = true; } }
     if (patch.dexNum && next.dexNum !== String(patch.dexNum)) { next.dexNum = String(patch.dexNum); diff = true; }
+    if (patch.region && next.region !== String(patch.region).toLowerCase()) { next.region = String(patch.region).toLowerCase(); diff = true; }
     if (patch.fromPokeApi && !next.fromPokeApi) { next.fromPokeApi = true; diff = true; }
     if (patch.types?.length) {
       const merged = [...new Set([...(prev.types || []), ...patch.types.map((t) => String(t).toLowerCase())])];
@@ -2891,32 +2894,75 @@
       const cleanDetLines = detEl ? textWithoutNoise(detEl).split(/\n/).map((l) => l.trim()).filter(Boolean) : lines;
       const firstNonUi = !detIsMystery ? (cleanDetLines.map(cleanNameCand).find((l) => isValidMonName(l) && !isChallengeSentence(l) && STARTS_CAP_RE.test(l)) || '') : '';
       let head = headDom || clickedInfo?.name || firstNonUi;
-      const REQ_KW_RE = /unlock|challenge|req|complete|clear|heal|recover|deal|damage|gold|coin|capture|catch|fuse|evolve|level|survive|run|partner|member|defeat|kill|win|burn|poison|crit|freeze|paraly|seal|rift|hard|nightmare|reach|have|hold|item|relic|vitamin|equip|spend|collect|earn|open|chest|ball|wave|stage|zone|minute|second|\bsec\b|without|avoid|take|dodge|break|find|trigger|inflict|apply|use|play|single|solo|boss|elite|shiny|move|attack|ability|hp|armor|shield|speed|luck|xp|exp|dust|stardust|shop|altar|shrine|dojo|casino|slot|portal|sanctuary|biome|forest|desert|volcano|cave|snow|tundra|tower|endless|classic|desbloqu|desafío|解锁|挑战/i;
-      const SKIP_REQ_LINE_RE = /^(?:locked|unlocked|favorite|favorited|unfavorite|play|select|selected|close|back|build|builds|stats|moves|items|relics|shiny|shinies|common|uncommon|rare|epic|legendary|mythical|physical|special|mixed|starter|passive|in\s*your\s*league|not\s*in\s*your\s*league|ready\s*to\s*catch|\d[\d,]*\s*\/\s*\d[\d,]*|\d+%?)$/i;
-      const reqLines = [];
-      let prevWasReq = false;
-      for (let li = 0; li < lines.length; li++) {
-        const l = lines[li];
-        if (!l || isAllCapsText(l) || SKIP_REQ_LINE_RE.test(l)) { prevWasReq = false; continue; }
-        const cl = cleanKeepQ(l);
-        if (!cl || MYSTERY_RE.test(cl) || (head && cleanNameCand(l) === head) || LEAGUE_UI_SKIP.test(cl) || CARD_BADGE_RE.test(cl)) { prevWasReq = false; continue; }
-        if (REQ_KW_RE.test(l)) {
-          reqLines.push(l);
-          prevWasReq = true;
-        } else if (prevWasReq && l.length >= 4 && !/^\d[\d,]*\s*\/\s*\d[\d,]*$/.test(l) && (/^[a-z(\[]/.test(l) || l.split(/\s+/).length >= 3)) {
-          // Join wrapped continuation line onto the previous condition sentence so multi-line descriptions never get cut off!
-          reqLines[reqLines.length - 1] = `${reqLines[reqLines.length - 1]} ${l}`;
-        } else {
-          prevWasReq = false;
-        }
+      // Extract ONLY the top challenge section ("CHALLENGE TO ADD IT TO YOUR LEAGUE" at the top of the detail panel) —
+      // NEVER read lower boilerplate sections ("How it joins your League", "Wanted Pokémon / WHERE ITS LINE LIVES", "Class & kits", footer)!
+      const SECTION_STOP_RE = /^(?:how\s+it\s+joins|wanted\s+pok[eé]mon|where\s+its\s+line\s+lives|class\s*&\s*kits?|shared\s+kits?|complete\s+its\s+challenge\s+so\s+it\s+appears|look\s+for\s+it)/i;
+      const TOP_NOISE_RE = /^(?:locked|unlocked|favorite|favorited|unfavorite|play|select|selected|close|back|build|builds|stats|moves|items|relics|shiny|shinies|common|uncommon|rare|epic|legendary|mythical|physical|special|mixed|starter|passive|in\s*your\s*league|not\s*in\s*your\s*league(?:\s+yet)?|ready\s*to\s*catch|gen\s*\d+.*|#\d+.*|\d[\d,]*\s*\/\s*\d[\d,]*|\d+%?)$/i;
+      let topChallengeText = '';
+      let topProgressText = '';
+      if (detEl) {
+        try {
+          const detRect = detEl.getBoundingClientRect();
+          const topCutoff = detRect.top + Math.min(260, Math.max(170, detRect.height * 0.34));
+          // 1) Look for the explicit "CHALLENGE TO ADD IT TO YOUR LEAGUE" / challenge heading in the top band of detEl
+          const topHeading = [...detEl.querySelectorAll('*')].find((node) => {
+            if (!node.offsetParent) return false;
+            const r = node.getBoundingClientRect();
+            if (r.top > topCutoff || r.height > 44) return false;
+            const t = (node.innerText || '').trim();
+            return t.length >= 6 && t.length <= 64 && /challenge\s+to\s+add|unlock\s+challenge|to\s+unlock|desaf[íi]o|解锁条件/i.test(t) && !/how\s+it\s+joins|so\s+it\s+appears/i.test(t);
+          });
+          if (topHeading) {
+            // Walk up to the tight top-band container holding both the challenge heading and its body text + progress bar
+            let box = topHeading.parentElement;
+            while (box && box !== detEl) {
+              const br = box.getBoundingClientRect();
+              const bt = (box.innerText || '').trim();
+              if (br.bottom <= topCutoff + 90 && bt.length > (topHeading.innerText || '').trim().length + 6 && !SECTION_STOP_RE.test(bt)) break;
+              if (br.height > 260) { box = topHeading.parentElement; break; }
+              box = box.parentElement;
+            }
+            if (box && box !== detEl) {
+              const rawBoxLines = (box.innerText || '').split(/\n/).map((s) => s.trim()).filter(Boolean);
+              const kept = [];
+              for (const bl of rawBoxLines) {
+                if (SECTION_STOP_RE.test(bl)) break;
+                if (/^\d[\d,]*\s*\/\s*\d[\d,]*$/.test(bl)) { topProgressText = bl; continue; }
+                if (isAllCapsText(bl) || TOP_NOISE_RE.test(bl) || LEAGUE_BOILERPLATE_RE.test(bl)) continue;
+                const cl = cleanKeepQ(bl);
+                if (!cl || MYSTERY_RE.test(cl) || (head && cleanNameCand(bl) === head)) continue;
+                kept.push(bl);
+              }
+              topChallengeText = kept.join(' ').replace(/\s+/g, ' ').trim();
+            }
+          }
+        } catch {}
       }
-      const reqLine = reqLines.join(' · ') || (detIsMystery
-        ? lines.slice(1).filter((l) => l.length >= 6 && !isAllCapsText(l) && !SKIP_REQ_LINE_RE.test(l) && !MYSTERY_RE.test(cleanKeepQ(l)) && !LEAGUE_UI_SKIP.test(cleanKeepQ(l)) && !CARD_BADGE_RE.test(cleanKeepQ(l))).join(' · ')
-        : '');
-      const pm = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)/.exec(det);
+      // 2) Fallback: read ONLY lines in the top header slice BEFORE "How it joins" / "Wanted Pokémon" / "Class & kits"
+      if (!topChallengeText) {
+        const topLines = [];
+        for (const l of lines) {
+          if (SECTION_STOP_RE.test(l)) break;
+          if (/^\d[\d,]*\s*\/\s*\d[\d,]*$/.test(l)) { if (!topProgressText) topProgressText = l; continue; }
+          if (isAllCapsText(l) || TOP_NOISE_RE.test(l) || LEAGUE_BOILERPLATE_RE.test(l)) continue;
+          const cl = cleanKeepQ(l);
+          if (!cl || MYSTERY_RE.test(cl) || (head && cleanNameCand(l) === head) || LEAGUE_UI_SKIP.test(cl) || CARD_BADGE_RE.test(cl)) continue;
+          if (l.length >= 6) topLines.push(l);
+        }
+        topChallengeText = topLines.join(' ').replace(/\s+/g, ' ').trim();
+      }
+      const reqLine = cleanChallengeText(topChallengeText);
+      const pm = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)/.exec(topProgressText || lines.slice(0, 12).join('\n'));
       const cur = pm ? +pm[1].replace(/,/g, '') : clickedInfo?.cur;
       const max = pm ? +pm[2].replace(/,/g, '') : clickedInfo?.max;
-      const types = ELEM_TYPES.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(det));
+      // Extract region ("Gen 2 · Johto") strictly from the top header lines (never from challenge body text!)
+      const topHeaderText = lines.slice(0, 8).join(' ');
+      const genRegM = /gen\s*\d+\s*[·•\-:]?\s*(kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea)\b/i.exec(topHeaderText);
+      const monRegion = genRegM ? genRegM[1].toLowerCase() : (REGIONS_LIST.find((rg) => new RegExp(`\\b${rg}\\b`, 'i').test(lines.slice(0, 5).join(' '))) || '');
+      // Extract Pokémon types from "Shares its kit with <Type>" or top header (never from challenge text!)
+      const kitTypeM = /shares?\s+its\s+kit\s+with\s+([^\n.]+)/i.exec(det);
+      const typeSource = `${kitTypeM ? kitTypeM[1] : ''} ${lines.slice(0, 6).join(' ')}`;
+      const types = ELEM_TYPES.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(typeSource));
       const cardLooksUnlocked = !!clickedInfo && !clickedInfo.locked && !clickedInfo.eligible && !clickedInfo.isMystery;
       const detExplicitLocked = /\b(?:not in your league|isn'?t in your league|not yet unlocked|not unlocked)\b|bloqueado|未解锁/i.test(det)
         || lines.slice(0, 2).some((l) => /^\s*(?:🔒\s*)?locked\s*$/i.test(l));
@@ -2982,6 +3028,7 @@
           id: monId,
           name: head,
           dexNum: dexNum || undefined,
+          region: monRegion || undefined,
           fromPokeApi: fromPokeApi || undefined,
           unlocked: isUnlockedDet,
           forceLock: isLockedDet,
@@ -3056,14 +3103,21 @@
       const reqRunsM = /(\d+)\s*(?:completed\s*|solo\s*)?runs?/i.exec(cTxt);
       const reqRuns = reqRunsM ? +reqRunsM[1] : 0;
       const types = ELEM_TYPES.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(clow));
+      const regions = REGIONS_LIST.filter((rg) => new RegExp(`\\b${rg}\\b`, 'i').test(clow));
       const mapM = MAP_RE.exec(cTxt);
       const map = mapM ? titleCase(mapM[1]) : '';
       const diff = /\bnightmare\b|pesadilla|噩梦/i.test(cTxt) ? 'Nightmare' : /\bhard\b|difícil|困难/i.test(cTxt) ? 'Hard' : /\bclassic\b|clásico|经典/i.test(cTxt) ? 'Classic' : '';
+      // Distinguish hard required partners from parenthetical hints like "(Dunsparce paralyzes)" so hints boost monFit instead of falsely blocking!
+      const parenParts = [...cTxt.matchAll(/\(([^)]+)\)/g)].map((m) => m[1]).join(' ');
+      const mainClause = cTxt.replace(/\([^)]*\)/g, ' ');
       const partners = [];
+      const hintPartners = [];
       for (const other of allMons) {
         const ok = normId(other.name || other.id);
         if (!ok || ok === selfKey || (other.name || '').length < 3 || /^\?/.test(other.name || '') || ok.startsWith('mystery')) continue;
-        if (new RegExp(`\\b${other.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(cTxt)) partners.push(ok);
+        const re = new RegExp(`\\b${other.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+        if (re.test(mainClause)) partners.push(ok);
+        else if (parenParts && re.test(parenParts)) hintPartners.push(ok);
       }
       const tags = [];
       for (const [tk, , re] of TAG_DEFS) { if (re.test(clow)) tags.push(tk); }
@@ -3075,6 +3129,7 @@
       const addSig = (k, lbl) => { if (!sigs.includes(k)) { sigs.push(k); sigLabels[k] = lbl; } };
       if (map) addSig(`map:${normId(map)}`, `Map: ${map}`);
       if (diff) addSig(`diff:${diff.toLowerCase()}`, diff);
+      for (const rg of regions) addSig(`region:${rg}`, titleCase(rg));
       for (const t of types) addSig(`type:${t}`, titleCase(t));
       for (const pk of partners) {
         const pn = allMons.find((o) => normId(o.name || o.id) === pk)?.name || titleCase(pk);
@@ -3088,7 +3143,7 @@
           addSig(`tag:${tk}`, TAG_LABEL[tk] || titleCase(tk));
         }
       }
-      return { text: cTxt, oneRun, reqCount, reqDiffPartners, reqRuns, types, map, diff, partners, tags, targetNum, sigs, sigLabels };
+      return { text: cTxt, oneRun, reqCount, reqDiffPartners, reqRuns, types, regions, map, diff, partners, hintPartners, tags, targetNum, sigs, sigLabels };
     };
 
     const criteria = uniqParts.map(parseOneCriterion);
@@ -3097,11 +3152,13 @@
     const reqDiffPartners = criteria.reduce((mx, c) => Math.max(mx, c.reqDiffPartners), 0);
     const reqRuns = criteria.reduce((mx, c) => Math.max(mx, c.reqRuns), 0);
     const reqTypes = [...new Set(criteria.flatMap((c) => c.types))];
+    const reqRegions = [...new Set(criteria.flatMap((c) => c.regions || []))];
     const reqMaps = [...new Set(criteria.map((c) => c.map).filter(Boolean))];
     const reqMap = reqMaps[0] || '';
     const reqDiffs = [...new Set(criteria.map((c) => c.diff).filter(Boolean))];
     const reqDiff = reqDiffs.includes('Nightmare') ? 'Nightmare' : reqDiffs.includes('Hard') ? 'Hard' : reqDiffs[0] || '';
     const reqPartners = [...new Set(criteria.flatMap((c) => c.partners))];
+    const hintPartners = [...new Set(criteria.flatMap((c) => c.hintPartners || []))];
     const tags = [...new Set(criteria.flatMap((c) => c.tags))];
     const sigs = [...new Set(criteria.flatMap((c) => c.sigs))];
     const sigLabels = Object.assign({}, ...criteria.map((c) => c.sigLabels));
@@ -3112,7 +3169,7 @@
       : (reqDiff || reqMap || tags.includes('clear')) ? 'clear'
       : tags.includes('runs') ? 'runs'
       : 'auto';
-    return { criteria, oneRun, reqCount, reqDiffPartners, reqRuns, reqTypes, reqMap, reqMaps, reqDiff, reqDiffs, reqPartners, tags, sigs, sigLabels, goalMode };
+    return { criteria, oneRun, reqCount, reqDiffPartners, reqRuns, reqTypes, reqRegions, reqMap, reqMaps, reqDiff, reqDiffs, reqPartners, hintPartners, tags, sigs, sigLabels, goalMode };
   }
 
   // Analyze full League dependency graph + cross-match separated criteria across all challenges + rank best single-run Pokémon clusters
@@ -3171,6 +3228,7 @@
     // Cross-match individual criteria across all doable challenges!
     const SIG_WEIGHT = (sig) => {
       if (sig.startsWith('partner:')) return 22;
+      if (sig.startsWith('region:')) return 16;
       if (sig.startsWith('map:')) return 16;
       if (sig.startsWith('diff:')) return 12;
       if (sig.startsWith('type:')) return 14;
@@ -3180,6 +3238,7 @@
     const areChallengesCompatible = (a, b) => {
       const pa = a.p, pb = b.p;
       if (pa.reqPartners.length && pb.reqPartners.length && !pa.reqPartners.some((pk) => pb.reqPartners.includes(pk))) return false;
+      if (pa.reqRegions?.length && pb.reqRegions?.length && !pa.reqRegions.some((rg) => pb.reqRegions.includes(rg))) return false;
       if (pa.reqMap && pb.reqMap && normId(pa.reqMap) !== normId(pb.reqMap)) return false;
       if (pa.reqDiff && pb.reqDiff && pa.reqDiff !== pb.reqDiff) return false;
       return true;
@@ -3228,6 +3287,16 @@
       if (p.reqPartners.length) {
         if (!p.reqPartners.includes(ak)) return { pts: 0, reasons };
         pts += 60; reasons.push('Required partner');
+      }
+      if (p.hintPartners?.length && p.hintPartners.includes(ak)) {
+        pts += 32; reasons.push('Hint partner');
+      }
+      if (p.reqRegions?.length) {
+        const ar = String(avail.region || '').toLowerCase();
+        if (ar) {
+          if (p.reqRegions.includes(ar)) { pts += 34; reasons.push(titleCase(ar)); }
+          else return { pts: 0, reasons };
+        }
       }
       if (p.reqTypes.length) {
         const matchT = p.reqTypes.filter((t) => at.has(t));
@@ -7789,6 +7858,7 @@
           const crits = Array.isArray(p.criteria) && p.criteria.length ? p.criteria : (m.reqText ? [{ text: m.reqText, tags: p.tags || [], types: p.reqTypes || [], map: p.reqMap || '', diff: p.reqDiff || '', oneRun: !!p.oneRun }] : []);
           const metaParts = [];
           if (m.dexNum) metaParts.push(`#${m.dexNum}`);
+          if (m.region) metaParts.push(titleCase(m.region));
           if (m.types?.length) metaParts.push(m.types.map(titleCase).join('/'));
           if (m.max > 0) metaParts.push(`Progress: ${m.cur}/${m.max} (${Math.min(100, Math.round((m.cur / m.max) * 100))}%)`);
           if (ch.chainValue > 1) metaParts.push(`Unblocks +${ch.chainValue}`);
