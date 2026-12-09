@@ -252,18 +252,63 @@
         try {
           const domCards = document.querySelectorAll('.cards .card.offer');
           if (typeof cb === 'function') {
-            // Banish: if the same junk card has appeared >= 3 times and we have spare banishes (> keepBanish) -> banish it
-            const bi = offers.findIndex((o, i) => o.key && isJunk(o, stats?.[i], run, domCards[i]) && seen.get(o.key) >= 3);
+            const fp = getFusionPlan(run);
+            const curLv = run.player?.level || 0;
+            if (state.smartRerollLv !== curLv) { state.smartRerollLv = curLv; state.smartRerollCnt = 0; }
+            const isPlanHit = (o, i) => inPlan(run, o, domCards[i]) || (cfg.usePlan && matchesScannedBuildPlan(domCards[i]));
+            // Banish: recurring junk (>=3x, or >=2x for unwanted curses when smartReroll is ON) OR recurring off-plan newMove when attack slots are nearly full
+            let bi = offers.findIndex((o, i) => o.key && isJunk(o, stats?.[i], run, domCards[i]) && seen.get(o.key) >= 3);
+            let banishWhy = 'recurring junk';
+            if (bi < 0 && cfg.smartReroll && cfg.usePlan && state.activeBuildMoveNames?.size && fp.moves.length >= Math.max(1, fp.slots - 1)) {
+              bi = offers.findIndex((o, i) => o.key && o.kind === 'newMove' && !isPlanHit(o, i) && !isFav(run, o, domCards[i]) && seen.get(o.key) >= 2);
+              if (bi >= 0) banishWhy = 'off-plan move (saving slot)';
+            }
+            if (bi < 0 && cfg.smartReroll && !curseAllowed()) {
+              bi = offers.findIndex((o, i) => o.key && CURSE.has(stats?.[i]) && !isPlanHit(o, i) && seen.get(o.key) >= 2);
+              if (bi >= 0) banishWhy = 'unwanted curse';
+            }
             if (cfg.autoBanish && bi >= 0 && (run.banishes || 0) > cfg.keepBanish) {
-              log(`Banished card #${bi + 1} (recurring junk)`);
+              log(`Banished card #${bi + 1} (${banishWhy})`);
               setTimeout(() => cb(offers[bi], 'banish'), 150);   // Game deals a new set and invokes levelUp again
               return;
             }
-            // Reroll: if all 3 cards are junk and we have spare rerolls -> reroll
-            if (cfg.autoReroll && (run.rerolls || 0) > cfg.keepReroll && offers.every((o, i) => isJunk(o, stats?.[i], run, domCards[i]))) {
-              log('All 3 cards are junk, rerolling');
-              setTimeout(() => cb(null, 'reroll'), 150);
-              return;
+            // Reroll: (1) all 3 cards are junk, OR (2) smart reroll for urgent Lv 8 fusion / missing Build Plan cards (capped at 2 per level-up)
+            if (cfg.autoReroll && (run.rerolls || 0) > cfg.keepReroll) {
+              if (offers.every((o, i) => isJunk(o, stats?.[i], run, domCards[i]))) {
+                log('All 3 cards are junk, rerolling');
+                setTimeout(() => cb(null, 'reroll'), 150);
+                return;
+              }
+              if (cfg.smartReroll && (state.smartRerollCnt || 0) < 2) {
+                const hasKeeper = offers.some((o, i) => isPlanHit(o, i) || isFav(run, o, domCards[i]) || prioStatMatch([stats?.[i]]) || (o.rarity ?? 0) >= 4);
+                if (!hasKeeper) {
+                  // A) Urgent Fusion Reroll: high fusion urgency and no offer upgrades a standalone < Lv 8 move
+                  const hasFuseUp = offers.some((o) => {
+                    if (o?.kind !== 'upMove') return false;
+                    const mv = run.player?.moves?.[o.slot];
+                    return mv && !mv.def?.fusion && !mv.link && !(mv.parents?.length) && !['random', 'weather', 'fusion'].includes(mv.def?.arch) && (mv.level || 0) < 8;
+                  });
+                  if (fp.needsLeveling && fp.timerUrgency >= 0.65 && !hasFuseUp) {
+                    state.smartRerollCnt = (state.smartRerollCnt || 0) + 1;
+                    log(`Smart reroll #${state.smartRerollCnt}: hunting Lv 8 fusion upgrade (${Math.round(fp.timerUrgency * 100)}% urgency)`);
+                    setTimeout(() => cb(null, 'reroll'), 150);
+                    return;
+                  }
+                  // B) Build Plan Reroll: strict matched build still missing planned moves & no Epic+ / planned offer appeared
+                  if (cfg.usePlan && state.activeBuildObj && state.activeBuildMoveNames?.size) {
+                    const eqKeys = new Set(fp.moves.map((mv) => mv.key));
+                    let missingPlanMoves = 0;
+                    for (const pk of state.activeBuildMoveNames) if (!eqKeys.has(pk)) missingPlanMoves++;
+                    const hasEpicPlus = offers.some((o) => (o.rarity ?? 0) >= 3);
+                    if (missingPlanMoves > 0 && !fp.maxAttacks && !hasEpicPlus) {
+                      state.smartRerollCnt = (state.smartRerollCnt || 0) + 1;
+                      log(`Smart reroll #${state.smartRerollCnt}: fishing for Build Plan card (${missingPlanMoves} moves missing)`);
+                      setTimeout(() => cb(null, 'reroll'), 150);
+                      return;
+                    }
+                  }
+                }
+              }
             }
           }
           // Priority tiers: Build Plan (20000) > Favorite (10000) > Priority Stat (4500) > Build/Goal Synergy > New Move / Strategy / Rarity

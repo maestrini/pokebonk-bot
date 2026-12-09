@@ -16,6 +16,11 @@
     autoJump: true,       // Auto-jump (Space) to avoid getting stuck on ledges/walls
     exploreMap: false,    // Systematically explore all 25 sectors of the map in every zone before leaving
     secondaryGoal: true,  // Secondary priority goal: loot/open safe items during fleeing, portal camping, Ult retreat, & on the way to main goals
+    dodgeHazards: true,   // Dodge enemy projectiles & boss AoE telegraph circles
+    safeDash: true,       // Verify clear dash vector (away from boss/walls) & adapt combat/boss kiting distance
+    goldReserve: true,    // Hold gold for unvisited Meowth Shop / Caged Pokémon before spending on paid Poké Balls
+    smartMagnet: true,    // Hold ground Magnets until XP orb count is high, post-boss, or pre-exit sweep
+    smartReroll: true,    // Spend spare rerolls/banishes for matched Build Plans & urgent Lv 8 fusions
     jumpMode: 'always',   // always = jump continuously | stuck = jump only when stuck
     autoUlt: true,        // Auto-cast Ultimate (R): hold until enough enemies are nearby
     autoForm: true,       // Auto-cast Mega Evolution / Forma Máxima (F) when charged

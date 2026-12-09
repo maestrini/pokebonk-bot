@@ -134,14 +134,38 @@
         if (o.data?.gift) return cfg.openFree ? 15 : 0;                         // Gifted Poké Ball (free)
         if (cfg.goalMode === 'gold') return 0;                                  // Gold Hoarder goal: never spend gold
         let cost = Infinity; try { cost = ia.chestCost(); } catch {}
-        return cfg.openPaid && gold >= cost ? 15 : 0;                           // Paid Poké Ball: only if gold is enough
+        if (!cfg.openPaid || !(gold >= cost)) return 0;
+        // Smart Gold Reserve: hold gold for unvisited Meowth Shop / Caged Pokémon before spending on paid Poké Balls (releases after shop visited / boss cleared / last 60s)
+        if (cfg.goldReserve && !run.stageCleared && (run.stageTime || 0) < 540) {
+          const list0 = ia?.list || [];
+          const hasShop = cfg.useNpc && list0.some((x) => x.kind === 'meowth' && !x.used && !state.visited.get(x));
+          const hasCage = cfg.freeCage && list0.some((x) => x.kind === 'cage' && !x.used && !state.visited.get(x));
+          let reserve = 0;
+          if (hasShop) reserve += Math.max(Math.round(cost * 1.5), 140);
+          if (hasCage) {
+            let cageC = 0; try { cageC = ia.cageCost() || 0; } catch {}
+            reserve += cageC > 0 ? cageC : cost;
+          }
+          if (reserve > 0 && gold < cost + reserve) return 0;
+        }
+        return 15;                                                              // Paid Poké Ball: affordable above reserve
       }
       case 'cage': {                                                            // Caged Pokémon: pay to free
         if (cfg.goalMode === 'gold') return 0;
         let cost = Infinity; try { cost = ia.cageCost(); } catch {}
-        return cfg.freeCage && gold >= cost ? 15 : 0;                           // Free caged Pokémon: same tier as altars & Poké Balls
+        return cfg.freeCage && gold >= cost ? 16 : 0;                           // Free caged Pokémon: slightly above paid Poké Balls
       }
-      case 'magnet': return cfg.useMisc ? 14 : 0;                               // Magnemite: pulls all XP on the map
+      case 'magnet': {                                                          // Magnemite: pulls all XP on the map (held if smartMagnet wants more XP first)
+        if (!cfg.useMisc) return 0;
+        if (cfg.smartMagnet && !run.stageCleared && (run.stageTime || 0) < 510) {
+          const pkM = run.pickups;
+          let xpCnt = 0;
+          if (pkM) for (let i = 0; i < pkM.n; i++) if (pkM.alive[i] && PICKUP_KINDS[pkM.kind[i]] === 'xp') xpCnt++;
+          const fpM = getFusionPlan(run);
+          if (xpCnt < 18 && !(fpM.needsLeveling && fpM.urgency >= 0.55)) return 0;
+        }
+        return 14;
+      }
       case 'berry': return cfg.useMisc && (hp < 0.7 || (cfg.goalMode === 'heal' && hp < 0.96)) ? (cfg.goalMode === 'heal' ? 16 : 4 + (1 - hp) * 6) : 0; // Berry: restores 50% HP (always prioritized in Heal goal)
       case 'rock': return cfg.useMisc ? (cfg.goalMode === 'gold' ? 18 : 14) : 0; // Rock: break for coins
       case 'snorlax': return cfg.useMisc ? 15 : 0;                              // Snorlax
@@ -305,6 +329,122 @@
     const hp = run.player.hp / run.player.maxHp;
     const lowHp = hp < 0.35;                     // Critical HP
     const hurt = hp < 0.45;                      // Injured: play more conservatively (wider kiting, avoid diving crowds for loot)
+    // Adaptive kiting range: estimate effective range from equipped moves & HP when cfg.safeDash is enabled
+    const moveRangeHint = (() => {
+      if (cfg.safeDash === false) return 6;
+      const mvs = (run.player?.moves || []).filter(Boolean);
+      if (!mvs.length) return 6;
+      let sum = 0, cnt = 0;
+      for (const mv of mvs) {
+        const d = mv.def || {};
+        const r = Number.isFinite(d.range) && d.range > 0 ? d.range
+          : Number.isFinite(d.radius) && d.radius > 0 ? d.radius
+          : /strike|slash|melee|aura|spin|vortex/i.test(`${d.arch || ''} ${d.kind || ''} ${d.name || ''}`) ? 4.5 : 8;
+        sum += Math.max(3.5, Math.min(13, r));
+        cnt++;
+      }
+      return cnt ? sum / cnt : 6;
+    })();
+    const bossKeepDist = cfg.safeDash === false ? 11
+      : (hp < 0.45 ? 14 : hp > 0.8 ? Math.max(8.5, Math.min(11.5, moveRangeHint + 2.5)) : 11);
+    const combatKeepDist = cfg.safeDash === false ? (hurt ? cfg.fightDist + 3 : cfg.fightDist)
+      : (hurt ? Math.max(cfg.fightDist + 3, 7) : hp > 0.82 ? Math.max(3.5, Math.min(cfg.fightDist, moveRangeHint * 0.78)) : cfg.fightDist);
+    // Count ground XP orbs once per frame for Smart Magnet hold/release timing
+    const pkCount = run.pickups;
+    let xpOnGround = 0;
+    if (pkCount) for (let i = 0; i < pkCount.n; i++) if (pkCount.alive[i] && PICKUP_KINDS[pkCount.kind[i]] === 'xp') xpOnGround++;
+
+    // ---- Projectile & Boss AoE Telegraph Dodging (dynamic zero-hardcoding runtime scan) ----
+    if (cfg.dodgeHazards !== false) {
+      try {
+        const addProjDodge = (px, pz, vx, vz, rad = 0.8) => {
+          if (!Number.isFinite(px) || !Number.isFinite(pz)) return;
+          const relX = p.x - px, relZ = p.z - pz;
+          const dist = Math.hypot(relX, relZ);
+          if (dist > 18 || dist < 0.05) return;
+          const spd2 = (vx || 0) * (vx || 0) + (vz || 0) * (vz || 0);
+          if (spd2 > 0.25) {
+            // Predict closest point of approach within next 1.25s
+            const tHit = Math.max(0, Math.min(1.25, (relX * vx + relZ * vz) / spd2));
+            if (tHit <= 0.01 && dist > rad + 2.5) return; // Moving away from player
+            const cx = px + vx * tHit, cz = pz + vz * tHit;
+            const missX = p.x - cx, missZ = p.z - cz;
+            const missD = Math.hypot(missX, missZ);
+            const safeR = Math.max(1.8, rad + 1.8);
+            if (missD < safeR) {
+              // Sidestep perpendicular to projectile velocity (away from predicted impact point)
+              const spd = Math.sqrt(spd2);
+              let sx = missD > 0.15 ? missX / missD : -vz / spd;
+              let sz = missD > 0.15 ? missZ / missD : vx / spd;
+              const urgencyP = (1 - missD / safeR) * (1.8 / Math.max(0.25, tHit + 0.15));
+              rx += sx * urgencyP * 2.2;
+              rz += sz * urgencyP * 2.2;
+              danger += urgencyP * 1.4;
+              if (tHit < 0.55) info.hazardNear = true;
+            }
+          } else if (dist < rad + 2.5) {
+            const push = (rad + 2.5 - dist) / Math.max(0.4, dist);
+            rx += (relX / dist) * push * 2.5;
+            rz += (relZ / dist) * push * 2.5;
+            danger += push;
+            info.hazardNear = true;
+          }
+        };
+        const addZoneDodge = (zx, zz, zr = 4) => {
+          if (!Number.isFinite(zx) || !Number.isFinite(zz)) return;
+          const rad = Math.max(1.8, Math.min(28, Number(zr) || 4));
+          const ox = p.x - zx, oz = p.z - zz;
+          const dist = Math.hypot(ox, oz);
+          const margin = rad + 2.2;
+          if (dist < margin) {
+            const ux = dist > 0.1 ? ox / dist : (-p.x / (Math.hypot(p.x, p.z) || 1));
+            const uz = dist > 0.1 ? oz / dist : (-p.z / (Math.hypot(p.x, p.z) || 1));
+            const strength = dist < rad ? 6.5 : 2.8 * (1 - (dist - rad) / 2.2);
+            rx += ux * strength;
+            rz += uz * strength;
+            danger += dist < rad ? 4.5 : 1.5;
+            if (dist < rad + 0.5) info.inTelegraph = true;
+          }
+        };
+        const scanPool = (pool, isZone = false, assumeHostile = false) => {
+          if (!pool) return;
+          if (typeof pool.n === 'number' && pool.x && pool.z) {
+            const n = Math.min(pool.n, 250);
+            for (let i = 0; i < n; i++) {
+              if (pool.alive && !pool.alive[i]) continue;
+              if (!assumeHostile && !isZone) {
+                const isHostile = !!(pool.enemy?.[i] || pool.hostile?.[i] || pool.fromEnemy?.[i] || pool.team?.[i] === 1 || pool.owner?.[i] === 'enemy');
+                if (!isHostile) continue;
+              }
+              if (isZone) addZoneDodge(pool.x[i], pool.z[i], pool.r?.[i] || pool.radius?.[i] || 4);
+              else addProjDodge(pool.x[i], pool.z[i], pool.vx?.[i] || 0, pool.vz?.[i] || 0, pool.r?.[i] || pool.radius?.[i] || 0.8);
+            }
+          } else if (Array.isArray(pool)) {
+            const n = Math.min(pool.length, 150);
+            for (let i = 0; i < n; i++) {
+              const it = pool[i];
+              if (!it || it.dead || it.done || it.alive === false) continue;
+              const ix = it.x ?? it.pos?.x, iz = it.z ?? it.pos?.z;
+              if (!Number.isFinite(ix) || !Number.isFinite(iz)) continue;
+              if (isZone) {
+                addZoneDodge(ix, iz, it.r ?? it.radius ?? it.size ?? 4);
+              } else {
+                const isHostile = assumeHostile || !!(it.enemy || it.hostile || it.fromEnemy || it.isEnemy || it.team === 1 || it.team === 'enemy');
+                if (!isHostile) continue;
+                addProjDodge(ix, iz, it.vx ?? it.vel?.x ?? 0, it.vz ?? it.vel?.z ?? 0, it.r ?? it.radius ?? 0.8);
+              }
+            }
+          }
+        };
+        scanPool(run.enemyProjectiles || run.eProj || run.enemyBullets, false, true);
+        scanPool(run.projectiles || run.bullets, false, false);
+        scanPool(run.boss?.projectiles, false, true);
+        scanPool(run.hazards || run.telegraphs || run.aoes || run.dangerZones, true, true);
+        scanPool(run.boss?.hazards || run.boss?.telegraphs || run.boss?.aoes, true, true);
+        if (run.boss?.telegraph && Number.isFinite(run.boss.telegraph.x)) addZoneDodge(run.boss.telegraph.x, run.boss.telegraph.z, run.boss.telegraph.r ?? run.boss.telegraph.radius ?? 5);
+        info.danger = danger;
+      } catch {}
+    }
     const crowd = (x, z) => { let c = 0; for (let j = 0; j < foes.length; j += 2) if (Math.hypot(foes[j] - x, foes[j + 1] - z) < 5) c++; return c; }; // Enemy count within 5m of a point
     state.subTarget = '';                        // Clear secondary goal each frame unless actively used
 
@@ -365,6 +505,7 @@
           if (!pkSec.alive[i]) continue;
           const kind = PICKUP_KINDS[pkSec.kind[i]];
           if (onlyHeal && kind !== 'heal') continue;
+          if (kind === 'magnet' && cfg.smartMagnet && !run.stageCleared && (run.stageTime || 0) < 510 && xpOnGround < 18) continue;
           let w = PICKUP_W[kind] ?? 2;
           if (kind === 'heal') w = hp < 0.55 ? 20 : hp < 0.8 ? 8 : 1;
           else if (kind === 'coin' && cfg.goalMode === 'gold') w = 14;
@@ -636,11 +777,33 @@
           const delayForFuse = !!(fp.fuseActive && fp.canFuseNow && (billObj || wantExploreForBill || fp.billCooling) && hp * 100 > (cfg.portalLeaveHp || 35) && (run.stageTime || 0) < 585);
           const delayForExplore = !!(wantExploreMap && hp * 100 > Math.max(40, cfg.portalLeaveHp || 35) && (run.stageTime || 0) < 555);
           if (!delayForFuse && !delayForExplore) {
-            // Open nearby free Poké Balls within 45m before entering portal (game prompts otherwise); ignore after 570s to exit before 600s
-            const free = (ia?.list || []).filter((o) => !o.used && (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) && Math.hypot(o.x - p.x, o.z - p.z) < 45)
-              .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
-            const o = free && (run.stageTime || 0) < 570 ? free : nearestObj(['portal']);
-            if (o) forced = { x: o.x, z: o.z, label: o.kind };
+            // Pre-Exit Magnet Sweep: if we saved a Magnet (ground pickup or Magnemite) within 70m, grab it right before leaving the zone!
+            let preMag = null;
+            if (cfg.smartMagnet && (run.stageTime || 0) < 576 && hp * 100 > (cfg.portalLeaveHp || 35) + 5) {
+              let md = 70;
+              const pkE = run.pickups;
+              if (cfg.getLoot && pkE) {
+                for (let i = 0; i < pkE.n; i++) {
+                  if (!pkE.alive[i] || PICKUP_KINDS[pkE.kind[i]] !== 'magnet') continue;
+                  const d = Math.hypot(pkE.x[i] - p.x, pkE.z[i] - p.z);
+                  if (d < md) { md = d; preMag = { x: pkE.x[i], z: pkE.z[i], label: 'Pre-exit Magnet sweep' }; }
+                }
+              }
+              for (const o of ia?.list || []) {
+                if (o.kind !== 'magnet' || o.used || state.visited.get(o)) continue;
+                const d = Math.hypot(o.x - p.x, o.z - p.z);
+                if (d < md) { md = d; preMag = { x: o.x, z: o.z, label: 'Pre-exit Magnemite sweep' }; }
+              }
+            }
+            if (preMag) {
+              forced = preMag;
+            } else {
+              // Open nearby free Poké Balls within 45m before entering portal (game prompts otherwise); ignore after 570s to exit before 600s
+              const free = (ia?.list || []).filter((o) => !o.used && (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) && Math.hypot(o.x - p.x, o.z - p.z) < 45)
+                .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+              const o = free && (run.stageTime || 0) < 570 ? free : nearestObj(['portal']);
+              if (o) forced = { x: o.x, z: o.z, label: o.kind };
+            }
           }
         }
       }
@@ -679,7 +842,7 @@
       else forced = { x: rw.x, z: rw.z, label: 'Heading to Rift Entrance' };
     }
     if (bossIdx >= 0 && en.alive[bossIdx]) {
-      forced = { x: en.x[bossIdx], z: en.z[bossIdx], label: 'Fight Boss (Stage Progress)', keep: 11 };
+      forced = { x: en.x[bossIdx], z: en.z[bossIdx], label: 'Fight Boss (Stage Progress)', keep: bossKeepDist };
     }
     // Priority 2: Fuse moves at Bill's Machine (or explore map to find Bill when ready at max attacks / urgent).
     // Strictly yields to active Bosses, Boss Summon window, and Catching Pokémon!
@@ -739,7 +902,7 @@
       }
       // Combat leveling: XP mainly comes from kills; approach and orbit nearby enemies when healthy (boosted linearly when urgent to level moves for fusion)
       const fuseXpMul = (fp.needsLeveling && fp.urgency > 0.1) ? (1 + fp.urgency * 1.1) : 1;
-      if (cfg.fight && !lowHp && nearD < 30) consider(p.x + nx, p.z + nz, cfg.fightW * fuseXpMul, 'Fight enemies', false, hurt ? cfg.fightDist + 3 : cfg.fightDist); // nx/nz points to nearest enemy
+      if (cfg.fight && !lowHp && nearD < 30) consider(p.x + nx, p.z + nz, cfg.fightW * fuseXpMul, 'Fight enemies', false, combatKeepDist); // nx/nz points to nearest enemy
       const iaW = new Map();                     // Precompute all desired interactables and their weights
       if (ia?.list) for (const o of ia.list) { const w = objectWeight(run, o); if (w) iaW.set(o, w); }
       const iaPts = [...iaW.keys()];
@@ -758,6 +921,10 @@
         const kind = PICKUP_KINDS[pk.kind[i]];
         let w = PICKUP_W[kind] ?? 2;
         if (kind === 'heal') w = lowHp ? 9 : cfg.goalMode === 'heal' && hp < 0.96 ? 11 : state.wantHeal && hp < 0.65 ? 8 : hurt ? 7 : hp < 0.8 ? 3 : 0.5; // Heal: boosted in Heal goal or low HP
+        if (kind === 'magnet' && cfg.smartMagnet) {
+          const magReady = run.stageCleared || (run.stageTime || 0) >= 510 || xpOnGround >= 18 || (fp.needsLeveling && fp.urgency >= 0.55);
+          w = magReady ? (run.stageCleared ? 16 : 10) : 0; // Hold Magnet early when XP orb count is low; grab big sweeps later!
+        }
         if (kind === 'coin' && cfg.goalMode === 'gold') w = 14;                  // Gold Hoarder goal: prioritize coins strongly
         if (kind === 'xp') w = cfg.xpW * ((fp.needsLeveling && fp.urgency > 0.1) ? (1 + fp.urgency * 0.9) : 1); // XP orb weight (boosted when pushing Lv 8 fusion)
         consider(pk.x[i], pk.z[i], w, kind, false, 0, (kind === 'xp' || kind === 'coin') && !hurt ? 0.2 : 0.5); // Slight crowd penalty for XP/coins when healthy; avoid crowds when hurt
@@ -878,7 +1045,7 @@
       if (!ok) return;                           // Not allowed -> do nothing this frame
       if (run.state !== 'play' || run.player?.dead) return;  // Do nothing while paused or dead
 
-      const info = { danger: 0, close: 0, near10: 0, bossNear: false, bossD: null, fleeing: false, escaping: false };
+      const info = { danger: 0, close: 0, near10: 0, bossNear: false, bossD: null, fleeing: false, escaping: false, hazardNear: false, inTelegraph: false };
       let dir = steer(run, info, input);         // Compute direction & situational stats (still needed for Ult even if autoMove is off)
 
       // --- Rift Automation (2026-12-05 updated for 0.11.5: use -> tear entrance -> approach & press E -> rift card -> start field) ---
@@ -1036,12 +1203,33 @@
       if (!cfg.autoMove) return;                 // Auto-move disabled -> do not take over movement
       if (input.stickX || input.stickY) return;  // Gamepad/touch stick active -> yield to player
 
-      // --- Auto Dodge (Shift dash): when surrounded at point-blank ---
+      // --- Auto Dodge (Shift dash): verify safe escape vector when cfg.safeDash is ON so we never dash into walls or straight into a boss ---
       const nearBoss = info.bossD != null && info.bossD < 7;            // Boss is close
-      const dodgeCd = info.fleeing || nearBoss || info.escaping ? 1200 : 2000;  // Dash more frequently when fleeing, near boss, or retreating
-      if (cfg.autoDodge && run.player.grounded && (nearBoss || info.escaping || (info.fleeing ? info.close >= 1 : info.close >= 3 || info.danger > 4)) && now - state.lastDodge > dodgeCd) {
-        state.lastDodge = now;
-        input.pressed.add('ShiftLeft');          // Equivalent to tapping Left Shift; read by game later in the same frame
+      const wantDash = nearBoss || info.escaping || info.inTelegraph || info.hazardNear || (info.fleeing ? info.close >= 1 : info.close >= 3 || info.danger > 4);
+      const dodgeCd = info.inTelegraph || info.fleeing || nearBoss || info.escaping ? 1100 : 2000;
+      if (cfg.autoDodge && run.player.grounded && wantDash && now - state.lastDodge > dodgeCd) {
+        let dashOk = true;
+        if (cfg.safeDash !== false && dir && run.player?.pos) {
+          const dp = run.player.pos, limD = run.terrain?.walkLim || 1e9;
+          const landX = dp.x + dir[0] * 7.5, landZ = dp.z + dir[1] * 7.5;
+          // Don't dash straight into a map wall
+          if (Math.abs(landX) > 0.93 * limD || Math.abs(landZ) > 0.93 * limD) dashOk = false;
+          // Don't dash straight toward an active close Boss
+          const bIdxD = run.boss?.alive ? run.boss.bossIndex : -1;
+          if (dashOk && bIdxD >= 0 && run.enemies?.alive?.[bIdxD]) {
+            const bx = run.enemies.x[bIdxD] - dp.x, bz = run.enemies.z[bIdxD] - dp.z, bd = Math.hypot(bx, bz) || 1;
+            if (bd < 14 && (dir[0] * bx + dir[1] * bz) / bd > 0.35) dashOk = false;
+          }
+          // If trapped in an AoE/boss danger and current dir is blocked by wall/boss, redirect dash cleanly inward!
+          if (!dashOk && (info.inTelegraph || nearBoss)) {
+            const safeV = breakoutDir(run);
+            if (safeV) { dir = safeV; dashOk = true; }
+          }
+        }
+        if (dashOk) {
+          state.lastDodge = now;
+          input.pressed.add('ShiftLeft');          // Equivalent to tapping Left Shift; read by game later in the same frame
+        }
       }
 
       // --- Auto Jump + Anti-Stuck ---
