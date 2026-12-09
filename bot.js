@@ -2681,9 +2681,9 @@
     return false;
   }
 
-  function harvestLeagueDOM(cache, prevSnap = null, clickedCard = null, cardIndex = 0, scannedKeys = null, scanStats = null) {
+  function harvestLeagueDOM(cache, prevSnap = null, clickedCard = null, cardIndex = 0, scannedKeys = null, scanStats = null, preCards = null) {
     let hits = 0;
-    const cards = findLeagueCardsDOM();
+    const cards = Array.isArray(preCards) ? preCards : findLeagueCardsDOM();
     const MYSTERY_RE = /^(?:\?{1,}|unknown|mystery|locked|question|silhouette|shadow|hidden|secret|\?\s*\?\s*\?)$/i;
     const CARD_BADGE_RE = /^(?:new|max|fav|favorite|favorited|favorites|unfavorite|pin|pinned|best|starter|starters|active|selected|equipped|plan|build|shiny|mega|evo|gmax|common|uncommon|rare|epic|legendary|mythical|mythic|ultra|exotic|secret|special|physical|mixed|owned|unowned|caught|uncaught|rarity|tier\s*\w*|rank\s*\w*|lv\.?\s*\d+|w\s*\d+|#?\d+|\d+\s*\/\s*\d+|[sabcdef][+-]?|fire|water|grass|electric|ice|psychic|ghost|poison|ground|rock|fighting|flying|dragon|dark|steel|fairy|bug|normal)$/i;
     const NOISE_EL_SEL = 'button, [role="button"], svg, [class*="fav" i], [class*="star" i], [class*="rarity" i], [class*="badge" i], [class*="tier" i], [class*="type" i], [class*="tag" i], [class*="pill" i], [class*="chip" i], [class*="btn" i], [class*="count" i], [class*="level" i], [class*="lv" i]';
@@ -2951,6 +2951,7 @@
         if (reqLine) patch.reqText = reqLine.slice(0, 240);
         if (upsertMon(cache, patch)) hits++;
         if (scannedKeys && finalKey) scannedKeys.add(finalKey);
+        if (scanStats) scanStats.lastName = head;
       } else if (clickedCard && scanStats) {
         scanStats.dropped++;
       }
@@ -6459,6 +6460,45 @@
       runInside();
     };
 
+    // Zero-lag async progress painter for League scanning (coalesced on rAF, skips heavy O(N^2) re-analysis so scanning never pauses)
+    let scanPaintRaf = 0;
+    let scanPaintArgs = null;
+    const paintLeagueScanAsync = (done, total, lastName = '') => {
+      scanPaintArgs = { done, total, lastName };
+      if (scanPaintRaf) return;
+      const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+      scanPaintRaf = raf(() => {
+        scanPaintRaf = 0;
+        if (!scanPaintArgs || (scanning !== 'league' && scanning !== 'all')) return;
+        const { done: d, total: tot, lastName: nm } = scanPaintArgs;
+        const pct = tot > 0 ? Math.min(100, Math.round((d / tot) * 100)) : 0;
+        const mons = Object.values(cache.mons || {});
+        let unl = 0, elig = 0, sh = 0;
+        for (const m of mons) {
+          if (m.unlocked) unl++;
+          else if (m.eligible || (m.max > 0 && m.cur >= m.max)) elig++;
+          if (m.shiny) sh++;
+        }
+        const bg = L('pbl-badge');
+        if (bg) bg.textContent = `League ${d}/${tot} (${pct}%)`;
+        if (cfg.leagueTab === 'league') {
+          const st = L('pbl-stats');
+          if (st) {
+            st.innerHTML =
+              `<div class="lstat"><b>${unl}/${mons.length}</b><span>Unlocked</span></div>` +
+              `<div class="lstat"><b>${d}/${tot}</b><span>Scanned</span></div>` +
+              `<div class="lstat"><b>${elig}</b><span>Catchable</span></div>` +
+              `<div class="lstat"><b>${sh}</b><span>Shinies</span></div>`;
+          }
+        }
+        const note = L('pbl-note');
+        if (note) {
+          note.innerHTML = `<div style="display:flex;justify-content:space-between;gap:6px"><span>🔍 Scanning League ${d}/${tot} (${pct}%)${nm ? ` · <b>${escHtml(nm)}</b>` : ''}</span></div>` +
+            `<div class="lprog" style="margin-top:3px"><i style="width:${pct}%"></i></div>`;
+        }
+      });
+    };
+
     // Shared menu navigation helpers used by Scan All Screens and every individual manual Auto-Scan button
     const isVisMenuBtn = (b) => !!b && b.offsetParent !== null && !b.disabled && !b.closest('#pb-bot, #pb-league');
     const isOnMainMenu = () => !!document.querySelector('button.mm-item.play')?.offsetParent;
@@ -6688,8 +6728,8 @@
             } catch {}
             setTimeout(() => {
               if (!alive()) return;
-              try { harvestLeagueDOM(cache, snap, card, li, scannedKeys, scanStats); } catch {}
-              if (li % 5 === 0) { try { render(); } catch {} }
+              try { harvestLeagueDOM(cache, snap, card, li, scannedKeys, scanStats, queue); } catch {}
+              paintLeagueScanAsync(li, queue.length, scanStats.lastName || '');
               setTimeout(stepL, 35);
             }, 75);
           };
@@ -6911,8 +6951,8 @@
           } catch {}
           setTimeout(() => {
             if (!alive()) return;
-            try { harvestLeagueDOM(cache, snap, card, idx, scannedKeys, scanStats); } catch {}
-            if (idx % 5 === 0) { try { render(); } catch {} }
+            try { harvestLeagueDOM(cache, snap, card, idx, scannedKeys, scanStats, queue); } catch {}
+            paintLeagueScanAsync(idx, queue.length, scanStats.lastName || '');
             setTimeout(step, 35);
           }, 75);
         };
