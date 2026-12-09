@@ -79,6 +79,7 @@
     leagueDetail: false,  // false = Summary view, true = Full Detail view across all League lists
     leagueDustCombo: true, // Optional: cross-score League & Dust runs for double-dipping synergy
     autoRotateStuck: true, // Optional: auto-rotate Auto-Run to #2 Alt after 3 zero-progress runs
+    autoWanted: false,    // Optional: auto-click "Look for it" (Wanted Pokémon) in League before Catch/Shiny Auto-Runs
     inRunCriteriaDraft: true, // Optional: boost in-run card/item drafting for active challenge criteria tags & types
     dustSort: 'value',    // Active sort in Dust tab: value | dust | progress | byMon | muted
     dustStrategy: 'value', // Stardust Auto-Run priority: value | dust | progress | combo
@@ -1712,6 +1713,18 @@
           state.autoPlanRecomputed = true;
           try { state.recomputeAutoPlan(); } catch {}
         }
+        // Optional Auto-Wanted step: before launching a Catch/Shiny Auto-Run, mark target Pokémon via "Look for it" in League
+        if (cfg.autoPlan && cfg.autoWanted && state.preRunWantedPending && state.markPokemonWanted) {
+          if (state.preRunWantedBusy) return;
+          const targetWanted = state.preRunWantedPending;
+          state.preRunWantedBusy = true;
+          state.markPokemonWanted(targetWanted, normId(targetWanted), () => {
+            state.preRunWantedPending = null;
+            state.preRunWantedBusy = false;
+            state.autoStartAt = performance.now();
+          }, true);
+          return;
+        }
         const plan = cfg.autoPlan ? state.autoPlanTarget : null;
         const flow = [
           // 1) Main Menu -> Play (pause ~1s afterward so Mode Hub finishes mounting before clicking Classic)
@@ -2426,6 +2439,12 @@
     if (patch.name && (!prev.name || isMysteryKey || patch.name.length > prev.name.length)) { if (next.name !== patch.name) { next.name = patch.name; diff = true; } }
     if (patch.dexNum && next.dexNum !== String(patch.dexNum)) { next.dexNum = String(patch.dexNum); diff = true; }
     if (patch.region && next.region !== String(patch.region).toLowerCase()) { next.region = String(patch.region).toLowerCase(); diff = true; }
+    if (patch.className && next.className !== String(patch.className)) { next.className = String(patch.className); diff = true; }
+    if (Array.isArray(patch.habitats) && patch.habitats.length) {
+      const mergedH = [...new Set([...(prev.habitats || []), ...patch.habitats.map((h) => String(h).trim()).filter(Boolean)])];
+      if (JSON.stringify(mergedH) !== JSON.stringify(prev.habitats || [])) { next.habitats = mergedH; diff = true; }
+    }
+    if (patch.wanted != null && next.wanted !== !!patch.wanted) { next.wanted = !!patch.wanted; diff = true; }
     if (patch.fromPokeApi && !next.fromPokeApi) { next.fromPokeApi = true; diff = true; }
     if (patch.types?.length) {
       const merged = [...new Set([...(prev.types || []), ...patch.types.map((t) => String(t).toLowerCase())])];
@@ -2711,6 +2730,45 @@
     return false;
   }
 
+  // Detect green glowing "Ready to Catch! (100%)" silhouette cards in The League grid
+  function isLeagueCardElEligible(el, isLocked = false) {
+    if (!el) return false;
+    const cls = String(el.className || '').toLowerCase();
+    const raw = (el.innerText || '').trim();
+    if (/\beligible\b|\bready\b|\bcatchable\b|\bwild\b/.test(cls)) return true;
+    if (/ready to catch|ready!|eligible|capturar|可捕捉/i.test(raw)) return true;
+    if (raw.includes('🔒')) return false;
+    // Green glowing card holding a dark silhouette sprite (challenge 100% finished, ready to catch in the wild!)
+    try {
+      const st = getComputedStyle(el);
+      const bg = `${st.backgroundColor || ''} ${st.backgroundImage || ''}`;
+      const rgbMatches = [...bg.matchAll(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/gi)];
+      const hasGreenGlow = rgbMatches.some((m) => (+m[2] >= 120 && +m[2] > +m[1] + 32 && +m[2] > +m[3] + 15));
+      if (hasGreenGlow && isLocked) return true;
+      const img = el.querySelector('img, canvas');
+      if (hasGreenGlow && img) {
+        const ist = getComputedStyle(img);
+        if (/brightness\(\s*0(?:\.[0-4]\d*)?\s*%?\s*\)|contrast|grayscale/i.test(ist.filter || '')) return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  // Read PokéBonk's live "PROGRESS 74/213" League footer counter for 1-to-1 verification
+  function readLeagueProgressHUD() {
+    try {
+      const nodes = [...document.querySelectorAll('div, span, p, section')];
+      for (const n of nodes) {
+        if (!n.offsetParent || n.closest('#pb-bot, #pb-league')) continue;
+        const t = (n.innerText || '').replace(/\s+/g, ' ').trim();
+        if (t.length < 7 || t.length > 60) continue;
+        const m = /\bprogress\b[^0-9]{0,16}(\d{1,4})\s*\/\s*(\d{1,4})/i.exec(t);
+        if (m && +m[2] >= 20) return { unlocked: +m[1], total: +m[2] };
+      }
+    } catch {}
+    return null;
+  }
+
   function harvestLeagueDOM(cache, prevSnap = null, clickedCard = null, cardIndex = 0, scannedKeys = null, scanStats = null, preCards = null) {
     let hits = 0;
     const cards = Array.isArray(preCards) ? preCards : findLeagueCardsDOM();
@@ -2812,7 +2870,7 @@
       const firstLine = cardNameLine || (isValidMonName(altClean) ? altClean : '');
       const isLocked = isMysteryCard || isLeagueCardElLocked(el);
       const isShiny = /\bshiny\b/.test(cls) || raw.includes('✨') || !!el.querySelector('[class*="shiny"]') || /shiny/i.test(el.querySelector('img')?.src || '');
-      const isEligible = /\beligible\b|\bready\b|\bcatchable\b/.test(cls) || /ready to catch|eligible|capturar|可捕捉/i.test(raw);
+      const isEligible = isLeagueCardElEligible(el, isLocked);
       const types = ELEM_TYPES.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(raw + ' ' + cls));
       const pm = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)/.exec(raw);
       if (!isValidMonName(firstLine)) {
@@ -2959,6 +3017,66 @@
       const topHeaderText = lines.slice(0, 8).join(' ');
       const genRegM = /gen\s*\d+\s*[·•\-:]?\s*(kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea)\b/i.exec(topHeaderText);
       const monRegion = genRegM ? genRegM[1].toLowerCase() : (REGIONS_LIST.find((rg) => new RegExp(`\\b${rg}\\b`, 'i').test(lines.slice(0, 5).join(' '))) || '');
+      // Extract Class (e.g. "#179 · BEACON" or "CLASS\nBeacon" inside "Class & kits")
+      let monClass = '';
+      const clsTopM = /#\d{1,4}\s*[·•\-]\s*([A-Za-z][A-Za-z -]{1,20})\b/.exec(lines.slice(0, 5).join('\n'));
+      if (clsTopM && !LEAGUE_UI_SKIP.test(clsTopM[1].trim())) monClass = titleCase(clsTopM[1].trim().toLowerCase());
+      if (!monClass) {
+        const clsIdx = lines.findIndex((l) => /^class$/i.test(l.trim()));
+        if (clsIdx >= 0 && lines[clsIdx + 1]) {
+          const candC = lines[clsIdx + 1].trim();
+          if (candC.length >= 2 && candC.length <= 24 && !LEAGUE_UI_SKIP.test(candC) && !/passive|kit|revealed/i.test(candC)) monClass = titleCase(candC);
+        }
+      }
+      if (monClass) {
+        if (!cache.meta) cache.meta = {};
+        if (!Array.isArray(cache.meta.knownClasses)) cache.meta.knownClasses = [];
+        if (!cache.meta.knownClasses.includes(monClass)) cache.meta.knownClasses.push(monClass);
+      }
+      // Extract Habitat Maps ("WHERE ITS LINE LIVES" -> ["Storm Coast", "Cerulean Cave", "Moomoo Farm"]) & Wanted status!
+      const habitats = [];
+      let isWanted = false;
+      const pushHabitat = (rawH) => {
+        const h = String(rawH || '').replace(/[•·]/g, '').replace(/\s+/g, ' ').trim();
+        if (h.length < 3 || h.length > 34 || isAllCapsText(h) || LEAGUE_UI_SKIP.test(h)) return;
+        if (/^(?:look\s+for\s+it|looking\s+for\s+it|stop\s+looking|wanted|mark\s+it|where\s+its|class|shared|how\s+it|complete\s+its|locked)/i.test(h)) return;
+        if (!habitats.includes(h)) habitats.push(h);
+      };
+      if (detEl) {
+        try {
+          const habHdr = [...detEl.querySelectorAll('*')].find((n) => n.offsetParent && /^where\s+its\s+line\s+lives$/i.test((n.innerText || '').trim()));
+          if (habHdr && habHdr.parentElement) {
+            // Read pill/chip siblings right after "WHERE ITS LINE LIVES" before the "Look for it" button
+            const sibs = [...habHdr.parentElement.children];
+            const hi = sibs.indexOf(habHdr);
+            for (let si = hi + 1; si < sibs.length; si++) {
+              const sEl = sibs[si];
+              if (!sEl.offsetParent) continue;
+              const st = (sEl.innerText || '').trim();
+              if (/look\s+for\s+it|stop\s+looking|looking\s+for/i.test(st)) break;
+              const pills = [...sEl.querySelectorAll('span, div, a, li')].filter((p) => p.children.length === 0 && (p.innerText || '').trim().length >= 3);
+              if (pills.length) pills.forEach((p) => pushHabitat(p.innerText));
+              else st.split(/\n/).forEach(pushHabitat);
+            }
+          }
+          const wantedBtn = [...detEl.querySelectorAll('button, [role="button"]')].find((b) => b.offsetParent && /look(?:ing)?\s+for\s+it|stop\s+looking|wanted|marked/i.test((b.innerText || '').trim()));
+          if (wantedBtn && (/looking\s+for|stop\s+looking|marked|active/i.test((wantedBtn.innerText || '').trim()) || isElemActive(wantedBtn))) isWanted = true;
+        } catch {}
+      }
+      if (!habitats.length) {
+        const wIdx = lines.findIndex((l) => /^where\s+its\s+line\s+lives$/i.test(l.trim()));
+        if (wIdx >= 0) {
+          for (let wi = wIdx + 1; wi < Math.min(lines.length, wIdx + 8); wi++) {
+            if (/^(?:look\s+for\s+it|looking\s+for|stop\s+looking|class\s*&\s*kits?|how\s+it\s+joins|complete\s+its)/i.test(lines[wi])) break;
+            pushHabitat(lines[wi]);
+          }
+        }
+      }
+      if (habitats.length) {
+        if (!cache.meta) cache.meta = {};
+        if (!Array.isArray(cache.meta.knownMaps)) cache.meta.knownMaps = [];
+        for (const h of habitats) { if (!cache.meta.knownMaps.includes(h)) cache.meta.knownMaps.push(h); }
+      }
       // Extract Pokémon types from "Shares its kit with <Type>" or top header (never from challenge text!)
       const kitTypeM = /shares?\s+its\s+kit\s+with\s+([^\n.]+)/i.exec(det);
       const typeSource = `${kitTypeM ? kitTypeM[1] : ''} ${lines.slice(0, 6).join(' ')}`;
@@ -3029,6 +3147,9 @@
           name: head,
           dexNum: dexNum || undefined,
           region: monRegion || undefined,
+          className: monClass || undefined,
+          habitats: habitats.length ? habitats : undefined,
+          wanted: isWanted || undefined,
           fromPokeApi: fromPokeApi || undefined,
           unlocked: isUnlockedDet,
           forceLock: isLockedDet,
@@ -3093,6 +3214,10 @@
       uniqParts.push(p);
     }
 
+    // Dynamically collect real map names (from WHERE ITS LINE LIVES) and class names (from CLASS: Beacon, etc.) across all scanned Pokémon!
+    const knownMaps = [...new Set((allMons || []).flatMap((m) => Array.isArray(m?.habitats) ? m.habitats : []).filter((x) => x && x.length >= 3))];
+    const knownClasses = [...new Set((allMons || []).map((m) => m?.className).filter((x) => x && x.length >= 3))];
+
     const parseOneCriterion = (cTxt) => {
       const clow = cTxt.toLowerCase();
       const oneRun = /in (a |one |1 )?single run|in one run|en una (sola )?partida|单局/i.test(cTxt);
@@ -3104,8 +3229,10 @@
       const reqRuns = reqRunsM ? +reqRunsM[1] : 0;
       const types = ELEM_TYPES.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(clow));
       const regions = REGIONS_LIST.filter((rg) => new RegExp(`\\b${rg}\\b`, 'i').test(clow));
-      const mapM = MAP_RE.exec(cTxt);
-      const map = mapM ? titleCase(mapM[1]) : '';
+      const classes = knownClasses.filter((cn) => new RegExp(`\\b${cn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(cTxt));
+      const dynMap = knownMaps.find((mp) => new RegExp(`\\b${mp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(cTxt)) || '';
+      const mapM = dynMap ? null : MAP_RE.exec(cTxt);
+      const map = dynMap || (mapM ? titleCase(mapM[1]) : '');
       const diff = /\bnightmare\b|pesadilla|噩梦/i.test(cTxt) ? 'Nightmare' : /\bhard\b|difícil|困难/i.test(cTxt) ? 'Hard' : /\bclassic\b|clásico|经典/i.test(cTxt) ? 'Classic' : '';
       // Distinguish hard required partners from parenthetical hints like "(Dunsparce paralyzes)" so hints boost monFit instead of falsely blocking!
       const parenParts = [...cTxt.matchAll(/\(([^)]+)\)/g)].map((m) => m[1]).join(' ');
@@ -3130,6 +3257,7 @@
       if (map) addSig(`map:${normId(map)}`, `Map: ${map}`);
       if (diff) addSig(`diff:${diff.toLowerCase()}`, diff);
       for (const rg of regions) addSig(`region:${rg}`, titleCase(rg));
+      for (const cn of classes) addSig(`class:${normId(cn)}`, `Class: ${cn}`);
       for (const t of types) addSig(`type:${t}`, titleCase(t));
       for (const pk of partners) {
         const pn = allMons.find((o) => normId(o.name || o.id) === pk)?.name || titleCase(pk);
@@ -3143,7 +3271,7 @@
           addSig(`tag:${tk}`, TAG_LABEL[tk] || titleCase(tk));
         }
       }
-      return { text: cTxt, oneRun, reqCount, reqDiffPartners, reqRuns, types, regions, map, diff, partners, hintPartners, tags, targetNum, sigs, sigLabels };
+      return { text: cTxt, oneRun, reqCount, reqDiffPartners, reqRuns, types, regions, classes, map, diff, partners, hintPartners, tags, targetNum, sigs, sigLabels };
     };
 
     const criteria = uniqParts.map(parseOneCriterion);
@@ -3153,6 +3281,7 @@
     const reqRuns = criteria.reduce((mx, c) => Math.max(mx, c.reqRuns), 0);
     const reqTypes = [...new Set(criteria.flatMap((c) => c.types))];
     const reqRegions = [...new Set(criteria.flatMap((c) => c.regions || []))];
+    const reqClasses = [...new Set(criteria.flatMap((c) => c.classes || []))];
     const reqMaps = [...new Set(criteria.map((c) => c.map).filter(Boolean))];
     const reqMap = reqMaps[0] || '';
     const reqDiffs = [...new Set(criteria.map((c) => c.diff).filter(Boolean))];
@@ -3169,7 +3298,7 @@
       : (reqDiff || reqMap || tags.includes('clear')) ? 'clear'
       : tags.includes('runs') ? 'runs'
       : 'auto';
-    return { criteria, oneRun, reqCount, reqDiffPartners, reqRuns, reqTypes, reqRegions, reqMap, reqMaps, reqDiff, reqDiffs, reqPartners, hintPartners, tags, sigs, sigLabels, goalMode };
+    return { criteria, oneRun, reqCount, reqDiffPartners, reqRuns, reqTypes, reqRegions, reqClasses, reqMap, reqMaps, reqDiff, reqDiffs, reqPartners, hintPartners, tags, sigs, sigLabels, goalMode };
   }
 
   // Analyze full League dependency graph + cross-match separated criteria across all challenges + rank best single-run Pokémon clusters
@@ -3229,6 +3358,7 @@
     const SIG_WEIGHT = (sig) => {
       if (sig.startsWith('partner:')) return 22;
       if (sig.startsWith('region:')) return 16;
+      if (sig.startsWith('class:')) return 16;
       if (sig.startsWith('map:')) return 16;
       if (sig.startsWith('diff:')) return 12;
       if (sig.startsWith('type:')) return 14;
@@ -3239,6 +3369,7 @@
       const pa = a.p, pb = b.p;
       if (pa.reqPartners.length && pb.reqPartners.length && !pa.reqPartners.some((pk) => pb.reqPartners.includes(pk))) return false;
       if (pa.reqRegions?.length && pb.reqRegions?.length && !pa.reqRegions.some((rg) => pb.reqRegions.includes(rg))) return false;
+      if (pa.reqClasses?.length && pb.reqClasses?.length && !pa.reqClasses.some((cn) => pb.reqClasses.includes(cn))) return false;
       if (pa.reqMap && pb.reqMap && normId(pa.reqMap) !== normId(pb.reqMap)) return false;
       if (pa.reqDiff && pb.reqDiff && pa.reqDiff !== pb.reqDiff) return false;
       return true;
@@ -3295,6 +3426,13 @@
         const ar = String(avail.region || '').toLowerCase();
         if (ar) {
           if (p.reqRegions.includes(ar)) { pts += 34; reasons.push(titleCase(ar)); }
+          else return { pts: 0, reasons };
+        }
+      }
+      if (p.reqClasses?.length) {
+        const ac = normId(avail.className || '');
+        if (ac) {
+          if (p.reqClasses.some((cn) => normId(cn) === ac)) { pts += 34; reasons.push(`Class: ${avail.className}`); }
           else return { pts: 0, reasons };
         }
       }
@@ -3449,7 +3587,19 @@
       ch.bestMon = best;
     }
 
-    return { allMons, owned, unlockedCount, shinyCount, entries, byKey, doable, eligible, missingShinies, blocked, recommendations, monFit, cross };
+    // Group Ready-to-Catch (eligible) Pokémon by Habitat Map ("WHERE ITS LINE LIVES") so catch runs pick the highest-overlap map!
+    const catchMapGroups = new Map();
+    for (const ch of eligible) {
+      for (const h of (ch.mon.habitats || [])) {
+        const hk = normId(h);
+        if (!hk) continue;
+        if (!catchMapGroups.has(hk)) catchMapGroups.set(hk, { map: h, mons: [] });
+        catchMapGroups.get(hk).mons.push(ch);
+      }
+    }
+    const catchMaps = [...catchMapGroups.values()].sort((a, b) => (b.mons.length - a.mons.length) || a.map.localeCompare(b.map));
+
+    return { allMons, owned, unlockedCount, shinyCount, entries, byKey, doable, eligible, missingShinies, blocked, recommendations, monFit, cross, catchMaps };
   }
 
   // Recursive dynamic roadmap builder for ANY user target (Unlock <Mon>, Shiny <Mon>, All League, All Shinies, or Custom)
@@ -3589,12 +3739,20 @@
       const rem = data.allMons.length - data.unlockedCount;
       if (data.allMons.length > 0 && rem <= 0) return { done: true, title: 'The League Completed!', pct: 100, next: null, choices: [], steps: [{ state: 'done', phase: 'DONE', title: '100% Unlocked!', sub: `All ${data.unlockedCount} discovered League members are unlocked.` }] };
       if (data.eligible.length) {
-        const el0 = data.eligible[0];
+        const bestCatchMap = data.catchMaps?.[0] || null;
+        const el0 = bestCatchMap?.mons?.[0] || data.eligible[0];
+        const catchMapName = bestCatchMap?.map || el0.mon.habitats?.[0] || '';
+        const catchCountOnMap = bestCatchMap ? bestCatchMap.mons.length : data.eligible.length;
+        const catchNamesOnMap = (bestCatchMap ? bestCatchMap.mons : data.eligible).slice(0, 3).map((x) => x.mon.name).join(', ');
         const topRec = data.recommendations[0];
-        pushChoice(nextAction(topRec?.mon.name || 'Any partner', `Catch ${el0.mon.name} (Ready Now!)`,
-          `${data.eligible.length} Pokémon challenge${data.eligible.length === 1 ? '' : 's'} finished — encounter & catch in a solo run.`,
-          { name: `Catch ${el0.mon.name}`, partner: topRec?.mon.name || '', reqText: 'Ready to catch in solo run', tags: ['catch'], types: el0.mon.types || [], oneRun: false, goalMode: 'catch' },
-          ['Ready to Catch', 'Luck'], { mon: el0.mon }));
+        pushChoice(nextAction(
+          topRec?.mon.name || 'Any partner',
+          catchMapName ? `Catch ${el0.mon.name}${catchCountOnMap > 1 ? ` +${catchCountOnMap - 1}` : ''} on ${catchMapName}` : `Catch ${el0.mon.name} (Ready Now!)`,
+          `${data.eligible.length} ready to catch${catchMapName ? ` · Best map: ${catchMapName} (${catchNamesOnMap})` : ' — encounter & catch in a solo run.'}`,
+          { name: `Catch ${el0.mon.name}`, partner: topRec?.mon.name || '', map: catchMapName, wantedMon: el0.mon.name, reqText: catchMapName ? `Ready to catch on ${catchMapName}` : 'Ready to catch in solo run', tags: ['catch'], types: el0.mon.types || [], oneRun: false, goalMode: 'catch' },
+          ['Ready to Catch', ...(catchMapName ? [`Map: ${catchMapName}`] : []), 'Luck'],
+          { mon: el0.mon, wantedMon: el0.mon.name, catchMap: catchMapName }
+        ));
       }
       for (const rec of data.recommendations.slice(0, 8)) {
         if (choices.length >= 3) break;
@@ -7134,7 +7292,8 @@
               const allM = Object.values(cache.mons || {});
               const unlM = allM.filter((m) => m.unlocked).length;
               const apiCnt = allM.filter((m) => m.fromPokeApi).length;
-              log(`League scan: ${unlM}/${allM.length} unlocked (${queue.length} cards${apiCnt ? ` · ${apiCnt} via PokéAPI` : ''}${scanStats.dupes.length ? ` · ${scanStats.dupes.length} forms` : ''}${scanStats.dropped ? ` · ${scanStats.dropped} fallback` : ''})`);
+              const hud = readLeagueProgressHUD();
+              log(`League scan: ${unlM}/${allM.length} unlocked${hud ? ` (HUD: ${hud.unlocked}/${hud.total})` : ''} · ${queue.length} cards${apiCnt ? ` · ${apiCnt} via PokéAPI` : ''}${scanStats.dupes.length ? ` · ${scanStats.dupes.length} forms` : ''}`);
               afterLeague();
               return;
             }
@@ -7351,7 +7510,8 @@
             const allM = Object.values(cache.mons || {});
             const unlM = allM.filter((m) => m.unlocked).length;
             const apiCnt = allM.filter((m) => m.fromPokeApi).length;
-            log(`League Auto-Scan done (${unlM}/${allM.length} unlocked · ${idx}/${queue.length} cards${apiCnt ? ` · ${apiCnt} via PokéAPI` : ''}${scanStats.dupes.length ? ` · ${scanStats.dupes.length} forms` : ''}${scanStats.dropped ? ` · ${scanStats.dropped} fallback` : ''})`);
+            const hud = readLeagueProgressHUD();
+            log(`League Auto-Scan done: ${unlM}/${allM.length} unlocked${hud ? ` (HUD: ${hud.unlocked}/${hud.total})` : ''} · ${idx}/${queue.length} cards${apiCnt ? ` · ${apiCnt} via PokéAPI` : ''}${scanStats.dupes.length ? ` · ${scanStats.dupes.length} forms` : ''}`);
             return;
           }
           const card = queue[idx++];
@@ -7553,6 +7713,99 @@
       ensureOnScreen('lab', alive, startLabScan, failLab);
     };
 
+    // Mark a Pokémon as "Wanted Pokémon" in The League ("Look for it" button) so its line spawns sooner on its habitat maps
+    const markPokemonWanted = (monName, monKey = '', onDone = null, returnToMenu = false) => {
+      const wantName = String(monName || '').trim();
+      const wantKey = normId(monKey || wantName);
+      if (!wantKey) { if (typeof onDone === 'function') onDone(false); return; }
+      if (scanning) { if (typeof onDone === 'function') onDone(false); return; }
+      const myId = ++scanRunId;
+      scanning = 'wanted';
+      scanStage = `Wanted: ${wantName}`;
+      render();
+      const alive = () => scanning === 'wanted' && myId === scanRunId && el.style.display !== 'none';
+      const finish = (ok, msg = '') => {
+        if (myId === scanRunId) { scanning = null; scanStage = ''; }
+        saveLeagueCache(cache);
+        render();
+        if (msg) log(msg);
+        if (returnToMenu) navigateToMainMenu(() => myId === scanRunId && el.style.display !== 'none', () => { if (typeof onDone === 'function') onDone(ok); });
+        else if (typeof onDone === 'function') onDone(ok);
+      };
+      const clickLookForIt = () => {
+        if (!alive()) return;
+        const btns = [...document.querySelectorAll('button, [role="button"]')].filter((b) => b.offsetParent && !b.closest('#pb-bot, #pb-league'));
+        const lookBtn = btns.find((b) => /^look\s+for\s+it$/i.test((b.innerText || '').replace(/\s+/g, ' ').trim()));
+        const alreadyBtn = btns.find((b) => /^(?:looking\s+for\s+it|stop\s+looking|wanted|marked)$/i.test((b.innerText || '').replace(/\s+/g, ' ').trim()));
+        if (alreadyBtn) {
+          for (const [k, m] of Object.entries(cache.mons || {})) { if (m) m.wanted = (k === wantKey); }
+          finish(true, `🏷 ${wantName} is already marked Wanted`);
+          return;
+        }
+        if (lookBtn && !lookBtn.disabled) {
+          try { lookBtn.click(); } catch {}
+          for (const [k, m] of Object.entries(cache.mons || {})) { if (m) m.wanted = (k === wantKey); }
+          setTimeout(() => finish(true, `🏷 Marked Wanted: ${wantName} ("Look for it")`), 280);
+          return;
+        }
+        finish(false, `Wanted: "Look for it" button not available for ${wantName}`);
+      };
+      const findAndClickCard = () => {
+        if (!alive()) return;
+        const cards = findLeagueCardsDOM();
+        const matchCard = cards.find((c) => {
+          const t = normId(c.innerText || '');
+          const img = normId(c.querySelector('img')?.alt || c.querySelector('img')?.src || '');
+          const ds = normId(c.dataset?.id || c.dataset?.name || '');
+          return (t && t.includes(wantKey)) || (img && img.includes(wantKey)) || (ds && ds === wantKey);
+        });
+        if (matchCard) {
+          clickCardAndWait(matchCard, alive, () => setTimeout(clickLookForIt, 140));
+          return;
+        }
+        // Fallback: use League's "Search by name..." input to filter to wantName, then click first card!
+        const searchInp = [...document.querySelectorAll('input[type="text"], input[type="search"], input:not([type])')]
+          .find((i) => i.offsetParent && !i.closest('#pb-bot, #pb-league') && /search|buscar|name/i.test(`${i.placeholder || ''} ${i.className || ''}`));
+        if (searchInp && wantName && !/^\?/.test(wantName)) {
+          const prevVal = searchInp.value;
+          try {
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+            if (setter) setter.call(searchInp, wantName); else searchInp.value = wantName;
+            searchInp.dispatchEvent(new Event('input', { bubbles: true }));
+          } catch {}
+          setTimeout(() => {
+            if (!alive()) return;
+            const c2 = findLeagueCardsDOM();
+            const hit = c2.find((c) => normId(c.innerText || '').includes(wantKey)) || c2[0];
+            const restoreSearch = () => {
+              try {
+                const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+                if (setter) setter.call(searchInp, prevVal); else searchInp.value = prevVal;
+                searchInp.dispatchEvent(new Event('input', { bubbles: true }));
+              } catch {}
+            };
+            if (hit) {
+              clickCardAndWait(hit, alive, () => setTimeout(() => {
+                const btns = [...document.querySelectorAll('button, [role="button"]')].filter((b) => b.offsetParent && !b.closest('#pb-bot, #pb-league'));
+                const lookBtn = btns.find((b) => /^look\s+for\s+it$/i.test((b.innerText || '').replace(/\s+/g, ' ').trim()));
+                if (lookBtn && !lookBtn.disabled) { try { lookBtn.click(); } catch {} }
+                for (const [k, m] of Object.entries(cache.mons || {})) { if (m) m.wanted = (k === wantKey); }
+                restoreSearch();
+                setTimeout(() => finish(true, `🏷 Marked Wanted: ${wantName}`), 220);
+              }, 140));
+            } else {
+              restoreSearch();
+              finish(false, `Wanted: could not find ${wantName} in League`);
+            }
+          }, 260);
+          return;
+        }
+        finish(false, `Wanted: could not locate ${wantName} in League`);
+      };
+      ensureOnScreen('league', alive, findAndClickCard, () => finish(false, `Wanted: could not open League for ${wantName}`));
+    };
+    state.markPokemonWanted = markPokemonWanted;
+
     const buyNextLab = () => {
       const root = findLabContainer();
       if (!root) return false;
@@ -7642,14 +7895,18 @@
           : (candList[0] || rm.next);
         if (nx?.tunePayload) applyLeagueTune(nx.tunePayload, syncBot);
         const parsed = nx?.tunePayload ? parseChallenge({ id: 'tmp', name: nx.title, reqText: nx.tunePayload.reqText || nx.sub || '' }, ld.allMons) : null;
+        const tgtMap = nx?.tunePayload?.map || nx?.catchMap || parsed?.reqMap || '';
+        const wantMon = nx?.tunePayload?.wantedMon || nx?.wantedMon || '';
         state.autoPlanTarget = {
           mode: 'league',
           partner: nx?.playMon || ld.recommendations[0]?.mon.name || '',
-          map: parsed?.reqMap || '',
+          map: tgtMap,
           diff: parsed?.reqDiff || '',
+          wantedMon: wantMon,
           title: nx?.title || cfg.leagueGoal?.label || 'League Run',
         };
-        log(`Auto-Run (League): Play ${state.autoPlanTarget.partner || 'Current'} → ${state.autoPlanTarget.title}`);
+        if (cfg.autoWanted && wantMon && !cache.mons?.[normId(wantMon)]?.wanted) state.preRunWantedPending = wantMon;
+        log(`Auto-Run (League): Play ${state.autoPlanTarget.partner || 'Current'}${tgtMap ? ` on ${tgtMap}` : ''} → ${state.autoPlanTarget.title}`);
       } else if (cfg.autoPlan === 'stardust') {
         const ad = analyzeAchievements(cache, ld);
         const topItem = (cfg.autoRotateStuck && stuckTracker.skippedSigs.size)
@@ -7726,6 +7983,8 @@
       state.postRunClaimPending = false;
       state.postRunLabPending = false;
       state.postRunPhase = null;
+      state.preRunWantedPending = null;
+      state.preRunWantedBusy = false;
       stuckTracker.sig = '';
       stuckTracker.streak = 0;
       stuckTracker.skippedSigs.clear();
@@ -7859,11 +8118,13 @@
           const metaParts = [];
           if (m.dexNum) metaParts.push(`#${m.dexNum}`);
           if (m.region) metaParts.push(titleCase(m.region));
+          if (m.className) metaParts.push(m.className);
           if (m.types?.length) metaParts.push(m.types.map(titleCase).join('/'));
           if (m.max > 0) metaParts.push(`Progress: ${m.cur}/${m.max} (${Math.min(100, Math.round((m.cur / m.max) * 100))}%)`);
           if (ch.chainValue > 1) metaParts.push(`Unblocks +${ch.chainValue}`);
           let html = '<div class="lcrit">';
           if (metaParts.length) html += `<div class="lsub" style="color:#8fa6d4">${escHtml(metaParts.join(' · '))}</div>`;
+          if (m.habitats?.length) html += `<div class="lsub" style="color:#9ed4b8">🗺 Lives in: ${escHtml(m.habitats.join(', '))}${m.wanted ? ' · 🏷 Wanted' : ''}</div>`;
           crits.forEach((c, ci) => {
             const cTags = [
               ...(c.map ? [c.map] : []),
@@ -7999,11 +8260,13 @@
             `<div class="lprog"><i style="width:${rm.pct ?? 0}%"></i></div>` +
             `<div class="lpills" style="margin-top:2px">` +
             `<button type="button" class="lpill ${cfg.leagueDustCombo ? 'on' : ''}" id="pbl-ld-combo" title="Optional: cross-score League runs with compatible Stardust achievements">${cfg.leagueDustCombo ? '✓ ' : ''}🔗 Dust Combo</button>` +
-            `<button type="button" class="lpill ${cfg.autoRotateStuck ? 'on' : ''}" id="pbl-stuck-rot" title="Optional: auto-rotate Auto-Run to #2 Alt after 3 zero-progress runs">${cfg.autoRotateStuck ? '✓ ' : ''}🔁 Auto-Rotate</button></div>`;
+            `<button type="button" class="lpill ${cfg.autoRotateStuck ? 'on' : ''}" id="pbl-stuck-rot" title="Optional: auto-rotate Auto-Run to #2 Alt after 3 zero-progress runs">${cfg.autoRotateStuck ? '✓ ' : ''}🔁 Auto-Rotate</button>` +
+            `<button type="button" class="lpill ${cfg.autoWanted ? 'on' : ''}" id="pbl-auto-want" title="Optional: automatically click 'Look for it' (Wanted Pokémon) in League before Catch Auto-Runs">${cfg.autoWanted ? '✓ ' : ''}🏷 Auto-Wanted</button></div>`;
           const autoBtn = gHd.querySelector('#pbl-nx-auto');
           if (autoBtn) autoBtn.onclick = () => toggleAutoPlan('league');
           gHd.querySelector('#pbl-ld-combo').onclick = () => { cfg.leagueDustCombo = !cfg.leagueDustCombo; save(); if (cfg.autoPlan === 'league' || cfg.autoPlan === 'stardust') recomputeAutoPlan(); else render(); };
           gHd.querySelector('#pbl-stuck-rot').onclick = () => { cfg.autoRotateStuck = !cfg.autoRotateStuck; save(); render(); };
+          gHd.querySelector('#pbl-auto-want').onclick = () => { cfg.autoWanted = !cfg.autoWanted; save(); render(); };
           wrap.appendChild(gHd);
 
           // 2) Top 3 Next Choices (#1 Auto-Run Pick + #2 & #3 Alternatives for curious users!)
@@ -8159,15 +8422,36 @@
                 listEl.appendChild(c);
               }
             } else if (view === 'catches') {
+              const bestMapObj = data.catchMaps?.[0] || null;
               const huntAct = isTuned('Catch & Shiny Hunt');
               const bc = document.createElement('div'); bc.className = 'lcard ' + (huntAct ? 'tuned' : 'hi');
               bc.innerHTML = `<div class="lcard-top"><b>Catch & Shiny Hunt</b><button type="button" class="lbtn sm ${huntAct ? 'act' : 'pri'}">${huntAct ? 'Active ✓' : 'Tune'}</button></div>` +
-                `<div class="lsub">${data.eligible.length} ready to catch · ${data.missingShinies.length} unlocked missing Shiny ✨</div>`;
-              bc.querySelector('button').onclick = () => { applyLeagueTune(huntAct ? null : { name: 'Catch & Shiny Hunt', reqText: 'Luck + Capture + Stay at Portal', tags: ['catch'], types: [], oneRun: false, goalMode: 'catch' }, syncBot); render(); };
+                `<div class="lsub">${data.eligible.length} ready to catch · ${data.missingShinies.length} unlocked missing Shiny ✨${bestMapObj ? ` · Best catch map: <b>${escHtml(bestMapObj.map)}</b> (${bestMapObj.mons.length} ready)` : ''}</div>`;
+              bc.querySelector('button').onclick = () => {
+                applyLeagueTune(huntAct ? null : { name: 'Catch & Shiny Hunt', map: bestMapObj?.map || '', wantedMon: bestMapObj?.mons?.[0]?.mon?.name || data.eligible[0]?.mon?.name || '', reqText: bestMapObj ? `Luck + Capture on ${bestMapObj.map}` : 'Luck + Capture + Stay at Portal', tags: ['catch'], types: [], oneRun: false, goalMode: 'catch' }, syncBot);
+                render();
+              };
               listEl.appendChild(bc);
-              for (const ch of data.eligible.filter((x) => matchesQ(x.mon.name)).slice(0, 30)) {
+              if (data.catchMaps?.length) {
+                const mapBar = document.createElement('div'); mapBar.className = 'lpills';
+                for (const cm of data.catchMaps.slice(0, 6)) {
+                  const mb = document.createElement('button'); mb.type = 'button'; mb.className = 'lpill';
+                  mb.textContent = `🗺 ${cm.map} (${cm.mons.length})`;
+                  mb.title = `Ready on ${cm.map}: ${cm.mons.map((x) => x.mon.name).join(', ')}`;
+                  mb.onclick = () => {
+                    applyLeagueTune({ name: `Catch on ${cm.map}`, map: cm.map, wantedMon: cm.mons[0]?.mon?.name || '', reqText: `Catch ${cm.mons.map((x) => x.mon.name).join(', ')} on ${cm.map}`, tags: ['catch'], types: [], oneRun: false, goalMode: 'catch' }, syncBot);
+                    render();
+                  };
+                  mapBar.appendChild(mb);
+                }
+                listEl.appendChild(mapBar);
+              }
+              for (const ch of data.eligible.filter((x) => matchesQ(x.mon.name, ...(x.mon.habitats || []))).slice(0, 30)) {
                 const c = document.createElement('div'); c.className = 'lcard';
-                c.innerHTML = `<div class="lcard-top"><b>${escHtml(ch.mon.name)}</b><span class="ltag ok">Ready to Catch</span></div><div class="lsub">Encounter & catch in a solo run.</div>${fullDet ? renderCriteriaBlock(ch) : ''}`;
+                const habs = ch.mon.habitats || [];
+                c.innerHTML = `<div class="lcard-top"><b>${escHtml(ch.mon.name)}</b><span class="lacts">${ch.mon.wanted ? '<span class="ltag dust">🏷 Wanted</span>' : ''}<button type="button" class="lbtn sm" data-act="want" title="Navigate to League and click 'Look for it' on ${escHtml(ch.mon.name)}">🏷 Look for it</button><span class="ltag ok">Ready</span></span></div>` +
+                  `<div class="lsub">${habs.length ? `🗺 Lives in: ${escHtml(habs.join(', '))}` : 'Encounter & catch in a solo run.'}</div>${fullDet ? renderCriteriaBlock(ch) : ''}`;
+                c.querySelector('button[data-act="want"]').onclick = () => markPokemonWanted(ch.mon.name, ch.key);
                 listEl.appendChild(c);
               }
               const miss = data.missingShinies.filter((m) => matchesQ(m.name, ...(m.types || [])));
