@@ -320,13 +320,40 @@
     const billMaxTime = cfg.fuseBeforeLeave ? 588 : 560;
     const billObj = cfg.useNpc && (run.stageTime || 0) < billMaxTime && fp.canFuseNow ?
       (run.interactables?.list || []).find((o) => o.kind === 'bill' && objectWeight(run, o) > 0) : null; // Moves ready to fuse and Bill's Machine is on the map
-    // Track visited map sectors per stage so we can explore for Bill's Fusion Machine when ready to fuse (especially at max attacks)
-    if (state.exploredStage !== run.stage) { state.exploredStage = run.stage; state.exploredCells = new Set(); }
-    const cellSz = 26;
-    if (state.exploredCells) state.exploredCells.add(`${Math.floor(p.x / cellSz)},${Math.floor(p.z / cellSz)}`);
+    // Track visited 5x5 map sectors per stage (shared by "Explore whole map for all zones" & Bill exploration)
+    if (state.exploredStage !== run.stage) { state.exploredStage = run.stage; state.exploredCells = new Set(); state.exploredAllStage = -1; }
+    const limExp = run.terrain?.walkLim || 90;
+    const expSpan = Math.min(limExp * 0.76, 115);
+    const expTotal = 25;
+    if (state.exploredCells) {
+      for (let gx0 = -2; gx0 <= 2; gx0++) {
+        for (let gz0 = -2; gz0 <= 2; gz0++) {
+          const cx0 = (gx0 / 2) * expSpan, cz0 = (gz0 / 2) * expSpan;
+          if (Math.hypot(cx0 - p.x, cz0 - p.z) <= 22) state.exploredCells.add(`${gx0},${gz0}`);
+        }
+      }
+    }
+    const findNextSector = () => {
+      let bestS = null, bestD = Infinity;
+      for (let gx0 = -2; gx0 <= 2; gx0++) {
+        for (let gz0 = -2; gz0 <= 2; gz0++) {
+          if (state.exploredCells?.has(`${gx0},${gz0}`)) continue;
+          const cx0 = (gx0 / 2) * expSpan, cz0 = (gz0 / 2) * expSpan;
+          const d0 = Math.hypot(cx0 - p.x, cz0 - p.z);
+          if (d0 < bestD) { bestD = d0; bestS = { x: cx0, z: cz0, visited: state.exploredCells?.size || 0, total: expTotal }; }
+        }
+      }
+      return bestS;
+    };
+    const nextSector = (cfg.exploreMap || (cfg.fuseBeforeLeave && fp.canFuseNow && !billObj && !fp.billUsedHere)) ? findNextSector() : null;
+    if (cfg.exploreMap && !nextSector && state.exploredAllStage !== run.stage) {
+      state.exploredAllStage = run.stage;
+      log(`Explored whole map (Stage ${run.stage || 1})`);
+    }
+    const wantExploreMap = !!(cfg.exploreMap && nextSector && state.exploredAllStage !== run.stage && (run.stageTime || 0) < 560);
     const wantExploreForBill = !!(cfg.fuseBeforeLeave && fp.canFuseNow && !billObj && !fp.billUsedHere && (run.stageTime || 0) < 575 && (fp.maxAttacks || fp.urgency >= 0.45));
     const urgent = !!billObj || (wantExploreForBill && (fp.maxAttacks || fp.urgency >= 0.65)) || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned) || state.portalCamp || state.portalEscape ||
-      (cfg.portal && !cfg.stayAtPortal && run.stageCleared && state.clearedAt && performance.now() - state.clearedAt > 15000);
+      (cfg.portal && !cfg.stayAtPortal && !wantExploreMap && run.stageCleared && state.clearedAt && performance.now() - state.clearedAt > 15000);
 
     // ---- Priority 3: Ultimate dive: when Ult is ready and HP is healthy -> dive into densest cluster (fired in frame()), then retreat ----
     const u0 = run.ult, nowD = performance.now();
@@ -415,8 +442,8 @@
       if (!state.clearedAt) state.clearedAt = performance.now();         // After boss dies: spend 15s collecting its drops
       if (performance.now() - state.clearedAt > 15000) {
         if (cfg.stayAtPortal && !state.portalEscape) {
-          // Stay as long as possible: finish remaining map interactables first (before 570s), then camp right at the portal until HP <= portalLeaveHp%
-          const hasOtherWork = (run.stageTime || 0) < 570 && (ia?.list || []).some((o) => o.kind !== 'portal' && objectWeight(run, o) > 0);
+          // Stay as long as possible: finish remaining map interactables & full-map exploration first (before 570s), then camp right at the portal until HP <= portalLeaveHp%
+          const hasOtherWork = wantExploreMap || ((run.stageTime || 0) < 570 && (ia?.list || []).some((o) => o.kind !== 'portal' && objectWeight(run, o) > 0));
           if (!hasOtherWork && portalObj) {
             if (!state.portalCamp) { state.portalCamp = true; log(`Everything done — camping at portal (leave <= ${cfg.portalLeaveHp}% HP)`); }
             const pd = Math.hypot(portalObj.x - p.x, portalObj.z - p.z);
@@ -427,9 +454,10 @@
             state.portalCamp = false;
           }
         } else {
-          // Normal exit: if fuseBeforeLeave is active and moves are ready to fuse (and HP is safe), fuse at Bill BEFORE entering portal!
+          // Normal exit: delay portal if fuseBeforeLeave needs Bill OR exploreMap still has unvisited sectors (while HP is safe & time permits)
           const delayForFuse = !!(cfg.fuseBeforeLeave && fp.canFuseNow && (billObj || wantExploreForBill) && hp * 100 > (cfg.portalLeaveHp || 35) && (run.stageTime || 0) < 585);
-          if (!delayForFuse) {
+          const delayForExplore = !!(wantExploreMap && hp * 100 > Math.max(40, cfg.portalLeaveHp || 35) && (run.stageTime || 0) < 555);
+          if (!delayForFuse && !delayForExplore) {
             // Open nearby free Poké Balls within 45m before entering portal (game prompts otherwise); ignore after 570s to exit before 600s
             const free = (ia?.list || []).filter((o) => !o.used && (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) && Math.hypot(o.x - p.x, o.z - p.z) < 45)
               .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
@@ -481,18 +509,8 @@
     if (billObj && bossIdx < 0 && !bossWindowNow) {
       forced = { x: billObj.x, z: billObj.z, label: `bill (fuse ${Math.round(fp.urgency * 100)}%)` };
     } else if (wantExploreForBill && bossIdx < 0 && !bossWindowNow && !capturing) {
-      const limExp = run.terrain?.walkLim || 90;
-      const span = Math.min(limExp * 0.72, 110);
-      let exBest = null, exDist = Infinity;
-      for (let gx0 = -2; gx0 <= 2; gx0++) {
-        for (let gz0 = -2; gz0 <= 2; gz0++) {
-          const cx0 = (gx0 / 2) * span, cz0 = (gz0 / 2) * span;
-          if (state.exploredCells?.has(`${Math.floor(cx0 / cellSz)},${Math.floor(cz0 / cellSz)}`)) continue;
-          const d0 = Math.hypot(cx0 - p.x, cz0 - p.z);
-          if (d0 > 12 && d0 < exDist) { exDist = d0; exBest = { x: cx0, z: cz0 }; }
-        }
-      }
-      if (!exBest && state.exploredCells) state.exploredCells.clear();
+      let exBest = nextSector;
+      if (!exBest && state.exploredCells) { state.exploredCells.clear(); exBest = findNextSector(); }
       if (exBest && (fp.maxAttacks || fp.urgency >= 0.65 || run.stageCleared)) {
         forced = { x: exBest.x, z: exBest.z, label: `Explore for Bill (${Math.round(fp.urgency * 100)}%)` };
       } else if (exBest) {
@@ -513,6 +531,10 @@
     } else {
       if (cfg.getMons && capIdx >= 0) consider(en.x[capIdx], en.z[capIdx], 10, 'Catch Pokémon'); // Weakened Pokémon: top priority to throw ball
       if (!lowHp) for (const [i, w, label, keep] of hunts) consider(en.x[i], en.z[i], w, label, false, keep); // Priority hunts (skip at low HP)
+      // Full-map exploration across all zones (when cfg.exploreMap is enabled): sweep unvisited sectors while looting/fighting along the way
+      if (wantExploreMap && !lowHp && nextSector) {
+        consider(nextSector.x, nextSector.z, Math.max(cfg.fightW + 2.5, 7), `Explore map (${nextSector.visited}/${nextSector.total})`, false, 0, 0.35, Infinity);
+      }
       // Combat leveling: XP mainly comes from kills; approach and orbit nearby enemies when healthy (boosted linearly when urgent to level moves for fusion)
       const fuseXpMul = (fp.needsLeveling && fp.urgency > 0.1) ? (1 + fp.urgency * 1.1) : 1;
       if (cfg.fight && !lowHp && nearD < 30) consider(p.x + nx, p.z + nz, cfg.fightW * fuseXpMul, 'Fight enemies', false, hurt ? cfg.fightDist + 3 : cfg.fightDist); // nx/nz points to nearest enemy
@@ -610,6 +632,7 @@
         state.billModal = null;
         state.billUsedStage = -1;
         state.exploredStage = -1;
+        state.exploredAllStage = -1;
         state.exploredCells = new Set();
         state.runStarterSpecies = String(run.player?.starter || run.player?.baseSpecies || run.player?.species || run.player?.name || run.player?.id || '');
         state.lastGuideSpecies = '';

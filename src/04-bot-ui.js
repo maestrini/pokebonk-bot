@@ -1,6 +1,6 @@
   // ==================== Panel UI ====================
   const TOGGLES = [                              // [Section, [[settingKey, label, hotkey], ...]]
-    ['Movement', [['autoMove', 'Auto-move + loot', 'F8'], ['autoDodge', 'Dash when surrounded'], ['autoJump', 'Auto-jump (anti-stuck)', 'F6']]],
+    ['Movement', [['autoMove', 'Auto-move + loot', 'F8'], ['autoDodge', 'Dash when surrounded'], ['autoJump', 'Auto-jump (anti-stuck)', 'F6'], ['exploreMap', 'Explore whole map for all zones']]],
     ['Priority Loot', [['getMeta', 'Meta resources (Bonk, leads)'], ['getMons', 'Catch weakened Pokémon'], ['freeCage', 'Free caged Pokémon (paid)'],
       ['openFree', 'Free Poké Balls'], ['getLoot', 'Coins / Items / XP'], ['openPaid', 'Paid Poké Balls (if affordable)']]],
     ['Interactables', [['useMisc', 'Magnemite / Berries / Rocks / Altars'], ['risky', 'Cursed Altar / Ball / Rhydon (risky)'], ['usePurpleAltars', 'Purple / Golden / Gengar altars'],

@@ -14,6 +14,7 @@
     autoMove: true,       // Auto-movement (master toggle for looting and dodging)
     autoDodge: true,      // Auto-dash (Shift) to escape when surrounded
     autoJump: true,       // Auto-jump (Space) to avoid getting stuck on ledges/walls
+    exploreMap: false,    // Systematically explore all 25 sectors of the map in every zone before leaving
     jumpMode: 'always',   // always = jump continuously | stuck = jump only when stuck
     autoUlt: true,        // Auto-cast Ultimate (R): hold until enough enemies are nearby
     autoForm: true,       // Auto-cast Mega Evolution / Forma Máxima (F) when charged
