@@ -268,17 +268,46 @@ async function main() {
       }
     }
   };
-  ws.onclose = () => { console.log('Game closed. Launcher exiting.'); process.exit(0); };
+  let beatTimer = null;
+  let closing = false;
+  const shutdown = async () => {
+    if (closing) return;
+    closing = true;
+    if (beatTimer) { clearInterval(beatTimer); beatTimer = null; }
+    try {
+      if (ws.readyState === 1) {
+        await Promise.race([
+          send('Runtime.evaluate', { expression: 'window.__pbBot?.stop?.()' }).catch(() => {}),
+          sleep(400),
+        ]);
+      }
+    } catch {}
+    try { ws.close(); } catch {}
+    process.exit(0);
+  };
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) {
+    try { process.on(sig, () => { shutdown(); }); } catch {}
+  }
+
+  ws.onclose = () => {
+    if (beatTimer) { clearInterval(beatTimer); beatTimer = null; }
+    if (!closing) console.log('Game closed. Launcher exiting.');
+    process.exit(0);
+  };
   await new Promise((r) => (ws.onopen = r));
 
+  const bootSrc = 'window.__pbLauncherBeat=Date.now();\n' + BOT;
   await send('Page.enable');
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: BOT });
-  await send('Runtime.evaluate', { expression: BOT });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: bootSrc });
+  await send('Runtime.evaluate', { expression: bootSrc });
+  beatTimer = setInterval(() => {
+    if (ws.readyState === 1) send('Runtime.evaluate', { expression: 'window.__pbLauncherBeat=Date.now()' }).catch(() => {});
+  }, 2000);
   await send('Debugger.enable');
   await sleep(4000);
   const missing = HOOKS.filter((h) => !done.has(h.name)).map((h) => h.name);
   if (missing.length) console.log(`Warning: hook point(s) not found: ${missing.join(', ')} (the game may have updated). Corresponding features will not work.`);
-  console.log('Panel is in the top-right corner of the game. Keep this window open; closing it stops the bot.');
+  console.log('Panel is in the top-right corner of the game. Keep this window open; closing it stops the bot and closes the UI.');
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

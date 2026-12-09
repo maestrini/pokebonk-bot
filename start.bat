@@ -42,4 +42,3 @@ exit /b 1
 :run
 chcp 65001 >nul
 "%NODE%" launcher.mjs %*
-pause
