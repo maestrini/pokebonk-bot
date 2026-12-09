@@ -3129,6 +3129,10 @@
     return diff;
   }
 
+  function planKeySlug(s) {
+    return String(s || '').toLowerCase().replace(/[^\p{L}\p{N}:]+/gu, '');
+  }
+
   function upsertBuild(cache, patch) {
     if (!cache.builds) cache.builds = {};
     const pRawName = String(patch.partner || '').trim();
@@ -3138,8 +3142,8 @@
     const pKey = normId(patch.partnerKey || patch.partner || '');
     if (pKey && NON_MON_PARTNER_RE.test(pKey)) return false;
     const rawId = String(patch.id || patch.name || '').trim();
-    const baseK = rawId.includes('::') ? rawId.toLowerCase().replace(/[^a-z0-9:]/g, '') : normId(rawId);
-    if (!baseK || baseK.length < 2 || baseK.length > 72) return false;
+    const baseK = planKeySlug(rawId);
+    if (!baseK || baseK.length < 1 || baseK.length > 72) return false;
     const k = pKey && !baseK.includes('::') ? `${pKey}::${baseK}` : baseK;
     const existed = !!cache.builds[k];
     const prev = cache.builds[k] || { id: k, name: patch.name || titleCase(baseK.split('::').pop() || baseK), partner: patch.partner || (pKey ? titleCase(pKey) : ''), partnerKey: pKey, partnerIcon: '', startingAttack: '', warnings: [], counts: {}, selected: false, items: [] };
@@ -4591,57 +4595,116 @@
       };
 
       // Row 2: Individual plan pills strictly between "Active plan" and "+ New"
-      const findPopupPlanRowDOM = (popup) => {
+      const findPopupPlanRowDOM = (popup, catTop = 0) => {
         if (!popup) return { items: [], activeItem: null };
         try {
           const pRect = popup.getBoundingClientRect();
+          const maxY = catTop > 0 ? catTop - 10 : pRect.top + 320;
           const strip = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-          const actLbl = [...popup.querySelectorAll('span, div, label, b, strong, h3, h4')].find((el) => {
-            if (!el.offsetParent || el.closest('#pb-bot, #pb-league') || el.children.length > 2) return false;
+          const SKIP_PLAN_TXT = /^(?:active\s*plan|(?:[+＋]\s*)?new(?:\s*plan)?|add\s*notes|rename|duplicate|delete|rent|screenshot|share|ready|starting\s*attack)$/i;
+
+          // 1) Find the "Active plan" label on Row 2 (prefer exact leaf "Active plan", fallback to prefix)
+          const allLbls = [...popup.querySelectorAll('span, div, label, b, strong, h3, h4, p')].filter((el) => {
+            if (!el.offsetParent || el.closest('#pb-bot, #pb-league')) return false;
             const r = el.getBoundingClientRect();
-            if (r.top > pRect.top + 180 || r.height > 48 || r.width > 240) return false;
-            return /^active\s*plan\b/i.test(strip(el.innerText));
+            return r.top >= pRect.top - 4 && r.bottom <= maxY && r.height <= 84 && r.width <= 420;
           });
+          const actLbl = allLbls.find((el) => el.children.length === 0 && /^active\s*plan$/i.test(strip(el.innerText)))
+            || allLbls.find((el) => el.children.length <= 2 && /^active\s*plan\b/i.test(strip(el.innerText)));
           if (!actLbl) return { items: [], activeItem: null };
           const actR = actLbl.getBoundingClientRect();
+
+          // 2) Find "+ New" button on the same row (or fallback to notes input / Rename button if max plans hides "+ New")
           const newBtn = [...popup.querySelectorAll('button, [role="button"], div, span')].find((b) => {
             if (b === actLbl || !b.offsetParent || b.closest('#pb-bot, #pb-league') || b.children.length > 3) return false;
             const br = b.getBoundingClientRect();
-            if (Math.abs(br.top - actR.top) > 40 || br.left < actR.right - 4 || br.height > 48) return false;
+            if (br.bottom > maxY || Math.abs(br.top - actR.top) > 56 || br.left < actR.left + 30 || br.height > 56) return false;
             return /^(?:[+＋]\s*)?new(?:\s*plan)?$/i.test(strip(b.innerText));
+          }) || [...popup.querySelectorAll('input, button, [role="button"]')].find((b) => {
+            if (b === actLbl || !b.offsetParent || b.closest('#pb-bot, #pb-league')) return false;
+            const br = b.getBoundingClientRect();
+            if (br.bottom > maxY || Math.abs(br.top - actR.top) > 56 || br.left < actR.left + 60 || br.height > 56) return false;
+            const ph = (b.getAttribute?.('placeholder') || '').toLowerCase();
+            return ph.includes('note') || /^(?:add\s*notes|rename|duplicate)$/i.test(strip(b.innerText));
           });
           if (!newBtn) return { items: [], activeItem: null };
           const newR = newBtn.getBoundingClientRect();
-          const matchesRowBounds = (el) => {
-            if (!el.offsetParent || el.disabled || el.closest('#pb-bot, #pb-league')) return false;
-            if (el === actLbl || el === newBtn || el.contains(actLbl) || el.contains(newBtn) || actLbl.contains(el) || newBtn.contains(el)) return false;
-            if (el.querySelector('img, canvas')) return false;
+          const rowMidY = (newR.top + newR.bottom) / 2;
+
+          // Clear the whole left "Active plan + subtitle" block without crossing over into the plan pills
+          let actBlock = actLbl;
+          if (actLbl.parentElement && !actLbl.parentElement.contains(newBtn) && /the\s+one\s+your\s+next\s+run/i.test(actLbl.parentElement.innerText || '')) {
+            actBlock = actLbl.parentElement;
+          }
+          const leftBound = actBlock.getBoundingClientRect().right - 8;
+          const rightBound = newR.left + 8;
+
+          const isValidPill = (el) => {
+            if (!el || !el.offsetParent || el.disabled || el.closest('#pb-bot, #pb-league')) return false;
+            if (el === actLbl || el === actBlock || el === newBtn || el.contains(actLbl) || el.contains(newBtn) || actBlock.contains(el) || newBtn.contains(el)) return false;
+            if (el.querySelector('img, canvas, input')) return false;
             const r = el.getBoundingClientRect();
-            if (r.width < 16 || r.width > 260 || r.height < 16 || r.height > 48) return false;
-            if (Math.abs(r.top - actR.top) > 36) return false;
-            if (r.left < actR.right - 8 || r.right > newR.left + 8) return false;
+            if (r.width < 16 || r.width > 340 || r.height < 16 || r.height > 56) return false;
+            const midY = (r.top + r.bottom) / 2;
+            if (Math.abs(midY - rowMidY) > 34) return false;
+            if (r.left < leftBound || r.right > rightBound) return false;
             const t = strip(el.innerText);
-            if (!t || t.length > 44 || /^(?:active\s*plan|(?:[+＋]\s*)?new(?:\s*plan)?|add\s*notes|rename|duplicate|delete)$/i.test(t) || COPYING_SKIP_RE.test(t)) return false;
+            if (!t || t.length > 52 || SKIP_PLAN_TXT.test(t) || COPYING_SKIP_RE.test(t) || /the\s+one\s+your\s+next\s+run/i.test(t)) return false;
             return true;
           };
-          // Prefer real button/tab elements first so inner label+count <span>s inside a <button> are NEVER split into separate pills!
-          let pills = [...popup.querySelectorAll('button, [role="tab"], [role="button"]')].filter(matchesRowBounds);
+
+          // Prefer direct siblings of "+ New" inside the same flex row FIRST (never splits label+count spans and never grabs a multi-pill wrapper!)
+          let pills = [];
+          if (newBtn.parentElement) {
+            pills = [...newBtn.parentElement.children].filter(isValidPill);
+          }
+          // Fallback 1: explicit buttons/tabs in the [Active plan .. + New] horizontal band
           if (!pills.length) {
-            const rawDivs = [...popup.querySelectorAll('div, span')].filter((el) => matchesRowBounds(el) && getComputedStyle(el).cursor === 'pointer');
-            // Keep outermost clickable pill wrappers (skip inner spans inside a pill, skip wide bar wrappers)
-            pills = rawDivs.filter((el) => !rawDivs.some((o) => o !== el && o.contains(el)));
-          } else {
-            pills = pills.filter((el) => !pills.some((o) => o !== el && o.contains(el)));
+            const btns = [...popup.querySelectorAll('button, [role="tab"], [role="button"]')].filter(isValidPill);
+            pills = btns.filter((el) => !btns.some((o) => o !== el && o.contains(el)));
+          }
+          // Fallback 2: clickable div/span pills in that band (skip any wrapper containing >= 2 sibling pills)
+          if (!pills.length) {
+            const rawDivs = [...popup.querySelectorAll('div, span')].filter((el) => isValidPill(el) && getComputedStyle(el).cursor === 'pointer');
+            pills = rawDivs.filter((el) => {
+              const inner = rawDivs.filter((o) => o !== el && el.contains(o));
+              if (inner.length >= 2) return false;
+              return !rawDivs.some((o) => o !== el && o.contains(el) && rawDivs.filter((x) => x !== o && o.contains(x)).length < 2);
+            });
           }
           pills.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
-          const items = pills.map((el) => {
+
+          const extractPlanName = (el) => {
+            // If the pill has a trailing digit-only count badge child (e.g. "27" or "110"), read only the non-badge children!
+            const kids = [...el.children].filter((c) => c.offsetParent);
+            if (kids.length >= 2 && /^\d{1,3}$/.test(strip(kids[kids.length - 1].innerText))) {
+              const namePart = kids.slice(0, -1).map((c) => strip(c.innerText)).filter(Boolean).join(' ').trim();
+              if (namePart) return namePart;
+            }
             const rawTxt = strip((el.innerText || '').replace(/\n/g, ' '));
-            // Strip trailing planned-count badge (e.g. "From 陆思雨 110" -> "From 陆思雨", "Plan 1 27" -> "Plan 1") while keeping "Plan 1" intact
-            const cleanName = rawTxt.replace(/\s+\d{1,3}$/, (m) => (/^(?:plan|slot|build|preset)\s+\d+$/i.test(rawTxt) || /^\d+$/.test(rawTxt) ? m : '')).trim() || rawTxt;
-            const active = isPillHighlighted(el);
-            return { el, name: cleanName, active };
+            return rawTxt.replace(/\s+\d{1,3}$/, (m) => (/^(?:plan|slot|build|preset)\s+\d+$/i.test(rawTxt) || /^\d+$/.test(rawTxt) ? m : '')).trim() || rawTxt;
+          };
+
+          const items = pills.map((el) => {
+            const cleanName = extractPlanName(el);
+            let bgScore = 0;
+            try {
+              const st = getComputedStyle(el);
+              const m = /rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/.exec(st.backgroundColor || '');
+              if (m) {
+                const a = m[4] == null ? 1 : +m[4];
+                bgScore = a * (0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3]);
+              }
+            } catch {}
+            const active = isElemActive(el) || bgScore >= 38;
+            return { el, name: cleanName, active, bgScore };
           });
-          return { items, activeItem: items.find((x) => x.active) || items[0] || null };
+          let activeItem = items.find((x) => isElemActive(x.el)) || null;
+          if (!activeItem && items.length) {
+            const sorted = [...items].sort((a, b) => b.bgScore - a.bgScore);
+            activeItem = (sorted[0].bgScore > (sorted[sorted.length - 1].bgScore + 6) || sorted[0].active) ? sorted[0] : items[0];
+          }
+          return { items, activeItem };
         } catch { return { items: [], activeItem: null }; }
       };
 
@@ -5014,26 +5077,52 @@
         // switch ONLY plans between "Active plan" and "+ New" and scan all 5 category tabs cleanly (never clicking icons in summary boxes!)
         const catTabs = findPopupCategoryTabsDOM(viewRoot);
         if (catTabs.length >= 3) {
-          const planRow = findPopupPlanRowDOM(viewRoot);
-          const origPlan = planRow.activeItem;
+          const catTop = catTabs[0].rect?.top || 0;
+          const getLivePopup = () => (viewRoot?.isConnected ? viewRoot : (findVisibleBuildPopups().find((p) => findPopupCategoryTabsDOM(p).length >= 3) || viewRoot));
+          const initPlanRow = findPopupPlanRowDOM(getLivePopup(), catTop);
+          const origPlanName = initPlanRow.activeItem?.name || 'Selected Plan';
+          const origPlanIdx = initPlanRow.items.findIndex((p) => p === initPlanRow.activeItem);
+          const otherPlans = initPlanRow.items
+            .map((p, idx) => ({ name: p.name, idx }))
+            .filter((p) => p.idx !== origPlanIdx);
+          const clickLivePlan = (planName, planIdx) => {
+            const pop = getLivePopup();
+            const liveRow = findPopupPlanRowDOM(pop, catTop);
+            const match = liveRow.items.find((p) => p.name === planName) || liveRow.items[planIdx] || null;
+            if (!match?.el?.isConnected) return false;
+            const target = match.el.querySelector?.('button, [role="tab"], [role="button"]') || match.el;
+            try {
+              const r = target.getBoundingClientRect();
+              const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+              const evOpts = { bubbles: true, cancelable: true, view: window, button: 0, buttons: 1, clientX: cx, clientY: cy };
+              try { target.dispatchEvent(new PointerEvent('pointerdown', { ...evOpts, pointerId: 1, isPrimary: true })); } catch {}
+              try { target.dispatchEvent(new MouseEvent('mousedown', evOpts)); } catch {}
+              try { target.dispatchEvent(new PointerEvent('pointerup', { ...evOpts, pointerId: 1, isPrimary: true, buttons: 0 })); } catch {}
+              try { target.dispatchEvent(new MouseEvent('mouseup', { ...evOpts, buttons: 0 })); } catch {}
+              target.click();
+              return true;
+            } catch { return false; }
+          };
           // 1) Scan the active/selected plan FIRST (markSelected: true)
-          scanActivePlanAllCategories(viewRoot, exactMonName, exactMonKey, origPlan?.name || 'Selected Plan', true, () => {
-            if (!alive() || !viewRoot.isConnected) { doneMon(); return; }
-            const others = planRow.items.filter((p) => p !== origPlan);
-            if (!others.length) { doneMon(); return; }
+          scanActivePlanAllCategories(getLivePopup(), exactMonName, exactMonKey, origPlanName, true, () => {
+            const pop1 = getLivePopup();
+            if (!alive() || !pop1?.isConnected) { doneMon(); return; }
+            if (!otherPlans.length) { doneMon(); return; }
             let pi = 0;
             const stepP = () => {
-              if (!alive() || !viewRoot.isConnected || pi >= others.length) {
-                if (origPlan?.el?.isConnected) { try { origPlan.el.click(); } catch {} }
-                setTimeout(doneMon, 120);
+              const popNow = getLivePopup();
+              if (!alive() || !popNow?.isConnected || pi >= otherPlans.length) {
+                clickLivePlan(origPlanName, origPlanIdx);
+                setTimeout(doneMon, 180);
                 return;
               }
-              const pl = others[pi++];
-              if (pl.el?.isConnected) { try { pl.el.click(); } catch {} }
+              const pl = otherPlans[pi++];
+              if (!clickLivePlan(pl.name, pl.idx)) { stepP(); return; }
               setTimeout(() => {
-                if (!alive()) { doneMon(); return; }
-                scanActivePlanAllCategories(viewRoot, exactMonName, exactMonKey, pl.name, false, () => setTimeout(stepP, 80));
-              }, 200);
+                const popAfter = getLivePopup();
+                if (!alive() || !popAfter?.isConnected) { doneMon(); return; }
+                scanActivePlanAllCategories(popAfter, exactMonName, exactMonKey, pl.name, false, () => setTimeout(stepP, 100));
+              }, 320);
             };
             stepP();
           });
