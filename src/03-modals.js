@@ -1179,22 +1179,24 @@
           state.autoPlanRecomputed = true;
           try { state.recomputeAutoPlan(); } catch {}
         }
-        // Optional Auto-Wanted step: before launching a Catch/Shiny Auto-Run, mark target Pokémon via "Look for it" in League
-        if (cfg.autoPlan && cfg.autoWanted && state.preRunWantedPending && state.markPokemonWanted) {
-          if (state.preRunWantedBusy) return;
-          const targetWanted = state.preRunWantedPending;
-          state.preRunWantedBusy = true;
-          state.markPokemonWanted(targetWanted, normId(targetWanted), () => {
-            state.preRunWantedPending = null;
-            state.preRunWantedBusy = false;
-            state.autoStartAt = performance.now();
-          }, true);
-          return;
-        }
         const plan = cfg.autoPlan ? state.autoPlanTarget : null;
         const keepPick = (cfg.runPickMode || 'auto') === 'keep' && !plan?.forceSelectStarter;
         const wantStarter = (!keepPick && plan?.partner && !/any\s*(unlocked\s*)?partner/i.test(plan.partner)) ? plan.partner : '';
         const wantStarterKey = wantStarter ? normId(wantStarter) : '';
+        // Auto-Wanted step: mark target Pokémon via "Look for it" in League (always runs for Complete Build missing teacher Pokémon, or when Auto-Wanted is enabled)
+        if (cfg.autoPlan && (cfg.autoWanted || state.preRunWantedForce) && state.preRunWantedPending && state.markPokemonWanted) {
+          if (state.preRunWantedBusy) return;
+          const targetWanted = state.preRunWantedPending;
+          state.preRunWantedBusy = true;
+          const needPickStarterNext = !!(wantStarterKey && state.autoPickedStarter !== wantStarterKey && state.selectPokemonInLeague);
+          state.markPokemonWanted(targetWanted, normId(targetWanted), () => {
+            state.preRunWantedPending = null;
+            state.preRunWantedForce = false;
+            state.preRunWantedBusy = false;
+            state.autoStartAt = performance.now();
+          }, !needPickStarterNext);              // Stay on League screen if we're selecting the starter right after!
+          return;
+        }
         // Open The League the exact same way League Scan does, select the planner's Pokémon, then continue into Classic
         if (cfg.autoPlan && !keepPick && wantStarterKey && state.autoPickedStarter !== wantStarterKey && state.selectPokemonInLeague) {
           if (state.preRunPickBusy) return;

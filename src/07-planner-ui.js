@@ -2014,35 +2014,80 @@
         if (returnToMenu) navigateToMainMenu(() => myId === scanRunId && el.style.display !== 'none', () => { if (typeof onDone === 'function') onDone(ok); });
         else if (typeof onDone === 'function') onDone(ok);
       };
-      const clickLookForIt = () => {
-        if (!alive()) return;
+      const findWantedButtons = () => {
         const btns = [...document.querySelectorAll('button, [role="button"]')].filter((b) => b.offsetParent && !b.closest('#pb-bot, #pb-league'));
-        const lookBtn = btns.find((b) => /^look\s+for\s+it$/i.test((b.innerText || '').replace(/\s+/g, ' ').trim()));
-        const alreadyBtn = btns.find((b) => /^(?:looking\s+for\s+it|stop\s+looking|wanted|marked)$/i.test((b.innerText || '').replace(/\s+/g, ' ').trim()));
+        const txtOf = (b) => (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
+        const lookBtn = btns.find((b) => /\blook\s+for\b/i.test(txtOf(b)) && !/\b(?:stop\s+looking|looking\s+for)\b/i.test(txtOf(b)));
+        const alreadyBtn = btns.find((b) => /\b(?:looking\s+for|stop\s+looking|unmark)\b/i.test(txtOf(b)));
+        return { lookBtn, alreadyBtn, txtOf };
+      };
+      const clickLookForIt = (onAfter = null) => {
+        if (!alive()) return;
+        const doneClean = (ok, msg) => {
+          if (typeof onAfter === 'function') { try { onAfter(); } catch {} }
+          finish(ok, msg);
+        };
+        const { lookBtn, alreadyBtn, txtOf } = findWantedButtons();
         if (alreadyBtn) {
           for (const [k, m] of Object.entries(cache.mons || {})) { if (m) m.wanted = (k === wantKey); }
-          finish(true, `🏷 ${wantName} is already marked Wanted`);
+          state.wantedVerifiedKey = wantKey;
+          doneClean(true, `🏷 ${wantName} is already marked Wanted (${txtOf(alreadyBtn)})`);
           return;
         }
         if (lookBtn && !lookBtn.disabled) {
+          const btnLbl = txtOf(lookBtn);
           try { lookBtn.click(); } catch {}
-          for (const [k, m] of Object.entries(cache.mons || {})) { if (m) m.wanted = (k === wantKey); }
-          setTimeout(() => finish(true, `🏷 Marked Wanted: ${wantName} ("Look for it")`), 280);
+          setTimeout(() => {
+            if (!alive()) return;
+            // Verify click took effect (if button still says "Look for ...", click once more)
+            const check = findWantedButtons();
+            if (check.lookBtn && !check.lookBtn.disabled && !check.alreadyBtn) {
+              try { check.lookBtn.click(); } catch {}
+            }
+            for (const [k, m] of Object.entries(cache.mons || {})) { if (m) m.wanted = (k === wantKey); }
+            state.wantedVerifiedKey = wantKey;
+            setTimeout(() => doneClean(true, `🏷 Marked Wanted: ${wantName} ("${btnLbl}")`), 240);
+          }, 220);
           return;
         }
-        finish(false, `Wanted: "Look for it" button not available for ${wantName}`);
+        doneClean(false, `Wanted: "Look for ${wantName}" button not available`);
       };
       const findAndClickCard = () => {
         if (!alive()) return;
+        // Fast path: if the detail pane on the left is ALREADY showing wantName, click "Look for <name>" directly!
+        const heads = [...document.querySelectorAll('h1, h2, h3, [class*="name" i], [class*="title" i]')]
+          .filter((h) => h.offsetParent && !h.closest('#pb-bot, #pb-league') && h.getBoundingClientRect().left < window.innerWidth * 0.55);
+        const alreadyShowing = heads.some((h) => normId((h.innerText || '').trim()) === wantKey);
+        if (alreadyShowing) {
+          const { lookBtn, alreadyBtn } = findWantedButtons();
+          if (lookBtn || alreadyBtn) { clickLookForIt(); return; }
+        }
+        // Make sure League is on the "All" tab so locked / missing teacher Pokémon are visible!
+        const allTab = [...document.querySelectorAll('button, [role="tab"], [role="button"]')]
+          .find((b) => b.offsetParent && !b.closest('#pb-bot, #pb-league') && /^all$/i.test((b.innerText || '').trim()));
+        if (allTab && !isElemActive(allTab) && !findAndClickCard.__tabSwitched) {
+          findAndClickCard.__tabSwitched = true;
+          try { allTab.click(); } catch {}
+          setTimeout(findAndClickCard, 240);
+          return;
+        }
+        const targetRec = cache.mons?.[wantKey] || Object.values(cache.mons || {}).find((m) => normId(m?.name) === wantKey || normId(m?.id) === wantKey) || null;
+        const wantDex = targetRec?.dex ? String(targetRec.dex) : '';
+        const wantRecId = normId(targetRec?.id || '');
+        const dexRe = wantDex ? new RegExp(`(?:#|/|_|\\b)0*${wantDex}(?:\\D|$)`) : null;
         const cards = findLeagueCardsDOM();
         const matchCard = cards.find((c) => {
           const t = normId(c.innerText || '');
-          const img = normId(c.querySelector('img')?.alt || c.querySelector('img')?.src || '');
+          const img = `${c.querySelector('img')?.alt || ''} ${c.querySelector('img')?.src || ''}`;
+          const imgK = normId(img);
           const ds = normId(c.dataset?.id || c.dataset?.name || '');
-          return (t && t.includes(wantKey)) || (img && img.includes(wantKey)) || (ds && ds === wantKey);
+          if ((t && t.includes(wantKey)) || (imgK && imgK.includes(wantKey)) || (ds && (ds === wantKey || (wantRecId && ds === wantRecId)))) return true;
+          if (dexRe && (dexRe.test(c.innerText || '') || dexRe.test(img) || dexRe.test(c.dataset?.dex || c.dataset?.id || ''))) return true;
+          return false;
         });
         if (matchCard) {
-          clickCardAndWait(matchCard, alive, () => setTimeout(clickLookForIt, 140));
+          try { matchCard.scrollIntoView({ block: 'center' }); } catch {}
+          clickCardAndWait(matchCard, alive, () => setTimeout(() => clickLookForIt(), 200));
           return;
         }
         // Fallback: use League's "Search by name..." input to filter to wantName, then click first card!
@@ -2067,19 +2112,13 @@
               } catch {}
             };
             if (hit) {
-              clickCardAndWait(hit, alive, () => setTimeout(() => {
-                const btns = [...document.querySelectorAll('button, [role="button"]')].filter((b) => b.offsetParent && !b.closest('#pb-bot, #pb-league'));
-                const lookBtn = btns.find((b) => /^look\s+for\s+it$/i.test((b.innerText || '').replace(/\s+/g, ' ').trim()));
-                if (lookBtn && !lookBtn.disabled) { try { lookBtn.click(); } catch {} }
-                for (const [k, m] of Object.entries(cache.mons || {})) { if (m) m.wanted = (k === wantKey); }
-                restoreSearch();
-                setTimeout(() => finish(true, `🏷 Marked Wanted: ${wantName}`), 220);
-              }, 140));
+              try { hit.scrollIntoView({ block: 'center' }); } catch {}
+              clickCardAndWait(hit, alive, () => setTimeout(() => clickLookForIt(restoreSearch), 200));
             } else {
               restoreSearch();
               finish(false, `Wanted: could not find ${wantName} in League`);
             }
-          }, 260);
+          }, 280);
           return;
         }
         finish(false, `Wanted: could not locate ${wantName} in League`);
@@ -2411,8 +2450,11 @@
             { kind: 'build', name: `Unlock ${nextLeagueBlk.name}`, reqText: nextLeagueBlk.items.length ? `Teaches for build: ${nextLeagueBlk.items.join(', ')}` : 'Required League teacher for this build', cur: 0, max: 1, tags: [] },
           ].slice(0, 4);
           const parsed = nx?.tunePayload ? parseChallenge({ id: 'tmp', name: nx.title, reqText: nx.tunePayload.reqText || nx.sub || '' }, ld.allMons, ld.cIdx) : null;
-          const bMap = nx?.tunePayload?.map || nx?.catchMap || nx?.rec?.bestMap || nx?.ch?.p?.reqMap || parsed?.reqMap || '';
+          const blkEntry = ld.byKey.get(nextLeagueBlk.key) || null;
+          const blkHabitat = blkEntry?.mon?.habitats?.[0] || '';
+          const bMap = nx?.tunePayload?.map || nx?.catchMap || nx?.rec?.bestMap || nx?.ch?.p?.reqMap || parsed?.reqMap || (blkEntry?.status === 'eligible' ? blkHabitat : '') || '';
           const bDiff = nx?.tunePayload?.diff || nx?.rec?.bestDiff || nx?.ch?.p?.reqDiff || parsed?.reqDiff || '';
+          const wantMon = nx?.tunePayload?.wantedMon || nx?.wantedMon || nextLeagueBlk.name || '';
           const eqPool = nx?.equalMons?.length ? nx.equalMons : [nx?.playMon || ld.recommendations[0]?.mon.name].filter(Boolean);
           // Prefer the build's own Pokémon whenever it is eligible for the teacher's challenge; otherwise use the teacher's required League partner!
           const buildCanDoStep = !!(buildMonName && (
@@ -2423,12 +2465,13 @@
           const partnerName = buildCanDoStep
             ? buildMonName
             : (eqPool[0] || nx?.playMon || buildMonName || ld.recommendations[0]?.mon.name || '');
-          if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, partner: partnerName || nx.tunePayload.partner, equalPartners: eqPool, map: bMap, diff: bDiff, goalLabel: bldGoalLabel, goalPct: bldPct, targets: bTargets }, syncBot);
+          if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, partner: partnerName || nx.tunePayload.partner, equalPartners: eqPool, map: bMap, diff: bDiff, wantedMon: wantMon, goalLabel: bldGoalLabel, goalPct: bldPct, targets: bTargets }, syncBot);
           state.autoPlanTarget = {
             mode: 'build',
             partner: partnerName,
             equalPartners: eqPool,
             forceSelectStarter: true,
+            wantedMon: wantMon,
             map: bMap,
             diff: bDiff,
             buildPlanName: (normId(partnerName) === buildMonKey) ? (bld.name || '') : pickBuildPlanNameFor(partnerName),
@@ -2436,8 +2479,13 @@
             goalPct: bldPct,
             title: `Unlock ${nextLeagueBlk.name}${nextLeagueBlk.items.length ? ` (for ${nextLeagueBlk.items[0]})` : ''}`,
           };
+          // Always verify/mark the missing teacher Pokémon via "Look for <name>" in The League before starting a Complete Build run!
+          if (wantMon && state.wantedVerifiedKey !== normId(wantMon)) {
+            state.preRunWantedPending = wantMon;
+            state.preRunWantedForce = true;
+          }
           syncActiveBuildItems(partnerName);
-          log(`Auto-Run (Build): Play ${state.autoPlanTarget.partner || 'Current'} → ${state.autoPlanTarget.title}`);
+          log(`Auto-Run (Build): Play ${state.autoPlanTarget.partner || 'Current'}${wantMon ? ` · Look for ${wantMon}` : ''}${bMap ? ` on ${bMap}` : ''} → ${state.autoPlanTarget.title}`);
         } else {
           // Step 2: Farm Stardust playing the build's own Pokémon (and auto-buy build Lab items between runs if Auto-Lab is enabled)
           const ad = analyzeAchievements(cache, ld);
@@ -2498,7 +2546,9 @@
       state.postRunLabPending = false;
       state.postRunPhase = null;
       state.preRunWantedPending = null;
+      state.preRunWantedForce = false;
       state.preRunWantedBusy = false;
+      state.wantedVerifiedKey = '';
       state.preRunPickBusy = false;
       stuckTracker.sig = '';
       stuckTracker.streak = 0;
@@ -2518,6 +2568,7 @@
       state.autoPickedStarter = null;
       state.autoPickedPlan = null;
       state.autoPickedMap = null;
+      state.wantedVerifiedKey = '';
       state.autoStartAt = 0;
       // Only auto-scan all screens if Auto-Run is missing the scanned data it needs
       const needScan = (mode === 'league' && Object.keys(cache.mons || {}).length < 5)
