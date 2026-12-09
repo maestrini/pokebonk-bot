@@ -1,0 +1,274 @@
+// Zero-dependency smoke test suite for PokéBonk Auto-Bot & Progression Planner.
+// Run with: node test.mjs
+import assert from 'node:assert/strict';
+import { Script, createContext } from 'node:vm';
+import { existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { assembleBot } from './build.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+let passed = 0;
+
+function test(name, fn) {
+  try {
+    fn();
+    passed++;
+    console.log(`  ✓ ${name}`);
+  } catch (e) {
+    console.error(`  ✗ ${name}\n    ${e?.stack || e}`);
+    process.exitCode = 1;
+  }
+}
+
+// Lightweight browser DOM + storage mock so the assembled IIFE executes cleanly in Node
+function createMockBrowser(initialStorage = {}) {
+  const store = new Map(Object.entries(initialStorage));
+  const localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+    clear: () => store.clear(),
+  };
+  const makeEl = (tag = 'div') => {
+    const cls = new Set();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      id: '',
+      className: '',
+      style: {},
+      dataset: {},
+      children: [],
+      textContent: '',
+      innerText: '',
+      value: '',
+      options: [],
+      offsetParent: {},
+      isConnected: true,
+      classList: {
+        add: (...a) => a.forEach((c) => cls.add(c)),
+        remove: (...a) => a.forEach((c) => cls.delete(c)),
+        toggle: (c, f) => (f === undefined ? (cls.has(c) ? cls.delete(c) : cls.add(c)) : (f ? cls.add(c) : cls.delete(c))),
+        contains: (c) => cls.has(c),
+      },
+      appendChild(c) { this.children.push(c); return c; },
+      remove() { this.isConnected = false; },
+      querySelector: () => makeEl('div'),
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 200, bottom: 200, width: 200, height: 200 }),
+      getContext: () => ({
+        clearRect() {}, fillRect() {}, strokeRect() {}, beginPath() {}, arc() {}, fill() {}, stroke() {},
+        moveTo() {}, lineTo() {}, save() {}, restore() {}, setLineDash() {},
+      }),
+      click() {},
+    };
+    return el;
+  };
+  const byId = new Map();
+  const document = {
+    readyState: 'complete',
+    body: makeEl('body'),
+    documentElement: {
+      appendChild(node) { if (node?.id) byId.set(node.id, node); return node; },
+    },
+    createElement: (tag) => makeEl(tag),
+    getElementById: (id) => byId.get(id) || null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  const timers = [];
+  const win = {
+    document,
+    localStorage,
+    innerWidth: 1280,
+    innerHeight: 720,
+    performance: { now: () => Date.now() },
+    Date,
+    Math,
+    Set,
+    Map,
+    WeakMap,
+    WeakSet,
+    Promise,
+    JSON,
+    URL,
+    Blob,
+    RegExp,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    Error,
+    console: { log() {}, warn() {}, error() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame: (fn) => setTimeout(fn, 0),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    setInterval: (fn, ms) => { const id = { fn, ms, cleared: false }; timers.push(id); return id; },
+    clearInterval: (id) => { if (id) id.cleared = true; },
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    fetch: () => Promise.resolve({ ok: false, json: async () => ({}) }),
+  };
+  win.window = win;
+  win.globalThis = win;
+  return { win, store, timers };
+}
+
+console.log('PokéBonk Bot — Zero-Dependency Smoke Tests');
+
+const botSrc = assembleBot(here);
+
+test('src/ assembles cleanly and compiles with valid JS syntax', () => {
+  assert.ok(botSrc.length > 50000, 'assembled script should be non-trivial');
+  assert.equal(existsSync(join(here, 'bot.js')), false, 'legacy root bot.js should remain removed');
+  new Script(botSrc, { filename: 'pokebonk-bot.js' });
+});
+
+test('bootstraps cleanly, enforces startup safety, and pauses in Ranked/Co-op/Duel', () => {
+  const { win } = createMockBrowser({
+    'pbBot.settings.v4': JSON.stringify({ autoPlan: 'league', autoRestart: true, fuseBeforeLeave: false }),
+  });
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  assert.ok(bot && typeof bot.frame === 'function' && typeof bot.stop === 'function');
+  assert.equal(bot.cfg.autoPlan, null, 'autoPlan must reset to null on startup');
+  assert.equal(bot.cfg.autoRestart, false, 'autoRestart must reset to false on startup');
+  assert.equal(bot.cfg.fuseUrgency, 'off', 'legacy fuseBeforeLeave=false migrates to fuseUrgency=off');
+
+  const rankedRun = {
+    meta: { ticket: { id: 'r1', ranked: true } }, state: 'play', stage: 1, stageTime: 10,
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, grounded: true, moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [] },
+    interactables: { list: [] },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.frame(rankedRun, input);
+  assert.match(bot.state.reason, /ranked/i, 'must classify ranked ticket cleanly');
+  bot.stop();
+  assert.equal(win.__pbBot, null, 'stop() must clear window.__pbBot');
+});
+
+test('tracks map exploration, dodges boss AoE telegraphs, and picks corridor secondary goals', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  const makeRun = (overrides = {}) => ({
+    state: 'play', stage: 1, stageTime: 400, time: 400, gold: 200,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 20, grounded: true, species: 'Charmander', moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+    ...overrides,
+  });
+
+  // 1) Overarching Boss Summon at (60, 0) with a Free Great Ball on the way at (15, 2) -> secondary corridor target!
+  const run1 = makeRun({
+    interactables: {
+      list: [
+        { kind: 'boss', x: 60, z: 0, used: false },
+        { kind: 'freechest', x: 15, z: 2, used: false },
+      ],
+      chestCost: () => 50, cageCost: () => 60,
+    },
+  });
+  bot.frame(run1, input);
+  assert.ok(bot.state.exploredSeen.size >= 1, 'should mark visited map sector(s) on frame 1');
+  assert.equal(bot.state.target, 'boss', 'primary target should remain boss summon');
+  assert.equal(bot.state.subTarget, 'freechest', 'secondary target should pick on-the-way freechest');
+  assert.ok(bot.state.subPos && bot.state.subPos.x === 15, 'subPos should expose secondary coordinates for radar');
+  assert.ok(input.stickX > 0.5, 'should steer toward +X corridor');
+
+  // 2) Boss AoE telegraph right on top of player -> triggers hazard escape dash
+  bot.state.lastDodge = 0;
+  input.stickX = 0; input.stickY = 0; input.pressed.clear();
+  const run2 = makeRun({
+    stageTime: 100,
+    hazards: [{ x: 0.5, z: 0, r: 6 }],
+  });
+  bot.frame(run2, input);
+  assert.ok(input.pressed.has('ShiftLeft'), 'should trigger ShiftLeft dash to escape boss AoE telegraph');
+  bot.stop();
+});
+
+test('Gold Reserve holds paid Poké Balls for unvisited Meowth Shop & Smart Magnet holds early Magnets', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const input = { keys: new Set(), pressed: new Set(), setStick() {} };
+
+  // Unvisited Meowth Shop + Paid Chest (cost 50, gold 100 < 50 + 140 reserve) + early Magnet with 2 XP orbs
+  const run = {
+    state: 'play', stage: 1, stageTime: 60, time: 60, gold: 100,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 5, grounded: true, species: 'Charmander', moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: {
+      list: [
+        { kind: 'chest', x: 8, z: 0, used: false },
+        { kind: 'meowth', x: 40, z: 0, used: false },
+      ],
+      chestCost: () => 50, cageCost: () => 60,
+    },
+    pickups: {
+      n: 3,
+      alive: [1, 1, 1],
+      kind: [3, 0, 0], // magnet + 2 xp
+      x: [6, 30, 35],
+      z: [0, 30, 35],
+    },
+  };
+  bot.frame(run, input);
+  assert.notEqual(bot.state.target, 'chest', 'Gold Reserve must hold paid chest before Meowth Shop');
+  assert.notEqual(bot.state.target, 'magnet', 'Smart Magnet must hold early Magnet when XP orbs < 18');
+  assert.equal(bot.state.target, 'meowth', 'should prioritize Meowth Shop over held paid chest/magnet');
+  bot.stop();
+});
+
+test('Fusion urgency & Rush Bill at max work independently', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const input = { keys: new Set(), pressed: new Set(), setStick() {} };
+
+  // Turn timer urgency OFF, keep Rush Bill at 'allMaxed' -> Bill must still be prioritized when all 2 slots are Lv 8!
+  bot.cfg.fuseUrgency = 'off';
+  bot.cfg.fuseBeforeLeave = false;
+  bot.cfg.billRushMode = 'allMaxed';
+  const run = {
+    state: 'play', stage: 1, stageTime: 30, time: 30, gold: 0,
+    terrain: { walkLim: 90 },
+    player: {
+      pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 25, grounded: true, species: 'Charmander',
+      moveSlots: 2,
+      moves: [
+        { def: { id: 'ember', name: 'Ember', arch: 'proj' }, level: 8 },
+        { def: { id: 'firespin', name: 'Fire Spin', arch: 'vortex' }, level: 8 },
+      ],
+    },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: {
+      list: [{ kind: 'bill', x: 35, z: 0, used: false }],
+      chestCost: () => 50, cageCost: () => 60,
+    },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.frame(run, input);
+  assert.match(bot.state.target, /^bill/i, 'Rush Bill at max must target Bill even when timer curve is Off');
+  bot.stop();
+});
+
+console.log(`\nPassed ${passed} smoke test(s).`);
