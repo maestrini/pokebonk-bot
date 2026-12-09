@@ -2165,18 +2165,76 @@
 
   const COPYING_SKIP_RE = /^(?:copying\s*(?:allowed|disabled|off|on|not\s*allowed)?|allow\s*copy(?:ing)?)$/i;
 
+  function cleanBuildItemName(raw) {
+    return String(raw || '')
+      .replace(/[★☆⭐✓✔🔒⚠]/g, '')
+      .replace(/\s*(?:for\s*your\s*fusion|archived|not\s*in\s*your\s*league|isn'?t\s*in\s*your\s*league.*|taught\s*by\s+.*|not\s*unlocked.*|locked)\s*$/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function dedupeBuildItems(items) {
+    if (!Array.isArray(items)) return [];
+    const byName = new Map();
+    const byKey = new Map();
+    const out = [];
+    for (const raw of items) {
+      if (!raw) continue;
+      const nm = cleanBuildItemName(raw.name || raw.key || '');
+      if (!nm || nm.length < 2 || COPYING_SKIP_RE.test(nm)) continue;
+      const nk = normId(nm);
+      const rk = normId(raw.key || nm);
+      if (!nk && !rk) continue;
+      const ex = (nk && byName.get(nk)) || (rk && byKey.get(rk)) || null;
+      if (!ex) {
+        const entry = {
+          key: nk || rk,
+          name: nm,
+          kind: raw.kind || 'item',
+          icon: raw.icon || '',
+          owned: !!raw.owned,
+          locked: !!raw.locked,
+          cost: raw.cost || 0,
+          forFusion: !!raw.forFusion,
+          warnReason: raw.warnReason || '',
+        };
+        out.push(entry);
+        if (nk) byName.set(nk, entry);
+        if (rk) byKey.set(rk, entry);
+      } else {
+        // Merge into existing entry — never create a duplicate!
+        if (raw.icon && !ex.icon) ex.icon = raw.icon;
+        if (raw.kind && raw.kind !== 'item' && ex.kind === 'item') ex.kind = raw.kind;
+        if (raw.cost > 0 && !ex.cost) ex.cost = raw.cost;
+        if (raw.forFusion) ex.forFusion = true;
+        if (raw.warnReason && !ex.warnReason) ex.warnReason = raw.warnReason;
+        if (raw.locked || raw.warnReason) { ex.locked = true; ex.owned = false; }
+        else if (raw.owned && !ex.locked) { ex.owned = true; }
+        if (rk) byKey.set(rk, ex);
+      }
+    }
+    return out;
+  }
+
   function loadLeagueCache() {
     let c = { updatedAt: 0, mons: {}, achs: {}, lab: {}, builds: {}, meta: { runs: 0, maps: [], diffs: [], played: [] } };
     try { const raw = JSON.parse(localStorage.getItem(LEAGUE_KEY) || '{}'); if (raw && typeof raw === 'object') c = { ...c, ...raw, mons: { ...(raw.mons || {}) }, achs: { ...(raw.achs || {}) }, lab: { ...(raw.lab || {}) }, builds: { ...(raw.builds || {}) }, meta: { ...c.meta, ...(raw.meta || {}) } }; } catch {}
-    // Prune any previously-cached "Copying allowed" toggle entries
+    // Prune any previously-cached "Copying allowed" entries & deduplicate items/warnings
     if (c.builds && typeof c.builds === 'object') {
       for (const [bk, b] of Object.entries(c.builds)) {
         if (!b || COPYING_SKIP_RE.test(String(b.name || '').trim()) || COPYING_SKIP_RE.test(String(b.partner || '').trim())) {
           delete c.builds[bk];
           continue;
         }
-        if (Array.isArray(b.items)) {
-          b.items = b.items.filter((it) => it && !COPYING_SKIP_RE.test(String(it.name || '').trim()));
+        if (Array.isArray(b.items)) b.items = dedupeBuildItems(b.items);
+        if (Array.isArray(b.warnings)) {
+          const seenW = new Set();
+          b.warnings = b.warnings.map((w) => String(w || '').replace(/\s+/g, ' ').trim()).filter((w) => {
+            const lw = w.toLowerCase();
+            if (!w || seenW.has(lw)) return false;
+            seenW.add(lw);
+            return true;
+          });
         }
       }
     }
@@ -3086,7 +3144,10 @@
     if (patch.partnerIcon && next.partnerIcon !== patch.partnerIcon) { next.partnerIcon = patch.partnerIcon; diff = true; }
     if (patch.startingAttack && next.startingAttack !== patch.startingAttack) { next.startingAttack = patch.startingAttack; diff = true; }
     if (Array.isArray(patch.warnings) && patch.warnings.length) {
-      const mergedW = [...new Set([...(patch.replaceWarnings ? [] : next.warnings), ...patch.warnings.map((w) => String(w || '').trim()).filter(Boolean)])];
+      const seenW = new Set();
+      const mergedW = [...(patch.replaceWarnings ? [] : next.warnings), ...patch.warnings]
+        .map((w) => String(w || '').replace(/\s+/g, ' ').trim())
+        .filter((w) => { const lw = w.toLowerCase(); if (!w || seenW.has(lw)) return false; seenW.add(lw); return true; });
       if (JSON.stringify(mergedW) !== JSON.stringify(next.warnings)) { next.warnings = mergedW; diff = true; }
     } else if (patch.replaceWarnings && next.warnings.length) {
       next.warnings = []; diff = true;
@@ -3109,27 +3170,11 @@
       next.selected = false;
     }
     if (Array.isArray(patch.items) && (patch.items.length || patch.replaceItems)) {
-      const byK = new Map(patch.replaceItems ? [] : next.items.map((x) => [x.key, x]));
-      for (const it of patch.items) {
-        if (!it || COPYING_SKIP_RE.test(String(it.name || '').trim())) continue;
-        const ik = normId(it.key || it.name);
-        if (!ik || ik.length < 2) continue;
-        const ex = byK.get(ik);
-        if (!ex) {
-          byK.set(ik, { key: ik, name: it.name || titleCase(ik), kind: it.kind || 'item', icon: it.icon || '', owned: !!it.owned, locked: !!it.locked, cost: it.cost || 0, forFusion: !!it.forFusion, warnReason: it.warnReason || '' });
-          diff = true;
-        } else {
-          if (it.owned != null && ex.owned !== !!it.owned) { ex.owned = !!it.owned; diff = true; }
-          if (it.locked != null && ex.locked !== !!it.locked) { ex.locked = !!it.locked; diff = true; }
-          if (it.cost > 0 && ex.cost !== it.cost) { ex.cost = it.cost; diff = true; }
-          if (it.kind && it.kind !== 'item' && ex.kind !== it.kind) { ex.kind = it.kind; diff = true; }
-          if (it.icon && !ex.icon) { ex.icon = it.icon; diff = true; }
-          if (it.forFusion && !ex.forFusion) { ex.forFusion = true; diff = true; }
-          if (it.warnReason && ex.warnReason !== it.warnReason) { ex.warnReason = it.warnReason; diff = true; }
-        }
+      const merged = dedupeBuildItems(patch.replaceItems ? patch.items : [...next.items, ...patch.items]);
+      if (JSON.stringify(merged) !== JSON.stringify(next.items) || patch.replaceItems) {
+        next.items = merged;
+        diff = true;
       }
-      next.items = [...byK.values()];
-      if (patch.replaceItems) diff = true;
     }
     if (diff) cache.builds[k] = next;
     return diff;
@@ -4652,6 +4697,7 @@
       // Row 6: Read red warning banner below the 5 category tabs (e.g. "Magma Storm Taught by Slugma, who isn't in your League yet.")
       const readPopupWarningsDOM = (popup, catBottom) => {
         const out = [];
+        const seen = new Set();
         if (!popup) return out;
         try {
           popup.querySelectorAll('div, p, li').forEach((el) => {
@@ -4664,10 +4710,12 @@
             const txt = (el.innerText || '').trim();
             if (!txt || txt.length < 10 || txt.length > 600) return;
             if (!isRedBox && !/isn'?t in your league|not in your league|not unlocked|locked|buy in lab|requires/i.test(txt)) return;
-            // Only collect leaf warning lines (skip outer wrappers that duplicate children)
-            if ([...el.children].some((c) => c.offsetParent && /isn'?t in your league|not unlocked|locked|taught by/i.test(c.innerText || '') && el.children.length > 1 && (el.innerText || '').length > (c.innerText || '').length + 20)) return;
-            for (const line of txt.split(/\n/).map((l) => l.trim()).filter((l) => l.length >= 8)) {
-              if (!out.includes(line)) out.push(line);
+            // Skip outer wrapper divs if a child element already holds the warning line(s)
+            if ([...el.children].some((c) => c.offsetParent && /isn'?t in your league|not in your league|not unlocked|locked|taught by|buy in lab/i.test(c.innerText || ''))) return;
+            for (const rawLine of txt.split(/\n/)) {
+              const line = rawLine.replace(/\s+/g, ' ').trim();
+              const low = line.toLowerCase();
+              if (line.length >= 8 && !seen.has(low)) { seen.add(low); out.push(line); }
             }
           });
         } catch {}
@@ -4733,20 +4781,26 @@
           }
           const lines = txt.split(/\n/).map((l) => l.replace(/[★☆⭐✓✔🔒]/g, '').trim()).filter(Boolean);
           const headEl = row.querySelector('h3, h4, b, strong, [class*="name"], [class*="title"]');
-          let nm = (headEl?.innerText || lines[0] || '').replace(/[★☆⭐✓✔🔒]/g, '').trim();
-          nm = nm.replace(/\s*(?:for\s*your\s*fusion|archived)\s*/gi, ' ').replace(/\s+/g, ' ').trim();
-          if (!nm || nm.length < 2 || nm.length > 42 || BADGE_RE.test(nm) || LEAGUE_UI_SKIP.test(nm)) return;
-          const k = normId(row.dataset?.id || nm);
+          let nm = cleanBuildItemName(headEl?.innerText || lines[0] || '');
+          if (!nm || nm.length < 2 || nm.length > 42 || BADGE_RE.test(nm) || LEAGUE_UI_SKIP.test(nm) || COPYING_SKIP_RE.test(nm)) return;
+          // Key strictly by normalized display name so list rows & warning-banner items never create duplicate entries!
+          const k = normId(nm);
           if (!k || k.length < 2) return;
           const icon = row.querySelector('img')?.src || '';
           const forFusion = /for\s*your\s*fusion/i.test(txt);
           const warnHit = warnLower.find((w) => w.low.startsWith(nm.toLowerCase()) || w.low.includes(nm.toLowerCase()));
-          const labIt = cache.lab?.[k];
+          const labIt = cache.lab?.[k] || (row.dataset?.id ? cache.lab?.[normId(row.dataset.id)] : null);
           const isLocked = !!warnHit || txt.includes('🔒') || /\block|unowned|missing/.test(String(row.className || '').toLowerCase()) || (labIt && !labIt.maxed && labIt.level === 0);
           const cm = /(\d[\d,]*)\s*(?:stardust|dust|polvo|星尘|✦)/i.exec(txt);
           const cost = (cm ? +cm[1].replace(/,/g, '') : 0) || labIt?.cost || 0;
-          if (!collectedMap.has(k)) {
+          const ex = collectedMap.get(k);
+          if (!ex) {
             collectedMap.set(k, { key: k, name: nm, kind, icon, owned: !isLocked, locked: isLocked, cost, forFusion, warnReason: warnHit ? warnHit.raw : '' });
+          } else {
+            if (icon && !ex.icon) ex.icon = icon;
+            if (forFusion) ex.forFusion = true;
+            if (warnHit && !ex.warnReason) { ex.warnReason = warnHit.raw; ex.locked = true; ex.owned = false; }
+            if (cost > 0 && !ex.cost) ex.cost = cost;
           }
         };
 
@@ -4794,7 +4848,10 @@
           const catBottom = tabObj.el.getBoundingClientRect().bottom;
           // 1) Read any red warning banner lines for this category (e.g. "Magma Storm Taught by Slugma, who isn't in your League yet.")
           const warns = readPopupWarningsDOM(popup, catBottom);
-          warns.forEach((w) => { if (!allWarnings.includes(w)) allWarnings.push(w); });
+          warns.forEach((w) => {
+            const lw = w.toLowerCase();
+            if (!allWarnings.some((x) => x.toLowerCase() === lw)) allWarnings.push(w);
+          });
 
           // 2) Click "In your plan" filter pill (read-only filter!) if present so we read ONLY items in this plan
           const runListScroll = (inPlanOnly) => {
@@ -4837,13 +4894,23 @@
 
         const stepCat = () => {
           if (!alive() || !popup.isConnected || ci >= catTabs.length) {
-            // Also register any warned-about items/moves that might not appear in the list (e.g. locked League moves)
+            // Also register any warned-about items/moves that did NOT appear in the list (deduping against collected items!)
             for (const w of allWarnings) {
               const wm = /^([A-Z][A-Za-z0-9' -]{1,28}?)\s+(?:Taught by|Locked|Requires|Not unlocked)/i.exec(w);
               if (wm) {
-                const wk = normId(wm[1]);
-                if (wk && !collectedMap.has(wk)) {
-                  collectedMap.set(wk, { key: wk, name: wm[1].trim(), kind: /taught by/i.test(w) ? 'move' : 'item', icon: '', owned: false, locked: true, cost: cache.lab?.[wk]?.cost || 0, forFusion: false, warnReason: w });
+                const cleanNm = cleanBuildItemName(wm[1]);
+                const wk = normId(cleanNm);
+                if (!wk || wk.length < 2) continue;
+                const existing = collectedMap.get(wk) || [...collectedMap.values()].find((it) => {
+                  const ik = normId(it.name);
+                  return ik === wk || (ik.length >= 4 && wk.length >= 4 && (ik.startsWith(wk) || wk.startsWith(ik)));
+                });
+                if (existing) {
+                  existing.locked = true;
+                  existing.owned = false;
+                  if (!existing.warnReason) existing.warnReason = w;
+                } else {
+                  collectedMap.set(wk, { key: wk, name: cleanNm, kind: /taught by/i.test(w) ? 'move' : 'item', icon: '', owned: false, locked: true, cost: cache.lab?.[wk]?.cost || 0, forFusion: false, warnReason: w });
                 }
               }
             }
@@ -6012,7 +6079,7 @@
           ['fav', '⭐ Favorites'],
         ];
         const planStats = (b) => {
-          const items = Array.isArray(b?.items) ? b.items : [];
+          const items = dedupeBuildItems(b?.items);
           const owned = items.filter((it) => it.owned && !it.locked);
           const missing = items.filter((it) => !it.owned || it.locked);
           const dust = missing.reduce((s, it) => s + (cache.lab?.[it.key]?.cost || it.cost || 0), 0);
