@@ -26,9 +26,7 @@
   // Whether ally team is full (game: cap = meta team slots + ticket item; catching when full triggers a "replace ally" modal)
   const teamFull = (run) => { const al = run.allies; try { return !!al && typeof al.cap === 'number' && al.cap > 0 && (al.team?.length ?? 0) >= al.cap; } catch { return false; } };
   function fuseReady(run) {
-    if (state.billSkipSig && state.billSkipSig === moveSig(run)) return false;   // Current moves only fuse into MissingNo. -> skip until moves change
-    const mv = run.player?.moves || [];
-    return mv.filter((m) => m && !m.def?.fusion && !m.link && !(m.parents?.length) && !['random', 'weather', 'fusion'].includes(m.def?.arch) && (m.level || 0) >= 8).length >= 2;
+    return getFusionPlan(run).canFuseNow;
   }
   // Comprehensive fusion & linear pre-exit urgency analyzer (used by combat/exploration, level-up card scoring, and Live Build Guide)
   function getFusionPlan(run) {
@@ -72,7 +70,8 @@
     const billOnMap = iaList.find((o) => o.kind === 'bill' && !o.used && !((state.visited.get(o) || 0) && performance.now() - state.visited.get(o) < 60000)) || null;
     const anyUsedBill = iaList.some((o) => o.kind === 'bill' && o.used);
     const billUsedHere = state.billUsedStage === run.stage || (anyUsedBill && !iaList.some((o) => o.kind === 'bill' && !o.used));
-    const billSkipped = !!(state.billSkipSig && state.billSkipSig === moveSig(run));
+    const billSkipped = !!(state.billSkipSig && state.billSkipSig === moveSig(run))
+      && !(cfg.allowMissingNoSoftlock && maxAttacks && (under8.length === 0 || run.stageCleared) && state.billSoftlockTriedSig !== moveSig(run));
     const canFuseNow = ready.length >= 2 && !billSkipped && !billUsedHere;
     const needsLeveling = standalone.length >= 2 && ready.length < 2 && !billSkipped && !billUsedHere;
     const timedZone = !isEndless(run) && !run.tower && !run.expedition;
@@ -607,6 +606,7 @@
       if (state.run !== run) {                   // Started a new run
         state.run = run;                         // Track current run (for auto-restart and panel)
         state.billSkipSig = null;                // Reset per-run transient state so nothing leaks from previous run
+        state.billSoftlockTriedSig = null;
         state.billModal = null;
         state.billUsedStage = -1;
         state.exploredStage = -1;

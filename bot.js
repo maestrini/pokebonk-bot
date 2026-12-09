@@ -65,6 +65,7 @@
     bossAtMin: 4,         // Minutes remaining in zone when boss summoning begins (10 = immediately, 4 = default)
     bossSeals: 3,         // Number of Challenge Seals to awaken boss with (0, 1, 2, or 3)
     fuseBeforeLeave: true, // Make sure to fuse moves before leaving zone (linear urgency as timer nears 0; explores for Bill; never overrides Boss/Catch)
+    allowMissingNoSoftlock: false, // Allow fusing into MissingNo. at Bill's Machine ONLY when softlocked (max attacks + no valid fusion left)
     dittoMode: 'smart',   // Ditto copy priority: smart | plan | rarity | damage | econ | survival | manual
     fossilMode: 'smart',  // Fossil (Aerodactyl) choice: smart | option1 | option2 | skip
     dojoMode: 'smart',    // Dojo / Porygon / Nest choice: smart | safe | risky
@@ -226,9 +227,7 @@
   // Whether ally team is full (game: cap = meta team slots + ticket item; catching when full triggers a "replace ally" modal)
   const teamFull = (run) => { const al = run.allies; try { return !!al && typeof al.cap === 'number' && al.cap > 0 && (al.team?.length ?? 0) >= al.cap; } catch { return false; } };
   function fuseReady(run) {
-    if (state.billSkipSig && state.billSkipSig === moveSig(run)) return false;   // Current moves only fuse into MissingNo. -> skip until moves change
-    const mv = run.player?.moves || [];
-    return mv.filter((m) => m && !m.def?.fusion && !m.link && !(m.parents?.length) && !['random', 'weather', 'fusion'].includes(m.def?.arch) && (m.level || 0) >= 8).length >= 2;
+    return getFusionPlan(run).canFuseNow;
   }
   // Comprehensive fusion & linear pre-exit urgency analyzer (used by combat/exploration, level-up card scoring, and Live Build Guide)
   function getFusionPlan(run) {
@@ -272,7 +271,8 @@
     const billOnMap = iaList.find((o) => o.kind === 'bill' && !o.used && !((state.visited.get(o) || 0) && performance.now() - state.visited.get(o) < 60000)) || null;
     const anyUsedBill = iaList.some((o) => o.kind === 'bill' && o.used);
     const billUsedHere = state.billUsedStage === run.stage || (anyUsedBill && !iaList.some((o) => o.kind === 'bill' && !o.used));
-    const billSkipped = !!(state.billSkipSig && state.billSkipSig === moveSig(run));
+    const billSkipped = !!(state.billSkipSig && state.billSkipSig === moveSig(run))
+      && !(cfg.allowMissingNoSoftlock && maxAttacks && (under8.length === 0 || run.stageCleared) && state.billSoftlockTriedSig !== moveSig(run));
     const canFuseNow = ready.length >= 2 && !billSkipped && !billUsedHere;
     const needsLeveling = standalone.length >= 2 && ready.length < 2 && !billSkipped && !billUsedHere;
     const timedZone = !isEndless(run) && !run.tower && !run.expedition;
@@ -807,6 +807,7 @@
       if (state.run !== run) {                   // Started a new run
         state.run = run;                         // Track current run (for auto-restart and panel)
         state.billSkipSig = null;                // Reset per-run transient state so nothing leaks from previous run
+        state.billSoftlockTriedSig = null;
         state.billModal = null;
         state.billUsedStage = -1;
         state.exploredStage = -1;
@@ -1690,7 +1691,35 @@
       }
       const tryRow = (k) => {                    // Test each pair (planned first): select -> verify not MissingNo. -> fuse
         if (!m.isConnected) return;
-        if (k >= rows.length) { state.billSkipSig = state.run ? moveSig(state.run) : null; close('Fusion Machine: only produces MissingNo., skipping'); return; }
+        if (k >= rows.length) {
+          const fp = state.run ? getFusionPlan(state.run) : null;
+          const isSoftlocked = !!(fp && fp.maxAttacks && (fp.under8.length === 0 || state.run?.stageCleared || (cfg.fuseBeforeLeave && fp.urgency >= 0.85)));
+          if (cfg.allowMissingNoSoftlock && isSoftlocked && rows.length) {
+            // Softlock break: all slots full and no valid non-MissingNo. fusion exists -> fuse least-planned pair to free a slot!
+            const fallbackRow = rows[rows.length - 1];
+            state.billSoftlockTriedSig = state.run ? moveSig(state.run) : null;
+            fallbackRow.r.click();
+            setTimeout(() => {
+              if (!m.isConnected) return;
+              m.querySelector('.bm-tab:not([disabled])')?.click();
+              setTimeout(() => {
+                const go = m.querySelector('.bm-go');
+                if (go && !go.disabled) {
+                  go.click();
+                  state.billSkipSig = null;
+                  log('Fusion Machine: fused MissingNo. (softlock break — freed move slot)');
+                } else {
+                  state.billSkipSig = state.run ? moveSig(state.run) : null;
+                  close('Fusion Machine: could not fuse MissingNo.');
+                }
+              }, 350);
+            }, 350);
+            return;
+          }
+          state.billSkipSig = state.run ? moveSig(state.run) : null;
+          close('Fusion Machine: only produces MissingNo., skipping');
+          return;
+        }
         rows[k].r.click();
         setTimeout(() => {
           m.querySelector('.bm-tab:not([disabled])')?.click();    // First tab = Fuse (not Merge)
@@ -2356,7 +2385,7 @@
     ['Priority Loot', [['getMeta', 'Meta resources (Bonk, leads)'], ['getMons', 'Catch weakened Pokémon'], ['freeCage', 'Free caged Pokémon (paid)'],
       ['openFree', 'Free Poké Balls'], ['getLoot', 'Coins / Items / XP'], ['openPaid', 'Paid Poké Balls (if affordable)']]],
     ['Interactables', [['useMisc', 'Magnemite / Berries / Rocks / Altars'], ['risky', 'Cursed Altar / Ball / Rhydon (risky)'], ['usePurpleAltars', 'Purple / Golden / Gengar altars'],
-      ['useNpc', 'Shop / Ditto / Dojo / Bill etc.'], ['shopMultiBuy', 'Shop: buy multiple items'], ['fuseBeforeLeave', 'Fuse moves before leaving zone'], ['rifts', 'Rift automation (open & enter)'], ['saveIncense3', 'Save 3 incense for Fused Rifts'], ['bossAt3', 'Auto-summon stage boss'], ['portal', 'Enter portal when ready'], ['stayAtPortal', 'Stay at portal until low HP'], ['enterOvertime', 'Enter Overtime after Sanctuary']]],
+      ['useNpc', 'Shop / Ditto / Dojo / Bill etc.'], ['shopMultiBuy', 'Shop: buy multiple items'], ['fuseBeforeLeave', 'Fuse moves before leaving zone'], ['allowMissingNoSoftlock', 'Allow MissingNo. fusion if softlocked'], ['rifts', 'Rift automation (open & enter)'], ['saveIncense3', 'Save 3 incense for Fused Rifts'], ['bossAt3', 'Auto-summon stage boss'], ['portal', 'Enter portal when ready'], ['stayAtPortal', 'Stay at portal until low HP'], ['enterOvertime', 'Enter Overtime after Sanctuary']]],
     ['Combat', [['fight', 'Fight to level up (approach & orbit)'], ['autoUlt', 'Auto Ultimate (R) on crowds'], ['autoForm', 'Auto Mega / Max Form (F)'], ['ultDive', 'Dive into crowd for Ult, then retreat'], ['clearMob', 'Clear large crowds (orbit edge)'], ['hunt', 'Hunt: capture / shiny / treasure / elite / boss']]],
     ['Survival', [['flee', 'Flee + seek heal at low HP']]],
     ['Choices', [['autoPick', 'Auto-pick level-up cards', 'F9'], ['usePlan', 'Prioritize Build Plan cards/items'], ['inRunCriteriaDraft', 'Boost cards for active challenge criteria'], ['allowCurse', 'Allow Difficulty / Curse cards'], ['autoReroll', 'Reroll if all 3 cards are junk'], ['autoBanish', 'Banish recurring junk cards'], ['autoItem', 'Auto-pick Poké Ball items'], ['autoBless', 'Auto-pick blessings'], ['autoModal', 'Auto-handle other modals']]],
@@ -3078,7 +3107,7 @@
               metaHtml = `<div class="bg-meta"><span>${escB(bossTxt)}</span><span>${escB(rightTxt)}</span></div>`;
             }
             const missingNoWarn = (state.billSkipSig && state.billSkipSig === moveSig(run))
-              ? `<div class="bg-warn">⚠ Current Lv8 pair only makes MissingNo. — level another move</div>`
+              ? `<div class="bg-warn">⚠ Current Lv8 pair only makes MissingNo.${cfg.allowMissingNoSoftlock ? ' — will fuse if softlocked at max moves' : ' — level another move'}</div>`
               : '';
             const open = cfg.buildGuideOpen !== false;
             bGuide.className = 'bguide' + (open ? '' : ' closed');

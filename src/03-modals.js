@@ -625,7 +625,35 @@
       }
       const tryRow = (k) => {                    // Test each pair (planned first): select -> verify not MissingNo. -> fuse
         if (!m.isConnected) return;
-        if (k >= rows.length) { state.billSkipSig = state.run ? moveSig(state.run) : null; close('Fusion Machine: only produces MissingNo., skipping'); return; }
+        if (k >= rows.length) {
+          const fp = state.run ? getFusionPlan(state.run) : null;
+          const isSoftlocked = !!(fp && fp.maxAttacks && (fp.under8.length === 0 || state.run?.stageCleared || (cfg.fuseBeforeLeave && fp.urgency >= 0.85)));
+          if (cfg.allowMissingNoSoftlock && isSoftlocked && rows.length) {
+            // Softlock break: all slots full and no valid non-MissingNo. fusion exists -> fuse least-planned pair to free a slot!
+            const fallbackRow = rows[rows.length - 1];
+            state.billSoftlockTriedSig = state.run ? moveSig(state.run) : null;
+            fallbackRow.r.click();
+            setTimeout(() => {
+              if (!m.isConnected) return;
+              m.querySelector('.bm-tab:not([disabled])')?.click();
+              setTimeout(() => {
+                const go = m.querySelector('.bm-go');
+                if (go && !go.disabled) {
+                  go.click();
+                  state.billSkipSig = null;
+                  log('Fusion Machine: fused MissingNo. (softlock break — freed move slot)');
+                } else {
+                  state.billSkipSig = state.run ? moveSig(state.run) : null;
+                  close('Fusion Machine: could not fuse MissingNo.');
+                }
+              }, 350);
+            }, 350);
+            return;
+          }
+          state.billSkipSig = state.run ? moveSig(state.run) : null;
+          close('Fusion Machine: only produces MissingNo., skipping');
+          return;
+        }
         rows[k].r.click();
         setTimeout(() => {
           m.querySelector('.bm-tab:not([disabled])')?.click();    // First tab = Fuse (not Merge)
