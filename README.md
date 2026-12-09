@@ -22,9 +22,11 @@ In addition to in-run combat, movement, looting, catching, Rift automation, Casi
 ### 2. `🏆 League` Tab — Criteria-Aware Roadmap & PokéAPI Resolver
 - **3 Clean Goal Modes**: **`🏆 100% League`**, **`✨ All Shinies`**, and **`🎯 Custom`** (with Pokémon & `Shiny <Pokémon>` autocomplete plus freeform goals like `Heal 7000` or `Rocky Desert Hard`), with pinnable quick-switch targets (`+Pin`).
 - **PokéAPI `"???"` Resolution**: Locked `"???"` League tiles that expose a National Dex number (from text `#N`, attributes, or sprite filenames) are automatically resolved to their real Pokémon names via a single cached PokéAPI species fetch (`localStorage`, 30-day TTL).
-- **Multi-Criteria Separation & Cross-Matching**: Splits multi-part unlock challenges into individual criteria (map, difficulty, elemental types, required partner, status/mechanic tags like Heal/Gold/Fusion/Burn/Poison/Freeze/Paralyze/Crit/Survive/Boss/Rifts/Kills, one-run constraints), cross-matches compatible challenges across the roster, and ranks each unlocked Pokémon by its **best mutually-compatible single-run cluster** (never stacking conflicting maps or difficulties).
+- **Multi-Criteria Separation & Cross-Matching**: Splits multi-part unlock challenges into individual criteria (map, difficulty, elemental types, required partner, status/mechanic tags like Heal/Gold/Fusion/Burn/Poison/Freeze/Paralyze/Crit/Survive/Boss/Rifts/Kills, one-run constraints), cross-matches compatible challenges across the roster, boosts locked Pokémon needed as move/fusion teachers for your scanned Builds (`🔧 Build Teacher`), prefers Pokémon with complete scanned Build Plans on tough runs, and ranks each unlocked Pokémon by its **best mutually-compatible single-run cluster** (never stacking conflicting maps or difficulties).
+- **Optional League ↔ Dust Double-Dipping (`🔗 Dust Combo`)**: Toggleable cross-scoring that boosts League runs which also advance compatible Stardust achievements (and Dust runs that also advance League unlocks), with direct `🔧` jump buttons to open a Pokémon's Build Plan.
+- **Faster Event-Driven Scanning & Async Progress**: Uses a live `MutationObserver` to advance immediately as each detail panel settles, with zero-lag `requestAnimationFrame` progress bar updates.
 - **Visual Roadmap & Top 3 Choices**: Shows a Goal Progress Banner, **Top 3 distinct `Play: <Pokémon>` choices** (grouped strictly by Play Pokémon; Auto-Run always runs `#1`), and a full connected **Progression Timeline** of all following choices.
-- **`📋 Summary` / `🔎 Full Detail` Toggle**: Switch all League lists (**Roadmap**, **Best Runs**, **By Pokémon**, **Doable**, **Catch/Shiny**, **Blocked**) between compact summaries and full breakdowns showing every separated criterion, cross-matched synergies, Dex `#`, types, progress, and blockers.
+- **`📋 Summary` / `🔎 Full Detail` Toggle**: Switch all League lists (**Roadmap**, **Best Runs**, **By Pokémon**, **Doable**, **Catch/Shiny**, **Blocked**) between compact summaries and full breakdowns showing every separated criterion, cross-matched synergies, build teacher demand, Dex `#`, types, progress, and blockers.
 
 ### 3. `⭐ Dust` Tab — Stardust Grind, Mutable Achievements & Auto-Claim
 - **Grind Focus Strategies**: Choose between **`Best Value`**, **`Most Dust`**, **`Almost Done`**, and **`Best Partner Combo`**, plus **`Skip One-Run`** and **`Doable Only`** filters.
@@ -38,13 +40,17 @@ In addition to in-run combat, movement, looting, catching, Rift automation, Casi
 - **Structured Build Sheet & Blocker Cross-Linking**: Select any scanned Pokémon and any of its plans (or use its in-game Selected Plan) to view a color-coded Build Sheet by category with direct links to missing teacher Pokémon (`🔓 Roadmap: <Pokémon>`) and Lab unlocks (`🧪 N Lab`).
 - **`▶ Complete Build` Auto-Run**: Automatically unlocks missing League teacher Pokémon first, then farms Stardust and buys missing Lab items for the selected build.
 
-### 5. `🧪 Lab` Tab — Lab Scanner & Optional Auto-Upgrader
-- Scans all Lab tabs and upgrades, highlighting upgrades needed by your scanned Builds (`Build ROI` / `Build Only` / `ROI` / `Cheapest` modes).
-- **Optional Auto-Buy Lab Upgrades**: Toggleable between Auto-Runs so your Stardust is spent only when you want it to be.
+### 5. `🧪 Lab` Tab — Lab Scanner, Wallet Awareness & Optional Auto-Upgrader
+- Scans all Lab tabs and upgrades, reads your live Stardust wallet, and shows `✓ Can Buy` vs `⭐ Farm +X Dust` (clickable jump to the Dust tab) plus clickable **`🔧 <Pokémon>`** chips showing every scanned Build that uses each Lab upgrade.
+- Automatically syncs newly unlocked League Pokémon and newly purchased Lab upgrades back into your cached Builds immediately without needing a manual rescan.
+- **Optional Auto-Buy Lab Upgrades**: Toggleable between Auto-Runs (`Build Only` / `Build → Best ROI` / `Best ROI` / `Cheapest`) so your Stardust is spent only when you want it to be.
 
-### 6. Safety & Auto-Run Controls
+### 6. Safety, In-Run Synergy & Auto-Run Controls
 - **Startup Safety**: Both `Auto-Run` and `Auto-Restart` reset to **OFF** on every launch and must be explicitly activated.
 - **Always-Available Stop**: Dedicated **`⏹ Stop`** buttons in the Planner banner (and header when collapsed) plus the main Bot panel, and toggling `F10` (Auto-Restart) off also stops active Auto-Run loops.
+- **Last-Run Progress Summary (`📊 Last Run`)**: Automatically compares pre-run and post-run snapshots to display unlocks, shinies, Stardust gained, challenge/achievement progress, and resolved build items.
+- **Optional Stuck-Target Auto-Rotation (`🔁 Auto-Rotate`)**: If Auto-Run completes 3 consecutive runs with zero measurable progress on the same target, automatically rotates to the next best option (`#2 Alt`).
+- **Optional In-Run Criteria Drafting (`Choices → Boost cards for active challenge criteria`)**: Feeds your active League/Dust challenge's separated criteria tags and elemental types directly into the in-run level-up card and item scorer.
 
 ---
 
