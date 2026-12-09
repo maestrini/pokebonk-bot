@@ -7300,6 +7300,7 @@
     let pickerKind = cfg.leagueGoal?.kind ? normPickerKind(cfg.leagueGoal.kind) : 'all_league';
     let clearArmUntil = 0;                       // 2-click confirmation timestamp for Clear button
     let tlExpanded = false;                      // Whether League Roadmap timeline shows all steps
+    let mapPickOpen = false;                     // Whether the specific map picker list is currently expanded
 
     // Shared Builds subscreen scanner: stays on "My Builds", opens each Pokémon's build popup, scans its plans/items, closes the popup (Esc / Close), and moves to the next Pokémon.
     const scanBuildsSubscreenCore = ({ targetMonKey = '', activeOnly = false, alive, onProgress, onDone }) => {
@@ -10911,11 +10912,19 @@
       const curDiff = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current');
       el.querySelectorAll('#pbl-rdiff .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.d === curDiff));
       const curMapMode = cfg.runMapMode || 'auto';
-      el.querySelectorAll('#pbl-rmap .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.m === curMapMode));
+      el.querySelectorAll('#pbl-rmap .ldiff-btn').forEach((b) => {
+        b.classList.toggle('on', b.dataset.m === curMapMode);
+        if (b.dataset.m === 'specific') {
+          const picked = curMapMode === 'specific' && cfg.runMapName ? cfg.runMapName : '';
+          b.textContent = picked ? (picked.length > 9 ? picked.slice(0, 8) + '…' : picked) : 'Pick';
+          b.title = picked ? `Picked: ${picked} — click to change map` : 'Pick a specific map (and tailor League/Dust recommendations to it)';
+        }
+      });
       const mapPickEl = L('pbl-rmap-list');
       if (mapPickEl) {
-        mapPickEl.classList.toggle('show', curMapMode === 'specific');
-        if (curMapMode === 'specific') {
+        const showPick = curMapMode === 'specific' && mapPickOpen;
+        mapPickEl.classList.toggle('show', showPick);
+        if (showPick) {
           const maps = data.knownMaps || [];
           if (!maps.length) {
             mapPickEl.innerHTML = `<span class="lsub">Scan League or open Classic to discover maps automatically.</span>`;
@@ -10925,6 +10934,7 @@
             mapPickEl.querySelectorAll('.lpill').forEach((mb) => {
               mb.onclick = () => {
                 cfg.runMapName = mb.dataset.mname || '';
+                mapPickOpen = false;             // Collapse map list immediately after picking
                 state.autoPickedMap = null;
                 save();
                 if (cfg.autoPlan) recomputeAutoPlan();
@@ -11000,17 +11010,24 @@
     });
     el.querySelectorAll('#pbl-rmap .ldiff-btn').forEach((b) => {
       b.onclick = () => {
-        cfg.runMapMode = b.dataset.m;
+        const nextMode = b.dataset.m;
+        const wasSpecific = cfg.runMapMode === 'specific';
+        cfg.runMapMode = nextMode;
         state.autoPickedMap = null;
-        if (cfg.runMapMode === 'specific' && !cfg.runMapName) {
-          const km = getLeagueData().knownMaps || [];
-          if (km.length) cfg.runMapName = km[0];
+        if (nextMode === 'specific') {
+          mapPickOpen = wasSpecific ? !mapPickOpen : true; // Open list on Pick; clicking Pick again toggles it
+          if (!cfg.runMapName) {
+            const km = getLeagueData().knownMaps || [];
+            if (km.length) cfg.runMapName = km[0];
+          }
+        } else {
+          mapPickOpen = false;
         }
         save();
         if (typeof syncBot === 'function') syncBot();
         if (cfg.autoPlan) recomputeAutoPlan();
         else render();
-        log(`Auto-Run map mode: ${b.textContent}${cfg.runMapMode === 'specific' && cfg.runMapName ? ` (${cfg.runMapName})` : ''}`);
+        log(`Auto-Run map mode: ${nextMode}${nextMode === 'specific' && cfg.runMapName ? ` (${cfg.runMapName})` : ''}`);
       };
     });
     L('pbl-clear').onclick = () => {
