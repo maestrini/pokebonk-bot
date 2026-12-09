@@ -2269,7 +2269,10 @@
     if (patch.reqText && patch.reqText !== prev.reqText && patch.reqText.length >= 4) {
       next.reqText = patch.reqText; diff = true;
     }
-    if (patch.unlocked != null) { const v = prev.unlocked || !!patch.unlocked; if (next.unlocked !== v) { next.unlocked = v; diff = true; } }
+    if (patch.unlocked != null) {
+      const v = patch.forceLock ? !!patch.unlocked : (prev.unlocked || !!patch.unlocked);
+      if (next.unlocked !== v) { next.unlocked = v; diff = true; }
+    }
     if (patch.eligible != null) { const v = !!patch.eligible; if (next.eligible !== v) { next.eligible = v; diff = true; } }
     if (patch.shiny != null) { const v = prev.shiny || !!patch.shiny; if (next.shiny !== v) { next.shiny = v; diff = true; } }
     if (patch.played != null) { const v = prev.played || !!patch.played; if (next.played !== v) { next.played = v; diff = true; } }
@@ -2354,7 +2357,9 @@
       const hasImg = !!el.querySelector('img, canvas, svg');
       if (!hasImg && txt.length < 2) return false;
       const first = (txt.split(/\n/)[0] || el.querySelector('img')?.alt || el.dataset?.name || '').replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆✓✔]/g, '').trim();
-      if (first && LEAGUE_UI_SKIP.test(first)) return false;
+      // Never drop a sprite-bearing Pokémon card just because a locked tile literally says "Locked" / "???"
+      if (first && !hasImg && LEAGUE_UI_SKIP.test(first)) return false;
+      if (first && hasImg && /^(all|filter|sort|search|back|close|cancel|confirm|play|start|launch|reset|clear|settings|lab|shop|home|menu|achievements?)$/i.test(first)) return false;
       seen.add(el);
       out.push(el);
       return true;
@@ -2390,28 +2395,41 @@
       document.querySelectorAll('div, section, aside').forEach((el) => {
         if (!el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
         const r = el.getBoundingClientRect();
-        if (r.width < 140 || r.height < 60 || r.width > innerWidth * 0.9) return;
+        if (r.width < 150 || r.height < 60 || r.width > innerWidth * 0.92) return;
         const t = (el.innerText || '').trim();
-        if (t.length >= 12 && t.length <= 1600) snap.set(el, t);
+        if (t.length >= 6 && t.length <= 2400) snap.set(el, t);
       });
     } catch {}
     return snap;
   }
 
-  function extractChangedDetailText(prevSnap) {
+  function extractChangedDetailEl(prevSnap, cards = []) {
+    const containsGrid = (el) => {
+      if (!cards || cards.length < 4) return false;
+      let hits = 0;
+      for (const c of cards) { if (el.contains(c)) { hits++; if (hits >= 3) return true; } }
+      return false;
+    };
     if (prevSnap) {
-      let bestText = '', bestLen = Infinity;
+      const changed = [];
       try {
         document.querySelectorAll('div, section, aside').forEach((el) => {
           if (!el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
+          if (containsGrid(el)) return;
           const r = el.getBoundingClientRect();
-          if (r.width < 140 || r.height < 60 || r.width > innerWidth * 0.9) return;
+          if (r.width < 150 || r.height < 60 || r.width > innerWidth * 0.85) return;
           const t = (el.innerText || '').trim();
-          if (t.length < 12 || t.length > 1600) return;
-          if (prevSnap.get(el) !== t && t.length < bestLen) { bestLen = t.length; bestText = t; }
+          if (t.length < 6 || t.length > 2200) return;
+          if (prevSnap.get(el) !== t) changed.push({ el, text: t, area: r.width * r.height, lines: t.split(/\n/).filter((l) => l.trim()).length });
         });
       } catch {}
-      if (bestText) return bestText;
+      if (changed.length) {
+        // Keep the outermost changed detail panel (skip tiny inner child divs whose parent detail panel also changed!)
+        const outer = changed.filter((c) => !changed.some((o) => o !== c && o.el.contains(c.el)));
+        const pool = outer.length ? outer : changed;
+        pool.sort((a, b) => (b.lines - a.lines) || (b.text.length - a.text.length) || (b.area - a.area));
+        return pool[0];
+      }
     }
     const sels = [
       '[class*="league"] [class*="detail"], [class*="league"] [class*="info"], [class*="league"] [class*="req"], [class*="league"] [class*="chal"]',
@@ -2419,31 +2437,64 @@
     ];
     for (const sel of sels) {
       try {
-        const el = [...document.querySelectorAll(sel)].find((e) => e.offsetParent && !e.closest('#pb-bot, #pb-league') && (e.innerText || '').trim().length > 12);
-        if (el) return (el.innerText || '').trim();
+        const el = [...document.querySelectorAll(sel)].find((e) => e.offsetParent && !e.closest('#pb-bot, #pb-league') && !containsGrid(e) && (e.innerText || '').trim().length > 8);
+        if (el) return { el, text: (el.innerText || '').trim() };
       } catch {}
     }
-    return '';
+    return null;
+  }
+
+  function isLeagueCardElLocked(el) {
+    if (!el) return false;
+    const cls = String(el.className || '').toLowerCase();
+    const raw = (el.innerText || '').trim();
+    if (/\block|gray|grey|dim|unowned|missing|silhouette/.test(cls) || el.dataset?.locked === 'true') return true;
+    if (raw.includes('🔒') || /\blocked\b|bloqueado|未解锁/i.test(raw)) return true;
+    try {
+      const st = getComputedStyle(el);
+      if (parseFloat(st.opacity) < 0.72 && !/\bon\b|\bactive\b|\bsel/.test(cls)) return true;
+      if (/grayscale|brightness\(\s*0/i.test(st.filter || '')) return true;
+      const img = el.querySelector('img, canvas');
+      if (img) {
+        const ist = getComputedStyle(img);
+        if (parseFloat(ist.opacity) < 0.68 || /grayscale|brightness\(\s*0/i.test(ist.filter || '')) return true;
+      }
+      if (el.querySelector('[class*="lock" i], img[src*="lock" i], img[alt*="lock" i]')) return true;
+    } catch {}
+    return false;
   }
 
   function harvestLeagueDOM(cache, prevSnap = null, clickedCard = null) {
     let hits = 0;
     const cards = findLeagueCardsDOM();
+    const stemFromImg = (el) => {
+      const img = el?.querySelector?.('img');
+      if (!img) return '';
+      if (img.alt && img.alt.trim().length >= 2) return img.alt.trim();
+      const src = img.getAttribute('src') || img.src || '';
+      const file = (src.split('/').pop() || '').split('?')[0].replace(/\.[a-z0-9]+$/i, '');
+      const clean = file.replace(/^(?:poke|mon|sprite|icon|char|thumb|shiny|normal|front|portrait)[_-]+/i, '').replace(/[_-]+(?:sprite|icon|thumb|shiny|normal|front|portrait|small|mini)$/i, '').replace(/[_-]+/g, ' ').trim();
+      return (clean.length >= 2 && clean.length <= 28 && !/^\d+$/.test(clean) && !LEAGUE_UI_SKIP.test(clean)) ? titleCase(clean) : '';
+    };
     const parseCardEl = (el) => {
       const cls = String(el.className || '').toLowerCase();
       const raw = (el.innerText || '').trim();
-      const alt = el.querySelector('img')?.alt || el.dataset?.name || el.dataset?.species || el.dataset?.id || '';
-      const firstLine = (raw.split(/\n/)[0] || alt || '').replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆✓✔]/g, '').trim();
-      if (!firstLine || firstLine.length < 2 || firstLine.length > 28 || /^\d/.test(firstLine) || LEAGUE_UI_SKIP.test(firstLine)) return null;
-      const isLocked = /\block|gray|grey|dim|unowned|missing/.test(cls) || el.dataset?.locked === 'true' || raw.includes('🔒') || /locked|bloqueado|未解锁/i.test(raw) || (parseFloat(getComputedStyle(el).opacity) < 0.72 && !/\bon\b|\bactive\b|\bsel/.test(cls));
-      const isShiny = /\bshiny\b/.test(cls) || raw.includes('✨') || !!el.querySelector('[class*="shiny"]');
+      const alt = el.dataset?.name || el.dataset?.species || el.dataset?.id || stemFromImg(el) || '';
+      const rawFirst = (raw.split(/\n/)[0] || '').replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆✓✔?]/g, '').trim();
+      const firstLine = (rawFirst && rawFirst.length >= 2 && !/^\d/.test(rawFirst) && !LEAGUE_UI_SKIP.test(rawFirst) ? rawFirst : '') || alt;
+      const isLocked = isLeagueCardElLocked(el);
+      const isShiny = /\bshiny\b/.test(cls) || raw.includes('✨') || !!el.querySelector('[class*="shiny"]') || /shiny/i.test(el.querySelector('img')?.src || '');
       const isEligible = /\beligible\b|\bready\b|\bcatchable\b/.test(cls) || /ready to catch|eligible|capturar|可捕捉/i.test(raw);
+      if (!firstLine || firstLine.length < 2 || firstLine.length > 28 || /^\d/.test(firstLine) || LEAGUE_UI_SKIP.test(firstLine)) {
+        return { id: '', name: '', unlocked: !isLocked && !isEligible, locked: isLocked, eligible: isEligible, shiny: isShiny || undefined, types: [] };
+      }
       const types = ELEM_TYPES.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(raw + ' ' + cls));
       const pm = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)/.exec(raw);
       return {
         id: el.dataset?.id || firstLine,
         name: firstLine,
         unlocked: !isLocked && !isEligible,
+        locked: isLocked,
         eligible: isEligible,
         shiny: isShiny || undefined,
         types,
@@ -2453,28 +2504,45 @@
     };
     for (const el of cards) {
       const p = parseCardEl(el);
-      if (p && upsertMon(cache, p)) hits++;
+      if (p && p.name && upsertMon(cache, p)) hits++;
     }
-    // Extract exact challenge description + progress from the active or newly-changed detail panel
-    const det = extractChangedDetailText(prevSnap);
-    if (det) {
+    // Extract exact Pokémon name, unlocked/locked/eligible status, types, challenge description & progress from the detail panel!
+    const detObj = extractChangedDetailEl(prevSnap, cards);
+    if (detObj && detObj.text) {
+      const det = detObj.text;
+      const detEl = detObj.el;
       const lines = det.split(/\n/).map((l) => l.trim()).filter(Boolean);
       const clickedInfo = clickedCard ? parseCardEl(clickedCard) : null;
-      const rawHead = (lines[0] || '').replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆✓✔]/g, '').trim();
-      const head = clickedInfo?.name || (!LEAGUE_UI_SKIP.test(rawHead) && rawHead.length >= 2 && rawHead.length <= 28 ? rawHead : '');
-      const reqLines = lines.filter((l) => l !== lines[0] && /unlock|challenge|req|complete|clear|heal|recover|deal|damage|gold|coin|capture|catch|fuse|evolve|level|survive|run|partner|member|defeat|kill|win|burn|poison|crit|freeze|paraly|seal|rift|hard|nightmare|desbloqu|desafío|解锁|挑战/i.test(l));
-      const reqLine = reqLines.join(' · ') || lines.slice(1, 4).filter((l) => l.length > 4).join(' · ');
+      const cleanNameCand = (s) => String(s || '').replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆✓✔?]/g, '').trim();
+      const headDom = detEl ? cleanNameCand(detEl.querySelector('h1, h2, h3, h4, b, strong, [class*="name"], [class*="title"]')?.innerText || '') : '';
+      const firstNonUi = lines.map(cleanNameCand).find((l) => l.length >= 2 && l.length <= 28 && !/^\d/.test(l) && !LEAGUE_UI_SKIP.test(l) && STARTS_CAP_RE.test(l)) || '';
+      const head = (headDom && headDom.length >= 2 && headDom.length <= 28 && !LEAGUE_UI_SKIP.test(headDom) ? headDom : '')
+        || clickedInfo?.name
+        || firstNonUi;
+      const reqLines = lines.filter((l) => cleanNameCand(l) !== head && /unlock|challenge|req|complete|clear|heal|recover|deal|damage|gold|coin|capture|catch|fuse|evolve|level|survive|run|partner|member|defeat|kill|win|burn|poison|crit|freeze|paraly|seal|rift|hard|nightmare|desbloqu|desafío|解锁|挑战/i.test(l));
+      const reqLine = reqLines.join(' · ');
       const pm = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)/.exec(det);
-      const cur = pm ? +pm[1].replace(/,/g, '') : undefined;
-      const max = pm ? +pm[2].replace(/,/g, '') : undefined;
+      const cur = pm ? +pm[1].replace(/,/g, '') : clickedInfo?.cur;
+      const max = pm ? +pm[2].replace(/,/g, '') : clickedInfo?.max;
       const types = ELEM_TYPES.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(det));
-      const eligible = /ready to catch|eligible|encounter.*catch|可捕捉/i.test(det) || (max > 0 && cur >= max);
-      const isShinyDet = /shiny\s*(?:unlocked|owned|caught)|✨/i.test(det);
-      if (head && reqLine) {
-        const k = normId(head);
-        if (cache.mons[k] || clickedInfo || /unlock|challenge|in one run|runs|member|capture|heal|damage|clear/i.test(reqLine)) {
-          if (upsertMon(cache, { id: clickedInfo?.id || head, name: head, reqText: reqLine.slice(0, 240), types, cur, max, eligible: eligible || undefined, shiny: isShinyDet || undefined })) hits++;
-        }
+      const eligible = /ready to catch|eligible|encounter.*catch|可捕捉/i.test(det) || !!clickedInfo?.eligible || (max > 0 && cur >= max && (!!clickedInfo?.locked || /locked|to unlock|challenge|🔒/i.test(det)));
+      const isLockedDet = !eligible && (!!clickedInfo?.locked || det.includes('🔒') || /\blocked\b|not unlocked|to unlock|unlock by|unlock:|bloqueado|未解锁/i.test(det) || (!!reqLine && max > 0 && cur < max));
+      const isUnlockedDet = !isLockedDet && !eligible;
+      const isShinyDet = /shiny\s*(?:unlocked|owned|caught)|✨/i.test(det) || !!clickedInfo?.shiny;
+      if (head && head.length >= 2 && head.length <= 28 && !LEAGUE_UI_SKIP.test(head)) {
+        const patch = {
+          id: clickedInfo?.id || head,
+          name: head,
+          unlocked: isUnlockedDet,
+          forceLock: isLockedDet,
+          eligible,
+          types: types.length ? types : (clickedInfo?.types || []),
+          cur,
+          max,
+          shiny: isShinyDet || undefined,
+        };
+        if (reqLine) patch.reqText = reqLine.slice(0, 240);
+        if (upsertMon(cache, patch)) hits++;
       }
     }
     return hits;
@@ -5879,29 +5947,31 @@
           try { harvestLeagueDOM(cache); } catch {}
           const allCards = findLeagueCardsDOM();
           if (!allCards.length) { afterLeague(); return; }
-          const isCardLocked = (c) => {
-            const cls = String(c.className || '').toLowerCase();
-            const txt = (c.innerText || '');
-            return /\block|gray|grey|dim|unowned|missing/.test(cls) || c.dataset?.locked === 'true' || txt.includes('🔒') || /locked|bloqueado|未解锁/i.test(txt) || parseFloat(getComputedStyle(c).opacity) < 0.72;
-          };
-          const locked = allCards.filter(isCardLocked);
-          const queue = locked.length ? locked : allCards.slice(0, 40);
+          // Scan ALL League cards (unlocked + catchable + locked, no 40-card cap!) so total counts & challenges are 100% accurate
+          const origSelected = allCards.find((c) => isElemActive(c));
+          const queue = allCards;
           let li = 0;
           const stepL = () => {
             if (!alive() || li >= queue.length) {
+              if (origSelected && origSelected.isConnected) { try { origSelected.click(); } catch {} }
               saveLeagueCache(cache); render();
               afterLeague();
               return;
             }
             const card = queue[li++];
             const snap = snapshotDetailCandidates();
-            try { if (card.isConnected) card.click(); } catch {}
+            try {
+              if (card.isConnected) {
+                card.scrollIntoView({ block: 'nearest' });
+                card.click();
+              }
+            } catch {}
             setTimeout(() => {
               if (!alive()) return;
               try { harvestLeagueDOM(cache, snap, card); } catch {}
               if (li % 5 === 0) render();
-              setTimeout(stepL, 45);
-            }, 55);
+              setTimeout(stepL, 35);
+            }, 75);
           };
           stepL();
         };
@@ -6067,14 +6137,9 @@
         log('Open "The League" screen first to Auto-Scan League');
         return;
       }
-      const origSelected = allCards.find((c) => /\bon\b|\bactive\b|\bsel/.test(String(c.className || '').toLowerCase()));
-      const isCardLocked = (c) => {
-        const cls = String(c.className || '').toLowerCase();
-        const txt = (c.innerText || '');
-        return /\block|gray|grey|dim|unowned|missing/.test(cls) || c.dataset?.locked === 'true' || txt.includes('🔒') || /locked|bloqueado|未解锁/i.test(txt) || parseFloat(getComputedStyle(c).opacity) < 0.72;
-      };
-      const lockedCards = allCards.filter(isCardLocked);
-      const queue = lockedCards.length ? lockedCards : allCards;
+      const origSelected = allCards.find((c) => isElemActive(c));
+      // Click ALL League cards (unlocked + catchable + locked) so every sprite tile & detail panel is read accurately!
+      const queue = allCards;
       scanning = 'league';
       let idx = 0;
       render();
@@ -6084,17 +6149,22 @@
           if (origSelected && origSelected.isConnected) { try { origSelected.click(); } catch {} }
           saveLeagueCache(cache);
           render();
-          log(`League Auto-Scan done (${idx} cards read)`);
+          log(`League Auto-Scan done (${idx}/${queue.length} cards → ${Object.keys(cache.mons).length} Pokémon)`);
           return;
         }
         const card = queue[idx++];
         const snap = snapshotDetailCandidates();
-        try { if (card.isConnected) card.click(); } catch {}
+        try {
+          if (card.isConnected) {
+            card.scrollIntoView({ block: 'nearest' });
+            card.click();
+          }
+        } catch {}
         setTimeout(() => {
           try { harvestLeagueDOM(cache, snap, card); } catch {}
           if (idx % 5 === 0) render();
-          setTimeout(step, 50);
-        }, 55);
+          setTimeout(step, 35);
+        }, 75);
       };
       step();
     };
