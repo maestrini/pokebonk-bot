@@ -1,3 +1,78 @@
+# PokéBonk Auto-Bot & Autonomous Progression Planner
+
+An offline/solo AFK farming bot **and** dynamic, menu-only progression planner for **PokéBonk Desktop**.
+
+In addition to in-run combat, movement, looting, catching, Rift automation, Casino betting, and card selection, this fork adds a full **4-tab Progression Planner (`🏆 Planner`)** that dynamically scans your live game screens — **The League**, **Achievements (Stardust)**, **Builds**, and **Lab** — with zero hardcoded Pokémon, unlock rules, or build lists, and can autonomously plan and launch Classic runs toward your active goal.
+
+> **Offline / Solo only:** The bot automatically pauses in Ranked, Co-op, and Duel modes (built-in and cannot be disabled).
+
+---
+
+## Highlights & Major Additions
+
+### Two Draggable Overlay Panels
+- **`🏆 Planner` (Menu-Only, toggle with `F1`)**: Visible only in menus / post-run (automatically hides during runs) so your gameplay screen stays unobstructed.
+- **`PokéBonk Bot` (Always available, toggle with `F2` / `F7`)**: Real-time combat/farming controls, goal tuning, run stats, live log, and a global Stop button whenever an Auto-Run loop is active.
+
+### 1. One-Click Multi-Screen & Smart Manual Scanning
+- **`🔍 Scan All Screens`**: Automatically cycles through all 4 screens in exact tab order — **League → Dust (Achievements) → Builds → Lab** — selecting each Planner tab as it scans, then returns to the Main Menu and switches back to the **🏆 League** tab. Runs only when explicitly triggered (or when starting an Auto-Run with empty data), never on startup.
+- **Smart Auto-Navigating Manual Scans**: Each tab has its own dedicated scan button (**Auto-Scan League**, **Auto-Scan Achievements**, **Scan Active Pokémon** / **Scan All Pokémon**, **Auto-Scan Lab**). If you're not already on the right screen, it checks whether you're on the Main Menu (or returns to the Main Menu first) and navigates directly to the required screen before scanning.
+- **2-Click Cache Reset (`↺`)**: Requires a confirmation click (`Clear?`) so you never accidentally wipe scanned data.
+
+### 2. `🏆 League` Tab — Criteria-Aware Roadmap & PokéAPI Resolver
+- **3 Clean Goal Modes**: **`🏆 100% League`**, **`✨ All Shinies`**, and **`🎯 Custom`** (with Pokémon & `Shiny <Pokémon>` autocomplete plus freeform goals like `Heal 7000` or `Rocky Desert Hard`), with pinnable quick-switch targets (`+Pin`).
+- **PokéAPI `"???"` Resolution**: Locked `"???"` League tiles that expose a National Dex number (from text `#N`, attributes, or sprite filenames) are automatically resolved to their real Pokémon names via a single cached PokéAPI species fetch (`localStorage`, 30-day TTL).
+- **Multi-Criteria Separation & Cross-Matching**: Splits multi-part unlock challenges into individual criteria (map, difficulty, elemental types, required partner, status/mechanic tags like Heal/Gold/Fusion/Burn/Poison/Freeze/Paralyze/Crit/Survive/Boss/Rifts/Kills, one-run constraints), cross-matches compatible challenges across the roster, and ranks each unlocked Pokémon by its **best mutually-compatible single-run cluster** (never stacking conflicting maps or difficulties).
+- **Visual Roadmap & Top 3 Choices**: Shows a Goal Progress Banner, **Top 3 distinct `Play: <Pokémon>` choices** (grouped strictly by Play Pokémon; Auto-Run always runs `#1`), and a full connected **Progression Timeline** of all following choices.
+- **`📋 Summary` / `🔎 Full Detail` Toggle**: Switch all League lists (**Roadmap**, **Best Runs**, **By Pokémon**, **Doable**, **Catch/Shiny**, **Blocked**) between compact summaries and full breakdowns showing every separated criterion, cross-matched synergies, Dex `#`, types, progress, and blockers.
+
+### 3. `⭐ Dust` Tab — Stardust Grind, Mutable Achievements & Auto-Claim
+- **Grind Focus Strategies**: Choose between **`Best Value`**, **`Most Dust`**, **`Almost Done`**, and **`Best Partner Combo`**, plus **`Skip One-Run`** and **`Doable Only`** filters.
+- **Top 3 Dust Choices**: Recommends 3 distinct optimal Stardust runs with one-click **`🎯 Tune`** or **`▶ Auto-Run #1`**.
+- **Mutable Achievements (`🔇` / `🔊`)**: Mute hard or misleading achievements individually so they are excluded from Dust rankings and Auto-Run, with a **`🔇 Muted (N)`** view and **`Unmute All`**.
+- **Auto-Claim Achievements**: Automatically claims completed achievements on the Achievements screen and between Auto-Runs (toggleable).
+
+### 4. `🔧 Builds` Tab — Non-Destructive Build Scanner & Complete Build Auto-Run
+- **Popup-Aware Scanning**: Stays strictly on **My Builds**, filters to **With a build**, opens each Pokémon's build popup, cycles through every individual plan (between `Active plan` and `+ New`), inspects all 5 categories (**Moves**, **Vitamins**, **Fusions**, **Items**, **Relics**), reads all warning banners and per-item locked/missing states, and closes cleanly with `Esc` without modifying your builds.
+- **Two Manual Build Scans**: **`Scan Active Pokémon`** (inspects only the currently active/open Pokémon) and **`Scan All Pokémon`** (iterates every Pokémon with a build from index `0`). Passive background build scanning is disabled to prevent false positives.
+- **Structured Build Sheet & Blocker Cross-Linking**: Select any scanned Pokémon and any of its plans (or use its in-game Selected Plan) to view a color-coded Build Sheet by category with direct links to missing teacher Pokémon (`🔓 Roadmap: <Pokémon>`) and Lab unlocks (`🧪 N Lab`).
+- **`▶ Complete Build` Auto-Run**: Automatically unlocks missing League teacher Pokémon first, then farms Stardust and buys missing Lab items for the selected build.
+
+### 5. `🧪 Lab` Tab — Lab Scanner & Optional Auto-Upgrader
+- Scans all Lab tabs and upgrades, highlighting upgrades needed by your scanned Builds (`Build ROI` / `Build Only` / `ROI` / `Cheapest` modes).
+- **Optional Auto-Buy Lab Upgrades**: Toggleable between Auto-Runs so your Stardust is spent only when you want it to be.
+
+### 6. Safety & Auto-Run Controls
+- **Startup Safety**: Both `Auto-Run` and `Auto-Restart` reset to **OFF** on every launch and must be explicitly activated.
+- **Always-Available Stop**: Dedicated **`⏹ Stop`** buttons in the Planner banner (and header when collapsed) plus the main Bot panel, and toggling `F10` (Auto-Restart) off also stops active Auto-Run loops.
+
+---
+
+## Quick Start
+
+1. **Close PokéBonk** completely if it is already running.
+2. Double-click **`start.bat`** (or run `node launcher.mjs` with Node.js ≥ 22).
+3. On first run, `start.bat` will offer to install Node.js LTS if missing and auto-locate `PokeBonk.exe` (or prompt you to drag it into the console).
+4. Keep the console window open — closing it stops the bot cleanly without modifying any game files.
+
+### Hotkeys
+
+| Hotkey    | Action                                  |
+| --------- | --------------------------------------- |
+| **F1**    | Collapse / Expand **🏆 Planner** panel  |
+| **F2**    | Collapse / Expand **PokéBonk Bot** panel|
+| **F6**    | Toggle Auto-Jump                        |
+| **F7**    | Collapse / Expand **PokéBonk Bot** (alias) |
+| **F8**    | Toggle Auto-Move                        |
+| **F9**    | Toggle Auto-Pick Level-Up Cards         |
+| **F10**   | Toggle Auto-Restart (also stops Auto-Run) |
+
+---
+
+## Original Forked README
+
+> The section below is preserved from the upstream fork this repository was originally branched from.
+
 # PokéBonk Auto-Bot (YG Maintained Fork)
 
 THIS FORK ONLY AIMS AT TRANSLATING THE ORIGINAL PROJECT! ALL RIGHTS AT THE ORIGINAL CREATOR!
