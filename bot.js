@@ -2167,7 +2167,7 @@
   // 100% dynamically discovered from (1) live JS bundle, (2) localStorage save / run.meta, and (3) diff-based League DOM scanning. Zero hardcoded Pokémon or unlock rules.
   const LEAGUE_KEY = 'pbBot.leagueCache.v2';
   const ELEM_TYPES = ['fire', 'water', 'grass', 'electric', 'ice', 'psychic', 'ghost', 'poison', 'ground', 'rock', 'fighting', 'flying', 'dragon', 'dark', 'steel', 'fairy', 'bug', 'normal'];
-  const normId = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const normId = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/♀/g, 'f').replace(/♂/g, 'm').toLowerCase().replace(/[^a-z0-9]/g, '');
   const titleCase = (s) => String(s || '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim();
   const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -2230,6 +2230,22 @@
   function loadLeagueCache() {
     let c = { updatedAt: 0, mons: {}, achs: {}, lab: {}, builds: {}, meta: { runs: 0, maps: [], diffs: [], played: [] } };
     try { const raw = JSON.parse(localStorage.getItem(LEAGUE_KEY) || '{}'); if (raw && typeof raw === 'object') c = { ...c, ...raw, mons: { ...(raw.mons || {}) }, achs: { ...(raw.achs || {}) }, lab: { ...(raw.lab || {}) }, builds: { ...(raw.builds || {}) }, meta: { ...c.meta, ...(raw.meta || {}) } }; } catch {}
+    // Prune any previously-cached rarity/UI junk entries ("Common", "Uncommon", "Favorite", etc.) and strip "Favorite" from cached names
+    if (c.mons && typeof c.mons === 'object') {
+      const JUNK_MON_RE = /^(?:common|uncommon|rare|epic|legendary|mythical|mythic|ultra|exotic|secret|special|physical|mixed|favorite|favorited|favorites|unfavorite|fav|pinned|pin|starter|starters|owned|unowned|caught|uncaught|locked|unlocked|shiny|shinies|all|new|max|active|selected|equipped|in\s*your\s*league|not\s*in\s*your\s*league)$/i;
+      for (const [mk, m] of Object.entries(c.mons)) {
+        const cleanNm = String(m?.name || '').replace(/[\r\n]+/g, ' ').replace(/\b(?:un)?favorit(?:e|ed|es)\b/gi, '').replace(/[★☆⭐♥❤✓✔🔒✨]/g, '').replace(/\s+/g, ' ').trim();
+        if (!m || !cleanNm || JUNK_MON_RE.test(cleanNm) || JUNK_MON_RE.test(mk)) { delete c.mons[mk]; continue; }
+        if (cleanNm !== m.name) {
+          m.name = cleanNm;
+          const nk = normId(cleanNm);
+          if (nk && nk !== mk && !mk.startsWith('mystery')) {
+            if (!c.mons[nk]) c.mons[nk] = { ...m, id: nk };
+            delete c.mons[mk];
+          }
+        }
+      }
+    }
     // Prune any previously-cached "Copying allowed" or generic screen-title ("Builds · Selected Plan") entries & deduplicate items/warnings
     if (c.builds && typeof c.builds === 'object') {
       for (const [bk, b] of Object.entries(c.builds)) {
@@ -2295,9 +2311,16 @@
   // Harvest League data from (1) live JS bundle extract, (2) localStorage save profile, (3) current run.meta
   function harvestSaveAndBundle(cache) {
     let changed = 0;
+    const lockedRoster = !!cache.leagueExact && Object.keys(cache.mons || {}).length >= 8;
+    const allowMon = (id, name) => {
+      if (!lockedRoster) return true;
+      const k1 = normId(id), k2 = normId(name);
+      return (k1 && !!cache.mons[k1]) || (k2 && !!cache.mons[k2]);
+    };
     if (Array.isArray(window.__pbLeagueBundle)) {
       for (const b of window.__pbLeagueBundle) {
         if (!b?.id && !b?.name) continue;
+        if (!allowMon(b.id, b.name)) continue;
         if (upsertMon(cache, { id: b.id || b.name, name: b.name || titleCase(b.id), types: b.types || [], reqText: b.reqText || '' })) changed++;
       }
     }
@@ -2307,6 +2330,7 @@
       for (const item of list) {
         const id = typeof item === 'string' ? item : (item?.id || item?.species || item?.name);
         if (!id || typeof id !== 'string' || id.length < 2 || id.length > 32 || /^\d+$/.test(id)) continue;
+        if (!allowMon(id, id)) continue;
         if (upsertMon(cache, { id, name: titleCase(id), [flag]: true })) changed++;
       }
     };
@@ -2346,19 +2370,26 @@
   }
 
   // Universal League / Dex / Starter DOM detector (selector match + structural grid fallback — works across UI updates)
-  const LEAGUE_UI_SKIP = /^(all|locked|unlocked|shiny|shinies|kanto|johto|hoenn|sinnoh|filter|sort|search|back|close|cancel|confirm|select|play|start|launch|reset|clear|stats|moves|items|abilities|skills|info|details|overview|league|the league|challenges|evolution|mega|form|forms|normal|hard|nightmare|classic|ranked|co-?op|duel|equipped|favorite|favorites|plan|build|build plan|claim|to claim|claimed|unclaimed|rewards|continue|retry|settings|lab|shop|gen\s*\d+|lv\.?\s*\d+|home|menu|profile|achievements|quests|codex|archive|dex|copying\s*(?:allowed|disabled|off|on|not\s*allowed)?|allow\s*copy(?:ing)?)$/i;
+  const LEAGUE_UI_SKIP = /^(all|locked|unlocked|shiny|shinies|common|uncommon|rare|epic|legendary|mythical|mythic|ultra|exotic|secret|special|physical|mixed|starter|starters|owned|unowned|caught|uncaught|available|unavailable|kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea|filter|sort|search|back|close|cancel|confirm|select|selected|active|play|start|launch|reset|clear|stats|moves|items|abilities|ability|passive|kit|signature|skills|info|details|overview|league|the league|in your league|not in your league|challenges|evolution|mega|form|forms|normal|hard|nightmare|classic|ranked|co-?op|duel|equipped|favorite|favorited|favorites|unfavorite|fav|pin|pinned|unpin|plan|build|build plan|claim|to claim|claimed|unclaimed|rewards|continue|retry|settings|lab|shop|rarity|tier|rank|class|type|types|gen\s*\d+|lv\.?\s*\d+|home|menu|profile|achievements|quests|codex|archive|dex|copying\s*(?:allowed|disabled|off|on|not\s*allowed)?|allow\s*copy(?:ing)?)$/i;
 
   function findLeagueCardsDOM() {
+    // Never mistake Achievements, Lab, or Builds popup/subscreen sprite grids for The League!
+    try {
+      if (isAchScreenOpen() || isLabScreenOpen()) return [];
+      const bSub = typeof findBuildsSubscreenBtn === 'function' ? findBuildsSubscreenBtn(document) : null;
+      if (bSub && isElemActive(bSub)) return [];
+    } catch {}
     const sels = [
       '[class*="league"] [class*="card"], [class*="league"] [class*="tile"], [class*="league"] [class*="slot"], [class*="league"] [class*="item"]',
       '.lg-grid > *, .lg-list > *, .ls-grid > *, .ls-list > *, .dex-grid > *, .char-grid > *, .roster-grid > *',
       '[class*="dex"] [class*="card"], [class*="starter"] [class*="card"], [class*="partner"] [class*="card"]',
     ];
     const seen = new Set();
-    const out = [];
+    let out = [];
     const consider = (el) => {
       if (seen.has(el) || el.closest('#pb-bot, #pb-league')) return false;
       if (!el.offsetParent) return false;
+      if (el.closest('[class*="detail"], [class*="info"], [class*="side"], [class*="req"], [class*="chal"], [class*="filter"], [class*="sort"], header, nav')) return false;
       const cls = String(el.className || '').toLowerCase();
       if (/\btab\b|\bnav\b|\bfilter\b|\bsort\b|\bclose\b|\bback\b/.test(cls)) return false;
       const r = el.getBoundingClientRect();
@@ -2398,6 +2429,42 @@
         }
         bestGroup.forEach(consider);
       } catch {}
+    }
+    // Deduplicate nested elements: drop outer row/grid wrappers (containing >=2 cards) and inner badge/icon children inside a card
+    if (out.length >= 2) {
+      out = out.filter((a) => {
+        let sub = 0;
+        for (const b of out) { if (b !== a && a.contains(b)) { sub++; if (sub >= 2) return false; } }
+        return true;
+      });
+      out = out.filter((b) => !out.some((a) => a !== b && a.contains(b)));
+    }
+    // Drop tiny stray non-card UI outliers (e.g. 1–4 header/filter/sidebar items whose container & tile size don't match the primary League grid)
+    if (out.length >= 10) {
+      const byParent = new Map();
+      for (const el of out) {
+        const p = el.parentElement || document.body;
+        if (!byParent.has(p)) byParent.set(p, []);
+        byParent.get(p).push(el);
+      }
+      const groups = [...byParent.values()].sort((a, b) => b.length - a.length);
+      if (groups[0].length >= 8) {
+        const rects = groups[0].map((e) => e.getBoundingClientRect());
+        const ws = rects.map((r) => r.width).sort((a, b) => a - b);
+        const hs = rects.map((r) => r.height).sort((a, b) => a - b);
+        const medW = ws[ws.length >> 1] || 80, medH = hs[hs.length >> 1] || 80;
+        const keep = new Set();
+        for (const g of groups) {
+          if (g.length >= 6) { g.forEach((e) => keep.add(e)); continue; }
+          // Only keep tiny secondary groups if every card matches the primary grid card dimensions closely
+          const allMatchSize = g.every((e) => {
+            const r = e.getBoundingClientRect();
+            return Math.abs(r.width - medW) <= medW * 0.25 && Math.abs(r.height - medH) <= medH * 0.25;
+          });
+          if (allMatchSize) g.forEach((e) => keep.add(e));
+        }
+        out = out.filter((e) => keep.has(e));
+      }
     }
     return out;
   }
@@ -2461,59 +2528,131 @@
     if (!el) return false;
     const cls = String(el.className || '').toLowerCase();
     const raw = (el.innerText || '').trim();
-    if (/\block|gray|grey|dim|unowned|missing|silhouette/.test(cls) || el.dataset?.locked === 'true') return true;
+    if (/\block(?:ed)?\b|\bis-lock|\bgray|\bgrey|\bdim|\bunowned|\bmissing|\bsilhouette/.test(cls) && !/\bunlocked\b/.test(cls)) return true;
+    if (el.dataset?.locked === 'true') return true;
     if (raw.includes('🔒') || /\blocked\b|bloqueado|未解锁/i.test(raw)) return true;
+    const isDarkFilter = (flt) => {
+      const f = String(flt || '').toLowerCase();
+      if (!f || f === 'none') return false;
+      // Only match actual heavy grayscale (>=50%) or silhouette darkness (brightness <=0.49 / 0%), NOT grayscale(0) or brightness(0.85)!
+      return /grayscale\(\s*(?:0?\.[5-9]\d*|1(?:\.0*)?|[5-9]\d%|100%)\s*\)|brightness\(\s*0(?:\.[0-4]\d*)?\s*%?\s*\)/.test(f);
+    };
     try {
       const st = getComputedStyle(el);
-      if (parseFloat(st.opacity) < 0.72 && !/\bon\b|\bactive\b|\bsel/.test(cls)) return true;
-      if (/grayscale|brightness\(\s*0/i.test(st.filter || '')) return true;
+      if (parseFloat(st.opacity) < 0.7 && !/\bon\b|\bactive\b|\bsel/.test(cls)) return true;
+      if (isDarkFilter(st.filter)) return true;
       const img = el.querySelector('img, canvas');
       if (img) {
         const ist = getComputedStyle(img);
-        if (parseFloat(ist.opacity) < 0.68 || /grayscale|brightness\(\s*0/i.test(ist.filter || '')) return true;
+        if (parseFloat(ist.opacity) < 0.65 || isDarkFilter(ist.filter)) return true;
       }
-      if (el.querySelector('[class*="lock" i], img[src*="lock" i], img[alt*="lock" i]')) return true;
+      // Check descendant lock icons/badges WITHOUT false-matching "unlocked", "unlock", "block", or "clock"
+      const kids = el.querySelectorAll('*');
+      for (const k of kids) {
+        const kc = String(k.className || '').toLowerCase();
+        if (/\block(?:ed|icon|badge)?\b|\bis-lock/.test(kc) && !/\bunlock/.test(kc)) return true;
+        if (k.tagName === 'IMG') {
+          const sa = `${k.getAttribute('src') || ''} ${k.getAttribute('alt') || ''}`.toLowerCase();
+          if (/(?:^|[^a-z])lock(?:ed|icon)?(?:[^a-z]|$)/.test(sa) && !/unlock/.test(sa)) return true;
+        }
+      }
     } catch {}
     return false;
   }
 
-  function harvestLeagueDOM(cache, prevSnap = null, clickedCard = null, cardIndex = 0) {
+  function harvestLeagueDOM(cache, prevSnap = null, clickedCard = null, cardIndex = 0, scannedKeys = null, scanStats = null) {
     let hits = 0;
     const cards = findLeagueCardsDOM();
     const MYSTERY_RE = /^(?:\?{1,}|unknown|mystery|locked|question|silhouette|shadow|hidden|secret|\?\s*\?\s*\?)$/i;
+    const CARD_BADGE_RE = /^(?:new|max|fav|favorite|favorited|favorites|unfavorite|pin|pinned|best|starter|starters|active|selected|equipped|plan|build|shiny|mega|evo|gmax|common|uncommon|rare|epic|legendary|mythical|mythic|ultra|exotic|secret|special|physical|mixed|owned|unowned|caught|uncaught|rarity|tier\s*\w*|rank\s*\w*|lv\.?\s*\d+|w\s*\d+|#?\d+|\d+\s*\/\s*\d+|[sabcdef][+-]?|fire|water|grass|electric|ice|psychic|ghost|poison|ground|rock|fighting|flying|dragon|dark|steel|fairy|bug|normal)$/i;
+    const NOISE_EL_SEL = 'button, [role="button"], svg, [class*="fav" i], [class*="star" i], [class*="rarity" i], [class*="badge" i], [class*="tier" i], [class*="type" i], [class*="tag" i], [class*="pill" i], [class*="chip" i], [class*="btn" i], [class*="count" i], [class*="level" i], [class*="lv" i]';
+    // Clean any Pokémon name candidate: take first line, strip #dex, icons, and glued UI badges ("Favorite", "Common", "Uncommon", etc.)
+    const cleanKeepQ = (s) => String(s || '')
+      .split(/[\r\n]+/)[0]
+      .replace(/^#?\d+\s*/, '')
+      .replace(/[🔒✨★☆⭐♥❤✓✔]/g, '')
+      .replace(/\b(?:un)?favorit(?:e|ed|es)\b/gi, '')
+      .replace(/\b(?:common|uncommon|rare|epic|legendary|mythical|mythic)\b/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const cleanNameCand = (s) => cleanKeepQ(s).replace(/\?/g, '').trim();
+    // Extract text from an element while skipping child buttons/badges/rarity/favorite controls!
+    const textWithoutNoise = (root) => {
+      if (!root) return '';
+      const out = [];
+      const walk = (node) => {
+        if (!node) return;
+        if (node.nodeType === 3) {
+          const t = (node.nodeValue || '').trim();
+          if (t) out.push(t);
+          return;
+        }
+        if (node.nodeType !== 1) return;
+        if (node !== root && node.matches?.(NOISE_EL_SEL)) return;
+        for (const ch of node.childNodes) walk(ch);
+      };
+      walk(root);
+      return out.join('\n').trim();
+    };
     const stemFromImg = (el) => {
       const img = el?.querySelector?.('img');
       if (!img) return '';
-      if (img.alt && img.alt.trim().length >= 2 && !MYSTERY_RE.test(img.alt.trim())) return img.alt.trim();
+      if (img.alt && img.alt.trim().length >= 2 && !MYSTERY_RE.test(img.alt.trim()) && !CARD_BADGE_RE.test(img.alt.trim()) && !LEAGUE_UI_SKIP.test(img.alt.trim())) return cleanNameCand(img.alt.trim());
       const src = img.getAttribute('src') || img.src || '';
       const file = (src.split('/').pop() || '').split('?')[0].replace(/\.[a-z0-9]+$/i, '');
       const clean = file.replace(/^(?:poke|mon|sprite|icon|char|thumb|shiny|normal|front|portrait)[_-]+/i, '').replace(/[_-]+(?:sprite|icon|thumb|shiny|normal|front|portrait|small|mini)$/i, '').replace(/[_-]+/g, ' ').trim();
-      return (clean.length >= 2 && clean.length <= 28 && !/^\d+$/.test(clean) && !MYSTERY_RE.test(clean) && !/\b(?:unknown|mystery|question|silhouette|shadow|hidden|secret|locked)\b/i.test(clean) && !LEAGUE_UI_SKIP.test(clean)) ? titleCase(clean) : '';
+      return (clean.length >= 2 && clean.length <= 28 && !/^\d+$/.test(clean) && !MYSTERY_RE.test(clean) && !CARD_BADGE_RE.test(clean) && !/\b(?:unknown|mystery|question|silhouette|shadow|hidden|secret|locked|favorite|common|uncommon|rare|epic|legendary)\b/i.test(clean) && !LEAGUE_UI_SKIP.test(clean)) ? titleCase(clean) : '';
+    };
+    const rawImgFile = (el) => {
+      const src = el?.querySelector?.('img')?.getAttribute?.('src') || el?.querySelector?.('img')?.src || '';
+      return (src.split('/').pop() || '').split('?')[0].replace(/\.[a-z0-9]+$/i, '').trim();
     };
     const extractDexNum = (txt) => {
       const m = /#(\d{1,4})\b/.exec(String(txt || ''));
       return m ? m[1] : '';
     };
+    const isValidMonName = (s) => !!s && s.length >= 2 && s.length <= 30 && !/^\d/.test(s) && !MYSTERY_RE.test(s) && !LEAGUE_UI_SKIP.test(s) && !CARD_BADGE_RE.test(s) && s.split(/\s+/).length <= 3;
     const parseCardEl = (el, idxNum = 0) => {
       const cls = String(el.className || '').toLowerCase();
       const raw = (el.innerText || '').trim();
       const dexNum = extractDexNum(raw);
-      const rawLine0 = (raw.split(/\n/)[0] || '').replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆✓✔]/g, '').trim();
-      const isMysteryCard = MYSTERY_RE.test(rawLine0) || /\?{2,}/.test(rawLine0);
+      // 1) First look for an explicit leaf name element inside the card (skipping buttons/badges/rarity/favorite controls)
+      let explicitName = '';
+      try {
+        const nameNodes = [...el.querySelectorAll('[class*="name" i], h1, h2, h3, h4, figcaption, [class*="label" i]')]
+          .filter((n) => !n.matches(NOISE_EL_SEL) && !n.closest(NOISE_EL_SEL));
+        // Prefer innermost leaf elements first so wrapper divs don't concatenate sibling badges/buttons
+        const leaves = nameNodes.filter((n) => !nameNodes.some((o) => o !== n && n.contains(o)));
+        for (const n of (leaves.length ? leaves : nameNodes)) {
+          const t = textWithoutNoise(n);
+          const firstValid = t.split(/\n/).map(cleanNameCand).find(isValidMonName);
+          if (firstValid) { explicitName = firstValid; break; }
+        }
+      } catch {}
+      // 2) Fallback: clean text lines from the card excluding noise children (Favorite button, rarity badge, type tags, etc.)
+      const cleanRaw = textWithoutNoise(el) || raw;
+      const rawLines = cleanRaw.split(/\n/).map((l) => l.replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆⭐♥❤✓✔]/g, '').trim()).filter(Boolean);
+      const isMysteryCard = rawLines.some((l) => MYSTERY_RE.test(l) || /\?{2,}/.test(l)) || /\?{2,}/.test(raw);
       const alt = el.dataset?.name || el.dataset?.species || el.dataset?.id || stemFromImg(el) || '';
-      const cleanedLine0 = rawLine0.replace(/\?/g, '').trim();
-      const firstLine = (!isMysteryCard && cleanedLine0 && cleanedLine0.length >= 2 && !/^\d/.test(cleanedLine0) && !LEAGUE_UI_SKIP.test(cleanedLine0) ? cleanedLine0 : '') || (!MYSTERY_RE.test(alt) ? alt : '');
+      const cardNameLine = !isMysteryCard
+        ? (explicitName || rawLines.map(cleanNameCand).find(isValidMonName) || '')
+        : '';
+      const altClean = cleanNameCand(alt);
+      const firstLine = cardNameLine || (isValidMonName(altClean) ? altClean : '');
       const isLocked = isMysteryCard || isLeagueCardElLocked(el);
       const isShiny = /\bshiny\b/.test(cls) || raw.includes('✨') || !!el.querySelector('[class*="shiny"]') || /shiny/i.test(el.querySelector('img')?.src || '');
       const isEligible = /\beligible\b|\bready\b|\bcatchable\b/.test(cls) || /ready to catch|eligible|capturar|可捕捉/i.test(raw);
       const types = ELEM_TYPES.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(raw + ' ' + cls));
       const pm = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)/.exec(raw);
-      if (!firstLine || firstLine.length < 2 || firstLine.length > 28 || /^\d/.test(firstLine) || LEAGUE_UI_SKIP.test(firstLine)) {
-        return { id: '', name: '', isMystery: isMysteryCard || isLocked, dexNum, idxNum, unlocked: !isLocked && !isEligible, locked: isLocked, eligible: isEligible, shiny: isShiny || undefined, types, cur: pm ? +pm[1].replace(/,/g, '') : undefined, max: pm ? +pm[2].replace(/,/g, '') : undefined };
+      if (!isValidMonName(firstLine)) {
+        return { id: '', datasetId: el.dataset?.id || '', imgFile: rawImgFile(el), name: '', raw, isMystery: isMysteryCard || isLocked, dexNum, idxNum, unlocked: !isLocked && !isEligible, locked: isLocked, eligible: isEligible, shiny: isShiny || undefined, types, cur: pm ? +pm[1].replace(/,/g, '') : undefined, max: pm ? +pm[2].replace(/,/g, '') : undefined };
       }
       return {
         id: el.dataset?.id || firstLine,
+        datasetId: el.dataset?.id || '',
+        imgFile: rawImgFile(el),
         name: firstLine,
+        raw,
         isMystery: false,
         dexNum,
         idxNum,
@@ -2526,17 +2665,13 @@
         max: pm ? +pm[2].replace(/,/g, '') : undefined,
       };
     };
-    cards.forEach((el, i) => {
-      const p = parseCardEl(el, i + 1);
-      if (!p) return;
-      if (p.name) {
-        if (upsertMon(cache, p)) hits++;
-      } else if (cards.length >= 4 && (p.isMystery || p.locked)) {
-        const slotTag = p.dexNum ? `#${p.dexNum}` : `#${i + 1}`;
-        const monId = p.dexNum ? `mysterydex${p.dexNum}` : `mysteryslot${i + 1}`;
-        if (upsertMon(cache, { ...p, id: monId, name: `??? ${slotTag}`, unlocked: false, forceLock: !p.eligible })) hits++;
-      }
-    });
+    // Only scan visible named grid cards on passive ticks (NOT during click-by-click scans, where every card is read individually with its detail panel!)
+    if (!clickedCard) {
+      cards.forEach((el, i) => {
+        const p = parseCardEl(el, i + 1);
+        if (p && p.name && upsertMon(cache, p)) hits++;
+      });
+    }
     // Extract exact Pokémon name (or unique "??? #N" mystery entry!), unlocked/locked/eligible status, types, challenge description & progress from the detail panel!
     const detObj = extractChangedDetailEl(prevSnap, cards);
     const clickedIdx = cardIndex || (clickedCard ? (cards.indexOf(clickedCard) + 1) : 0);
@@ -2556,17 +2691,37 @@
     }
     if (det || clickedInfo) {
       const lines = det ? det.split(/\n/).map((l) => l.trim()).filter(Boolean) : [];
-      const cleanKeepQ = (s) => String(s || '').replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆✓✔]/g, '').trim();
-      const cleanNameCand = (s) => cleanKeepQ(s).replace(/\?/g, '').trim();
-      const rawDomHead = detEl ? cleanKeepQ(detEl.querySelector('h1, h2, h3, h4, b, strong, [class*="name"], [class*="title"]')?.innerText || '') : '';
-      const rawLine0 = cleanKeepQ(lines[0] || '');
-      const detHasQ = MYSTERY_RE.test(rawDomHead) || MYSTERY_RE.test(rawLine0) || /\?{2,}/.test(rawDomHead) || /\?{2,}/.test(rawLine0) || lines.slice(0, 2).some((l) => MYSTERY_RE.test(cleanKeepQ(l)));
+      // Pick the innermost leaf Pokémon heading (h1/h2/h3 -> leaf name -> leaf title -> h4/b/strong), excluding Favorite buttons & rarity/type badges!
+      let rawDomHead = '';
+      if (detEl) {
+        const isChallengeHeading = (s) => s.split(/\s+/).length > 3 || /\b(?:unlock|challenge|deal|heal|recover|defeat|kill|win|clear|complete|survive|catch|capture|fuse|evolve|level|reach|collect|spend|earn|play|run|runs|damage|gold|coin|partner|member|more)\b/i.test(s);
+        for (const hSel of ['h1, h2, h3', '[class*="name" i]', '[class*="title" i]', 'h4, b, strong']) {
+          const matched = [...detEl.querySelectorAll(hSel)].filter((he) => he.offsetParent && !he.matches(NOISE_EL_SEL) && !he.closest(NOISE_EL_SEL));
+          // Prefer innermost leaf elements so outer title rows containing "<button>Favorite</button>" or "<span>Common</span>" don't hijack the name!
+          const leaves = matched.filter((he) => !matched.some((o) => o !== he && he.contains(o)));
+          for (const he of (leaves.length ? leaves : matched)) {
+            const cleanText = textWithoutNoise(he);
+            for (const ln of cleanText.split(/\n/)) {
+              const rawLn = ln.replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆⭐♥❤✓✔]/g, '').trim();
+              if (!rawLn) continue;
+              if (MYSTERY_RE.test(rawLn) || /\?{2,}/.test(rawLn)) { rawDomHead = rawLn; break; }
+              const cc = cleanNameCand(rawLn);
+              if (isValidMonName(cc) && !isChallengeHeading(cc)) { rawDomHead = cc; break; }
+            }
+            if (rawDomHead) break;
+          }
+          if (rawDomHead) break;
+        }
+      }
+      const rawLine0 = (lines[0] || '').replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆⭐♥❤✓✔]/g, '').trim();
+      const detHasQ = MYSTERY_RE.test(rawDomHead) || MYSTERY_RE.test(rawLine0) || /\?{2,}/.test(rawDomHead) || /\?{2,}/.test(rawLine0) || lines.slice(0, 2).some((l) => MYSTERY_RE.test(l.replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆⭐♥❤✓✔]/g, '').trim()));
       const headDomCand = cleanNameCand(rawDomHead);
-      const hasValidHeadDom = !detHasQ && headDomCand.length >= 2 && headDomCand.length <= 28 && !/^\d/.test(headDomCand) && !LEAGUE_UI_SKIP.test(headDomCand) && headDomCand.split(/\s+/).length <= 3;
+      const hasValidHeadDom = !detHasQ && isValidMonName(headDomCand);
       const detIsMystery = detHasQ || (!!clickedInfo?.isMystery && !hasValidHeadDom);
       const headDom = !detIsMystery && hasValidHeadDom ? headDomCand : '';
       const isChallengeSentence = (s) => s.split(/\s+/).length > 3 || /\b(?:unlock|challenge|deal|heal|recover|defeat|kill|win|clear|complete|survive|catch|capture|fuse|evolve|level|reach|collect|spend|earn|play|run|runs|damage|gold|coin|partner|member|more)\b/i.test(s);
-      const firstNonUi = !detIsMystery ? (lines.map(cleanNameCand).find((l) => l.length >= 2 && l.length <= 28 && !/^\d/.test(l) && !LEAGUE_UI_SKIP.test(l) && !isChallengeSentence(l) && STARTS_CAP_RE.test(l)) || '') : '';
+      const cleanDetLines = detEl ? textWithoutNoise(detEl).split(/\n/).map((l) => l.trim()).filter(Boolean) : lines;
+      const firstNonUi = !detIsMystery ? (cleanDetLines.map(cleanNameCand).find((l) => isValidMonName(l) && !isChallengeSentence(l) && STARTS_CAP_RE.test(l)) || '') : '';
       let head = headDom || clickedInfo?.name || firstNonUi;
       const reqLines = lines.filter((l) => {
         const cl = cleanKeepQ(l);
@@ -2578,26 +2733,59 @@
       const cur = pm ? +pm[1].replace(/,/g, '') : clickedInfo?.cur;
       const max = pm ? +pm[2].replace(/,/g, '') : clickedInfo?.max;
       const types = ELEM_TYPES.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(det));
-      const eligible = /ready to catch|eligible|encounter.*catch|可捕捉/i.test(det) || !!clickedInfo?.eligible || (max > 0 && cur >= max && (detIsMystery || !!clickedInfo?.locked || /locked|to unlock|challenge|🔒/i.test(det)));
-      const isLockedDet = !eligible && (detIsMystery || !!clickedInfo?.locked || det.includes('🔒') || /\blocked\b|not unlocked|to unlock|unlock by|unlock:|bloqueado|未解锁/i.test(det) || (!!reqLine && max > 0 && cur < max));
+      const cardLooksUnlocked = !!clickedInfo && !clickedInfo.locked && !clickedInfo.eligible && !clickedInfo.isMystery;
+      const detExplicitLocked = /\b(?:not in your league|isn'?t in your league|not yet unlocked|not unlocked)\b|bloqueado|未解锁/i.test(det)
+        || lines.slice(0, 2).some((l) => /^\s*(?:🔒\s*)?locked\s*$/i.test(l));
+      const detExplicitUnlocked = /\b(?:in your league|best run|wins?:|select partner|selected|active partner|build plan|play with|mastery|starter)\b/i.test(det)
+        || (/\bunlocked\b/i.test(det) && !/\b(?:not|not yet|to)\s+unlocked?\b/i.test(det));
+      const detExplicitEligible = /ready to catch|eligible|encounter.*catch|可捕捉/i.test(det);
+      let eligible = false, isLockedDet = false;
+      if (cardLooksUnlocked && !detExplicitLocked && !detExplicitEligible) {
+        // Full-color unlocked grid card: do NOT let a locked Shiny / Mega / Move / completed challenge counter flip it to locked or eligible!
+        eligible = false;
+        isLockedDet = false;
+      } else if (detExplicitUnlocked && !detExplicitLocked && !detIsMystery && !clickedInfo?.locked) {
+        eligible = false;
+        isLockedDet = false;
+      } else {
+        eligible = detExplicitEligible || !!clickedInfo?.eligible || (max > 0 && cur >= max && (detIsMystery || !!clickedInfo?.locked || detExplicitLocked));
+        isLockedDet = !eligible && (detIsMystery || !!clickedInfo?.locked || detExplicitLocked || det.includes('🔒') || /\blocked\b|to unlock|unlock by|unlock:/i.test(det) || (!!reqLine && max > 0 && cur < max));
+      }
       const isUnlockedDet = !isLockedDet && !eligible;
       const isShinyDet = /shiny\s*(?:unlocked|owned|caught)|✨/i.test(det) || !!clickedInfo?.shiny;
 
       // Give EVERY "???" mystery card its own guaranteed-unique entry (keyed by Dex # or grid slot so multiple "???" cards NEVER collapse into one!)
       const dexNum = extractDexNum(det) || clickedInfo?.dexNum || '';
-      let monId = clickedInfo?.id || head;
+      let monId = clickedInfo?.datasetId || head || clickedInfo?.id;
       if (!head && (detIsMystery || clickedInfo?.isMystery || isLockedDet || clickedIdx > 0)) {
         const slotTag = dexNum ? `#${dexNum}` : (clickedIdx ? `#${clickedIdx}` : '');
-        monId = dexNum ? `mysterydex${dexNum}` : (clickedIdx ? `mysteryslot${clickedIdx}` : '');
-        head = slotTag ? `??? ${slotTag}` : '???';
+        if (isUnlockedDet && clickedIdx > 0) {
+          // Unlocked card whose name wasn't read: preserve its unlocked count instead of dropping or locking it!
+          monId = `monSlot${clickedIdx}`;
+          head = clickedInfo?.imgFile ? titleCase(clickedInfo.imgFile) : `Mon ${slotTag}`;
+          if (scanStats) scanStats.dropped++;
+        } else {
+          monId = dexNum ? `mysterydex${dexNum}` : (clickedIdx ? `mysteryslot${clickedIdx}` : '');
+          head = slotTag ? `??? ${slotTag}` : '???';
+        }
       }
 
-      if (monId && head && head.length >= 2 && head.length <= 32 && !LEAGUE_UI_SKIP.test(head)) {
-        // If clicking a silhouette card revealed its real Pokémon name, remove its temporary slot/dex mystery placeholder so counts stay 1-to-1!
-        if (!String(monId).startsWith('mystery')) {
-          if (clickedIdx) delete cache.mons[`mysteryslot${clickedIdx}`];
-          if (dexNum) delete cache.mons[`mysterydex${dexNum}`];
+      if (monId && head && head.length >= 2 && head.length <= 36 && !LEAGUE_UI_SKIP.test(head)) {
+        let finalKey = normId(monId);
+        // Never silently overwrite another distinct card in the same League grid (e.g. regional/alternate forms like Alolan Vulpix or Galarian Meowth!)
+        if (scannedKeys && finalKey && scannedKeys.has(finalKey)) {
+          const formM = /\b(alolan|galarian|hisuian|paldean|mega\s*[xy]?|gmax|origin|therian|zen|dusk|dawn|midnight|midday|low\s*key|amped|male|female|attack|defense|speed|heat|wash|frost|fan|mow)\b/i.exec(`${det} ${clickedInfo?.raw || ''} ${clickedInfo?.imgFile || ''}`);
+          const formTag = formM ? titleCase(formM[1]) : '';
+          const altId = formTag ? `${monId}_${formTag}` : (clickedInfo?.imgFile && normId(clickedInfo.imgFile) !== finalKey ? clickedInfo.imgFile : `${monId}_${clickedIdx}`);
+          const altKey = normId(altId);
+          monId = (altKey && !scannedKeys.has(altKey)) ? altId : `${monId}_${clickedIdx}`;
+          finalKey = normId(monId);
+          if (formTag && !new RegExp(formTag, 'i').test(head)) head = `${head} (${formTag})`;
+          if (scanStats) scanStats.dupes.push(head);
         }
+        // Prevent any slot/dex double-counting when a card resolves to a Dex # or real Pokémon name
+        if (clickedIdx && finalKey !== `mysteryslot${clickedIdx}`) delete cache.mons[`mysteryslot${clickedIdx}`];
+        if (!finalKey.startsWith('mystery') && dexNum) delete cache.mons[`mysterydex${dexNum}`];
         const patch = {
           id: monId,
           name: head,
@@ -2611,6 +2799,9 @@
         };
         if (reqLine) patch.reqText = reqLine.slice(0, 240);
         if (upsertMon(cache, patch)) hits++;
+        if (scannedKeys && finalKey) scannedKeys.add(finalKey);
+      } else if (clickedCard && scanStats) {
+        scanStats.dropped++;
       }
     }
     return hits;
@@ -6016,15 +6207,24 @@
           if (!allCards.length) { afterLeague(); return; }
           // Clear previous mystery* placeholders so every live "???" slot is rebuilt 1-to-1 with zero stale duplicates
           for (const mk of Object.keys(cache.mons || {})) { if (mk.startsWith('mystery')) delete cache.mons[mk]; }
-          try { harvestLeagueDOM(cache); } catch {}
           // Scan ALL League cards (unlocked + catchable + locked + "???", no 40-card cap!) so total counts & challenges are 100% accurate
           const origSelected = allCards.find((c) => isElemActive(c));
           const queue = allCards;
+          const scannedKeys = new Set();
+          const scanStats = { dupes: [], dropped: 0 };
           let li = 0;
           const stepL = () => {
             if (!alive() || li >= queue.length) {
+              if (li >= queue.length && scannedKeys.size >= 4) {
+                // Reconcile 1-to-1 with the live League grid: remove stale/phantom entries not present in the scan
+                for (const k of Object.keys(cache.mons || {})) { if (!scannedKeys.has(k)) delete cache.mons[k]; }
+                cache.leagueExact = true;
+              }
               if (origSelected && origSelected.isConnected) { try { origSelected.click(); } catch {} }
               saveLeagueCache(cache); render();
+              const allM = Object.values(cache.mons || {});
+              const unlM = allM.filter((m) => m.unlocked).length;
+              log(`League scan: ${unlM}/${allM.length} unlocked (${queue.length} cards${scanStats.dupes.length ? ` · ${scanStats.dupes.length} forms` : ''}${scanStats.dropped ? ` · ${scanStats.dropped} fallback` : ''})`);
               afterLeague();
               return;
             }
@@ -6038,7 +6238,7 @@
             } catch {}
             setTimeout(() => {
               if (!alive()) return;
-              try { harvestLeagueDOM(cache, snap, card, li); } catch {}
+              try { harvestLeagueDOM(cache, snap, card, li, scannedKeys, scanStats); } catch {}
               if (li % 5 === 0) render();
               setTimeout(stepL, 35);
             }, 75);
@@ -6198,10 +6398,9 @@
     const runLeagueAutoScan = () => {
       if (scanning === 'league') { scanning = null; render(); return; }
       if (scanning) return;
-      harvestSaveAndBundle(cache);
-      harvestLeagueDOM(cache);
       const allCards = findLeagueCardsDOM();
       if (!allCards.length) {
+        harvestSaveAndBundle(cache);
         saveLeagueCache(cache);
         render();
         log('Open "The League" screen first to Auto-Scan League');
@@ -6210,18 +6409,37 @@
       // Clear previous mystery* placeholders so every live "???" slot is rebuilt 1-to-1 with zero stale duplicates
       for (const mk of Object.keys(cache.mons || {})) { if (mk.startsWith('mystery')) delete cache.mons[mk]; }
       const origSelected = allCards.find((c) => isElemActive(c));
+      // Detect if a restrictive filter tab (Locked / Unlocked / Shiny / Kanto...) is currently active instead of "All"
+      const isFilteredView = (() => {
+        try {
+          const btns = [...document.querySelectorAll('button, [role="tab"]')].filter((b) => b.offsetParent && !b.closest('#pb-bot, #pb-league'));
+          const allBtn = btns.find((b) => /^(all|todos|todas|全部)(\s*[\(\[]?\d+[\)\]]?)?$/i.test((b.innerText || '').trim()));
+          const subActive = btns.find((b) => /^(locked|unlocked|shiny|shinies|eligible|catchable|kanto|johto|hoenn|sinnoh)(\s*[\(\[]?\d+[\)\]]?)?$/i.test((b.innerText || '').trim()) && isElemActive(b));
+          return !!subActive && (!allBtn || !isElemActive(allBtn));
+        } catch { return false; }
+      })();
       // Click ALL League cards (unlocked + catchable + locked) so every sprite tile & detail panel is read accurately!
       const queue = allCards;
+      const scannedKeys = new Set();
+      const scanStats = { dupes: [], dropped: 0 };
       scanning = 'league';
       let idx = 0;
       render();
       const step = () => {
         if (scanning !== 'league' || idx >= queue.length || el.style.display === 'none') {
+          const finishedAll = idx >= queue.length;
           scanning = null;
+          if (finishedAll && scannedKeys.size >= 4 && !isFilteredView) {
+            // Reconcile 1-to-1 with the live League grid: remove stale/phantom entries not present in the scan
+            for (const k of Object.keys(cache.mons || {})) { if (!scannedKeys.has(k)) delete cache.mons[k]; }
+            cache.leagueExact = true;
+          }
           if (origSelected && origSelected.isConnected) { try { origSelected.click(); } catch {} }
           saveLeagueCache(cache);
           render();
-          log(`League Auto-Scan done (${idx}/${queue.length} cards → ${Object.keys(cache.mons).length} Pokémon)`);
+          const allM = Object.values(cache.mons || {});
+          const unlM = allM.filter((m) => m.unlocked).length;
+          log(`League Auto-Scan done (${unlM}/${allM.length} unlocked · ${idx}/${queue.length} cards${scanStats.dupes.length ? ` · ${scanStats.dupes.length} forms` : ''}${scanStats.dropped ? ` · ${scanStats.dropped} fallback` : ''})`);
           return;
         }
         const card = queue[idx++];
@@ -6233,7 +6451,7 @@
           }
         } catch {}
         setTimeout(() => {
-          try { harvestLeagueDOM(cache, snap, card, idx); } catch {}
+          try { harvestLeagueDOM(cache, snap, card, idx, scannedKeys, scanStats); } catch {}
           if (idx % 5 === 0) render();
           setTimeout(step, 35);
         }, 75);
