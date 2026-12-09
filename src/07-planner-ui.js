@@ -2397,8 +2397,11 @@
           return;
         }
         // Step 1: If a required move/fusion teacher Pokémon is still locked in League, unlock them first!
+        const buildMonKey = res.monKey || normId(res.monName || bld.partner || '');
+        const buildMonOwned = buildMonKey ? ld.owned.find((m) => normId(m.id || m.name) === buildMonKey) : null;
+        const buildMonName = buildMonOwned?.name || res.monName || bld.partner || '';
         const bldPct = blk.items.length ? Math.round(((blk.items.length - blk.missing.length) / blk.items.length) * 100) : 0;
-        const bldGoalLabel = `🔧 ${res.monName || bld.partner} · ${bld.name} (${blk.items.length - blk.missing.length}/${blk.items.length})`;
+        const bldGoalLabel = `🔧 ${buildMonName || bld.partner} · ${bld.name} (${blk.items.length - blk.missing.length}/${blk.items.length})`;
         const nextLeagueBlk = blk.leagueBlockers[0] || null;
         if (nextLeagueBlk) {
           const rm = buildRoadmap({ kind: 'unlock_mon', key: nextLeagueBlk.key, label: `🔓 ${nextLeagueBlk.name}` }, ld);
@@ -2411,15 +2414,24 @@
           const bMap = nx?.tunePayload?.map || nx?.catchMap || nx?.rec?.bestMap || nx?.ch?.p?.reqMap || parsed?.reqMap || '';
           const bDiff = nx?.tunePayload?.diff || nx?.rec?.bestDiff || nx?.ch?.p?.reqDiff || parsed?.reqDiff || '';
           const eqPool = nx?.equalMons?.length ? nx.equalMons : [nx?.playMon || ld.recommendations[0]?.mon.name].filter(Boolean);
-          const partnerName = resolveRunPick(eqPool, nx?.playMon || ld.recommendations[0]?.mon.name || '', true);
+          // Prefer the build's own Pokémon whenever it is eligible for the teacher's challenge; otherwise use the teacher's required League partner!
+          const buildCanDoStep = !!(buildMonName && (
+            eqPool.some((n) => normId(n) === buildMonKey)
+            || (buildMonOwned && nx?.ch && ld.monFit(buildMonOwned, nx.ch).pts > 0)
+            || !(nx?.ch?.p?.reqPartners?.length)
+          ));
+          const partnerName = buildCanDoStep
+            ? buildMonName
+            : (eqPool[0] || nx?.playMon || buildMonName || ld.recommendations[0]?.mon.name || '');
           if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, partner: partnerName || nx.tunePayload.partner, equalPartners: eqPool, map: bMap, diff: bDiff, goalLabel: bldGoalLabel, goalPct: bldPct, targets: bTargets }, syncBot);
           state.autoPlanTarget = {
             mode: 'build',
             partner: partnerName,
             equalPartners: eqPool,
+            forceSelectStarter: true,
             map: bMap,
             diff: bDiff,
-            buildPlanName: pickBuildPlanNameFor(partnerName),
+            buildPlanName: (normId(partnerName) === buildMonKey) ? (bld.name || '') : pickBuildPlanNameFor(partnerName),
             goalLabel: bldGoalLabel,
             goalPct: bldPct,
             title: `Unlock ${nextLeagueBlk.name}${nextLeagueBlk.items.length ? ` (for ${nextLeagueBlk.items[0]})` : ''}`,
@@ -2427,13 +2439,17 @@
           syncActiveBuildItems(partnerName);
           log(`Auto-Run (Build): Play ${state.autoPlanTarget.partner || 'Current'} → ${state.autoPlanTarget.title}`);
         } else {
-          // Step 2: Farm Stardust (and auto-buy build Lab items between runs if Auto-Lab is enabled)
+          // Step 2: Farm Stardust playing the build's own Pokémon (and auto-buy build Lab items between runs if Auto-Lab is enabled)
           const ad = analyzeAchievements(cache, ld);
-          const topItem = ad.doable[0] || null;
-          const topRun = ad.dustRuns[0] || null;
+          const buildDustRun = buildMonKey ? ad.dustRuns.find((r) => r.key === buildMonKey) : null;
+          const topItem = buildDustRun?.matched?.[0]?.it
+            || (buildMonKey ? ad.doable.find((it) => it.bestMons?.some((m) => normId(m.id || m.name) === buildMonKey)) : null)
+            || ad.doable[0]
+            || null;
+          const topRun = buildDustRun || ad.dustRuns[0] || null;
           startStardustGrind(ld, ad, syncBot, topItem);
-          const eqPool = topItem?.bestMons?.length ? topItem.bestMons.map((m) => m.name) : (topRun?.equalMons?.length ? topRun.equalMons : [topItem?.bestMon?.name || topRun?.mon?.name || res.monName || ld.owned[0]?.name].filter(Boolean));
-          const partnerName = resolveRunPick(eqPool, topItem?.bestMon?.name || topRun?.mon?.name || res.monName || ld.owned[0]?.name || '', true);
+          const partnerName = buildMonName || topItem?.bestMon?.name || topRun?.mon?.name || ld.owned[0]?.name || '';
+          const eqPool = partnerName ? [partnerName] : [];
           if (cfg.leagueTarget) {
             cfg.leagueTarget.goalLabel = bldGoalLabel;
             cfg.leagueTarget.goalPct = bldPct;
@@ -2451,9 +2467,10 @@
             mode: 'build',
             partner: partnerName,
             equalPartners: eqPool,
+            forceSelectStarter: true,
             map: topItem?.p.reqMap || '',
             diff: topItem?.p.reqDiff || '',
-            buildPlanName: (normId(partnerName) === (res.monKey || normId(bld.partner || ''))) ? (bld.name || '') : pickBuildPlanNameFor(partnerName),
+            buildPlanName: (normId(partnerName) === buildMonKey) ? (bld.name || '') : pickBuildPlanNameFor(partnerName),
             goalLabel: bldGoalLabel,
             goalPct: bldPct,
             title: `Farm Dust (${blk.missing.length} left${blk.totalLabDust ? ` · ${blk.totalLabDust.toLocaleString()} Dust` : ''})`,

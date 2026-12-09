@@ -1192,7 +1192,7 @@
           return;
         }
         const plan = cfg.autoPlan ? state.autoPlanTarget : null;
-        const keepPick = (cfg.runPickMode || 'auto') === 'keep';
+        const keepPick = (cfg.runPickMode || 'auto') === 'keep' && !plan?.forceSelectStarter;
         const wantStarter = (!keepPick && plan?.partner && !/any\s*(unlocked\s*)?partner/i.test(plan.partner)) ? plan.partner : '';
         const wantStarterKey = wantStarter ? normId(wantStarter) : '';
         // Open The League the exact same way League Scan does, select the planner's Pokémon, then continue into Classic
