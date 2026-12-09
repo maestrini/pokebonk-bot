@@ -4461,7 +4461,6 @@
     let cache = loadLeagueCache();
     harvestSaveAndBundle(cache);
     harvestAchSaveAndBundle(cache);
-    harvestBuildsFromSave(cache);
     saveLeagueCache(cache);
     let scanning = null;                         // null | 'league' | 'ach' | 'builds' | 'all'
     let scanStage = '';                          // Current stage label during Scan All Screens
@@ -5794,8 +5793,8 @@
     };
     state.buyNextLab = buyNextLab;
     state.refreshPlannerCache = () => {
-      harvestSaveAndBundle(cache); harvestAchSaveAndBundle(cache); harvestBuildsFromSave(cache);
-      harvestLeagueDOM(cache); harvestAchDOM(cache); harvestLabDOM(cache); harvestBuildsDOM(cache);
+      harvestSaveAndBundle(cache); harvestAchSaveAndBundle(cache);
+      harvestLeagueDOM(cache); harvestAchDOM(cache); harvestLabDOM(cache);
       saveLeagueCache(cache);
     };
 
@@ -6685,7 +6684,7 @@
                       : `Loaded: ${data.allMons.length} Pokémon · ${Object.keys(cache.achs || {}).length} Ach. · ${Object.keys(cache.builds || {}).length} Builds · ${Object.keys(cache.lab || {}).length} Lab.`;
     };
 
-    // Instant auto-scan whenever Achievements, The League, Builds, or Lab opens (debounced MutationObserver, menu-only)
+    // Instant auto-scan whenever Achievements, The League, or Lab opens (debounced MutationObserver, menu-only; Builds are manual-scan only)
     let mutTimer = null, lastAchToast = 0;
     const obs = new MutationObserver(() => {
       if (scanning || el.style.display === 'none') return;
@@ -6696,16 +6695,14 @@
         try {
           const ah = harvestAchDOM(cache);
           const lh = harvestLeagueDOM(cache);
-          const bh = harvestBuildsDOM(cache);
           const uh = harvestLabDOM(cache);
-          if (ah || lh || bh || uh) {
+          if (ah || lh || uh) {
             saveLeagueCache(cache);
             render();
             const tNow = performance.now();
             if (tNow - lastAchToast > 3000) {
               lastAchToast = tNow;
               if (ah) log(`Auto-scanned ${ah} achievement(s)`);
-              else if (bh) log(`Auto-scanned ${bh} build(s)`);
               else if (uh) log(`Auto-scanned ${uh} Lab upgrade(s)`);
               else if (lh) log(`Auto-scanned ${lh} League entry(s)`);
             }
@@ -6725,10 +6722,8 @@
       cache = loadLeagueCache();
       harvestSaveAndBundle(cache);
       harvestAchSaveAndBundle(cache);
-      harvestBuildsFromSave(cache);
       harvestLeagueDOM(cache);
       harvestAchDOM(cache);
-      harvestBuildsDOM(cache);
       harvestLabDOM(cache);
       saveLeagueCache(cache);
       render();
@@ -6774,7 +6769,6 @@
           if (vis) {
             harvestSaveAndBundle(cache);
             harvestAchSaveAndBundle(cache);
-            harvestBuildsFromSave(cache);
             saveLeagueCache(cache);
             // Auto-rotate Stardust Grind target if the active achievement just finished!
             if (cfg.goalMode === 'stardust' && cfg.leagueTarget?.achKey) {
@@ -6791,8 +6785,8 @@
       },
       passiveTick: () => {
         if (scanning) return;
-        const h1 = harvestSaveAndBundle(cache) + harvestAchSaveAndBundle(cache) + harvestBuildsFromSave(cache);
-        const h2 = harvestLeagueDOM(cache) + harvestAchDOM(cache) + harvestLabDOM(cache) + harvestBuildsDOM(cache);
+        const h1 = harvestSaveAndBundle(cache) + harvestAchSaveAndBundle(cache);
+        const h2 = harvestLeagueDOM(cache) + harvestAchDOM(cache) + harvestLabDOM(cache);
         if (h1 || h2) {
           saveLeagueCache(cache);
           if (cfg.goalMode === 'stardust' && cfg.leagueTarget?.achKey) {
