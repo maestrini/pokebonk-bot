@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PokéBonk Background AFK Helper (AFK Auto-Player)
 // @namespace    pokebonk-afk
-// @version 2.8.5
-// @description  Prevents auto-pause on tab switch, runs continuously in background, auto WASD circling + main menu auto-start + auto modal handling + save 3 incense & press X for Fused Rift; picks cards by Plan > Fav > Rarity, relics always highest rarity; v2.7.6 deep decisions + v2.7.7 pickup/catch/gold gate + v2.7.8 catch fix + v2.7.9 auto highest difficulty; F8 toggle, F9 hide/show panel. Active only on pokebonk.com.
+// @version 2.8.6
+// @description  Prevents auto-pause on tab switch, runs continuously in background, auto WASD circling + main menu auto-start + auto modal handling + save 3 incense & press X for Fused Rift; picks cards/relics/shop by Plan > Fav > Goal > Prio > Rarity (skips shop in Gold Hoarder mode); F8 toggle, F9 hide/show panel, F2 collapse/expand. Active only on pokebonk.com.
 // @author       ZCode
 // @match        https://pokebonk.com/*
 // @match        https://*.pokebonk.com/*
@@ -22,7 +22,7 @@
  * ============================================================ */
 function PB_AFK_CORE() {
   'use strict';
-  var PB_AFK_VERSION = "2.8.5"; // Synced with userscript @version / extension manifest (verified by build.js)
+  var PB_AFK_VERSION = "2.8.6"; // Synced with userscript @version / extension manifest (verified by build.js)
   if (window.__pbg_run) return;
   window.__pbg_run = true;
 
@@ -38,7 +38,8 @@ function PB_AFK_CORE() {
     interactMode: 'tap', interactEvery: 1500,           // Interact E: pick up / activate / catch
     interactPick: 1,                                    // Modal item index to pick (1-4; falls back to 1 -> Esc)
     pickMode: 'quality',                                // Modal pick mode: quality = highest rarity / index = fixed slot
-    usePlan: true,                                      // v2.7.4: pick cards by Plan > Fav > Priority Stats > Rarity (DOM: .bp-on/.bp-badge.fav/.fh-line.planned); relics always pick highest rarity
+    usePlan: true,                                      // v2.7.4: pick cards & relics by Plan > Fav > Goal > Priority Stats > Rarity
+    goalMode: 'auto',                                   // v2.8.6: In-run goal bias: auto | heal | gold | catch | fusion | clear | off (gold skips Meowth Shop)
     prioStats: [],                                      // Priority stats to boost in card/shop picking (e.g. ['luck', 'xpGain'])
     allowCurse: false,                                  // Allow Difficulty/Curse cards without penalty
     skillFirst: true,                                   // New moves first: pick "new move" cards on level-up until move slots are full, then resume rarity priority
@@ -124,6 +125,16 @@ function PB_AFK_CORE() {
       }
     }
     return false;
+  }
+  function goalBonusText(text) {
+    var gm = settings.goalMode || 'auto';
+    if (!text || gm === 'off' || gm === 'auto') return 0;
+    if (gm === 'heal' && /heal|regen|lifesteal|overheal|max\s*hp|curar|vida|恢复|生命/i.test(text)) return 3200;
+    if (gm === 'gold' && /\bgold\b|coin|luck|oro|suerte|金币|幸运/i.test(text)) return 3200;
+    if (gm === 'catch' && /\bluck\b|catch|capture|shiny|suerte|幸运|捕获/i.test(text)) return 3200;
+    if (gm === 'fusion' && /\bxp\b|\bexp\b|fusion|经验|融合/i.test(text)) return 2400;
+    if (gm === 'clear' && /damage|attack\s*speed|crit|area|projectile|max\s*hp|armor|daño|伤害|护甲/i.test(text)) return 1600;
+    return 0;
   }
 
   /* ---------------- 1. Background rAF Relay (Web Worker Driven) ----------------
@@ -989,7 +1000,9 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       if (rlTop && rlTop.offsetParent !== null) {
         function rlTierTop(el) {
           var mm = /\br([0-4])\b/.exec(el.className || '');
-          return mm ? +mm[1] : -1;
+          var base = mm ? +mm[1] : -1;
+          var planBoost = (settings.usePlan && (el.classList.contains('bp-on') || !!el.querySelector('.bp-badge:not(.fav)'))) ? 10 : 0;
+          return base + planBoost;
         }
         var swapsTop = [].slice.call(rlTop.querySelectorAll('.rl-card.rl-swap'));
         if (swapsTop.length) {
@@ -1038,10 +1051,15 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       var shopExit = null;
       try { shopExit = mEl.querySelector('.shop-exit'); } catch (e) {}
       if (shopExit) {
-        // Smarter Meowth Shop: buy best affordable card (Plan > Fav > Priority Stat > Rarity) unless Hypno/forget modal
+        // Smarter Meowth Shop: skip spending in Gold Hoarder mode; otherwise buy best affordable card (Plan > Fav > Priority Stat > Goal > Rarity)
         try {
           var mTxt = (mEl.textContent || '').slice(0, 400);
           var isForget = /forget|olvidar|遗忘|忘却|hypno|引梦貘人/i.test(mTxt);
+          if (!isForget && settings.goalMode === 'gold') {
+            pbToastOnce('shopSkipGold', 5000, '🛍 Shop: skipped (Gold Hoarder)', '#ffd23f');
+            try { shopExit.click(); } catch (e) {}
+            return;
+          }
           if (!isForget) {
             var shopCards = [].slice.call(mEl.querySelectorAll('.card')).filter(function (c) {
               return !cardFull(c) && !!c.querySelector('.price.ok');
@@ -1059,6 +1077,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
                   if (sFav) scScore = Math.max(scScore, 10000) + 500;
                 }
                 if (prioTextMatch(scTxt)) scScore += 4500;
+                scScore += goalBonusText(scTxt);
                 var sRar = sc.querySelector('.top .rar') || sc.querySelector('.top');
                 var sTier = rarityTier(sRar ? sRar.textContent : '');
                 if (sTier == null) {
@@ -1167,7 +1186,9 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         // v2.7.5: Relic selection is decoupled from card selection — always highest r0-r4 rarity.
         function rlTier(el) {
           var m = /\br([0-4])\b/.exec(el.className || '');
-          return m ? +m[1] : -1;
+          var base = m ? +m[1] : -1;
+          var planBoost = (settings.usePlan && (el.classList.contains('bp-on') || !!el.querySelector('.bp-badge:not(.fav)'))) ? 10 : 0;
+          return base + planBoost;
         }
         // Replace phase: .rl-swap shows equipped relics -> click lowest rarity to replace
         var swaps = [].slice.call(rlWrap.querySelectorAll('.rl-card.rl-swap'));
@@ -1303,6 +1324,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
               if (favBadge) bonus = Math.max(bonus, 10000) + 500; // Favorites also win ties among planned cards
             }
             if (prioTextMatch(cardTxt)) bonus += 4500;
+            bonus += goalBonusText(cardTxt);
             if (!curseAllowed() && CURSE_TEXT_RE.test(cardTxt)) bonus -= 2000;
             var score = tier * 100 + bonus;
             scoreCount++;
@@ -1330,6 +1352,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
             if (gc.querySelector('.bp-badge.fav')) gScore = Math.max(gScore, 10000) + 500;
           }
           if (prioTextMatch(gTxt)) gScore += 4500;
+          gScore += goalBonusText(gTxt);
           if (!curseAllowed() && CURSE_TEXT_RE.test(gTxt)) gScore -= 2000;
           if (gScore > gBest) { gBest = gScore; gIdx = gq; }
         }
@@ -1953,6 +1976,16 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     } else if (e.code === 'F9' && !e.repeat) {
       e.preventDefault(); e.stopPropagation();
       setPanelVisible(!settings.panelVisible);
+    } else if (e.code === 'F2' && !e.repeat && panelEl) {
+      e.preventDefault(); e.stopPropagation();
+      var bodyEl = panelEl.querySelector('.pb-body');
+      var mBtn = panelEl.querySelector('.pb-min');
+      if (bodyEl) {
+        var isHidden = bodyEl.style.display === 'none';
+        bodyEl.style.display = isHidden ? '' : 'none';
+        settings.collapsed = !isHidden; save();
+        if (mBtn) mBtn.textContent = isHidden ? '—' : '+';
+      }
     }
   }, true);
 
@@ -2214,7 +2247,8 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       } },
       { key: 'auto', name: 'Modals & Automation', defOpen: false, build: function (b) {
         b.appendChild(selRow('Modal Pick', 'pickMode', [['quality', 'Highest Rarity'], ['index', 'By Index']]));
-        b.appendChild(checkRow('Cards: Plan > Fav > Prio > Rarity', 'usePlan'));
+        b.appendChild(selRow('Goal Mode', 'goalMode', [['auto', 'Auto (Default)'], ['heal', 'Sustain / Heal'], ['gold', 'Gold Hoarder (No Shop)'], ['catch', 'Catch & Shiny'], ['fusion', 'Fusion / XP'], ['clear', 'Boss / DPS Clear'], ['off', 'Off']]));
+        b.appendChild(checkRow('Cards & Relics: Plan > Fav > Goal > Prio', 'usePlan'));
         var prioLb = document.createElement('div'); prioLb.className = 'pb-lb'; prioLb.style.fontSize = '11px'; prioLb.textContent = 'Priority Stats (boosted on cards & shop):';
         b.appendChild(prioLb);
         var chips = document.createElement('div'); chips.className = 'pb-chips';
@@ -2286,7 +2320,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     });
 
     var tip = document.createElement('div'); tip.className = 'pb-tip';
-    tip.textContent = 'v' + PB_AFK_VERSION + ' · F8 Start/Stop · F9 Show/Hide · pokebonk.com only';
+    tip.textContent = 'v' + PB_AFK_VERSION + ' · F8 Start/Stop · F9 Show/Hide · F2 Collapse · pokebonk.com only';
     // v2.5.4: If settings.enabled was persisted as true from the previous session,
     // reset and invoke startAutomation() so the engine and timers initialize properly.
     if (settings.enabled) { try { settings.enabled = false; startAutomation(); } catch (e) {} }

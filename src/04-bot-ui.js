@@ -1,0 +1,354 @@
+  // ==================== Panel UI ====================
+  const TOGGLES = [                              // [Section, [[settingKey, label, hotkey], ...]]
+    ['Movement', [['autoMove', 'Auto-move + loot', 'F8'], ['autoDodge', 'Dash when surrounded'], ['autoJump', 'Auto-jump (anti-stuck)', 'F6']]],
+    ['Priority Loot', [['getMeta', 'Meta resources (Bonk, leads)'], ['getMons', 'Catch weakened Pokémon'], ['freeCage', 'Free caged Pokémon (paid)'],
+      ['openFree', 'Free Poké Balls'], ['getLoot', 'Coins / Items / XP'], ['openPaid', 'Paid Poké Balls (if affordable)']]],
+    ['Interactables', [['useMisc', 'Magnemite / Berries / Rocks / Altars'], ['risky', 'Cursed Altar / Ball / Rhydon (risky)'], ['usePurpleAltars', 'Purple / Golden / Gengar altars'],
+      ['useNpc', 'Shop / Ditto / Dojo / Bill etc.'], ['shopMultiBuy', 'Shop: buy multiple items'], ['rifts', 'Rift automation (open & enter)'], ['saveIncense3', 'Save 3 incense for Fused Rifts'], ['bossAt3', 'Auto-summon stage boss'], ['portal', 'Enter portal when ready'], ['stayAtPortal', 'Stay at portal until low HP'], ['enterOvertime', 'Enter Overtime after Sanctuary']]],
+    ['Combat', [['fight', 'Fight to level up (approach & orbit)'], ['autoUlt', 'Auto Ultimate (R) on crowds'], ['autoForm', 'Auto Mega / Max Form (F)'], ['ultDive', 'Dive into crowd for Ult, then retreat'], ['clearMob', 'Clear large crowds (orbit edge)'], ['hunt', 'Hunt: capture / shiny / treasure / elite / boss']]],
+    ['Survival', [['flee', 'Flee + seek heal at low HP']]],
+    ['Choices', [['autoPick', 'Auto-pick level-up cards', 'F9'], ['usePlan', 'Prioritize Build Plan cards/items'], ['inRunCriteriaDraft', 'Boost cards for active challenge criteria'], ['allowCurse', 'Allow Difficulty / Curse cards'], ['autoReroll', 'Reroll if all 3 cards are junk'], ['autoBanish', 'Banish recurring junk cards'], ['autoItem', 'Auto-pick Poké Ball items'], ['autoBless', 'Auto-pick blessings'], ['autoModal', 'Auto-handle other modals']]],
+    ['Farming', [['autoRestart', 'Auto-start next run', 'F10'], ['autoDifficulty', 'Auto-select highest difficulty'], ['watchdog', 'Watchdog: auto-restart if stuck'], ['restartOnCatch', 'Auto-restart after catching Pokémon']]],
+  ];
+  const KIND_EN = { candy: 'Rare Candy', chestkey: 'Chest Key', coin: 'Coin', xp: 'XP', heal: 'Heal', magnet: 'Magnet', bomb: 'Bomb', repel: 'Repel',
+    bonk: 'Bonk', freechest: 'Great Ball', chest: 'Poké Ball', cage: 'Caged Pokémon', berry: 'Berry', rock: 'Rock', snorlax: 'Snorlax', altar: 'Altar',
+    challenge: 'Challenge Altar', boss: 'Summon Boss', shrine: 'Summon Boss', portal: 'Portal', cursed: 'Cursed Altar', cursedchest: 'Cursed Ball', greed: 'Gengar Altar', rhydon: 'Rhydon',
+    meowth: 'Meowth Shop', slots: 'Slots', ditto: 'Ditto', hypno: 'Hypno', porygon: 'Porygon', dojo: 'Dojo', nest: 'Nest', bill: 'Bill', fossil: 'Fossil' };
+  const cn = (k) => KIND_EN[k] || (k?.startsWith('tm-') ? 'TM' : k);
+
+  function panel() {
+    if (document.getElementById('pb-bot')) return;
+    const el = document.createElement('div');
+    el.id = 'pb-bot';
+    // Style: dark translucent card with sections and toggle switches; .on green = active, .off red = paused
+    el.innerHTML = `
+      <style>
+        #pb-bot{position:fixed;top:12px;right:12px;z-index:2147483647;width:260px;max-height:calc(100vh - 24px);overflow:auto;
+          background:rgba(18,20,28,.92);color:#e8eaf2;font:12.5px/1.45 system-ui,"Segoe UI",sans-serif;border-radius:10px;
+          box-shadow:0 6px 24px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.08);user-select:none}
+        #pb-bot .hd{display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:move;background:rgba(255,255,255,.04);border-radius:10px 10px 0 0}
+        #pb-bot .hd b{flex:1;font-size:13px}
+        #pb-bot .hd button{background:none;border:0;color:#aab;font-size:15px;cursor:pointer;padding:0 4px}
+        #pb-bot .st{margin:8px 10px 2px;padding:4px 8px;border-radius:6px;font-weight:600;text-align:center}
+        #pb-bot .on{background:#1d5e36;color:#c9f7d8}#pb-bot .off{background:#6b2525;color:#ffd6d6}
+        #pb-bot .tg{margin:2px 10px 4px;font-size:11.5px;color:#9aa1b8;text-align:center;min-height:16px}
+        #pb-bot .sec{padding:4px 10px 6px;border-top:1px solid rgba(255,255,255,.06)}
+        #pb-bot .sec h4{display:flex;align-items:center;justify-content:space-between;margin:4px 0 2px;font-size:11px;letter-spacing:.08em;color:#8f96b0;font-weight:600;cursor:pointer}
+        #pb-bot .sec h4:hover{color:#cfd5ec}
+        #pb-bot .sec h4 i{font-style:normal;font-size:10px;opacity:.75}
+        #pb-bot .sec.closed .sec-b{display:none}
+        #pb-bot .presets{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:2px 0 2px}
+        #pb-bot .pbtn{padding:3px 2px;border-radius:5px;background:#262a39;border:1px solid #444a5e;color:#cfd5ec;font-size:10.5px;text-align:center;cursor:pointer}
+        #pb-bot .pbtn:hover{background:#343b52;border-color:#687296}
+        #pb-bot .pbtn.rst{color:#ffb3b3;border-color:#6b3535}
+        #pb-bot .row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0;cursor:pointer}
+        #pb-bot .row kbd{font:10px monospace;color:#8f96b0;border:1px solid #444a5e;border-radius:3px;padding:0 3px;margin-left:4px}
+        #pb-bot .sw{position:relative;width:30px;height:16px;border-radius:8px;background:#3a3f52;flex:none;transition:background .15s}
+        #pb-bot .sw::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#cfd3e0;transition:left .15s}
+        #pb-bot .sw.y{background:#2f9e5a}#pb-bot .sw.y::after{left:16px;background:#fff}
+        #pb-bot select,#pb-bot input[type=number]{background:#262a39;color:#e8eaf2;border:1px solid #444a5e;border-radius:4px;padding:1px 4px;font:inherit}
+        #pb-bot input[type=number]{width:52px}
+        #pb-bot .stats{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px}
+        #pb-bot .stats span{color:#8f96b0}#pb-bot .stats b{float:right;color:#fff;font-weight:600}
+        #pb-bot .chips{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:4px}
+        #pb-bot .chip{padding:3px 4px;border-radius:5px;background:#262a39;border:1px solid #444a5e;color:#9aa1b8;font-size:11px;text-align:center;cursor:pointer;transition:all .12s}
+        #pb-bot .chip.y{background:#1d5e36;border-color:#2f9e5a;color:#eafff0;font-weight:600}
+        #pb-bot .log{font-size:11px;color:#9aa1b8;white-space:pre-line;min-height:14px}
+        #pb-bot .ap-stop{display:none;width:calc(100% - 20px);margin:4px 10px 2px;padding:5px 8px;border-radius:6px;border:1px solid #e05252;background:#8c2828;color:#ffe6e6;font:600 12px/1.25 system-ui;cursor:pointer;text-align:center}
+        #pb-bot .ap-stop:hover{background:#a83232}
+        #pb-bot .goal-hud{display:none;margin:4px 10px 4px;padding:5px 7px;border-radius:6px;background:rgba(46,74,122,.28);border:1px solid rgba(114,166,255,.32);font-size:11px;line-height:1.35}
+        #pb-bot .goal-hud .gh-t{font-weight:700;color:#cfe2ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-bot .goal-hud .gh-m{color:#9ab6e0;font-size:10.5px;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-bot .goal-hud .gh-tags{display:flex;flex-wrap:wrap;gap:3px;margin-top:3px}
+        #pb-bot .goal-hud .gh-tag{padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.08);color:#d7e7ff;font-size:10px}
+        #pb-bot.min .body{display:none}
+      </style>
+      <div class="hd"><b>PokéBonk Bot</b><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
+      <div class="st off" id="pb-st">Waiting for run to start...</div>
+      <button type="button" class="ap-stop" id="pb-stop-ap">⏹ Stop Auto-Run</button>
+      <div class="goal-hud" id="pb-goal-hud"></div>
+      <div class="tg" id="pb-tg"></div>
+      <div class="body">
+        <div class="sec" data-sec="Presets"><h4><span>Presets</span><i>▾</i></h4><div class="sec-b">
+          <div class="presets">
+            <button type="button" class="pbtn" data-pre="balanced" title="Balanced farming defaults">Balanced</button>
+            <button type="button" class="pbtn" data-pre="luck" title="Prioritize Luck/XP/Gold, allow Curse & Purple Altars">Luck</button>
+            <button type="button" class="pbtn" data-pre="rush" title="Immediate boss rush with DPS stats & 3 seals">Boss Rush</button>
+            <button type="button" class="pbtn rst" data-pre="reset" title="Reset all settings to defaults">Reset</button>
+          </div>
+        </div></div>
+        <div id="pb-toggles"></div>
+        <div class="sec" data-sec="Priority Stats"><h4><span>Priority Stats (Cards / Items / Shop)</span><i>▾</i></h4><div class="sec-b">
+          <div class="chips" id="pb-prio"></div>
+        </div></div>
+        <div class="sec" data-sec="Strategy"><h4><span>Strategy</span><i>▾</i></h4><div class="sec-b">
+          <label class="row">Ult: min enemies within 10m <input type="number" id="pb-ult" min="1" max="60"></label>
+          <label class="row">Clear mob: min within 15m <input type="number" id="pb-clr" min="5" max="200"></label>
+          <label class="row">Interactable boost (1-5) <input type="number" id="pb-iab" min="1" max="5"></label>
+          <label class="row">Combat priority (0-10) <input type="number" id="pb-fw" min="0" max="10"></label>
+          <label class="row">XP orb priority (0-10) <input type="number" id="pb-xpw" min="0" max="10"></label>
+          <label class="row">Flee below HP % <input type="number" id="pb-flee" min="5" max="90"></label>
+          <label class="row">Leave portal below HP % <input type="number" id="pb-plhp" min="5" max="95"></label>
+          <label class="row">Keep rerolls in reserve <input type="number" id="pb-kr" min="0" max="20"></label>
+          <label class="row">Keep banishes in reserve <input type="number" id="pb-kb" min="0" max="20"></label>
+          <label class="row">Watchdog: stuck min to restart <input type="number" id="pb-wd" min="1" max="30"></label>
+          <label class="row">Mega / Max Form <select id="pb-fmode">
+            <option value="smart">Boss + End/Swarm/Low HP</option><option value="boss">Boss only</option>
+            <option value="always">Whenever ready</option></select></label>
+          <label class="row">Slot machine <select id="pb-slots">
+            <option value="off">Off (save gold)</option><option value="single">Single spin</option>
+            <option value="x10">x10 multi-spin</option><option value="max">All-in (Máximo)</option></select></label>
+          <label class="row">Summon boss at <select id="pb-bmin">
+            <option value="10">Immediately</option><option value="5">5 min left</option>
+            <option value="4">4 min left</option><option value="3">3 min left</option>
+            <option value="2">2 min left</option><option value="1">1 min left</option></select></label>
+          <label class="row">Boss seals <select id="pb-seals">
+            <option value="0">0 seals</option><option value="1">1 seal</option>
+            <option value="2">2 seals</option><option value="3">3 seals</option></select></label>
+          <label class="row">Jump mode <select id="pb-jump">
+            <option value="always">Always jump</option><option value="stuck">Only when stuck</option></select></label>
+          <label class="row">Card preference <select id="pb-pref">
+            <option value="farm">Farm (Rarity + XP/Gold)</option><option value="rarity">Rarity only</option>
+            <option value="moves">Moves first</option><option value="stats">Stats first</option></select></label>
+          <label class="row">Next run delay (sec) <input type="number" id="pb-delay" min="0" max="60"></label>
+          <label class="row">Max runs (0 = unlimited) <input type="number" id="pb-max" min="0" max="999"></label>
+        </div></div>
+        <div class="sec" data-sec="Stats"><h4><span>Stats</span><i>▾</i></h4><div class="sec-b"><div class="stats" id="pb-stats"></div></div></div>
+        <div class="sec" data-sec="Log"><h4><span>Log</span><i>▾</i></h4><div class="sec-b"><div class="log" id="pb-log"></div></div></div>
+        <div class="sec" style="color:#8f96b0;font-size:11px">F1 Planner · F2 Bot · WASD/Arrows override anytime · Auto-pauses in Ranked/Co-op/Duel</div>
+      </div>`;
+    document.documentElement.appendChild(el);
+    const $ = (id) => el.querySelector('#' + id);
+
+    const sws = {};                              // settingKey -> toggle switch element
+    for (const [title, items] of TOGGLES) {      // Build collapsible toggle sections
+      const sec = document.createElement('div'); sec.className = 'sec'; sec.dataset.sec = title;
+      sec.innerHTML = `<h4><span>${title}</span><i>▾</i></h4><div class="sec-b"></div>`;
+      const secBody = sec.querySelector('.sec-b');
+      for (const [key, label, hot] of items) {
+        const row = document.createElement('div'); row.className = 'row';
+        row.innerHTML = `<span>${label}${hot ? `<kbd>${hot}</kbd>` : ''}</span><i class="sw"></i>`;
+        row.onclick = () => { cfg[key] = !cfg[key]; save(); sync(); };  // Toggle and save on click
+        sws[key] = row.querySelector('.sw');
+        secBody.appendChild(row);
+      }
+      $('pb-toggles').appendChild(sec);
+    }
+    // Wire collapsible headers for every section
+    if (!cfg.secClosed || typeof cfg.secClosed !== 'object') cfg.secClosed = {};
+    const bindSections = () => {
+      el.querySelectorAll('.sec[data-sec]').forEach((sec) => {
+        const key = sec.dataset.sec;
+        const hd4 = sec.querySelector('h4');
+        const arr = hd4?.querySelector('i');
+        const applySec = () => {
+          const closed = !!cfg.secClosed[key];
+          sec.classList.toggle('closed', closed);
+          if (arr) arr.textContent = closed ? '▸' : '▾';
+        };
+        if (hd4 && !hd4.__pbBound) {
+          hd4.__pbBound = true;
+          hd4.onclick = () => { cfg.secClosed[key] = !cfg.secClosed[key]; save(); applySec(); };
+        }
+        applySec();
+      });
+    };
+    bindSections();
+    // Quick presets & reset defaults
+    const PRESETS = {
+      balanced: { prefer: 'farm', prioStats: [], allowCurse: false, bossAtMin: 4, bossSeals: 3, saveIncense3: true, usePurpleAltars: false, stayAtPortal: false, enterOvertime: false, shopMultiBuy: true, slotsMode: 'off' },
+      luck: { prefer: 'farm', prioStats: ['luck', 'xpGain', 'gold'], allowCurse: true, bossAtMin: 2, bossSeals: 3, saveIncense3: true, usePurpleAltars: true, stayAtPortal: true, portalLeaveHp: 40, shopMultiBuy: true, slotsMode: 'off' },
+      rush: { prefer: 'farm', prioStats: ['damage', 'attackSpeed', 'crit'], allowCurse: false, bossAtMin: 10, bossSeals: 3, saveIncense3: false, usePurpleAltars: false, stayAtPortal: false, enterOvertime: false, autoRestart: true, slotsMode: 'off' },
+    };
+    el.querySelectorAll('.pbtn').forEach((btn) => {
+      btn.onclick = () => {
+        const p = btn.dataset.pre;
+        if (p === 'reset') {
+          const keepX = cfg.x, keepY = cfg.y, keepLX = cfg.leagueX, keepLY = cfg.leagueY;
+          Object.keys(cfg).forEach((k) => delete cfg[k]);
+          Object.assign(cfg, { ...defaults, prioStats: [], secClosed: {}, x: keepX, y: keepY, leagueX: keepLX, leagueY: keepLY });
+          log('Settings reset to defaults');
+        } else if (PRESETS[p]) {
+          Object.assign(cfg, PRESETS[p], { prioStats: [...PRESETS[p].prioStats] });
+          log(`Applied preset: ${btn.textContent}`);
+        }
+        save(); sync(); bindSections();
+      };
+    });
+    const chips = {};                            // statKey -> chip element
+    for (const def of STAT_DEFS) {
+      const c = document.createElement('div'); c.className = 'chip'; c.textContent = def.label;
+      c.title = `Prioritize ${def.label} in level-up cards, items, blessings, and shops`;
+      c.onclick = () => {
+        const list = Array.isArray(cfg.prioStats) ? [...cfg.prioStats] : [];
+        const idx = list.indexOf(def.key);
+        if (idx >= 0) list.splice(idx, 1); else list.push(def.key);
+        cfg.prioStats = list; save(); sync();
+      };
+      chips[def.key] = c;
+      $('pb-prio').appendChild(c);
+    }
+    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode');
+    jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
+    seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); save(); sync(); }; // Update boss seal count
+    bmin.onchange = () => { cfg.bossAtMin = Math.max(1, Math.min(10, Math.round(+bmin.value))); save(); sync(); };   // Update boss summon time
+    slotsSel.onchange = () => { cfg.slotsMode = slotsSel.value; save(); sync(); }; // Update slot machine mode
+    fmodeSel.onchange = () => { cfg.formMode = fmodeSel.value; save(); sync(); };  // Update Mega / Max Form timing mode
+    const ult = $('pb-ult');
+    ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // Ult enemy threshold
+    const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
+    const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), plhpIn = num('pb-plhp', 'portalLeaveHp', 5, 95, 40), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
+      kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2);
+    fwIn.addEventListener('change', () => { cfg.fightWSet = true; save(); });
+    xpIn.addEventListener('change', () => { cfg.xpWSet = true; save(); });   // Mark user-customized weights; numeric inputs auto-clamp
+    function sync() {                            // Sync settings to panel controls
+      for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
+      const activePrio = prioList();
+      for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
+      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; ult.value = cfg.ultMin;
+      fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
+      el.classList.toggle('min', cfg.collapsed);
+      $('pb-min').textContent = cfg.collapsed ? '+' : '–';
+    }
+    sync();
+    pref.onchange = () => { cfg.prefer = pref.value; save(); };
+    delay.onchange = () => { cfg.restartDelay = Math.max(0, Math.min(60, +delay.value || 0)); save(); sync(); };
+    max.onchange = () => { cfg.maxRuns = Math.max(0, Math.floor(+max.value || 0)); save(); sync(); };
+    $('pb-min').onclick = () => { cfg.collapsed = !cfg.collapsed; save(); sync(); };
+
+    // Dragging: drag the header to reposition the panel; position is persisted
+    const hd = el.querySelector('.hd');
+    const place = () => {
+      if (cfg.x != null) {                       // Clamp saved position into viewport (e.g. after window resize)
+        cfg.x = Math.max(0, Math.min(innerWidth - 120, cfg.x)); cfg.y = Math.max(0, Math.min(innerHeight - 300, cfg.y));
+        el.style.left = cfg.x + 'px'; el.style.top = cfg.y + 'px'; el.style.right = 'auto';
+      }
+      const top = el.getBoundingClientRect().top;  // Scroll inside panel if taller than viewport
+      el.style.maxHeight = Math.max(120, innerHeight - top - 8) + 'px'; el.style.overflowY = 'auto';
+    };
+    place();
+    state.onResize = place;
+    addEventListener('resize', place);           // Reposition on window resize
+    // Use pointer capture on header so dragging reliably ends on release, cancel, blur, or lost capture.
+    hd.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.tagName === 'BUTTON') return;  // Left-click only; ignore collapse button
+      const r = el.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top; // Cursor offset within panel
+      try { hd.setPointerCapture(e.pointerId); } catch {}           // Keep receiving move/up even outside window
+      let done = false;
+      const end = () => {                                           // Finish drag: remove listeners and save position
+        if (done) return; done = true;
+        hd.removeEventListener('pointermove', mv); hd.removeEventListener('pointerup', end);
+        hd.removeEventListener('pointercancel', end); hd.removeEventListener('lostpointercapture', end);
+        removeEventListener('blur', end);
+        try { hd.releasePointerCapture(e.pointerId); } catch {}
+        save();
+      };
+      const mv = (ev) => {
+        if (!(ev.buttons & 1)) return end();                        // Safety check: left button already released -> stop
+        cfg.x = Math.max(0, Math.min(innerWidth - 60, ev.clientX - ox)); cfg.y = Math.max(0, Math.min(innerHeight - 30, ev.clientY - oy)); place();
+      };
+      hd.addEventListener('pointermove', mv); hd.addEventListener('pointerup', end);
+      hd.addEventListener('pointercancel', end); hd.addEventListener('lostpointercapture', end);
+      addEventListener('blur', end);                                // Stop dragging on window blur
+      e.preventDefault();                                           // Prevent text selection while dragging
+    });
+
+    // Prevent clicks/keys inside the panel from reaching the game
+    for (const ev of ['mousedown', 'mouseup', 'click', 'keydown', 'pointerdown', 'wheel']) el.addEventListener(ev, (e) => e.stopPropagation());
+
+    // Hotkeys (capture phase, intercepted before the game)
+    let leagueApi = null;
+    const onKey = (e) => {
+      if (e.repeat || (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || ''))) return;
+      if (e.code === 'F1') {
+        if (leagueApi?.toggleOpen) leagueApi.toggleOpen();
+        else { cfg.leagueOpen = !cfg.leagueOpen; save(); }
+        e.preventDefault();
+        return;
+      }
+      const map = { F2: 'collapsed', F6: 'autoJump', F7: 'collapsed', F8: 'autoMove', F9: 'autoPick', F10: 'autoRestart' };
+      const k = map[e.code];
+      if (!k) return;
+      cfg[k] = !cfg[k];
+      if (k === 'autoRestart' && !cfg.autoRestart) {
+        if (state.stopAutoPlan) state.stopAutoPlan();
+        else cfg.autoPlan = null;
+        if (state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; } // Cancel pending restart & Auto-Run when toggled off
+      }
+      save(); sync(); e.preventDefault();
+    };
+    addEventListener('keydown', onKey, true); keyHandlers.push(onKey);
+
+    // Refresh status bar, Stop Auto-Run button, current target, stats, log, and menu-only League Planner visibility every 0.3s
+    try { leagueApi = initLeaguePlanner(sync); } catch {}
+    const stopApBtn = $('pb-stop-ap');
+    if (stopApBtn) stopApBtn.onclick = () => { if (state.stopAutoPlan) state.stopAutoPlan(); else { cfg.autoPlan = null; save(); sync(); } };
+    let lastPassiveScan = 0, lastBuildSnap = 0;
+    every(() => {
+      const st = $('pb-st'), run = state.run;
+      // frame() is not called while a modal is open or paused, so check run state and modals in addition to frame freshness
+      const fresh = performance.now() - state.lastFrame < 1500;
+      const inRun = !!run && run.state !== 'over' && !run.__pbDisposed && (fresh || run.state !== 'play' || !!document.querySelector('.modal, .rc-card, .rl-wrap'));
+      const busy = inRun && !fresh;              // In run but paused / choosing
+      st.textContent = state.restartTimer ? 'Starting next run...' : inRun ? state.reason + (busy ? ' (choosing)' : '') : 'Not in a run';
+      st.className = 'st ' + ((inRun && state.allowed) || state.restartTimer ? 'on' : 'off');
+      if (stopApBtn) {
+        stopApBtn.style.display = cfg.autoPlan ? 'block' : 'none';
+        if (cfg.autoPlan) stopApBtn.textContent = cfg.autoPlan === 'stardust' ? '⏹ Stop Dust Auto-Run' : cfg.autoPlan === 'build' ? '⏹ Stop Build Auto-Run' : '⏹ Stop League Auto-Run';
+      }
+      const goalHud = $('pb-goal-hud');
+      if (goalHud) {
+        const tgt = cfg.leagueTarget;
+        const ap = cfg.autoPlan ? state.autoPlanTarget : null;
+        if (tgt || ap) {
+          const title = tgt?.name || ap?.title || 'Active Goal';
+          const bits = [];
+          const partner = ap?.partner || tgt?.partner;
+          const map = ap?.map || tgt?.map;
+          if (partner) bits.push(`Play: ${partner}`);
+          if (map) bits.push(`Map: ${map}`);
+          if (ap?.buildPlanName) bits.push(`Plan: ${ap.buildPlanName}`);
+          if (cfg.goalMode && cfg.goalMode !== 'auto') bits.push(`Mode: ${cfg.goalMode}`);
+          const tags = [...new Set([...(tgt?.tags || []), ...(tgt?.types || [])])].slice(0, 5);
+          const qLen = Array.isArray(cfg.goalQueue) ? cfg.goalQueue.length : 0;
+          if (qLen > 0) bits.push(`Queue: ${qLen}`);
+          const escH = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+          goalHud.innerHTML = `<div class="gh-t" title="${escH(tgt?.reqText || title)}">🎯 ${escH(title)}</div>`
+            + (bits.length ? `<div class="gh-m">${escH(bits.join(' · '))}</div>` : '')
+            + (tags.length ? `<div class="gh-tags">${tags.map((t) => `<span class="gh-tag">${escH(t)}</span>`).join('')}</div>` : '');
+          goalHud.style.display = 'block';
+        } else {
+          goalHud.style.display = 'none';
+        }
+      }
+      $('pb-tg').textContent = inRun && state.allowed && state.target ? 'Target: ' + cn(state.target) : '';
+      const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+      const left = run && !isEndless(run) && !run.tower && !run.expedition ? fmt(Math.max(0, 600 - (run.stageTime || 0))) : '-';
+      const cell = (k, v) => `<div><span>${k}</span><b>${v}</b></div>`;
+      $('pb-stats').innerHTML =
+        cell('Run Time', run ? fmt(run.time || 0) : '-') + cell('Zone Left', left) +
+        cell('Level', run?.player?.level ?? '-') + cell('Gold', run ? Math.floor(run.gold || 0) : '-') +
+        cell('Kills', run?.stats?.kills ?? '-') + cell('Runs Done', state.runsDone) + cell('Total Kills', state.totalKills);
+      $('pb-log').textContent = state.log.join('\n');
+      const now = performance.now();
+      if (inRun && run) {
+        state.lastRunStats = {
+          species: String(run.player?.species || run.player?.name || run.player?.id || ''),
+          level: run.player?.level || 1,
+          stage: run.stage || 1,
+          time: Math.floor(run.time || 0),
+          kills: run.stats?.kills || 0,
+          gold: Math.floor(run.gold || 0),
+        };
+        if (now - lastBuildSnap > 8000) { lastBuildSnap = now; try { analyzeBuild(run); } catch {} }
+      }
+      if (leagueApi) {
+        leagueApi.setVisible(!inRun);            // Strictly hidden during runs; visible only in menus / post-run
+        if (!inRun && now - lastPassiveScan > 1500) {
+          lastPassiveScan = now;
+          leagueApi.passiveTick();
+        }
+      }
+    }, 300);
+  }
+

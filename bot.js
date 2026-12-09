@@ -9,6 +9,7 @@
 
   // ==================== Settings ====================
   const SETTINGS_KEY = 'pbBot.settings.v4';      // localStorage key for persisted settings
+  const RUN_HIST_KEY = 'pbBot.runHistory.v1';    // localStorage key for rolling run history & Dust/hr telemetry
   const defaults = {                             // Default values for all toggles and parameters
     autoMove: true,       // Auto-movement (master toggle for looting and dodging)
     autoDodge: true,      // Auto-dash (Shift) to escape when surrounded
@@ -90,6 +91,7 @@
     leagueMon: '',        // Selected unlocked Pokémon in "By Pokémon" view
     leagueGoal: { kind: 'all_league', key: '', label: 'Complete The League' }, // Active long-term target (unlock_mon | shiny_mon | all_league | all_shinies | custom)
     pinnedTargets: [],    // User-pinned quick-switch targets [{ kind, key, label }]
+    goalQueue: [],        // Multi-goal playlist [{ mode: 'build'|'league'|'stardust', label, goal?, monKey?, planId? }]
     autoPlan: null,       // Autonomous planner loop: null | 'league' | 'stardust' | 'build' (play Classic -> menu -> recompute -> repeat)
     autoClaimAch: true,   // Auto-claim completed achievements (on Achievements screen & between Auto-Runs)
     autoLab: false,       // Optional: auto-buy Lab upgrades between Auto-Runs
@@ -1204,7 +1206,21 @@
     } catch {}
   }
 
-  // DOM-based card score helper (used for Shop, Ditto, and hook fallbacks): Build Plan > Favorite > Priority Stat > Rarity
+  // Check if a DOM card/relic matches the user's scanned active Build Plan items/relics/moves/vitamins
+  function matchesScannedBuildPlan(el) {
+    const names = state.activeBuildItemNames;
+    if (!names || !names.size || !el) return false;
+    const raw = (el.querySelector('.bd h3, h3, .rl-name, .name, .title')?.textContent || (el.textContent || '').split(/\n/)[0] || '').trim();
+    const key = raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (key.length < 3) return false;
+    if (names.has(key)) return true;
+    for (const n of names) {
+      if (n.length >= 4 && (key === n || key.includes(n) || n.includes(key))) return true;
+    }
+    return false;
+  }
+
+  // DOM-based card score helper (used for Shop, Ditto, and hook fallbacks): Build Plan > Scanned Plan > Favorite > Priority Stat > Rarity
   function domCardScore(el, usePlan) {
     let s = 0;
     const rarTxt = (el.querySelector('.top .rar')?.textContent || el.querySelector('.top')?.textContent || '').toLowerCase();
@@ -1225,6 +1241,7 @@
     if (!curseAllowed() && /difficulty|curse|elite\s*spawn|enemy\s*amount|dificultad|maldición|难度|诅咒/i.test(txt)) s -= 2000;
     if (usePlan) {
       if (el.classList.contains('bp-on') || el.querySelector('.bp-badge:not(.fav), .fh-line.planned')) s += 20000;
+      else if (matchesScannedBuildPlan(el)) s += 14000;
       if (el.querySelector('.bp-badge.fav')) s = Math.max(s, 10000) + 500;
     }
     return s;
@@ -1316,7 +1333,12 @@
       if (!cfg.autoItem && !cfg.autoModal) return;
       if (state.modalEl !== rlWrap) { state.modalEl = rlWrap; state.modalSeen = now; state.relicActAt = 0; return; }
       if (now - state.modalSeen < 600 || now - (state.relicActAt || 0) < 700) return;
-      const rlTier = (el) => { const mm = /\br([0-4])\b/.exec(el.className || ''); return mm ? +mm[1] : -1; };
+      const rlTier = (el) => {
+        const mm = /\br([0-4])\b/.exec(el.className || '');
+        const base = mm ? +mm[1] : -1;
+        const planBoost = cfg.usePlan && (el.classList.contains('bp-on') || !!el.querySelector('.bp-badge:not(.fav)') || matchesScannedBuildPlan(el)) ? 10 : 0;
+        return base + planBoost;
+      };
       const swaps = [...rlWrap.querySelectorAll('.rl-card.rl-swap')];
       if (swaps.length) {
         let worst = swaps[0], wt = rlTier(worst);
@@ -1464,12 +1486,21 @@
     }
     const ours = state.modalOurs;
     const age = now - state.modalSeen;
-    // Meowth Shop multi-buy: buy best affordable non-curse items up to cap (6 if shopMultiBuy, else 1), then close cleanly
+    // Meowth Shop multi-buy: skip spending in Gold Hoarder mode; otherwise buy best affordable planned/synergy/non-curse items up to cap
     if (isShop) {
       if (!ours) return;                         // Never touch user-opened shops
       if (ses?.kind === 'hypno') {               // Hypno uses .price too -> never buy/forget moves
         if (age > 2500) state.modalStep = 1;
       } else if (!ses?.acted) {
+        if (cfg.goalMode === 'gold') {
+          if (age > 900) {
+            if (ses) ses.acted = true;
+            state.modalStep = 1;
+            state.modalSeen = now - 4000;
+            log('Shop: skipped (Gold Hoarder)');
+          }
+          return;
+        }
         const maxBuys = cfg.shopMultiBuy ? 6 : 1;
         const buys = ses?.shopBuys || 0;
         const ready = buys === 0 ? age > 1200 : (now - (ses.lastBuyAt || 0) > 850);
@@ -1478,11 +1509,13 @@
           const scored = shopCards.map((c) => ({ c, s: domCardScore(c, cfg.usePlan) })).filter((x) => x.s > -500).sort((a, b) => b.s - a.s);
           if (scored.length && buys < maxBuys) {
             const pick = scored[0].c;
+            const pickScore = scored[0].s;
             if (ses) { ses.shopBuys = buys + 1; ses.lastBuyAt = now; }
             state.modalSeen = now;               // Reset exit timer while actively buying
             pick.click();
             const nm = (pick.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 18);
-            log(`Shop: bought #${buys + 1}${nm ? ' ' + nm : ''}`);
+            const tag = pickScore >= 14000 ? ' [Plan]' : pickScore >= 3000 ? ' [Goal]' : '';
+            log(`Shop: bought #${buys + 1}${nm ? ' ' + nm : ''}${tag}`);
             return;
           }
           // Nothing else worth buying (or reached buy cap) -> move to close phase
@@ -1797,6 +1830,45 @@
             log('Auto-Run: selected starter ' + plan.partner);
             return true;
           } },
+          // 5b) Optional: Auto-select specific Build Plan pill / dropdown on Classic pre-match when configured
+          { action: () => {
+            if (!plan?.buildPlanName) return false;
+            const wantPlan = normId(plan.buildPlanName);
+            if (!wantPlan || state.autoPickedPlan === wantPlan) return false;
+            if (!document.querySelector('button.ls-go, button.btn.big.red, .rg-tier')) return false;
+            const denyRe = /^(?:start|launch|play|begin|go|back|menu|close|new|\+\s*new|rename|duplicate|delete|ready|rent|share|screenshot|normal|hard|nightmare|classic|ranked)$/i;
+            // Check <select> dropdowns first
+            for (const sel of document.querySelectorAll('select')) {
+              if (!isVis(sel) || sel.closest('#pb-bot, #pb-league')) continue;
+              const opt = [...sel.options].find((o) => {
+                const ok = normId(o.textContent || o.value || '');
+                return ok && (ok === wantPlan || ok.includes(wantPlan));
+              });
+              if (opt) {
+                state.autoPickedPlan = wantPlan;
+                if (sel.value === opt.value) return false;
+                sel.value = opt.value;
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                log('Auto-Run: selected build plan ' + plan.buildPlanName);
+                return true;
+              }
+            }
+            // Check visible plan pills / buttons (strip trailing planned count e.g. "Plan 1 27")
+            const cands = [...document.querySelectorAll('button, [role="tab"], [role="button"]')].filter((b) => {
+              if (!isVis(b) || b.closest('#pb-bot, #pb-league')) return false;
+              const raw = (b.innerText || '').replace(/\s+/g, ' ').trim();
+              if (!raw || raw.length > 48 || denyRe.test(raw)) return false;
+              const stripped = normId(raw.replace(/\s+\d+$/, ''));
+              return stripped === wantPlan || normId(raw) === wantPlan;
+            });
+            if (!cands.length) return false;
+            const pick = cands[0];
+            state.autoPickedPlan = wantPlan;
+            if (/\bon\b|\bactive\b|\bsel/.test(String(pick.className || '').toLowerCase()) || pick.getAttribute('aria-selected') === 'true') return false;
+            pick.click();
+            log('Auto-Run: selected build plan ' + plan.buildPlanName);
+            return true;
+          } },
           ['button.ls-go', null],                        // 6) Confirm starter Pokémon
           ['button.btn.big.red', /出发|empezar|start|launch|begin|go/i], // 7) Start run
           // 8) If Auto-Run was started from a submenu (The League / Achievements) with no Play/Start button visible, click Back/Close to return to main menu
@@ -1867,6 +1939,7 @@
           state.run = null;
           state.autoPlanRecomputed = false;
           state.autoPickedStarter = null;
+          state.autoPickedPlan = null;
           state.postRunClaimPending = !!(cfg.autoPlan && cfg.autoClaimAch);
           state.postRunLabPending = !!(cfg.autoPlan && cfg.autoLab);
           state.postRunLabBuys = 0;
@@ -1935,11 +2008,17 @@
         #pb-bot .log{font-size:11px;color:#9aa1b8;white-space:pre-line;min-height:14px}
         #pb-bot .ap-stop{display:none;width:calc(100% - 20px);margin:4px 10px 2px;padding:5px 8px;border-radius:6px;border:1px solid #e05252;background:#8c2828;color:#ffe6e6;font:600 12px/1.25 system-ui;cursor:pointer;text-align:center}
         #pb-bot .ap-stop:hover{background:#a83232}
+        #pb-bot .goal-hud{display:none;margin:4px 10px 4px;padding:5px 7px;border-radius:6px;background:rgba(46,74,122,.28);border:1px solid rgba(114,166,255,.32);font-size:11px;line-height:1.35}
+        #pb-bot .goal-hud .gh-t{font-weight:700;color:#cfe2ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-bot .goal-hud .gh-m{color:#9ab6e0;font-size:10.5px;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-bot .goal-hud .gh-tags{display:flex;flex-wrap:wrap;gap:3px;margin-top:3px}
+        #pb-bot .goal-hud .gh-tag{padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.08);color:#d7e7ff;font-size:10px}
         #pb-bot.min .body{display:none}
       </style>
       <div class="hd"><b>PokéBonk Bot</b><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
       <div class="st off" id="pb-st">Waiting for run to start...</div>
       <button type="button" class="ap-stop" id="pb-stop-ap">⏹ Stop Auto-Run</button>
+      <div class="goal-hud" id="pb-goal-hud"></div>
       <div class="tg" id="pb-tg"></div>
       <div class="body">
         <div class="sec" data-sec="Presets"><h4><span>Presets</span><i>▾</i></h4><div class="sec-b">
@@ -2169,6 +2248,31 @@
         stopApBtn.style.display = cfg.autoPlan ? 'block' : 'none';
         if (cfg.autoPlan) stopApBtn.textContent = cfg.autoPlan === 'stardust' ? '⏹ Stop Dust Auto-Run' : cfg.autoPlan === 'build' ? '⏹ Stop Build Auto-Run' : '⏹ Stop League Auto-Run';
       }
+      const goalHud = $('pb-goal-hud');
+      if (goalHud) {
+        const tgt = cfg.leagueTarget;
+        const ap = cfg.autoPlan ? state.autoPlanTarget : null;
+        if (tgt || ap) {
+          const title = tgt?.name || ap?.title || 'Active Goal';
+          const bits = [];
+          const partner = ap?.partner || tgt?.partner;
+          const map = ap?.map || tgt?.map;
+          if (partner) bits.push(`Play: ${partner}`);
+          if (map) bits.push(`Map: ${map}`);
+          if (ap?.buildPlanName) bits.push(`Plan: ${ap.buildPlanName}`);
+          if (cfg.goalMode && cfg.goalMode !== 'auto') bits.push(`Mode: ${cfg.goalMode}`);
+          const tags = [...new Set([...(tgt?.tags || []), ...(tgt?.types || [])])].slice(0, 5);
+          const qLen = Array.isArray(cfg.goalQueue) ? cfg.goalQueue.length : 0;
+          if (qLen > 0) bits.push(`Queue: ${qLen}`);
+          const escH = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+          goalHud.innerHTML = `<div class="gh-t" title="${escH(tgt?.reqText || title)}">🎯 ${escH(title)}</div>`
+            + (bits.length ? `<div class="gh-m">${escH(bits.join(' · '))}</div>` : '')
+            + (tags.length ? `<div class="gh-tags">${tags.map((t) => `<span class="gh-tag">${escH(t)}</span>`).join('')}</div>` : '');
+          goalHud.style.display = 'block';
+        } else {
+          goalHud.style.display = 'none';
+        }
+      }
       $('pb-tg').textContent = inRun && state.allowed && state.target ? 'Target: ' + cn(state.target) : '';
       const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
       const left = run && !isEndless(run) && !run.tower && !run.expedition ? fmt(Math.max(0, 600 - (run.stageTime || 0))) : '-';
@@ -2179,7 +2283,17 @@
         cell('Kills', run?.stats?.kills ?? '-') + cell('Runs Done', state.runsDone) + cell('Total Kills', state.totalKills);
       $('pb-log').textContent = state.log.join('\n');
       const now = performance.now();
-      if (inRun && run && now - lastBuildSnap > 8000) { lastBuildSnap = now; try { analyzeBuild(run); } catch {} }
+      if (inRun && run) {
+        state.lastRunStats = {
+          species: String(run.player?.species || run.player?.name || run.player?.id || ''),
+          level: run.player?.level || 1,
+          stage: run.stage || 1,
+          time: Math.floor(run.time || 0),
+          kills: run.stats?.kills || 0,
+          gold: Math.floor(run.gold || 0),
+        };
+        if (now - lastBuildSnap > 8000) { lastBuildSnap = now; try { analyzeBuild(run); } catch {} }
+      }
       if (leagueApi) {
         leagueApi.setVisible(!inRun);            // Strictly hidden during runs; visible only in menus / post-run
         if (!inRun && now - lastPassiveScan > 1500) {
@@ -3644,7 +3758,21 @@
     }
     const catchMaps = [...catchMapGroups.values()].sort((a, b) => (b.mons.length - a.mons.length) || a.map.localeCompare(b.map));
 
-    return { allMons, owned, unlockedCount, shinyCount, entries, byKey, doable, eligible, missingShinies, blocked, recommendations, monFit, cross, catchMaps, cIdx };
+    // Group Missing-Shiny Pokémon by Habitat Map ("WHERE ITS LINE LIVES") so All Shinies routes to highest-yield shiny maps!
+    const shinyMapGroups = new Map();
+    for (const m of missingShinies) {
+      for (const h of (m.habitats || [])) {
+        const hk = normId(h);
+        if (!hk) continue;
+        if (!shinyMapGroups.has(hk)) shinyMapGroups.set(hk, { map: h, mons: [], unlockedCount: 0 });
+        const grp = shinyMapGroups.get(hk);
+        grp.mons.push(m);
+        if (m.unlocked) grp.unlockedCount++;
+      }
+    }
+    const shinyMaps = [...shinyMapGroups.values()].sort((a, b) => (b.mons.length - a.mons.length) || (b.unlockedCount - a.unlockedCount) || a.map.localeCompare(b.map));
+
+    return { allMons, owned, unlockedCount, shinyCount, entries, byKey, doable, eligible, missingShinies, blocked, recommendations, monFit, cross, catchMaps, shinyMaps, cIdx };
   }
 
   // Recursive dynamic roadmap builder for ANY user target (Unlock <Mon>, Shiny <Mon>, All League, All Shinies, or Custom)
@@ -3752,20 +3880,29 @@
       if (done) return { done: true, title: 'All Shinies Collected ✨', pct: 100, next: null, choices: [], steps: [{ state: 'done', phase: 'DONE', title: 'Complete!', sub: `All ${data.shinyCount} discovered Pokémon are Shiny.` }] };
       const shinyRecs = data.recommendations.filter((r) => r.needsShiny);
       const topRec = shinyRecs[0] || data.recommendations[0];
+      const bestShinyMap = data.shinyMaps?.[0] || null;
+      const shinyMapName = bestShinyMap?.map || '';
+      const shinyWanted = bestShinyMap?.mons?.find((m) => m.unlocked)?.name || bestShinyMap?.mons?.[0]?.name || '';
+      const shinyMapList = bestShinyMap ? bestShinyMap.mons.slice(0, 3).map((m) => m.name).join(', ') : '';
       pushChoice(nextAction(
         topRec?.mon.name || 'Any unlocked partner',
-        data.eligible.length ? `Catch ${data.eligible[0].mon.name} & Hunt Shinies` : `Shiny Hunt (${data.missingShinies.length} missing)`,
-        `Maximize Luck + Stay at Portal + Rifts.${topRec?.matched.length ? ` Bonus: advances ${topRec.matched.length} unlock(s).` : ''}`,
-        { name: 'All Shinies Hunt', partner: topRec?.mon.name || '', reqText: 'Luck + Capture + Stay at Portal', tags: ['catch'], types: [], oneRun: false, goalMode: 'catch' },
-        ['Luck + Catch', 'Stay at Portal']
+        data.eligible.length
+          ? `Catch ${data.eligible[0].mon.name} & Hunt Shinies${shinyMapName ? ` on ${shinyMapName}` : ''}`
+          : (shinyMapName ? `Shiny Hunt on ${shinyMapName} (${bestShinyMap.mons.length} missing)` : `Shiny Hunt (${data.missingShinies.length} missing)`),
+        `Maximize Luck + Stay at Portal + Rifts.${shinyMapName ? ` Top Shiny map: ${shinyMapName} (${shinyMapList}${bestShinyMap.mons.length > 3 ? ` +${bestShinyMap.mons.length - 3}` : ''}).` : ''}${topRec?.matched.length ? ` Bonus: advances ${topRec.matched.length} unlock(s).` : ''}`,
+        { name: shinyMapName ? `Shiny Hunt (${shinyMapName})` : 'All Shinies Hunt', partner: topRec?.mon.name || '', map: shinyMapName, wantedMon: shinyWanted, reqText: shinyMapName ? `Luck + Capture on ${shinyMapName} (${shinyMapList})` : 'Luck + Capture + Stay at Portal', tags: ['catch', 'shiny'], types: [], oneRun: false, goalMode: 'catch' },
+        [...(shinyMapName ? [`Map: ${shinyMapName}`] : []), 'Luck + Catch', 'Stay at Portal'],
+        { catchMap: shinyMapName, wantedMon: shinyWanted }
       ));
       for (const altRec of shinyRecs.slice(1, 3)) {
+        const altMap = altRec.mon.habitats?.[0] || data.shinyMaps?.[1]?.map || shinyMapName;
         pushChoice(nextAction(
           altRec.mon.name,
-          `Shiny Hunt w/ ${altRec.mon.name}`,
+          `Shiny Hunt w/ ${altRec.mon.name}${altMap ? ` (${altMap})` : ''}`,
           altRec.matched.length ? `No shiny yet · also advances ${altRec.matched.slice(0, 2).map((x) => x.ch.mon.name).join(', ')}.` : 'Unlocked Pokémon still missing Shiny ✨.',
-          { name: `Shiny Hunt (${altRec.mon.name})`, partner: altRec.mon.name, reqText: 'Luck + Capture + Stay at Portal', tags: ['catch'], types: altRec.mon.types || [], oneRun: false, goalMode: 'catch' },
-          ['No Shiny', ...(altRec.matched.length ? [`${altRec.matched.length} overlaps`] : [])]
+          { name: `Shiny Hunt (${altRec.mon.name})`, partner: altRec.mon.name, map: altMap, wantedMon: altRec.mon.name, reqText: altMap ? `Luck + Capture on ${altMap}` : 'Luck + Capture + Stay at Portal', tags: ['catch', 'shiny'], types: altRec.mon.types || [], oneRun: false, goalMode: 'catch' },
+          ['No Shiny', ...(altMap ? [`Map: ${altMap}`] : []), ...(altRec.matched.length ? [`${altRec.matched.length} overlaps`] : [])],
+          { catchMap: altMap, wantedMon: altRec.mon.name }
         ));
       }
       if (choices.length < 3 && data.doable[0]) pushChoice(makeChChoice(data.doable[0], '', 'Expand Shiny Pool'));
@@ -3859,20 +3996,23 @@
       return { done: true, title, pct: 100, next: null, choices: [], steps: [{ state: 'done', phase: 'DONE', title: `${targetName} is already unlocked!`, sub: entry.mon.shiny ? 'Shiny owned too ✨' : `Tip: Switch mode to Shiny ✨ to hunt Shiny ${targetName}.` }] };
     }
 
-    // If unlocked and target is Shiny <Target> -> straight to Shiny Hunt!
+    // If unlocked and target is Shiny <Target> -> straight to Shiny Hunt (with habitat routing + Wanted)!
     if (wantShiny && entry.status === 'unlocked') {
-      pushChoice(nextAction(entry.mon.name, `Hunt Shiny ${targetName} ✨`,
-        `${targetName} is unlocked! Maximize Luck, Stay at Portal, Rifts, and Capture priority to roll Shiny encounters.`,
-        { name: title, partner: entry.mon.name, reqText: `Shiny hunt ${targetName} (Luck + Catch + Stay at Portal)`, tags: ['catch'], types: entry.mon.types || [], oneRun: false, goalMode: 'catch' },
-        ['Shiny Hunt', 'Luck', 'Stay at Portal']));
+      const shMap = entry.mon.habitats?.[0] || '';
+      pushChoice(nextAction(entry.mon.name, `Hunt Shiny ${targetName} ✨${shMap ? ` on ${shMap}` : ''}`,
+        `${targetName} is unlocked! Maximize Luck, Stay at Portal, Rifts, and Capture priority${shMap ? ` on ${shMap}` : ''} to roll Shiny encounters.`,
+        { name: title, partner: entry.mon.name, map: shMap, wantedMon: targetName, reqText: `Shiny hunt ${targetName}${shMap ? ` on ${shMap}` : ''} (Luck + Catch + Stay at Portal)`, tags: ['catch', 'shiny'], types: entry.mon.types || [], oneRun: false, goalMode: 'catch' },
+        ['Shiny Hunt', ...(shMap ? [`Map: ${shMap}`] : []), 'Luck', 'Stay at Portal'],
+        { catchMap: shMap, wantedMon: targetName }));
       for (const altRec of data.recommendations.filter((r) => r.mon.name !== entry.mon.name).slice(0, 2)) {
         pushChoice(nextAction(altRec.mon.name, `Shiny Hunt + ${altRec.matched.length} Unlocks`,
-          `Roll shinies while advancing ${altRec.matched.slice(0, 2).map((x) => x.ch.mon.name).join(', ')}.`,
-          { name: `${title} + ${altRec.mon.name}`, partner: altRec.mon.name, reqText: `Shiny hunt ${targetName}`, tags: ['catch'], types: altRec.mon.types || [], oneRun: false, goalMode: 'catch' },
-          ['Alt Partner', `${altRec.matched.length} overlaps`]));
+          `Roll shinies${shMap ? ` on ${shMap}` : ''} while advancing ${altRec.matched.slice(0, 2).map((x) => x.ch.mon.name).join(', ')}.`,
+          { name: `${title} + ${altRec.mon.name}`, partner: altRec.mon.name, map: shMap, wantedMon: targetName, reqText: `Shiny hunt ${targetName}${shMap ? ` on ${shMap}` : ''}`, tags: ['catch', 'shiny'], types: altRec.mon.types || [], oneRun: false, goalMode: 'catch' },
+          ['Alt Partner', ...(shMap ? [`Map: ${shMap}`] : []), `${altRec.matched.length} overlaps`],
+          { catchMap: shMap, wantedMon: targetName }));
       }
       steps.push({ state: 'done', phase: 'DONE', title: `Unlock ${targetName}`, sub: 'Completed ✓' });
-      steps.push({ state: 'now', phase: 'NOW', title: `Catch / Roll Shiny ${targetName} ✨`, sub: 'Play solo runs with Luck + Catch + Stay at Portal.' });
+      steps.push({ state: 'now', phase: 'NOW', title: `Catch / Roll Shiny ${targetName} ✨`, sub: shMap ? `Habitat: ${entry.mon.habitats.join(', ')} · Luck + Catch + Stay at Portal.` : 'Play solo runs with Luck + Catch + Stay at Portal.' });
       return { done: false, title, pct: 50, next: choices[0] || null, choices, steps };
     }
 
@@ -5833,6 +5973,11 @@
         saveIncense3: !!cfg.saveIncense3,
         autoRestart: !!cfg.autoRestart,
         autoDifficulty: !!cfg.autoDifficulty,
+        getMons: !!cfg.getMons,
+        hunt: !!cfg.hunt,
+        freeCage: !!cfg.freeCage,
+        enterOvertime: !!cfg.enterOvertime,
+        useNpc: !!cfg.useNpc,
       };
     }
     const topItem = specificItem || achData.doable[0] || null;
@@ -5897,6 +6042,11 @@
         saveIncense3: !!cfg.saveIncense3,
         autoRestart: !!cfg.autoRestart,
         autoDifficulty: !!cfg.autoDifficulty,
+        getMons: !!cfg.getMons,
+        hunt: !!cfg.hunt,
+        freeCage: !!cfg.freeCage,
+        enterOvertime: !!cfg.enterOvertime,
+        useNpc: !!cfg.useNpc,
       };
     }
     const tags = target.tags || [];
@@ -5904,20 +6054,39 @@
     cfg.leagueTarget = {
       name: target.name,
       partner: target.partner || '',
+      map: target.map || '',
       reqText: target.reqText || '',
       tags, types, oneRun: !!target.oneRun,
       goalMode: target.goalMode || 'auto',
     };
     cfg.goalMode = target.goalMode || 'auto';
     const prio = new Set();
-    if (cfg.goalMode === 'heal' || tags.includes('heal')) { prio.add('survival'); cfg.stayAtPortal = true; cfg.portalLeaveHp = 35; }
-    if (cfg.goalMode === 'gold' || tags.includes('gold')) { prio.add('gold'); prio.add('luck'); cfg.stayAtPortal = true; cfg.portalLeaveHp = 40; }
-    if (cfg.goalMode === 'catch' || tags.includes('catch')) { prio.add('luck'); cfg.getMons = true; cfg.hunt = true; cfg.stayAtPortal = true; }
-    if (cfg.goalMode === 'fusion' || tags.includes('fusion')) { prio.add('xpGain'); cfg.useNpc = true; }
-    if (cfg.goalMode === 'clear' || tags.includes('clear')) { prio.add('damage'); prio.add('attackSpeed'); prio.add('survival'); cfg.autoDifficulty = true; }
-    if (cfg.goalMode === 'runs') { cfg.bossAtMin = 10; cfg.autoRestart = true; cfg.stayAtPortal = false; }
+    // Goal-tailored run pacing + stat priority
+    if (cfg.goalMode === 'heal' || tags.includes('heal')) {
+      prio.add('survival'); cfg.stayAtPortal = true; cfg.bossAtMin = 2; cfg.portalLeaveHp = 35;
+    }
+    if (cfg.goalMode === 'gold' || tags.includes('gold')) {
+      prio.add('gold'); prio.add('luck'); cfg.stayAtPortal = true; cfg.bossAtMin = 2; cfg.portalLeaveHp = 35;
+    }
+    if (cfg.goalMode === 'catch' || tags.includes('catch') || tags.includes('shiny')) {
+      prio.add('luck'); cfg.getMons = true; cfg.hunt = true; cfg.freeCage = true;
+      cfg.rifts = true; cfg.stayAtPortal = true; cfg.bossAtMin = 2; cfg.portalLeaveHp = 30;
+    }
+    if (cfg.goalMode === 'fusion' || tags.includes('fusion')) {
+      prio.add('xpGain'); cfg.useNpc = true; cfg.bossAtMin = 3;
+    }
+    if (cfg.goalMode === 'clear' || tags.includes('clear')) {
+      prio.add('damage'); prio.add('attackSpeed'); prio.add('survival');
+      cfg.autoDifficulty = true; cfg.bossSeals = 3;
+    }
+    if (cfg.goalMode === 'runs' || tags.includes('runs')) {
+      cfg.bossAtMin = 10; cfg.autoRestart = true; cfg.stayAtPortal = false;
+      cfg.enterOvertime = false; cfg.rifts = false;
+    }
     if (tags.includes('crit')) prio.add('crit');
-    if (tags.includes('survive') || target.oneRun) cfg.stayAtPortal = true;
+    if (tags.includes('survive') || target.oneRun) {
+      cfg.stayAtPortal = true; cfg.bossAtMin = Math.min(cfg.bossAtMin || 4, 2); cfg.portalLeaveHp = Math.min(cfg.portalLeaveHp || 40, 35);
+    }
     if (prio.size) cfg.prioStats = [...prio];
     save();
     if (typeof syncBot === 'function') syncBot();
@@ -7867,10 +8036,56 @@
     const matchesQ = (...parts) => !query || parts.join(' ').toLowerCase().includes(query);
     const progBar = (m) => m.max > 0 ? `<div class="lprog"><i style="width:${Math.min(100, Math.round((m.cur / m.max) * 100))}%"></i></div>` : '';
     const isTuned = (nm) => !!cfg.leagueTarget && cfg.leagueTarget.name === nm;
-    // Stuck-target rotation tracker & pre/post-run progress snapshot (for Last-Run Summary + optional cfg.autoRotateStuck)
+    // Stuck-target rotation tracker, rolling Run History & pre/post-run progress snapshot
     let preRunSnap = null;
     let preRunTargetSig = '';
+    let preRunMeta = null;
     const stuckTracker = { sig: '', streak: 0, skippedSigs: new Set() };
+    const loadRunHistory = () => {
+      try {
+        const arr = JSON.parse(localStorage.getItem(RUN_HIST_KEY) || '[]');
+        return Array.isArray(arr) ? arr : [];
+      } catch { return []; }
+    };
+    const saveRunHistory = (list) => {
+      try { localStorage.setItem(RUN_HIST_KEY, JSON.stringify((list || []).slice(0, 25))); } catch {}
+    };
+    const pushToGoalQueue = (item) => {
+      if (!item || !item.mode) return;
+      const q = Array.isArray(cfg.goalQueue) ? [...cfg.goalQueue] : [];
+      const sig = `${item.mode}::${item.label || ''}::${item.goal?.kind || ''}:${item.goal?.key || ''}::${item.monKey || ''}:${item.planId || ''}`;
+      if (q.some((x) => x.sig === sig)) { log(`Already in Goal Queue: ${item.label}`); return; }
+      q.push({ ...item, sig, addedAt: Date.now() });
+      cfg.goalQueue = q.slice(0, 12);
+      save();
+      log(`📋 Added to Goal Queue: ${item.label}`);
+      render();
+    };
+    const startNextQueuedGoal = (completedLabel = '') => {
+      const q = Array.isArray(cfg.goalQueue) ? [...cfg.goalQueue] : [];
+      if (!q.length) return false;
+      const next = q.shift();
+      cfg.goalQueue = q;
+      if (next.mode === 'league' && next.goal) {
+        cfg.leagueGoal = next.goal;
+        pickerKind = normPickerKind(next.goal.kind);
+      } else if (next.mode === 'build') {
+        if (next.monKey != null) cfg.targetBuildMon = next.monKey;
+        if (next.planId != null) cfg.targetBuildPlan = next.planId;
+      }
+      cfg.autoPlan = next.mode;
+      cfg.autoRestart = true;
+      state.autoPickedStarter = null;
+      state.autoPickedPlan = null;
+      state.autoStartAt = 0;
+      stuckTracker.skippedSigs.clear();
+      stuckTracker.streak = 0;
+      save();
+      if (typeof syncBot === 'function') syncBot();
+      log(completedLabel ? `📋 "${completedLabel}" done → Queue advancing to: ${next.label}` : `📋 Starting Goal Queue: ${next.label}`);
+      recomputeAutoPlan();
+      return true;
+    };
     const takeProgressSnapshot = (c) => {
       const unlockedSet = new Set();
       const monProg = {};
@@ -7902,6 +8117,42 @@
       }
     };
 
+    // Sync active scanned Build Plan item/move/vitamin/relic names to state.activeBuildItemNames for Smart Shop & Relic scoring
+    const syncActiveBuildItems = (partnerHint = '') => {
+      const allB = Object.values(cache.builds || {});
+      const pk = normId(partnerHint || state.autoPlanTarget?.partner || cfg.leagueTarget?.partner || state.run?.player?.species || '');
+      let bld = null;
+      if (cfg.targetBuildPlan && cache.builds?.[cfg.targetBuildPlan]) {
+        const tb = cache.builds[cfg.targetBuildPlan];
+        if (!pk || !tb.partnerKey || tb.partnerKey === pk) bld = tb;
+      }
+      if (!bld && pk) {
+        bld = allB.find((b) => (b.partnerKey || normId(b.partner || '')) === pk && b.selected)
+          || allB.find((b) => (b.partnerKey || normId(b.partner || '')) === pk)
+          || null;
+      }
+      if (!bld) bld = resolveTargetBuild(cache).build || null;
+      const set = new Set();
+      if (bld) {
+        for (const it of dedupeBuildItems(bld.items)) {
+          if (it.key && it.key.length >= 3) set.add(it.key);
+          const nmK = normId(it.name || '');
+          if (nmK && nmK.length >= 3) set.add(nmK);
+        }
+      }
+      state.activeBuildItemNames = set;
+      return bld;
+    };
+    const pickBuildPlanNameFor = (partnerName) => {
+      const pk = normId(partnerName || '');
+      if (!pk) return '';
+      if (cfg.targetBuildPlan && cache.builds?.[cfg.targetBuildPlan]) {
+        const tb = cache.builds[cfg.targetBuildPlan];
+        if (!tb.partnerKey || tb.partnerKey === pk) return tb.name || '';
+      }
+      return '';
+    };
+
     const recomputeAutoPlan = () => {
       harvestSaveAndBundle(cache);
       harvestAchSaveAndBundle(cache);
@@ -7912,6 +8163,7 @@
       if (cfg.autoPlan === 'league') {
         const rm = buildRoadmap(cfg.leagueGoal, ld);
         if (rm.done) {
+          if (startNextQueuedGoal(rm.title)) return;
           cfg.autoPlan = null; cfg.autoRestart = false;
           state.autoPlanTarget = null;
           save(); if (typeof syncBot === 'function') syncBot();
@@ -7927,30 +8179,39 @@
         const parsed = nx?.tunePayload ? parseChallenge({ id: 'tmp', name: nx.title, reqText: nx.tunePayload.reqText || nx.sub || '' }, ld.allMons) : null;
         const tgtMap = nx?.tunePayload?.map || nx?.catchMap || parsed?.reqMap || '';
         const wantMon = nx?.tunePayload?.wantedMon || nx?.wantedMon || '';
+        const partnerName = nx?.playMon || ld.recommendations[0]?.mon.name || '';
         state.autoPlanTarget = {
           mode: 'league',
-          partner: nx?.playMon || ld.recommendations[0]?.mon.name || '',
+          partner: partnerName,
           map: tgtMap,
           diff: parsed?.reqDiff || '',
           wantedMon: wantMon,
+          buildPlanName: pickBuildPlanNameFor(partnerName),
           title: nx?.title || cfg.leagueGoal?.label || 'League Run',
         };
+        syncActiveBuildItems(partnerName);
         if (cfg.autoWanted && wantMon && !cache.mons?.[normId(wantMon)]?.wanted) state.preRunWantedPending = wantMon;
         log(`Auto-Run (League): Play ${state.autoPlanTarget.partner || 'Current'}${tgtMap ? ` on ${tgtMap}` : ''} → ${state.autoPlanTarget.title}`);
       } else if (cfg.autoPlan === 'stardust') {
         const ad = analyzeAchievements(cache, ld);
+        if (ad.all.length > 0 && ad.doable.length === 0 && Array.isArray(cfg.goalQueue) && cfg.goalQueue.length > 0) {
+          if (startNextQueuedGoal('Stardust Achievements')) return;
+        }
         const topItem = (cfg.autoRotateStuck && stuckTracker.skippedSigs.size)
           ? (ad.doable.find((it) => !stuckTracker.skippedSigs.has(`stardust::${it.bestMon?.name || ''}::${it.ach.name}${it.ach.dust ? ` (+${it.ach.dust})` : ''}`)) || ad.doable[0] || null)
           : (ad.doable[0] || null);
         const topRun = ad.dustRuns[0] || null;
         startStardustGrind(ld, ad, syncBot, topItem);
+        const partnerName = topItem?.bestMon?.name || topRun?.mon?.name || ld.owned[0]?.name || '';
         state.autoPlanTarget = {
           mode: 'stardust',
-          partner: topItem?.bestMon?.name || topRun?.mon?.name || ld.owned[0]?.name || '',
+          partner: partnerName,
           map: topItem?.p.reqMap || '',
           diff: topItem?.p.reqDiff || '',
+          buildPlanName: pickBuildPlanNameFor(partnerName),
           title: topItem ? `${topItem.ach.name}${topItem.ach.dust ? ` (+${topItem.ach.dust})` : ''}` : 'Boss + Rift Stardust',
         };
+        syncActiveBuildItems(partnerName);
         log(`Auto-Run (Dust): Play ${state.autoPlanTarget.partner || 'Current'} → ${state.autoPlanTarget.title}`);
       } else if (cfg.autoPlan === 'build') {
         const res = resolveTargetBuild(cache);
@@ -7964,9 +8225,11 @@
         }
         const blk = analyzeBuildBlockers(bld, cache, ld);
         if (!blk.missing.length) {
+          const doneNm = `${res.monName || bld.partner} · ${bld.name}`;
+          if (startNextQueuedGoal(`Build: ${doneNm}`)) return;
           cfg.autoPlan = null; cfg.autoRestart = false; state.autoPlanTarget = null;
           save(); if (typeof syncBot === 'function') syncBot();
-          log(`🔧 Build complete (${res.monName || bld.partner} · ${bld.name}) — Auto-Run stopped!`);
+          log(`🔧 Build complete (${doneNm}) — Auto-Run stopped!`);
           render();
           return;
         }
@@ -7977,13 +8240,16 @@
           const nx = rm.next;
           if (nx?.tunePayload) applyLeagueTune(nx.tunePayload, syncBot);
           const parsed = nx?.tunePayload ? parseChallenge({ id: 'tmp', name: nx.title, reqText: nx.tunePayload.reqText || nx.sub || '' }, ld.allMons) : null;
+          const partnerName = nx?.playMon || ld.recommendations[0]?.mon.name || '';
           state.autoPlanTarget = {
             mode: 'build',
-            partner: nx?.playMon || ld.recommendations[0]?.mon.name || '',
-            map: parsed?.reqMap || '',
+            partner: partnerName,
+            map: nx?.tunePayload?.map || parsed?.reqMap || '',
             diff: parsed?.reqDiff || '',
+            buildPlanName: pickBuildPlanNameFor(partnerName),
             title: `Unlock ${nextLeagueBlk.name}${nextLeagueBlk.items.length ? ` (for ${nextLeagueBlk.items[0]})` : ''}`,
           };
+          syncActiveBuildItems(partnerName);
           log(`Auto-Run (Build): Play ${state.autoPlanTarget.partner || 'Current'} → ${state.autoPlanTarget.title}`);
         } else {
           // Step 2: Farm Stardust (and auto-buy build Lab items between runs if Auto-Lab is enabled)
@@ -7991,13 +8257,16 @@
           const topItem = ad.doable[0] || null;
           const topRun = ad.dustRuns[0] || null;
           startStardustGrind(ld, ad, syncBot, topItem);
+          const partnerName = topItem?.bestMon?.name || topRun?.mon?.name || res.monName || ld.owned[0]?.name || '';
           state.autoPlanTarget = {
             mode: 'build',
-            partner: topItem?.bestMon?.name || topRun?.mon?.name || res.monName || ld.owned[0]?.name || '',
+            partner: partnerName,
             map: topItem?.p.reqMap || '',
             diff: topItem?.p.reqDiff || '',
+            buildPlanName: (normId(partnerName) === (res.monKey || normId(bld.partner || ''))) ? (bld.name || '') : pickBuildPlanNameFor(partnerName),
             title: `Farm Dust (${blk.missing.length} left${blk.totalLabDust ? ` · ${blk.totalLabDust.toLocaleString()} Dust` : ''})`,
           };
+          syncActiveBuildItems(partnerName);
           log(`Auto-Run (Build): Play ${state.autoPlanTarget.partner || 'Current'} → ${state.autoPlanTarget.title}`);
         }
       }
@@ -8010,6 +8279,7 @@
       state.autoPlanTarget = null;
       state.autoPlanRecomputed = false;
       state.autoPickedStarter = null;
+      state.autoPickedPlan = null;
       state.postRunClaimPending = false;
       state.postRunLabPending = false;
       state.postRunPhase = null;
@@ -8031,6 +8301,7 @@
       if (cfg.autoPlan === mode) { stopAutoPlan(); return; }
       cfg.autoPlan = mode;
       state.autoPickedStarter = null;
+      state.autoPickedPlan = null;
       state.autoStartAt = 0;
       // Only auto-scan all screens if Auto-Run is missing the scanned data it needs
       const needScan = (mode === 'league' && Object.keys(cache.mons || {}).length < 5)
@@ -8150,6 +8421,17 @@
         const rs = state.lastRunSummary;
         tgtHtml += `<div class="ltgt" style="margin-top:${tgtHtml ? '4px' : '0'};background:rgba(47,129,247,.12);border-color:rgba(110,168,255,.35)"><div><b>📊 Last Run:</b> ${escHtml(rs.text)}</div><button type="button" class="lbtn sm" id="pbl-clr-sum" title="Dismiss">×</button></div>`;
       }
+      const gQueue = Array.isArray(cfg.goalQueue) ? cfg.goalQueue : [];
+      if (gQueue.length) {
+        const qItemsHtml = gQueue.map((q, qi) => `<span class="lpill" style="cursor:default;display:inline-flex;align-items:center;gap:4px">${qi + 1}. ${escHtml(q.label)}` +
+          `${qi > 0 ? `<span class="q-up" data-qi="${qi}" title="Move up" style="cursor:pointer;opacity:.8">↑</span>` : ''}` +
+          `<span class="px q-rm" data-qi="${qi}" title="Remove from queue" style="cursor:pointer">×</span></span>`).join('');
+        tgtHtml += `<div class="lcard" style="margin-top:${tgtHtml ? '4px' : '0'};background:rgba(255,204,102,.08);border-color:rgba(255,204,102,.32)">` +
+          `<div class="lcard-top"><b>📋 Goal Queue (${gQueue.length})</b><span class="lacts">` +
+          `${!cfg.autoPlan ? `<button type="button" class="lbtn sm run" id="pbl-q-run" title="Launch the first queued milestone now">▶ Run Queue</button>` : ''}` +
+          `<button type="button" class="lbtn sm" id="pbl-q-clr" title="Clear goal queue">Clear</button></span></div>` +
+          `<div class="lpills" style="margin-top:2px">${qItemsHtml}</div></div>`;
+      }
       L('pbl-tgt').innerHTML = tgtHtml;
       const stopApEl = L('pbl-stop-ap');
       if (stopApEl) stopApEl.onclick = () => stopAutoPlan();
@@ -8157,6 +8439,22 @@
       if (clrTgtEl) clrTgtEl.onclick = () => { applyLeagueTune(null, syncBot); render(); };
       const clrSumEl = L('pbl-clr-sum');
       if (clrSumEl) clrSumEl.onclick = () => { state.lastRunSummary = null; render(); };
+      const qRunEl = L('pbl-q-run');
+      if (qRunEl) qRunEl.onclick = () => startNextQueuedGoal();
+      const qClrEl = L('pbl-q-clr');
+      if (qClrEl) qClrEl.onclick = () => { cfg.goalQueue = []; save(); render(); };
+      el.querySelectorAll('#pbl-tgt .q-rm').forEach((b) => {
+        b.onclick = () => { const i = +b.dataset.qi; if (Number.isFinite(i)) { cfg.goalQueue.splice(i, 1); save(); render(); } };
+      });
+      el.querySelectorAll('#pbl-tgt .q-up').forEach((b) => {
+        b.onclick = () => {
+          const i = +b.dataset.qi;
+          if (i > 0 && i < cfg.goalQueue.length) {
+            const tmp = cfg.goalQueue[i - 1]; cfg.goalQueue[i - 1] = cfg.goalQueue[i]; cfg.goalQueue[i] = tmp;
+            save(); render();
+          }
+        };
+      });
 
       const pane = L('pbl-pane');
       pane.innerHTML = '';
@@ -8312,6 +8610,7 @@
           const gHd = document.createElement('div'); gHd.className = 'lgoal-hd';
           gHd.innerHTML = `<div class="lgoal-top"><b>🎯 ${escHtml(rm.title)}</b><span class="lacts">` +
             `<span class="ltag ${rm.done ? 'ok' : 'dust'}">${rm.pct ?? 0}%</span>` +
+            `<button type="button" class="lbtn sm" id="pbl-nx-q" title="Append this League goal to the Multi-Goal Queue">+Queue</button>` +
             `${leagueAutoOn ? '<span class="ltag ok">Running</span>' : `<button type="button" class="lbtn sm run" id="pbl-nx-auto" title="Auto-Run Classic matches always picking the #1 optimal next run">▶ Auto-Run #1</button>`}</span></div>` +
             `<div class="lprog"><i style="width:${rm.pct ?? 0}%"></i></div>` +
             `<div class="lpills" style="margin-top:2px">` +
@@ -8320,6 +8619,11 @@
             `<button type="button" class="lpill ${cfg.autoWanted ? 'on' : ''}" id="pbl-auto-want" title="Optional: automatically click 'Look for it' (Wanted Pokémon) in League before Catch Auto-Runs">${cfg.autoWanted ? '✓ ' : ''}🏷 Auto-Wanted</button></div>`;
           const autoBtn = gHd.querySelector('#pbl-nx-auto');
           if (autoBtn) autoBtn.onclick = () => toggleAutoPlan('league');
+          const nxQ = gHd.querySelector('#pbl-nx-q');
+          if (nxQ) nxQ.onclick = () => {
+            const gCopy = { ...(cfg.leagueGoal || { kind: 'all_league', key: '', label: '100% League' }) };
+            pushToGoalQueue({ mode: 'league', label: `🏆 ${gCopy.label || rm.title}`, goal: gCopy });
+          };
           gHd.querySelector('#pbl-ld-combo').onclick = () => { cfg.leagueDustCombo = !cfg.leagueDustCombo; save(); if (cfg.autoPlan === 'league' || cfg.autoPlan === 'stardust') recomputeAutoPlan(); else render(); };
           gHd.querySelector('#pbl-stuck-rot').onclick = () => { cfg.autoRotateStuck = !cfg.autoRotateStuck; save(); render(); };
           gHd.querySelector('#pbl-auto-want').onclick = () => { cfg.autoWanted = !cfg.autoWanted; save(); render(); };
@@ -8510,11 +8814,26 @@
                 c.querySelector('button[data-act="want"]').onclick = () => markPokemonWanted(ch.mon.name, ch.key);
                 listEl.appendChild(c);
               }
-              const miss = data.missingShinies.filter((m) => matchesQ(m.name, ...(m.types || [])));
+              const miss = data.missingShinies.filter((m) => matchesQ(m.name, ...(m.types || []), ...(m.habitats || [])));
+              if (data.shinyMaps?.length) {
+                const sMapBar = document.createElement('div'); sMapBar.className = 'lpills';
+                for (const sm of data.shinyMaps.slice(0, 6)) {
+                  const mb = document.createElement('button'); mb.type = 'button'; mb.className = 'lpill';
+                  mb.textContent = `✨ ${sm.map} (${sm.mons.length})`;
+                  mb.title = `Missing shinies on ${sm.map}: ${sm.mons.slice(0, 8).map((x) => x.name).join(', ')}`;
+                  mb.onclick = () => {
+                    const topMon = sm.mons.find((x) => x.unlocked) || sm.mons[0];
+                    applyLeagueTune({ name: `Shiny Hunt (${sm.map})`, map: sm.map, wantedMon: topMon?.name || '', reqText: `Shiny hunt on ${sm.map} (${sm.mons.slice(0, 4).map((x) => x.name).join(', ')})`, tags: ['catch', 'shiny'], types: [], oneRun: false, goalMode: 'catch' }, syncBot);
+                    render();
+                  };
+                  sMapBar.appendChild(mb);
+                }
+                listEl.appendChild(sMapBar);
+              }
               if (miss.length) {
                 const sc = document.createElement('div'); sc.className = 'lcard';
                 sc.innerHTML = fullDet
-                  ? `<b>Missing Shinies (${miss.length})</b><div class="lcrit">${miss.map((m) => `<div class="lcrit-row"><span class="lcrit-num">✨</span><span><b>${escHtml(m.name)}</b>${m.dexNum ? ` #${escHtml(m.dexNum)}` : ''}${m.types?.length ? ` · ${escHtml(m.types.map(titleCase).join('/'))}` : ''}</span></div>`).join('')}</div>`
+                  ? `<b>Missing Shinies (${miss.length})</b><div class="lcrit">${miss.map((m) => `<div class="lcrit-row"><span class="lcrit-num">✨</span><span><b>${escHtml(m.name)}</b>${m.dexNum ? ` #${escHtml(m.dexNum)}` : ''}${m.types?.length ? ` · ${escHtml(m.types.map(titleCase).join('/'))}` : ''}${m.habitats?.length ? ` · 🗺 ${escHtml(m.habitats.join(', '))}` : ''}</span></div>`).join('')}</div>`
                   : `<b>Missing Shinies (${miss.length})</b><div class="lsub">${escHtml(miss.slice(0, 45).map((m) => m.name).join(', '))}${miss.length > 45 ? '…' : ''}</div>`;
                 listEl.appendChild(sc);
               }
@@ -8572,6 +8891,7 @@
         const gCard = document.createElement('div'); gCard.className = 'lgoal-hd';
         gCard.innerHTML = `<div class="lgoal-top"><b>⭐ Stardust Grind</b><span class="lacts">` +
           `<span class="ltag dust">+${achData.totalAvailDust.toLocaleString()} Dust</span>` +
+          `<button type="button" class="lbtn sm" id="pbl-dust-q" title="Append Stardust Grind to the Multi-Goal Queue">+Queue</button>` +
           `${dustAutoOn ? '<span class="ltag ok">Running</span>' : `<button type="button" class="lbtn sm run" id="pbl-dust-auto" title="Auto-Run Classic matches always picking the #1 optimal Dust target (ignoring muted achievements)">▶ Auto-Run #1</button>`}</span></div>` +
           `<div class="lrow"><span>Focus</span><select id="pbl-dust-strat">` +
           `<option value="value">Best Value (Dust × Progress)</option>` +
@@ -8586,6 +8906,8 @@
           `<button type="button" class="lpill ${cfg.dustSort === 'muted' ? 'on' : ''}" id="pbl-show-muted" title="View & restore muted achievements">🔇 Muted (${achData.mutedItems.length})</button></div>`;
         const daBtn = gCard.querySelector('#pbl-dust-auto');
         if (daBtn) daBtn.onclick = () => toggleAutoPlan('stardust');
+        const dqBtn = gCard.querySelector('#pbl-dust-q');
+        if (dqBtn) dqBtn.onclick = () => pushToGoalQueue({ mode: 'stardust', label: '⭐ Stardust Grind' });
         const stSel = gCard.querySelector('#pbl-dust-strat');
         stSel.value = cfg.dustStrategy || 'value';
         stSel.onchange = () => { cfg.dustStrategy = stSel.value; save(); if (cfg.autoPlan === 'stardust') recomputeAutoPlan(); else render(); };
@@ -8963,9 +9285,12 @@
               const autoBuyOn = cfg.autoLab && (cfg.labMode === 'build_only' || cfg.labMode === 'build_roi');
               foot.innerHTML =
                 `${buildAutoOn ? '<span class="ltag ok" style="flex:1;text-align:center">🔄 Completing Build…</span>' : `<button type="button" class="lbtn sm run" id="pbl-bld-auto" title="Auto-Run Classic matches to unlock missing League Pokémon & farm Stardust for this build">▶ Complete Build</button>`}` +
+                `<button type="button" class="lbtn sm" id="pbl-bld-q" title="Append completing this Build to the Multi-Goal Queue">+Queue</button>` +
                 `<button type="button" class="lbtn sm ${autoBuyOn ? 'act' : ''}" id="pbl-bld-autobuy" title="Optional: auto-buy missing Lab items for this build between runs">${autoBuyOn ? '🧪 Auto-Lab ON' : '🧪 Auto-Lab'}</button>`;
               const autoBtn = foot.querySelector('#pbl-bld-auto');
               if (autoBtn) autoBtn.onclick = () => toggleAutoPlan('build');
+              const bqBtn = foot.querySelector('#pbl-bld-q');
+              if (bqBtn) bqBtn.onclick = () => pushToGoalQueue({ mode: 'build', label: `🔧 ${monNm} (${activeBuild.name})`, monKey: resolvedBuild.monKey || '', planId: activeBuild.id || '' });
               foot.querySelector('#pbl-bld-autobuy').onclick = () => {
                 if (autoBuyOn) cfg.autoLab = false;
                 else { cfg.autoLab = true; if (cfg.labMode !== 'build_only' && cfg.labMode !== 'build_roi') cfg.labMode = 'build_roi'; }
@@ -9156,6 +9481,37 @@
           auditCard.innerHTML = `<b>Last Run Audit</b><div class="lsub">Start a run to inspect live scaling, Lv 8 fusion progress, and plan match rate.</div>`;
         }
         wrap.appendChild(auditCard);
+
+        // 4) Compact Run History & Real Stardust/Hour Telemetry (rolling last 25 runs)
+        const hist = loadRunHistory();
+        const histCard = document.createElement('div'); histCard.className = 'lcard';
+        if (hist.length) {
+          const totSec = hist.reduce((s, r) => s + Math.max(1, r.durationSec || 0), 0);
+          const totDust = hist.reduce((s, r) => s + Math.max(0, r.dustGain || 0), 0);
+          const totUnl = hist.reduce((s, r) => s + (r.unlocks || 0), 0);
+          const totSh = hist.reduce((s, r) => s + (r.shinies || 0), 0);
+          const totKills = hist.reduce((s, r) => s + (r.kills || 0), 0);
+          const dustPerHr = totSec >= 30 ? Math.round((totDust / totSec) * 3600) : 0;
+          const avgSec = Math.round(totSec / hist.length);
+          const fmtDur = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+          const rowsHtml = hist.slice(0, 12).map((r) => {
+            const deltas = [];
+            if (r.dustGain > 0) deltas.push(`+${r.dustGain.toLocaleString()}✦`);
+            if (r.unlocks > 0) deltas.push(`+${r.unlocks}🔓`);
+            if (r.shinies > 0) deltas.push(`+${r.shinies}✨`);
+            return `<div class="lcrit-row"><span class="lcrit-num">${fmtDur(r.durationSec || 0)}</span><span><b>${escHtml(titleCase(r.partner || 'Run'))}</b>${r.map ? ` · ${escHtml(r.map)}` : ''} · ${r.kills || 0}k${deltas.length ? ` <span style="color:#a4f0c0">${escHtml(deltas.join(' '))}</span>` : ''}</span></div>`;
+          }).join('');
+          histCard.innerHTML = `<div class="lcard-top"><b>📈 Run History (${hist.length})</b><span class="lacts">` +
+            `<span class="ltag dust">${dustPerHr.toLocaleString()} Dust/hr</span>` +
+            `<button type="button" class="lbtn sm" id="pbl-hist-clr" title="Clear run history">Clear</button></span></div>` +
+            `<div class="ltags"><span class="ltag">Avg ${fmtDur(avgSec)}</span><span class="ltag dust">+${totDust.toLocaleString()} Dust</span>` +
+            `<span class="ltag ok">${totUnl} Unlocks${totSh ? ` · ${totSh}✨` : ''}</span><span class="ltag">${totKills.toLocaleString()} Kills</span></div>` +
+            `<div class="lcrit" style="max-height:140px;overflow:auto">${rowsHtml}</div>`;
+          histCard.querySelector('#pbl-hist-clr').onclick = () => { saveRunHistory([]); render(); };
+        } else {
+          histCard.innerHTML = `<b>📈 Run History & Dust/hr</b><div class="lsub">Complete solo runs (≥10s) to track real Stardust/hour, average duration, kills, unlocks, and shinies across your last 25 runs.</div>`;
+        }
+        wrap.appendChild(histCard);
         pane.appendChild(wrap);
       }
 
@@ -9281,11 +9637,21 @@
         if (el.style.display !== want) {
           el.style.display = want;
           if (!vis) {
-            // Entering a run: snapshot current progress for post-run delta summary & stuck-target detection
+            // Entering a run: snapshot current progress for post-run delta summary, run history & stuck-target detection
+            syncActiveBuildItems(state.run?.player?.species || state.autoPlanTarget?.partner || '');
             preRunSnap = takeProgressSnapshot(cache);
             preRunTargetSig = cfg.autoPlan && state.autoPlanTarget
               ? `${cfg.autoPlan}::${state.autoPlanTarget.partner || ''}::${state.autoPlanTarget.title || ''}`
               : '';
+            preRunMeta = {
+              ts: Date.now(),
+              partner: state.run?.player?.species || state.autoPlanTarget?.partner || cfg.leagueTarget?.partner || '',
+              map: state.autoPlanTarget?.map || cfg.leagueTarget?.map || '',
+              diff: state.autoPlanTarget?.diff || '',
+              mode: cfg.autoPlan || cfg.goalMode || 'manual',
+              title: state.autoPlanTarget?.title || cfg.leagueTarget?.name || '',
+            };
+            state.lastRunStats = null;
           } else {
             harvestSaveAndBundle(cache);
             harvestAchSaveAndBundle(cache);
@@ -9315,6 +9681,27 @@
               const madeProgress = parts.length > 0;
               state.lastRunSummary = { text: madeProgress ? parts.join(' · ') : 'No tracked unlock/dust delta detected', madeProgress, ts: Date.now() };
               if (madeProgress) log(`Last run: ${state.lastRunSummary.text}`);
+              // Record completed run (>= 10s) into rolling 25-run telemetry history
+              const wallSec = preRunMeta ? Math.round((Date.now() - preRunMeta.ts) / 1000) : 0;
+              const durSec = Math.max(state.lastRunStats?.time || 0, wallSec);
+              if (preRunMeta && durSec >= 10) {
+                const histList = loadRunHistory();
+                histList.unshift({
+                  ts: Date.now(),
+                  partner: state.lastRunStats?.species || preRunMeta.partner || state.lastBuild?.species || '',
+                  map: preRunMeta.map || '',
+                  diff: preRunMeta.diff || '',
+                  mode: preRunMeta.mode || 'manual',
+                  title: preRunMeta.title || '',
+                  durationSec: durSec,
+                  stage: state.lastRunStats?.stage || state.lastBuild?.stage || 1,
+                  kills: state.lastRunStats?.kills || 0,
+                  dustGain: Math.max(0, dustDiff),
+                  unlocks: newUnlocks.length,
+                  shinies: newShinies,
+                });
+                saveRunHistory(histList);
+              }
               if (cfg.autoPlan && preRunTargetSig) {
                 if (madeProgress) {
                   stuckTracker.sig = preRunTargetSig;
@@ -9332,6 +9719,7 @@
               }
               preRunSnap = null;
               preRunTargetSig = '';
+              preRunMeta = null;
             }
             // Auto-rotate Stardust Grind target if the active achievement just finished!
             if (cfg.goalMode === 'stardust' && cfg.leagueTarget?.achKey) {
@@ -9377,3 +9765,4 @@
   window.__pbBot = { frame, levelUp, itemChoice, blessing, cfg, state, stop }; // Exposed for launcher conditional breakpoints
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', panel); else panel(); // Build panel once DOM is ready
 })();
+

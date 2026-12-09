@@ -1,0 +1,1004 @@
+  // ==================== Auto-Selection ====================
+  const FARM = { xpGain: 6, gold: 6, luck: 4, pickupRange: 2 };        // Farm strategy: prioritize XP & gold, then luck & pickup range
+  const BAD = { difficulty: -30, eliteSpawn: -20, enemyAmount: -30, eliteDamage: -10 }; // Difficulty-increasing stats: penalized unless allowCurse/curse priority is active
+  const DPS = { damage: 5, attackSpeed: 5, area: 3, projectiles: 4, critChance: 3, critDamage: 2, special: 3, physical: 3, maxHp: 2, armor: 2 }; // Bonus for offense and survivability stats
+  const STAT_DEFS = [
+    { key: 'luck', label: 'Luck', stats: ['luck'], re: /\bluck\b|suerte|幸运|幸運/i },
+    { key: 'xpGain', label: 'XP Gain', stats: ['xpGain', 'xp'], re: /\bxp\b|\bexp\b|experiencia|经验|經驗/i },
+    { key: 'gold', label: 'Gold', stats: ['gold', 'coin'], re: /\bgold\b|\boro\b|金币|金幣|金钱/i },
+    { key: 'damage', label: 'Damage', stats: ['damage', 'special', 'physical'], re: /\bdamage\b|daño|伤害|傷害|攻击/i },
+    { key: 'attackSpeed', label: 'Atk Spd', stats: ['attackSpeed', 'cooldown'], re: /attack\s*speed|cooldown|velocidad de ataque|攻速|冷却/i },
+    { key: 'crit', label: 'Crit', stats: ['critChance', 'critDamage'], re: /\bcrit|crít|暴击|暴擊/i },
+    { key: 'area', label: 'Area', stats: ['area', 'size'], re: /\barea\b|área|范围|範圍/i },
+    { key: 'projectiles', label: 'Proj', stats: ['projectiles', 'projectile'], re: /projectile|proyectil|弹道|投射/i },
+    { key: 'moveSpeed', label: 'Speed', stats: ['moveSpeed', 'speed'], re: /move\s*speed|\bspeed\b|velocidad|移速|速度/i },
+    { key: 'pickupRange', label: 'Magnet', stats: ['pickupRange', 'magnet'], re: /pickup|magnet|alcance|拾取|磁/i },
+    { key: 'survival', label: 'HP/Armor', stats: ['maxHp', 'armor', 'regen', 'shieldMax', 'overheal', 'lifesteal', 'evasion', 'heal'], re: /max\s*hp|armor|regen|shield|lifesteal|vida|armadura|血量|护甲/i },
+    { key: 'curse', label: 'Curse/Diff', stats: ['difficulty', 'enemyAmount', 'eliteSpawn', 'eliteDamage'], re: /difficulty|curse|elite\s*spawn|enemy\s*amount|dificultad|maldición|难度|诅咒/i },
+  ];
+  const prioList = () => Array.isArray(cfg.prioStats) ? cfg.prioStats : [];
+  const prioStatMatch = (stats) => {
+    const active = prioList();
+    if (!active.length || !stats?.length) return false;
+    for (const k of active) {
+      const def = STAT_DEFS.find((d) => d.key === k);
+      if (def && stats.some((s) => def.stats.includes(s))) return true;
+    }
+    return false;
+  };
+  const prioTextMatch = (text) => {
+    const active = prioList();
+    if (!active.length || !text) return false;
+    for (const k of active) {
+      const def = STAT_DEFS.find((d) => d.key === k);
+      if (def && def.re.test(text)) return true;
+    }
+    return false;
+  };
+  const curseAllowed = () => !!cfg.allowCurse || prioList().includes('curse');
+  const farmBonus = (stats) => Math.max(0, ...(stats || []).map((s) => FARM[s] || 0));
+
+  // ---- Build & Item Synergy Analyzer (Physical vs Special, Types, Lv 8 Fusion Push, Goal Mode, League Target) ----
+  const BUILD_KEY = 'pbBot.lastBuild.v1';
+  function analyzeBuild(run) {
+    const pl = run?.player;
+    if (!pl) return null;
+    const moves = (pl.moves || []).filter(Boolean);
+    let physMoves = 0, specMoves = 0, fusibleReadyCount = 0;
+    const nearFuseSlots = new Set();
+    const types = new Set();
+    if (Array.isArray(pl.types)) pl.types.forEach((t) => t && types.add(String(t).toLowerCase()));
+    (pl.moves || []).forEach((m, idx) => {
+      if (!m) return;
+      const d = m.def || {};
+      if (d.type) types.add(String(d.type).toLowerCase());
+      if (Array.isArray(d.types)) d.types.forEach((t) => t && types.add(String(t).toLowerCase()));
+      const cat = String(d.cat || d.category || d.split || d.dmgType || d.kind || '').toLowerCase();
+      const nm = String(d.name || d.id || '').toLowerCase();
+      if (/spec|sp\.?atk/.test(cat)) specMoves++;
+      else if (/phys|atk/.test(cat)) physMoves++;
+      else if (/beam|pulse|psychic|fire|flame|ember|thunder|bolt|ice|blizzard|shadow|water|surf|hydro|solar|hyper|blast|aura|energy|wave|storm|ray|sphere|wind|leaf|petal|spore|sludge|acid|dragon\s*breath|meteor|moon|dazzl|flash/.test(nm)) specMoves++;
+      else if (/punch|kick|claw|slash|bite|crunch|tackle|slam|fang|crush|smash|strike|chop|throw|horn|tail|wing|peck|drill|quake|rock|stone|iron|steel|blade|hammer|whip|vine|seed|quick|extreme|aerial|acro/.test(nm)) physMoves++;
+      const standalone = !d.fusion && !m.link && !(m.parents?.length) && !['random', 'weather', 'fusion'].includes(d.arch);
+      if (standalone) {
+        if ((m.level || 0) >= 8) fusibleReadyCount++;
+        else if ((m.level || 0) >= 4) nearFuseSlots.add(idx);
+      }
+    });
+    const dominant = specMoves > physMoves ? 'special' : physMoves > specMoves ? 'physical' : 'mixed';
+    const slots = pl.moveSlots ?? pl.moves?.length ?? 5;
+    const emptySlots = (pl.moves || []).filter((m, i) => i < slots && !m).length;
+    const itemCount = pl.items?.size ?? (Array.isArray(pl.items) ? pl.items.length : 0);
+    const needSustain = (run.stage || 1) >= 2 && (pl.armor || 0) < 3 && (pl.maxHp || 100) < 170;
+    const summary = {
+      species: String(pl.species || pl.name || pl.id || 'Partner'),
+      level: pl.level || 1,
+      stage: run.stage || 1,
+      dominant, physMoves, specMoves,
+      types: [...types],
+      moveCount: moves.length, emptySlots, itemCount,
+      nearFuse: nearFuseSlots.size, fusibleReadyCount, needSustain,
+      moves: (pl.moves || []).filter(Boolean).map((m) => ({ name: m.def?.name || m.def?.id || 'Move', level: m.level || 1, type: m.def?.type || '' })),
+      at: Date.now(),
+    };
+    state.lastBuild = summary;
+    try { localStorage.setItem(BUILD_KEY, JSON.stringify(summary)); } catch {}
+    return { ...summary, nearFuseSlots };
+  }
+  function goalBonus(stats, text, o, run) {
+    const gm = cfg.goalMode || 'auto';
+    const tgt = cfg.leagueTarget;
+    if (gm === 'off' && !tgt) return 0;
+    const st = stats || [];
+    const txt = (text || '').toLowerCase();
+    const b = run ? analyzeBuild(run) : null;
+    let g = 0;
+    // 1) Auto Build Synergy: match Physical/Special scaling, push Lv 4-7 moves toward Lv 8 fusion, patch low sustain
+    if (gm !== 'off' && b) {
+      const hasSpec = st.includes('special') || /\bspecial\b|sp\.?\s*atk|choice\s*specs|twisted\s*spoon|soul\s*dew|特攻/i.test(txt);
+      const hasPhys = st.includes('physical') || /\bphysical\b|choice\s*band|muscle\s*band|protein|物攻/i.test(txt);
+      if (b.dominant === 'special') {
+        if (hasSpec) g += 1200;
+        if (hasPhys && !hasSpec) g -= 800;
+      } else if (b.dominant === 'physical') {
+        if (hasPhys) g += 1200;
+        if (hasSpec && !hasPhys) g -= 800;
+      }
+      if (o?.kind === 'upMove' && b.nearFuseSlots?.has(o.slot)) g += gm === 'fusion' ? 3500 : 1800;
+      if (gm === 'fusion' && o?.kind === 'newMove' && (b.nearFuseSlots.size + b.fusibleReadyCount) >= 2) g -= 1500;
+      if (b.needSustain && (st.some((x) => LIVE.has(x)) || /max\s*hp|armor|regen|lifesteal|shield|vida|armadura|血量|护甲/i.test(txt))) g += 600;
+    }
+    // 2) Active Goal Mode boosts
+    if (gm === 'heal' && (st.some((x) => LIVE.has(x)) || /heal|regen|lifesteal|overheal|max\s*hp|curar|vida|恢复|生命/i.test(txt))) g += 3500;
+    if (gm === 'gold' && (st.includes('gold') || st.includes('luck') || /\bgold\b|coin|luck|oro|suerte|金币|幸运/i.test(txt))) g += 3500;
+    if (gm === 'catch' && (st.includes('luck') || /\bluck\b|catch|capture|shiny|suerte|幸运|捕获/i.test(txt))) g += 3500;
+    if (gm === 'fusion' && (st.includes('xpGain') || /\bxp\b|\bexp\b|fusion|经验|融合/i.test(txt))) g += 2000;
+    if (gm === 'clear') {
+      if (st.some((x) => DMG.has(x))) g += 1500;
+      if (st.some((x) => LIVE.has(x))) g += 900;
+    }
+    if (gm === 'stardust') {
+      // Stardust Grind: maximize reliable Hard/Nightmare + 3-Seal Boss + Fused Rift clears + achievement progression
+      if (st.some((x) => DMG.has(x))) g += 1500;
+      if (st.includes('xpGain') || st.includes('luck') || /\bluck\b|\bxp\b|stardust|dust/i.test(txt)) g += 1000;
+      if (st.some((x) => LIVE.has(x))) g += 700;
+    }
+    // 3) Specific Tuned League / Dust Challenge criteria boosts (optional via cfg.inRunCriteriaDraft)
+    if (tgt && cfg.inRunCriteriaDraft !== false) {
+      if (Array.isArray(tgt.types) && tgt.types.some((tp) => txt.includes(tp))) g += 3500;
+      const tags = tgt.tags || [];
+      if (tags.includes('heal') && (st.some((x) => LIVE.has(x)) || /heal|regen|lifesteal|overheal|\bhp\b|curar|恢复/i.test(txt))) g += 3000;
+      if (tags.includes('gold') && (st.includes('gold') || /\bgold\b|coin|pay\s*day|oro|金币/i.test(txt))) g += 3000;
+      if (tags.includes('crit') && (st.includes('critChance') || st.includes('critDamage') || /\bcrit|crít|暴击/i.test(txt))) g += 3000;
+      if (tags.includes('burn') && /burn|fire|flame|ember|inferno|scorching|quemar|灼烧/i.test(txt)) g += 3000;
+      if (tags.includes('poison') && /poison|toxic|venom|sludge|acid|veneno|中毒/i.test(txt)) g += 3000;
+      if (tags.includes('freeze') && /freeze|frost|ice|blizzard|chill|congel|冰冻/i.test(txt)) g += 3000;
+      if (tags.includes('paralyze') && /paraly|thunder|electric|shock|volt|spark|paral|麻痹/i.test(txt)) g += 3000;
+      if (tags.includes('catch') && (st.includes('luck') || /\bluck\b|ball|catch|shiny|suerte|幸运/i.test(txt))) g += 2500;
+      if ((tags.includes('fusion') || tags.includes('level')) && (st.includes('xpGain') || /\bxp\b|\bexp\b|fusion|evolv|经验|融合/i.test(txt))) g += 2200;
+      if (tags.includes('survive') && (st.some((x) => LIVE.has(x)) || /armor|shield|max\s*hp|regen|lifesteal|evasion/i.test(txt))) g += 2200;
+      if ((tags.includes('boss') || tags.includes('kills') || tags.includes('damage') || tags.includes('rift')) && (st.some((x) => DMG.has(x)) || /damage|attack\s*speed|projectile|area|pierce|cooldown/i.test(txt))) g += 1800;
+      if (tags.includes('items') && (st.includes('gold') || st.includes('luck') || /luck|gold|shop|discount|reroll/i.test(txt))) g += 1800;
+    }
+    return g;
+  }
+
+  // Card priority (farm mode): Build Plan > Favorite > Priority Stat (+4500) > Goal/Build Synergy > new move (3000) > gold/XP (1000) > rarity*100 > damage 50 > speed 20 > survival 10
+  const ECO = new Set(['gold', 'xpGain']);
+  const DMG = new Set(['damage', 'attackSpeed', 'critChance', 'critDamage', 'area', 'projectiles', 'special', 'physical', 'duration', 'statusChance', 'pierce', 'cooldown']);
+  const SPD = new Set(['moveSpeed', 'speed']);
+  const LIVE = new Set(['maxHp', 'armor', 'regen', 'shieldMax', 'overheal', 'lifesteal', 'evasion', 'heal']);
+  function tier(stats, noBad = false, text = '', o = null, run = state.run) { // noBad = true: do not penalize difficulty stats (blessings or allowCurse)
+    let t = 0;
+    for (const st of stats || []) t = Math.max(t, ECO.has(st) ? 1000 : DMG.has(st) ? 50 : SPD.has(st) ? 20 : LIVE.has(st) ? 10 : st === 'luck' || st === 'pickupRange' ? 5 : 0);
+    if (prioStatMatch(stats)) t += 4500;
+    t += goalBonus(stats, text, o, run);
+    if (!noBad && !curseAllowed() && (stats || []).some((st) => BAD[st])) t -= 2000;
+    return t;
+  }
+  function score(o, stat, domEl = null, run = state.run) { // Score a level-up card; stat = vitamin stat boosted
+    const r = (o.rarity ?? 0);
+    const move = o.kind === 'newMove' || o.kind === 'upMove';
+    const isStat = o.kind === 'newVit' || o.kind === 'upVit';
+    const txt = domEl?.textContent || '';
+    const prio = (prioStatMatch([stat]) || prioTextMatch(txt)) ? 4500 : 0;
+    const gb = goalBonus(stat ? [stat] : [], txt, o, run);
+    if (cfg.prefer === 'farm') {                 // Farm rewards while staying strong
+      const pl = run?.player;
+      const freeSlot = pl ? pl.moves.filter((m, i) => i < (pl.moveSlots ?? pl.moves.length) && !m).length > 0 : true; // Open move slot available
+      let s = r * 100 + tier(stat ? [stat] : [], false, txt, o, run); // Priority Stat > Build/Goal Synergy > Gold/XP > rarity > damage > speed > survival
+      if (o.kind === 'newMove') s += freeSlot ? 3000 : 0;        // Learn new move: high priority when an empty slot exists
+      if (o.kind === 'upMove') s += 50;
+      return s;
+    }
+    if (cfg.prefer === 'moves') return (move ? 100 : 0) + r * 10 + (o.kind === 'upMove' ? 5 : 0) + prio + gb;
+    if (cfg.prefer === 'stats') return (isStat ? 100 : 0) + r * 10 + farmBonus([stat]) + prio + gb;
+    return r * 10 + (o.kind === 'upMove' ? 3 : 0) + (o.kind === 'newMove' ? 2 : 0) + prio + gb;
+  }
+
+  function clickCard(selector, index, tries = 20) { // Click card at index inside modal; retry while DOM renders
+    const cards = document.querySelectorAll(selector);
+    if (cards[index]) { cards[index].click(); return; }
+    if (tries > 0) setTimeout(() => clickCard(selector, index, tries - 1), 100);
+  }
+  const pickBest = (arr, f) => { let b = 0, bs = -Infinity; arr.forEach((x, i) => { const s = f(x, i); if (s > bs) { bs = s; b = i; } }); return b; };
+
+  // ---- Build Plan: moves / vitamins / items / fusion ingredients in the user's Build Plan get top priority ----
+  // Matches the game's own check: run.planSnap = { moves, vits, items } + DOM markers (.bp-on / .bp-badge / .fh-line.planned)
+  function getPlan(run) {
+    try { if (!run.planSnap && typeof run.snapPlan === 'function') run.snapPlan(); } catch {}
+    return run.planSnap || null;
+  }
+  function inPlan(run, o, domEl) {               // Whether level-up offer is in the Build Plan (including fusion ingredients)
+    if (!cfg.usePlan) return false;
+    if (domEl && (domEl.classList.contains('bp-on') || domEl.querySelector('.bp-badge:not(.fav), .fh-line.planned'))) return true;
+    const plan = getPlan(run);
+    if (!plan) return false;
+    if (o.kind === 'newVit' || o.kind === 'upVit') return !!plan.vits?.includes(o.vit);
+    const id = o.kind === 'newMove' ? o.id : run.player?.moves?.[o.slot]?.def?.id;
+    if (id == null) return false;
+    if (plan.moves?.includes(id)) return true;
+    // Check fusion ingredients if present in plan snapshot
+    const fIng = plan.ingredients || plan.fusionMoves || plan.recipeMoves;
+    if (Array.isArray(fIng) && fIng.includes(id)) return true;
+    return false;
+  }
+  // Favorite check: move id in run.favs or DOM .bp-badge.fav
+  function isFav(run, o, domEl) {
+    if (domEl && domEl.querySelector('.bp-badge.fav')) return true;
+    const favs = run?.favs;
+    if (!Array.isArray(favs) || !favs.length) return false;
+    const id = o.kind === 'newMove' ? o.id : o.kind === 'upMove' ? run.player?.moves?.[o.slot]?.def?.id : null;
+    return id != null && favs.some((f) => (f?.id ?? f) === id);
+  }
+  const itemInPlan = (run, id) => cfg.usePlan && !!getPlan(run)?.items?.includes(id); // Whether item is in the Build Plan
+
+  // Junk card: common-rarity vitamin card with no farm/priority value (moves, planned cards, and priority stats are never junk)
+  const isJunk = (o, stat, run, domEl) => (o.kind === 'newVit' || o.kind === 'upVit') && (o.rarity ?? 0) === 0 && farmBonus([stat]) === 0 && !prioStatMatch([stat]) && !(run && inPlan(run, o, domEl));
+  const seenOffers = new WeakMap();              // Per-run map: card key -> times seen
+
+  function levelUp(run, offers, stats, cb) {     // Level-up modal; cb = game choice callback supporting 'reroll' / 'banish'
+    try {
+      const [ok] = checkAllowed(run);            // Ranked check
+      if (!ok || !cfg.autoPick || !offers?.length) return;
+      if (!seenOffers.has(run)) seenOffers.set(run, new Map());
+      const seen = seenOffers.get(run);
+      offers.forEach((o) => o.key && seen.set(o.key, (seen.get(o.key) || 0) + 1)); // Count occurrences per card
+
+      // Wait 250ms so the game finishes rendering .cards .card.offer (allows inspecting .bp-on / .fh-line.planned fusion markers)
+      setTimeout(() => {
+        try {
+          const domCards = document.querySelectorAll('.cards .card.offer');
+          if (typeof cb === 'function') {
+            // Banish: if the same junk card has appeared >= 3 times and we have spare banishes (> keepBanish) -> banish it
+            const bi = offers.findIndex((o, i) => o.key && isJunk(o, stats?.[i], run, domCards[i]) && seen.get(o.key) >= 3);
+            if (cfg.autoBanish && bi >= 0 && (run.banishes || 0) > cfg.keepBanish) {
+              log(`Banished card #${bi + 1} (recurring junk)`);
+              setTimeout(() => cb(offers[bi], 'banish'), 150);   // Game deals a new set and invokes levelUp again
+              return;
+            }
+            // Reroll: if all 3 cards are junk and we have spare rerolls -> reroll
+            if (cfg.autoReroll && (run.rerolls || 0) > cfg.keepReroll && offers.every((o, i) => isJunk(o, stats?.[i], run, domCards[i]))) {
+              log('All 3 cards are junk, rerolling');
+              setTimeout(() => cb(null, 'reroll'), 150);
+              return;
+            }
+          }
+          // Priority tiers: Build Plan (20000) > Favorite (10000) > Priority Stat (4500) > Build/Goal Synergy > New Move / Strategy / Rarity
+          const best = pickBest(offers, (o, i) => {
+            let bonus = 0;
+            if (inPlan(run, o, domCards[i])) bonus = 20000;            // Tier 1: Build Plan card / fusion ingredient
+            else if (isFav(run, o, domCards[i])) bonus = 10000;        // Tier 2: Favorite move
+            return score(o, stats?.[i], domCards[i], run) + bonus;     // Tier 3+: Priority Stat > Build Synergy > Quality
+          });
+          log(`Level-up pick #${best + 1}: ` + offers.map((o, i) => `${o.kind}${o.rarity ? '★' + o.rarity : ''}${stats?.[i] ? '/' + stats[i] : ''}${inPlan(run, o, domCards[i]) ? '[Plan]' : isFav(run, o, domCards[i]) ? '[Fav]' : prioStatMatch([stats?.[i]]) ? '[Prio]' : ''}`).join(' '));
+          setTimeout(() => clickCard('.cards .card.offer', best), 150);
+        } catch {}
+      }, 250);
+    } catch {}
+  }
+
+  // Check if a DOM card/relic matches the user's scanned active Build Plan items/relics/moves/vitamins
+  function matchesScannedBuildPlan(el) {
+    const names = state.activeBuildItemNames;
+    if (!names || !names.size || !el) return false;
+    const raw = (el.querySelector('.bd h3, h3, .rl-name, .name, .title')?.textContent || (el.textContent || '').split(/\n/)[0] || '').trim();
+    const key = raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (key.length < 3) return false;
+    if (names.has(key)) return true;
+    for (const n of names) {
+      if (n.length >= 4 && (key === n || key.includes(n) || n.includes(key))) return true;
+    }
+    return false;
+  }
+
+  // DOM-based card score helper (used for Shop, Ditto, and hook fallbacks): Build Plan > Scanned Plan > Favorite > Priority Stat > Rarity
+  function domCardScore(el, usePlan) {
+    let s = 0;
+    const rarTxt = (el.querySelector('.top .rar')?.textContent || el.querySelector('.top')?.textContent || '').toLowerCase();
+    if (/mythic|mítico|神话|神話/i.test(rarTxt)) s = 500;
+    else if (/legendary|legendario|传说|傳說/i.test(rarTxt)) s = 400;
+    else if (/epic|épico|史诗|史詩/i.test(rarTxt)) s = 300;
+    else if (/special|especial|特殊|活动限定/i.test(rarTxt)) s = 250;
+    else if (/rare|raro|稀有/i.test(rarTxt)) s = 200;
+    else if (/uncommon|poco común|insólito|少见|少見|非凡/i.test(rarTxt)) s = 150;
+    else if (/common|común|普通/i.test(rarTxt)) s = 100;
+    else {
+      const mRC = (el.style.getPropertyValue('--rc') || '').match(/--r(\d)/);
+      if (mRC) s = (+mRC[1] + 1) * 100;
+    }
+    const txt = el.textContent || '';
+    if (prioTextMatch(txt)) s += 4500;
+    s += goalBonus([], txt, null, state.run);
+    if (!curseAllowed() && /difficulty|curse|elite\s*spawn|enemy\s*amount|dificultad|maldición|难度|诅咒/i.test(txt)) s -= 2000;
+    if (usePlan) {
+      if (el.classList.contains('bp-on') || el.querySelector('.bp-badge:not(.fav), .fh-line.planned')) s += 20000;
+      else if (matchesScannedBuildPlan(el)) s += 14000;
+      if (el.querySelector('.bp-badge.fav')) s = Math.max(s, 10000) + 500;
+    }
+    return s;
+  }
+  const isCardMaxed = (el) => {
+    const k = el.querySelector('.top .kind');
+    if (k && /^(已满|máx\.?|max\.?|full)$/i.test((k.textContent || '').trim())) return true;
+    const op = parseFloat(el.style.opacity);
+    return Number.isFinite(op) && op < 0.9;
+  };
+
+  function itemChoice(run, items, info) {        // Poké Ball / item choice: Build Plan > Priority Stat > Rarity + stats
+    try {
+      const [ok] = checkAllowed(run);            // Ranked check
+      if (!ok || !cfg.autoItem || !items?.length) return;
+      if (info && Array.isArray(info) && info.length === items.length) {
+        const best = pickBest(info, (d, i) => (itemInPlan(run, items[i]) ? 10000 : 0) + (d?.rarity ?? 0) * 100 + tier(d?.stats, false, String(items[i] || ''), null, run)); // Planned, build-synergy & priority-stat items first
+        log(`Picked item #${best + 1}`);
+        setTimeout(() => clickCard('.cards button.card, .cards .card:not(.offer)', best), 400);
+      } else {
+        // Fallback if item metadata hook missed: pick highest score directly from DOM
+        setTimeout(() => {
+          const cards = [...document.querySelectorAll('.modal .cards button.card, .modal .cards .card:not(.offer)')].filter((b) => !b.disabled && !isCardMaxed(b));
+          if (!cards.length) return;
+          const best = pickBest(cards, (el) => domCardScore(el, cfg.usePlan));
+          cards[best].click();
+          log(`Picked item #${best + 1} (DOM fallback)`);
+        }, 500);
+      }
+    } catch {}
+  }
+
+  function blessing(run, opts) {                 // Altar blessing: highest rarity + best stat tier
+    try {
+      const [ok] = checkAllowed(run);            // Ranked check
+      if (!ok || !cfg.autoBless || !opts?.length) return;
+      // 2026-12-04: support stat / mod.stat / bare string in mods to guard against schema drift
+      const best = pickBest(opts, (o) => (o?.rarity ?? 0) * 100 + tier((o?.mods || []).map((m) => m?.stat ?? m?.mod?.stat ?? m), true)); // Same priority as level-up, without penalizing difficulty blessings
+      log(`Picked blessing #${best + 1}`);
+      setTimeout(() => clickCard('.cards button.card', best), 400);
+    } catch {}
+  }
+
+  // ==================== Other Modals: Simple Auto-Handling ====================
+  // Step 1 (after 2.5s): pick the first valid option —
+  //   Shop: first affordable item; Slots: max/x10/single spin; other card modals (relics, Ditto, Porygon, dojo, pacts...): first clickable card.
+  //   Hypno: never pick (would forget a move).
+  // Step 2 (after another 2.5s if still open): click exit button (Done / Leave / Not now). Only closes modals opened by the bot.
+  function handleModal(run, now) {
+    if (!run || run.state === 'over' || !checkAllowed(run)[0]) { // Ranked check
+      state.modalEl = null; state.modalOurs = false; return;
+    }
+    // ===== Rift Card Modal (.rc-card / .rc-modal, stage 2 of two-stage rifts) =====
+    // Checked before .modal so it works whether nested inside .modal or rendered standalone.
+    // Picks highest-star .rc-opt affix (most .rc-star.on), then clicks .rc-go to start. Never cancels.
+    const rcCard = document.querySelector('.rc-card, .rc-modal');
+    if (rcCard && rcCard.offsetParent !== null) {
+      if (cfg.rifts === false && !cfg.autoModal) return;
+      if (state.modalEl !== rcCard) { state.modalEl = rcCard; state.modalSeen = now; return; }
+      if (now - state.modalSeen < 700) return;                     // Wait for DOM to settle
+      const opts = [...rcCard.querySelectorAll('.rc-opt')];
+      if (opts.length > 1) {
+        let bestOpt = opts[0], bestStars = -1;
+        for (const o of opts) {
+          const st = o.querySelectorAll('.rc-star.on').length;
+          if (st > bestStars) { bestStars = st; bestOpt = o; }
+        }
+        if (bestOpt && !bestOpt.classList.contains('on')) {
+          bestOpt.click();
+          state.modalSeen = now - 300; // Brief settle before clicking .rc-go
+          log(`Rift card: selected ${bestStars}★ affix`);
+          return;
+        }
+      } else if (opts.length === 1 && !opts[0].classList.contains('on')) {
+        opts[0].click();
+        state.modalSeen = now - 300;
+        log('Rift card: selected affix');
+        return;
+      }
+      const go = rcCard.querySelector('.rc-go');
+      if (go && !go.disabled) { go.click(); log('Rift card: starting field'); }
+      return;
+    }
+
+    // ===== Rift Loot / Relic Modal (.rl-wrap) =====
+    // Always picks highest rarity (r4 > r3 > r2 > r1 > r0); when slots are full (.rl-swap), replaces lowest rarity.
+    const rlWrap = document.querySelector('.rl-wrap');
+    if (rlWrap && rlWrap.offsetParent !== null) {
+      if (!cfg.autoItem && !cfg.autoModal) return;
+      if (state.modalEl !== rlWrap) { state.modalEl = rlWrap; state.modalSeen = now; state.relicActAt = 0; return; }
+      if (now - state.modalSeen < 600 || now - (state.relicActAt || 0) < 700) return;
+      const rlTier = (el) => {
+        const mm = /\br([0-4])\b/.exec(el.className || '');
+        const base = mm ? +mm[1] : -1;
+        const planBoost = cfg.usePlan && (el.classList.contains('bp-on') || !!el.querySelector('.bp-badge:not(.fav)') || matchesScannedBuildPlan(el)) ? 10 : 0;
+        return base + planBoost;
+      };
+      const swaps = [...rlWrap.querySelectorAll('.rl-card.rl-swap')];
+      if (swaps.length) {
+        let worst = swaps[0], wt = rlTier(worst);
+        for (let i = 1; i < swaps.length; i++) { const tt = rlTier(swaps[i]); if (tt < wt) { worst = swaps[i]; wt = tt; } }
+        state.relicActAt = now;
+        worst.click();
+        log(`Rift relic slots full: replacing lowest (r${wt})`);
+        return;
+      }
+      const rcards = [...rlWrap.querySelectorAll('.rl-cards .rl-card:not(.rl-swap), .rl-card:not(.rl-swap)')];
+      if (rcards.length) {
+        let best = rcards[0], bt = rlTier(best);
+        for (let i = 1; i < rcards.length; i++) { const tt = rlTier(rcards[i]); if (tt > bt) { best = rcards[i]; bt = tt; } }
+        state.relicActAt = now;
+        best.click();
+        log(`Rift relic: picked highest rarity (r${bt})`);
+        return;
+      }
+      const takeRelic = rlWrap.querySelector('button.btn.green');
+      if (takeRelic && !takeRelic.disabled) { state.relicActAt = now; takeRelic.click(); log('Rift loot: confirmed'); }
+      return;
+    }
+
+    const m = document.querySelector('.modal');  // All other game modals use .modal
+    if (state.modalEl && state.modalEl !== m && state.modalOurs) state.oursGoneAt = now; // Bot-opened modal just closed (e.g. shop refreshes after purchase)
+    if (!m || m.classList.contains('sm-modal')) {
+      state.modalEl = m || null; if (!m) state.modalOurs = false; return;
+    }
+    if (m.querySelector('.card.offer')) {
+      // Normally handled immediately by levelUp() hook; fallback to DOM picking if hook missed and modal sits >3.5s
+      if (cfg.autoPick) {
+        if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }
+        if (now - state.modalSeen > 3500) {
+          const offersDom = [...m.querySelectorAll('.cards .card.offer')].filter((b) => !b.disabled && b.style.opacity !== '0.45');
+          if (offersDom.length) {
+            const best = pickBest(offersDom, (el) => domCardScore(el, cfg.usePlan));
+            state.modalSeen = now;
+            offersDom[best].click();
+            log(`Level-up pick #${best + 1} (DOM fallback)`);
+          }
+        }
+      }
+      return;
+    }
+    if (m.querySelector('.pz-end')) return;      // Pause menu: never touch
+    const visible = (b) => !b.disabled && b.style.opacity !== '0.45';  // Skip disabled/greyed-out buttons (unaffordable/maxed)
+    // Seal Challenge modal (before boss awakening): select configured seal count (cfg.bossSeals: 0-3, default 3).
+    const modalHeadTxt = (m.textContent || '').slice(0, 600);
+    if (/挑战封印|唤醒|seal|sello|awaken|despertar/i.test(modalHeadTxt)) {
+      const sbtns = [...m.querySelectorAll('button')].filter(visible);
+      const wantSeals = Math.max(0, Math.min(3, Number.isFinite(+cfg.bossSeals) ? Math.round(+cfg.bossSeals) : 3));
+      const numbered = [];
+      let anySealBtn = null, noSeal = null, laterSeal = null;
+      for (const b of sbtns) {
+        const st = (b.textContent || '').trim();
+        const sm = /带着\s*(\d+)\s*个封印唤醒|despertar con\s*(\d+)\s*sellos?|awaken with\s*(\d+)\s*seals?/i.exec(st);
+        if (sm) {
+          numbered.push({ n: +(sm[1] || sm[2] || sm[3] || 0), btn: b });
+        } else if (/带着.*封印唤醒|despertar con.*sello|awaken with.*seal/i.test(st)) {
+          anySealBtn = b;
+        } else if (/不加封印唤醒|despertar sin sellos?|awaken without seals?/i.test(st)) {
+          noSeal = b;
+        } else if (/以后再说|más tarde|later|esc$/i.test(st)) {
+          laterSeal = b;
+        }
+      }
+      if (numbered.length || anySealBtn || noSeal || laterSeal) {
+        if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }
+        if (now - state.modalSeen > 600) {
+          state.modalSeen = now;
+          if (wantSeals === 0) {
+            const pick = noSeal || numbered.find((x) => x.n === 0)?.btn || laterSeal;
+            if (pick) { pick.click(); log(pick === laterSeal ? 'Seal Challenge: skipped' : 'Seal Challenge: awakening with 0 seals'); }
+            return;
+          }
+          // Prefer exact match, else highest available <= wantSeals
+          const exact = numbered.find((x) => x.n === wantSeals);
+          const under = numbered.filter((x) => x.n <= wantSeals).sort((a, b) => b.n - a.n)[0];
+          // If modal uses a single dynamic "Awaken with N seals" button + toggleable seal items and N > wantSeals, toggle one off first
+          if (!exact && !under && numbered.length === 1 && numbered[0].n > wantSeals) {
+            const activeToggle = m.querySelector('input[type=checkbox]:checked') ||
+              [...m.querySelectorAll('[class*=seal].on, [class*=seal].active, [class*=seal][aria-pressed="true"]')].find((el) => !sbtns.includes(el));
+            if (activeToggle) { activeToggle.click(); log(`Seal Challenge: adjusting seals (${numbered[0].n} -> ${wantSeals})`); return; }
+          }
+          const chosen = exact || under || numbered.sort((a, b) => a.n - b.n)[0];
+          const pick = chosen?.btn || anySealBtn || noSeal || laterSeal;
+          if (pick) {
+            pick.click();
+            log(chosen ? `Seal Challenge: awakening with ${chosen.n} seal(s)` : anySealBtn ? 'Seal Challenge: awakening with seals' : noSeal ? 'Seal Challenge: awakening with 0 seals' : 'Seal Challenge: skipped');
+          }
+        }
+        return;
+      }
+    }
+    const isShop = !!m.querySelector('.price'), isSlots = !!m.querySelector('.sl-msg');
+    // Single item drop (from free Poké Ball / Great Ball): "Take" (big green button) vs "Sell" -> always take, never sell
+    const take = !isSlots && !m.querySelector('.cards') && m.querySelector('.actions button.btn.green.big');
+    if (take) {
+      if (cfg.autoItem && state.modalEl !== m) { state.modalEl = m; setTimeout(() => { if (take.isConnected) { take.click(); log('Picked up item'); } }, 400); }
+      return;
+    }
+    if (!cfg.autoModal) return;
+    if (m.classList.contains('bm-modal')) {      // Bill's Fusion Machine
+      if (state.billModal === m) return;
+      if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }
+      if (now - state.modalSeen < 1200) return;
+      state.billModal = m;
+      const rawRows = [...m.querySelectorAll('.bm-row:not(.off)')];  // All fusible move pairs
+      // Prioritize rows marked in Build Plan (.bp-on / .bp-badge / .planned) or matching planSnap moves
+      const plan = cfg.usePlan ? getPlan(run) : null;
+      const planNames = new Set([...(plan?.moves || []), ...(plan?.fusions || [])].map((x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean));
+      const rowPlanScore = (r) => {
+        if (!cfg.usePlan) return 0;
+        if (r.classList.contains('bp-on') || r.querySelector('.bp-badge, .planned, .fh-line.planned')) return 1000;
+        const ds = `${r.dataset?.id || ''} ${r.dataset?.fusion || ''} ${r.textContent || ''}`.toLowerCase().replace(/[^a-z0-9]/g, '');
+        for (const pn of planNames) if (pn.length >= 4 && ds.includes(pn)) return 500;
+        return 0;
+      };
+      const rows = rawRows.map((r, i) => ({ r, i, s: rowPlanScore(r) })).sort((a, b) => (b.s - a.s) || (a.i - b.i));
+      const isMissingNo = () => /missing\s*no/i.test(m.querySelector('.bm-detail')?.textContent || ''); // Skip pairs that produce MissingNo.
+      const isPlannedDetail = () => cfg.usePlan && !!m.querySelector('.bm-detail .bp-on, .bm-detail .bp-badge, .bm-detail .planned');
+      const close = (why) => { [...m.querySelectorAll('button.btn.ghost')].pop()?.click(); log(why); };
+      if (!rows.length) { close('Fusion Machine: no fusible moves yet'); return; }
+      const tryRow = (k) => {                    // Test each pair (planned first): select -> verify not MissingNo. -> fuse
+        if (!m.isConnected) return;
+        if (k >= rows.length) { state.billSkipSig = state.run ? moveSig(state.run) : null; close('Fusion Machine: only produces MissingNo., skipping'); return; }
+        rows[k].r.click();
+        setTimeout(() => {
+          m.querySelector('.bm-tab:not([disabled])')?.click();    // First tab = Fuse (not Merge)
+          setTimeout(() => {
+            if (isMissingNo()) { tryRow(k + 1); return; }
+            const go = m.querySelector('.bm-go');
+            if (go && !go.disabled) { go.click(); log(rows[k].s > 0 || isPlannedDetail() ? 'Fused planned moves' : 'Fused moves'); }
+          }, 400);
+        }, 400);
+      };
+      tryRow(0);
+      return;
+    }
+    const ses = state.session;                   // Last bot interaction
+    if (state.modalEl !== m) {                   // New modal: reset timer
+      // Consider it bot-opened if it appeared within 3s of an interaction or 1.5s after a previous bot modal closed (shop refresh)
+      const ours = !!ses && (now - ses.start < 3000 || now - (state.oursGoneAt || 0) < 1500);
+      state.modalEl = m; state.modalSeen = now; state.modalStep = 0; state.modalOurs = ours; state.exitTry = 0;
+    }
+    const ours = state.modalOurs;
+    const age = now - state.modalSeen;
+    // Meowth Shop multi-buy: skip spending in Gold Hoarder mode; otherwise buy best affordable planned/synergy/non-curse items up to cap
+    if (isShop) {
+      if (!ours) return;                         // Never touch user-opened shops
+      if (ses?.kind === 'hypno') {               // Hypno uses .price too -> never buy/forget moves
+        if (age > 2500) state.modalStep = 1;
+      } else if (!ses?.acted) {
+        if (cfg.goalMode === 'gold') {
+          if (age > 900) {
+            if (ses) ses.acted = true;
+            state.modalStep = 1;
+            state.modalSeen = now - 4000;
+            log('Shop: skipped (Gold Hoarder)');
+          }
+          return;
+        }
+        const maxBuys = cfg.shopMultiBuy ? 6 : 1;
+        const buys = ses?.shopBuys || 0;
+        const ready = buys === 0 ? age > 1200 : (now - (ses.lastBuyAt || 0) > 850);
+        if (ready) {
+          const shopCards = [...m.querySelectorAll('.price.ok')].map((p) => p.closest('button.card, .card')).filter((c) => c && visible(c) && !isCardMaxed(c));
+          const scored = shopCards.map((c) => ({ c, s: domCardScore(c, cfg.usePlan) })).filter((x) => x.s > -500).sort((a, b) => b.s - a.s);
+          if (scored.length && buys < maxBuys) {
+            const pick = scored[0].c;
+            const pickScore = scored[0].s;
+            if (ses) { ses.shopBuys = buys + 1; ses.lastBuyAt = now; }
+            state.modalSeen = now;               // Reset exit timer while actively buying
+            pick.click();
+            const nm = (pick.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 18);
+            const tag = pickScore >= 14000 ? ' [Plan]' : pickScore >= 3000 ? ' [Goal]' : '';
+            log(`Shop: bought #${buys + 1}${nm ? ' ' + nm : ''}${tag}`);
+            return;
+          }
+          // Nothing else worth buying (or reached buy cap) -> move to close phase
+          if (ses) ses.acted = true;
+          state.modalStep = 1;
+          state.modalSeen = now - 4000;          // Close in ~1s
+          return;
+        }
+        return;
+      } else if (state.modalStep === 0 && age > 1200) {
+        state.modalStep = 1;
+        state.modalSeen = now - 4000;
+      }
+    }
+    if (!isShop && state.modalStep === 0 && age > 2500) {
+      state.modalStep = 1;
+      if (ours && ses && (ses.acted || ses.kind === 'hypno')) return;  // Already acted or Hypno -> skip selecting and wait to close
+      if (!ours && isSlots) return;                                    // Never touch user-opened slot machines
+      if (ours && ses) ses.acted = true;                               // Act once per interaction
+      if (isSlots) {
+        // Slot Machine (Casino Rocket) controlled by cfg.slotsMode: off | single | x10 | max
+        if (cfg.slotsMode === 'off') { log('Slots: skipped (mode = off)'); return; }
+        const maxBtn = m.querySelector('.sl-max');
+        const x10Btn = m.querySelector('.sl-x10');
+        const spin = m.querySelector('button.btn.green.big');
+        if (cfg.slotsMode === 'max' && maxBtn && !maxBtn.disabled && maxBtn.style.display !== 'none') {
+          if (!maxBtn.classList.contains('armed')) {
+            maxBtn.click();                                   // Step 1: arm confirmation
+            setTimeout(() => { if (maxBtn.isConnected) { maxBtn.click(); log('Slots: Máximo all-in confirmed'); } }, 700);
+          } else {
+            maxBtn.click(); log('Slots: Máximo confirmed (already armed)');
+          }
+          return;
+        }
+        if ((cfg.slotsMode === 'x10' || cfg.slotsMode === 'max') && x10Btn && !x10Btn.disabled) { x10Btn.click(); log('Slots: xN multi-spin'); return; }
+        if (spin && !spin.disabled) { spin.click(); log('Slots: single spin'); }
+        return;
+      }
+      const cards = [...m.querySelectorAll('.cards button.card, .cards .card:not(.offer)')].filter((c) => visible(c) && !isCardMaxed(c));
+      const fossil = ours && ses.kind === 'fossil' && cards.length >= 2;              // Fossil (Aerodactyl): pick 2nd option
+      // Sanctuary modals:
+      //   showSanctuaryPath:  cards[0]=sanctuary/legendary, cards[1]=direct overtime -> always pick Sanctuary/Legendary (0)
+      //   showLeaveSanctuary: cards[0]=overtime, cards[1]=leave -> pick Overtime if cfg.enterOvertime, else Leave
+      const pathCards = cards.filter((c) => c.className.includes('path'));
+      const isSanctuaryChoice = pathCards.length === 2;
+      const title = m.querySelector('h1')?.textContent || '';
+      let sanctPick = 1;  // Default for showLeaveSanctuary: pick 2nd card (Leave/End)
+      if (isSanctuaryChoice) {
+        const isSanctuaryPath = /sanctuary portal|the legendary|圣坛传送门|portal del santuario|el legendario/i.test(title);
+        const txt = pathCards.map((c) => c.textContent || '');
+        const otIdx = txt.findIndex((x) => /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x));
+        if (isSanctuaryPath) {
+          sanctPick = 0;  // Always enter Sanctuary / Legendary boss before Overtime
+        } else if (cfg.enterOvertime) {
+          sanctPick = otIdx >= 0 ? otIdx : 0; // Enter Overtime
+        } else {
+          if (otIdx === 1) sanctPick = 0;
+          else if (otIdx === 0) sanctPick = 1;
+        }
+      }
+      // Generic / Ditto card modal: pick highest-scoring card (Build Plan > Priority Stat > Rarity) instead of blindly picking cards[0]
+      const bestGeneric = cards.length ? cards[pickBest(cards, (c) => domCardScore(c, cfg.usePlan))] : null;
+      const card = fossil ? cards[1]
+        : isSanctuaryChoice ? pathCards[sanctPick]
+        : bestGeneric;
+      if (card) {
+        card.click();
+        const nm = (card.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 18);
+        log(fossil ? 'Fossil: picked option #2' : isSanctuaryChoice ? `Sanctuary: picked card #${sanctPick + 1} (${cfg.enterOvertime ? 'Overtime' : 'Leave'})` : `Modal: picked ${nm || 'best option'}`);
+      }
+      return;
+    }
+    // Still open and bot-opened -> close it; retry every 2s for up to 20s (Leave is disabled while slots spin)
+    if (state.modalStep >= 1 && age > 5000 && ours && age < 25000 && now - (state.exitTry || 0) > 2000) {
+      state.modalStep = 2; state.exitTry = now;
+      const exit = m.querySelector('.shop-exit') ||                    // Shop / Hypno "Done" button
+        [...m.querySelectorAll('button.btn.ghost')].filter((b) => visible(b) && !/₽/.test(b.textContent)).pop(); // "Leave / Not now"; skip buttons with ₽ (sell for gold)
+      if (exit) { exit.click(); log('Closed modal'); }
+    }
+  }
+
+  // ==================== Watchdog ====================
+  // Restart current run (same as clicking "Restart" in pause menu; run.ui is the HUD). Rate-limited to once per 60s.
+  function restartRun(run, why) {
+    const now = performance.now();
+    if (!cfg.watchdog || now - (state.wdLast || 0) < 60000 || !checkAllowed(run)[0]) return; // Ranked check
+    state.wdLast = now; state.wdRestarts = (state.wdRestarts || 0) + 1;
+    log(`Watchdog: ${why}, restarting run`);
+    try { // Try closing any blocking modal first (skip buttons with ₽ which sell items)
+      const b = document.querySelector('.modal .shop-exit') || [...document.querySelectorAll('.modal .actions button.btn.ghost')].find((x) => !/₽/.test(x.textContent));
+      b?.click();
+    } catch {}
+    setTimeout(() => { try { run.ui?.onRestart?.(); } catch {} }, 500);
+  }
+  // Stuck modal check: if run is halted on a non-pause modal for > watchMin minutes -> restart
+  function watchModal(run, now) {
+    const m = document.querySelector('.modal, .rc-card, .rl-wrap');
+    const stuckModal = run && run.state !== 'play' && run.state !== 'over' && !run.__pbDisposed && m && !m.querySelector('.pz-end') && !m.classList.contains('sm-modal');
+    if (!stuckModal) { state.wdModalSince = 0; return; }
+    if (!state.wdModalSince) state.wdModalSince = now;
+    else if (now - state.wdModalSince > cfg.watchMin * 60000) { state.wdModalSince = 0; restartRun(run, `modal stuck for ${cfg.watchMin} min`); }
+  }
+
+  // ==================== Periodic Checks: Modals & Auto-Restart ====================
+  every(() => {
+    try {
+      if (state.run?.__pbDisposed) state.run = null; // Clear disposed run so menu auto-start & save recovery can activate
+      const run = state.run, now = performance.now();
+      handleModal(run, now);                     // Handle other modals
+      // Auto-click disconnect Retry button when autoRestart is enabled
+      if (cfg.autoRestart && now - (state.reconnAt || 0) > 2000) {
+        const lbtn = [...document.querySelectorAll('.loading button')].find((b) => /retry|reconnect|reintentar|重试/i.test((b.textContent || '').trim()));
+        if (lbtn && !lbtn.disabled) { state.reconnAt = now; lbtn.click(); log('Disconnect: clicked Retry'); }
+      }
+      if (run) {                                 // Detect Pokémon catch: captured/shiny count increased or throwing -> done
+        const n = (run.stats?.captured?.length || 0) + (run.stats?.shinies?.length || 0);
+        const cs = run.capture?.state, thrownOk = state.capWas === 'throwing' && cs === 'done'; // throwing -> done = caught (fleeing transitions from another state)
+        state.capWas = cs;
+        if (state.catchRun !== run) { state.catchRun = run; state.catchCount = n; }   // New run: record baseline count
+        else if (n > state.catchCount || thrownOk) {   // Duplicates already in dex don't increment count, so check both
+          state.catchCount = n; state.caughtN = (state.caughtN || 0) + 1; log('Caught Pokémon!');
+          if (cfg.restartOnCatch && !state.catchAt) state.catchAt = now;             // Schedule restart in 5s
+        }
+      }
+      if (state.catchAt && now - state.catchAt > 5000) {                // 5s after catch: restart run
+        state.catchAt = 0;
+        if (cfg.restartOnCatch && run && checkAllowed(run)[0]) {       // Ranked check
+          log('Caught Pokémon, auto-restarting run'); state.catchRestarts = (state.catchRestarts || 0) + 1;
+          try { const b = document.querySelector('.modal .shop-exit') || [...document.querySelectorAll('.modal .actions button.btn.ghost')].find((x) => !/₽/.test(x.textContent)); b?.click(); } catch {}
+          setTimeout(() => { try { run.ui?.onRestart?.(); } catch {} }, 500);
+        }
+      }
+      watchModal(run, now);                      // Watchdog: restart if stuck on modal
+
+      // Passive Auto-Claim Achievements whenever Achievements screen is open & cfg.autoClaimAch is enabled
+      if (!run && cfg.autoClaimAch && isAchScreenOpen() && now - (state.lastClaimClick || 0) > 450) {
+        const claims = findClaimableAchButtons();
+        if (claims.length) {
+          state.lastClaimClick = now;
+          claims[0].click();
+          log('Auto-claimed achievement!');
+          return;
+        }
+      }
+
+      // 2026-12-04: Main menu auto-start + Auto-Run Planner loop (Casual/Classic mode only, never Ranked).
+      //   When cfg.autoPlan ('league' | 'stardust') is active:
+      //   1) Optional post-run Auto-Claim Achievements -> 2) Optional post-run Lab Auto-Upgrader -> 3) Recompute next suggestion -> 4) Launch Casual/Classic match.
+      const wantMenuAuto = cfg.autoRestart || !!cfg.autoPlan;
+      if (!run && wantMenuAuto && !state.scanningAll && !state.restartTimer && now - (state.autoStartAt || 0) > 850) {
+        const isVis = (el) => !!el && el.offsetParent !== null && !el.disabled && !el.closest('#pb-bot, #pb-league');
+        const clickMenuBack = (why) => {
+          const back = [...document.querySelectorAll('button')].find((b) => isVis(b) && (/^(back|menu|main menu|close|exit|volver|menú|cerrar|返回|主菜单|关闭|✕|×)$/i.test((b.innerText || '').trim()) || /\bback\b|\bclose\b/.test(String(b.className || '').toLowerCase())));
+          if (!back) return false;
+          back.click();
+          log(why);
+          return true;
+        };
+
+        // Phase A: Post-run Auto-Claim Achievements (when returning to menu in Auto-Run)
+        if (cfg.autoPlan && cfg.autoClaimAch && state.postRunClaimPending) {
+          if (isAchScreenOpen()) {
+            const claims = findClaimableAchButtons();
+            if (claims.length) {
+              claims[0].click();
+              state.autoStartAt = now;
+              log('Auto-Run: claimed achievement Stardust');
+              return;
+            }
+            if (now - (state.postRunEnteredAt || 0) > 700) {
+              try { state.refreshPlannerCache?.(); } catch {}
+              state.postRunClaimPending = false;
+              state.postRunPhase = null;
+              state.autoPlanRecomputed = false;
+              if (clickMenuBack('Auto-Run: finished claiming, back to menu')) state.autoStartAt = now;
+            }
+            return;
+          }
+          if (state.postRunPhase === 'claim' && now - (state.postRunEnteredAt || 0) > 4000) {
+            state.postRunClaimPending = false; state.postRunPhase = null;
+          } else if (document.querySelector('button.mm-item.play')) {
+            const achBtn = [...document.querySelectorAll('button')].find((b) => isVis(b) && /achievements?|logros?|成就|troph/i.test((b.innerText || '').trim()));
+            if (achBtn) {
+              achBtn.click();
+              state.postRunPhase = 'claim';
+              state.postRunEnteredAt = now;
+              state.autoStartAt = now;
+              log('Auto-Run: checking Achievements to claim');
+              return;
+            }
+            state.postRunClaimPending = false;
+          }
+        }
+
+        // Phase B: Post-run Optional Lab Auto-Upgrader (Complete Build / Best ROI / Cheapest)
+        if (cfg.autoPlan && cfg.autoLab && !state.postRunClaimPending && state.postRunLabPending) {
+          if (isLabScreenOpen()) {
+            if (now - (state.postRunEnteredAt || 0) < 600) return;
+            const bought = (state.postRunLabBuys || 0) < 5 && state.buyNextLab?.();
+            if (bought) {
+              state.postRunLabBuys = (state.postRunLabBuys || 0) + 1;
+              state.autoStartAt = now;
+              return;
+            }
+            state.postRunLabPending = false;
+            state.postRunPhase = null;
+            if (clickMenuBack('Auto-Run: Lab upgrades done, back to menu')) state.autoStartAt = now;
+            return;
+          }
+          if (state.postRunPhase === 'lab' && now - (state.postRunEnteredAt || 0) > 4000) {
+            state.postRunLabPending = false; state.postRunPhase = null;
+          } else if (document.querySelector('button.mm-item.play')) {
+            const labBtn = [...document.querySelectorAll('button')].find((b) => isVis(b) && /\blab\b|laboratory|laboratorio|实验室|upgrades?/i.test((b.innerText || '').trim()));
+            if (labBtn) {
+              labBtn.click();
+              state.postRunPhase = 'lab';
+              state.postRunEnteredAt = now;
+              state.postRunLabBuys = 0;
+              state.autoStartAt = now;
+              log('Auto-Run: opening Lab for upgrades');
+              return;
+            }
+            state.postRunLabPending = false;
+          }
+        }
+
+        if (cfg.autoPlan && !state.autoPlanRecomputed && state.recomputeAutoPlan) {
+          state.autoPlanRecomputed = true;
+          try { state.recomputeAutoPlan(); } catch {}
+        }
+        // Optional Auto-Wanted step: before launching a Catch/Shiny Auto-Run, mark target Pokémon via "Look for it" in League
+        if (cfg.autoPlan && cfg.autoWanted && state.preRunWantedPending && state.markPokemonWanted) {
+          if (state.preRunWantedBusy) return;
+          const targetWanted = state.preRunWantedPending;
+          state.preRunWantedBusy = true;
+          state.markPokemonWanted(targetWanted, normId(targetWanted), () => {
+            state.preRunWantedPending = null;
+            state.preRunWantedBusy = false;
+            state.autoStartAt = performance.now();
+          }, true);
+          return;
+        }
+        const plan = cfg.autoPlan ? state.autoPlanTarget : null;
+        const flow = [
+          // 1) Main Menu -> Play (pause ~1s afterward so Mode Hub finishes mounting before clicking Classic)
+          { action: () => {
+            const p = [...document.querySelectorAll('button.mm-item.play')].find(isVis);
+            if (!p) return false;
+            p.click();
+            state.autoStartAt = now + 250; // Extra pause (~1.1s total) before clicking Classic
+            log('Auto-start: Play');
+            return true;
+          } },
+          // 2) Mode Select -> Classic Mode (explicitly never Ranked / Co-op / Duel; click even if highlighted .on since .mh-pill navigates into Classic)
+          { action: () => {
+            const pill = [...document.querySelectorAll('.mh-pill')].find((b) => isVis(b) && /经典模式|clásico|classic/i.test((b.innerText || '').replace(/\n/g, ' ')) && !/ranked|clasificatoria|排位|co-?op|duel/i.test(b.innerText || ''));
+            if (!pill) return false;
+            pill.click();
+            state.autoStartAt = now + 250; // Pause (~1.1s total) for Classic screen to mount
+            log('Auto-start: Classic mode');
+            return true;
+          } },
+          // 3) Optional Map / Region selection if suggested by League / Dust planner
+          { action: () => {
+            if (!plan?.map) return false;
+            const wantMap = normId(plan.map);
+            if (!wantMap) return false;
+            const maps = [...document.querySelectorAll('.rg-card, .map-card, .biome-card, [class*="region"] [class*="card"]')].filter((m) => isVis(m) && !m.classList.contains('locked'));
+            const match = maps.find((m) => normId(m.innerText || m.dataset?.id || '').includes(wantMap));
+            if (!match || match.classList.contains('on') || match.classList.contains('active') || match.classList.contains('selected')) return false;
+            match.click();
+            log('Auto-Run: selected map ' + plan.map);
+            return true;
+          } },
+          // 4) Difficulty selection: match suggested difficulty if specified, else highest unlocked when autoDifficulty is on
+          { action: () => {
+            const tiers = [...document.querySelectorAll('.rg-tier')].filter(isVis);
+            if (!tiers.length) return false;
+            let pick = -1;
+            if (plan?.diff) {
+              const dRe = new RegExp(plan.diff, 'i');
+              pick = tiers.findIndex((t) => !t.classList.contains('locked') && dRe.test(t.textContent || ''));
+            }
+            if (pick < 0 && cfg.autoDifficulty) {
+              for (let k = 0; k < tiers.length; k++) if (!tiers[k].classList.contains('locked')) pick = k;
+            }
+            if (pick < 0 || tiers[pick].classList.contains('on')) return false;
+            const lbl = (tiers[pick].textContent || '').trim().split(/\s+/)[0] || ('Tier ' + pick);
+            tiers[pick].click();
+            log('Auto-start: difficulty ' + lbl);
+            return true;
+          } },
+          // 5) Select Suggested Starter Pokémon (when Auto-Run is active and starter selector is open)
+          { action: () => {
+            if (!plan?.partner || /any\s*(unlocked\s*)?partner/i.test(plan.partner)) return false;
+            const wantKey = normId(plan.partner);
+            if (!wantKey || state.autoPickedStarter === wantKey) return false;
+            // Only pick starter when Confirm Starter (ls-go) or Start button is present so we don't click random menu items
+            if (!document.querySelector('button.ls-go, .ls-grid, .ls-list, .char-grid')) return false;
+            const cards = findLeagueCardsDOM().filter((c) => {
+              const cls = String(c.className || '').toLowerCase();
+              return !/\block|unowned|missing/.test(cls) && c.dataset?.locked !== 'true' && !(c.innerText || '').includes('🔒');
+            });
+            const match = cards.find((c) => {
+              const nm = normId((c.innerText || '').split(/\n/)[0].replace(/^#?\d+\s*/, '') || c.dataset?.id || c.dataset?.name || c.querySelector('img')?.alt || '');
+              return nm === wantKey || (nm && nm.includes(wantKey));
+            });
+            if (!match) { state.autoPickedStarter = wantKey; return false; }
+            state.autoPickedStarter = wantKey;
+            if (/\bon\b|\bactive\b|\bsel/.test(String(match.className || '').toLowerCase())) return false;
+            match.click();
+            log('Auto-Run: selected starter ' + plan.partner);
+            return true;
+          } },
+          // 5b) Optional: Auto-select specific Build Plan pill / dropdown on Classic pre-match when configured
+          { action: () => {
+            if (!plan?.buildPlanName) return false;
+            const wantPlan = normId(plan.buildPlanName);
+            if (!wantPlan || state.autoPickedPlan === wantPlan) return false;
+            if (!document.querySelector('button.ls-go, button.btn.big.red, .rg-tier')) return false;
+            const denyRe = /^(?:start|launch|play|begin|go|back|menu|close|new|\+\s*new|rename|duplicate|delete|ready|rent|share|screenshot|normal|hard|nightmare|classic|ranked)$/i;
+            // Check <select> dropdowns first
+            for (const sel of document.querySelectorAll('select')) {
+              if (!isVis(sel) || sel.closest('#pb-bot, #pb-league')) continue;
+              const opt = [...sel.options].find((o) => {
+                const ok = normId(o.textContent || o.value || '');
+                return ok && (ok === wantPlan || ok.includes(wantPlan));
+              });
+              if (opt) {
+                state.autoPickedPlan = wantPlan;
+                if (sel.value === opt.value) return false;
+                sel.value = opt.value;
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                log('Auto-Run: selected build plan ' + plan.buildPlanName);
+                return true;
+              }
+            }
+            // Check visible plan pills / buttons (strip trailing planned count e.g. "Plan 1 27")
+            const cands = [...document.querySelectorAll('button, [role="tab"], [role="button"]')].filter((b) => {
+              if (!isVis(b) || b.closest('#pb-bot, #pb-league')) return false;
+              const raw = (b.innerText || '').replace(/\s+/g, ' ').trim();
+              if (!raw || raw.length > 48 || denyRe.test(raw)) return false;
+              const stripped = normId(raw.replace(/\s+\d+$/, ''));
+              return stripped === wantPlan || normId(raw) === wantPlan;
+            });
+            if (!cands.length) return false;
+            const pick = cands[0];
+            state.autoPickedPlan = wantPlan;
+            if (/\bon\b|\bactive\b|\bsel/.test(String(pick.className || '').toLowerCase()) || pick.getAttribute('aria-selected') === 'true') return false;
+            pick.click();
+            log('Auto-Run: selected build plan ' + plan.buildPlanName);
+            return true;
+          } },
+          ['button.ls-go', null],                        // 6) Confirm starter Pokémon
+          ['button.btn.big.red', /出发|empezar|start|launch|begin|go/i], // 7) Start run
+          // 8) If Auto-Run was started from a submenu (The League / Achievements) with no Play/Start button visible, click Back/Close to return to main menu
+          { action: () => {
+            if (!cfg.autoPlan) return false;
+            if (document.querySelector('button.mm-item.play, .mh-pill, .rg-tier, button.ls-go, button.btn.big.red, .sm-modal, .season-modal')) return false;
+            if (cfg.autoPlan === 'stardust' || cfg.autoPlan === 'build') {
+              const claims = findClaimableAchButtons();
+              if (claims.length) { claims[0].click(); log('Auto-Run: claimed achievement dust'); return true; }
+            }
+            const back = [...document.querySelectorAll('button')].find((b) => isVis(b) && (/^(back|menu|main menu|close|exit|volver|menú|cerrar|返回|主菜单|关闭|✕|×)$/i.test((b.innerText || '').trim()) || /\bback\b|\bclose\b/.test(String(b.className || '').toLowerCase())));
+            if (!back) return false;
+            back.click();
+            log('Auto-Run: returning to main menu');
+            return true;
+          } },
+        ];
+        for (const step of flow) {
+          if (step.action) {
+            if (step.action()) { state.autoStartAt = now; break; }
+            continue;
+          }
+          const [sel, re] = step;
+          const el = [...document.querySelectorAll(sel)].find((b) => isVis(b) && (!re || re.test((b.innerText || '').replace(/\n/g, ''))));
+          if (el) { el.click(); state.autoStartAt = now; log('Auto-start: ' + (el.innerText || '').replace(/\n/g, ' ').slice(0, 14)); break; }
+        }
+      }
+
+      // Save recovery prompt (.season-modal with green Continue button after crash/reload)
+      if (!run && wantMenuAuto && now - (state.autoStartAt || 0) > 800) {
+        const contBtn = document.querySelector('.season-modal .btn.green, .season-modal .btn.green.big');
+        if (contBtn && !document.querySelector('.season-modal .cl-mbtns')) { contBtn.click(); state.autoStartAt = now; log('Save recovery: clicked Continue'); }
+      }
+      // Offline confirmation prompt when server is unreachable after clicking Play Again -> pick "Play Offline"
+      if (now - state.restartAt < 20000) {
+        const btns = document.querySelectorAll('.season-modal .cl-mbtns button'); // Order: Cancel / Play Offline / Retry
+        if (btns.length === 3) { btns[1].click(); log('Playing offline'); state.restartAt = 0; }
+      }
+      if (!wantMenuAuto || !run || run.state !== 'over' || state.restartTimer) return;
+      if (!state.runAllowed) return;             // Previous run was not allowed (e.g. ranked) -> do not auto-restart
+      const sm = document.querySelector('.sm-modal');
+      if (!sm) return;
+      const again = sm.querySelector('button.btn.green.big, button.btn.green');
+      const menuBtn = [...sm.querySelectorAll('button')].find((b) => !b.disabled && /menu|menú|lobby|home|volver|主菜单|返回|exit|salir/i.test((b.textContent || '').trim()))
+        || [...sm.querySelectorAll('button.btn.ghost')].find((b) => !b.disabled && b !== again);
+      const exitBtn = cfg.autoPlan ? (menuBtn || again) : again;
+      if (!exitBtn) return;
+      if (cfg.maxRuns > 0 && state.runsDone >= cfg.maxRuns) {
+        cfg.autoRestart = false; cfg.autoPlan = null; save();
+        log('Max runs reached, stopping');
+        return;
+      }
+      state.runsDone++;
+      state.totalKills += run.stats?.kills || 0;
+      log(cfg.autoPlan
+        ? `Run #${state.runsDone} finished — returning to menu in ${cfg.restartDelay}s for next suggestion`
+        : `Run #${state.runsDone} finished, starting next in ${cfg.restartDelay}s`);
+      state.restartTimer = setTimeout(() => {
+        state.restartTimer = null;
+        const smNow = document.querySelector('.sm-modal');
+        if (!smNow || !(cfg.autoRestart || cfg.autoPlan)) return;
+        const ag = smNow.querySelector('button.btn.green.big, button.btn.green');
+        const mb = [...smNow.querySelectorAll('button')].find((b) => !b.disabled && /menu|menú|lobby|home|volver|主菜单|返回|exit|salir/i.test((b.textContent || '').trim()))
+          || [...smNow.querySelectorAll('button.btn.ghost')].find((b) => !b.disabled && b !== ag);
+        const btn = cfg.autoPlan ? (mb || ag) : ag;
+        if (btn) {
+          state.restartAt = performance.now();
+          state.run = null;
+          state.autoPlanRecomputed = false;
+          state.autoPickedStarter = null;
+          state.autoPickedPlan = null;
+          state.postRunClaimPending = !!(cfg.autoPlan && cfg.autoClaimAch);
+          state.postRunLabPending = !!(cfg.autoPlan && cfg.autoLab);
+          state.postRunLabBuys = 0;
+          state.postRunPhase = null;
+          btn.click();
+        }
+      }, cfg.restartDelay * 1000);
+    } catch {}
+  }, 500);
+

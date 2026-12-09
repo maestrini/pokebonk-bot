@@ -1,0 +1,1794 @@
+  // ==================== Separate Menu-Only League Planner & Build Optimizer ====================
+  // 100% dynamically discovered from (1) live JS bundle, (2) localStorage save / run.meta, and (3) diff-based League DOM scanning. Zero hardcoded Pokémon or unlock rules.
+  const LEAGUE_KEY = 'pbBot.leagueCache.v2';
+  const ELEM_TYPES = ['fire', 'water', 'grass', 'electric', 'ice', 'psychic', 'ghost', 'poison', 'ground', 'rock', 'fighting', 'flying', 'dragon', 'dark', 'steel', 'fairy', 'bug', 'normal'];
+  const normId = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/♀/g, 'f').replace(/♂/g, 'm').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const titleCase = (s) => String(s || '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim();
+  const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  const COPYING_SKIP_RE = /^(?:copying\s*(?:allowed|disabled|off|on|not\s*allowed)?|allow\s*copy(?:ing)?)$/i;
+  const NON_MON_PARTNER_RE = /^(?:builds?|my\s*builds?|build\s*plans?|build\s*planner|rental|rentals?|rental\s*builds?|community|loadouts?|selected\s*plan|active\s*build\s*plan|active\s*plan|all|with\s*a?\s*build|without\s*a?\s*build|lab|laboratory|shop|league|the\s*league|achievements?|moves?|vitamins?|vitamines?|fusions?|items?|relics?|training\s*grounds?|none|empty|copying\s*(?:allowed|disabled|off|on|not\s*allowed)?|allow\s*copy(?:ing)?)$/i;
+
+  function cleanBuildItemName(raw) {
+    return String(raw || '')
+      .replace(/[★☆⭐✓✔🔒⚠]/g, '')
+      .replace(/\s*(?:for\s*your\s*fusion|archived|not\s*in\s*your\s*league|isn'?t\s*in\s*your\s*league.*|taught\s*by\s+.*|not\s*unlocked.*|locked)\s*$/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  const STARTS_CAP_RE = /^\p{Lu}/u;
+  const REGIONS_LIST = ['kanto', 'johto', 'hoenn', 'sinnoh', 'unova', 'kalos', 'alola', 'galar', 'hisui', 'paldea'];
+  // Detect ALL-CAPS UI headers / section labels (e.g. "UNLOCK REQUIREMENT", "CHALLENGE TO ADD IT TO YOUR LEAGUE", "PASSIVE", "LOCKED")
+  function isAllCapsText(s) {
+    const letters = String(s || '').replace(/[^\p{L}]/gu, '');
+    return letters.length >= 2 && letters === letters.toUpperCase() && letters !== letters.toLowerCase();
+  }
+  const LEAGUE_BOILERPLATE_RE = /^(?:how\s+it\s+joins|complete\s+the\s+challenge\.?$|your\s+progress\s+is\s+saved|appears\s+in\s+the\s+wild|you'?ll\s+see\s+it\s+in\s+your\s+next\s+run|weaken\s+it\s+and\s+capture|throw\s+the\s+pok[eé]\s*ball|wanted\s+pok[eé]mon|mark\s+it\s+so\s+its\s+line|where\s+its\s+line\s+lives|look\s+for\s+it|class\s*&\s*kits?|its\s+passive\s+and\s+attack\s+kit|shares?\s+its\s+kit\s+with|can\s+learn\s+the\s+kits?\s+of|complete\s+its\s+challenge\s+so\s+it\s+appears|not\s+in\s+your\s+league(?:\s+yet)?|in\s+your\s+league|gen\s*\d+\s*[·•-]?|challenge\s+to\s+add\s+it\s+to\s+your\s+league|#\d+\b)/i;
+  function cleanChallengeText(raw) {
+    return String(raw || '')
+      .split(/\s*(?:·|•|\r?\n)\s*/g)
+      .map((seg) => seg.trim())
+      .filter((seg) => seg.length >= 3 && !isAllCapsText(seg) && !LEAGUE_BOILERPLATE_RE.test(seg) && !/^\d[\d,]*\s*\/\s*\d[\d,]*$/.test(seg))
+      .join(' · ')
+      .trim();
+  }
+
+  function dedupeBuildItems(items) {
+    if (!Array.isArray(items)) return [];
+    const byName = new Map();
+    const byKey = new Map();
+    const out = [];
+    for (const raw of items) {
+      if (!raw) continue;
+      const nm = cleanBuildItemName(raw.name || raw.key || '');
+      if (!nm || nm.length < 2 || !STARTS_CAP_RE.test(nm) || COPYING_SKIP_RE.test(nm)) continue;
+      const nk = normId(nm);
+      const rk = normId(raw.key || nm);
+      if (!nk && !rk) continue;
+      const ex = (nk && byName.get(nk)) || (rk && byKey.get(rk)) || null;
+      if (!ex) {
+        const entry = {
+          key: nk || rk,
+          name: nm,
+          kind: raw.kind || 'item',
+          icon: raw.icon || '',
+          owned: !!raw.owned,
+          locked: !!raw.locked,
+          cost: raw.cost || 0,
+          forFusion: !!raw.forFusion,
+          warnReason: raw.warnReason || '',
+        };
+        out.push(entry);
+        if (nk) byName.set(nk, entry);
+        if (rk) byKey.set(rk, entry);
+      } else {
+        // Merge into existing entry — never create a duplicate!
+        if (raw.icon && !ex.icon) ex.icon = raw.icon;
+        if (raw.kind && raw.kind !== 'item' && ex.kind === 'item') ex.kind = raw.kind;
+        if (raw.cost > 0 && !ex.cost) ex.cost = raw.cost;
+        if (raw.forFusion) ex.forFusion = true;
+        if (raw.warnReason && !ex.warnReason) ex.warnReason = raw.warnReason;
+        if (raw.locked || raw.warnReason) { ex.locked = true; ex.owned = false; }
+        else if (raw.owned && !ex.locked) { ex.owned = true; }
+        if (rk) byKey.set(rk, ex);
+      }
+    }
+    return out;
+  }
+
+  function loadLeagueCache() {
+    let c = { updatedAt: 0, mons: {}, achs: {}, lab: {}, builds: {}, meta: { runs: 0, maps: [], diffs: [], played: [] } };
+    try { const raw = JSON.parse(localStorage.getItem(LEAGUE_KEY) || '{}'); if (raw && typeof raw === 'object') c = { ...c, ...raw, mons: { ...(raw.mons || {}) }, achs: { ...(raw.achs || {}) }, lab: { ...(raw.lab || {}) }, builds: { ...(raw.builds || {}) }, meta: { ...c.meta, ...(raw.meta || {}) } }; } catch {}
+    // Prune any previously-cached rarity/UI junk entries ("Common", "Uncommon", "Favorite", etc.) and strip "Favorite" from cached names
+    if (c.mons && typeof c.mons === 'object') {
+      const JUNK_MON_RE = /^(?:common|uncommon|rare|epic|legendary|mythical|mythic|ultra|exotic|secret|special|physical|mixed|favorite|favorited|favorites|unfavorite|fav|pinned|pin|starter|starters|owned|unowned|caught|uncaught|locked|unlocked|shiny|shinies|all|new|max|active|selected|equipped|in\s*your\s*league|not\s*in\s*your\s*league)$/i;
+      for (const [mk, m] of Object.entries(c.mons)) {
+        const cleanNm = String(m?.name || '').replace(/[\r\n]+/g, ' ').replace(/\b(?:un)?favorit(?:e|ed|es)\b/gi, '').replace(/[★☆⭐♥❤✓✔🔒✨]/g, '').replace(/\s+/g, ' ').trim();
+        if (!m || !cleanNm || JUNK_MON_RE.test(cleanNm) || JUNK_MON_RE.test(mk) || isAllCapsText(cleanNm)) { delete c.mons[mk]; continue; }
+        if (m.reqText) {
+          const cleanedReq = cleanChallengeText(m.reqText);
+          if (cleanedReq !== m.reqText) m.reqText = cleanedReq;
+        }
+        if (cleanNm !== m.name) {
+          m.name = cleanNm;
+          const nk = normId(cleanNm);
+          if (nk && nk !== mk && !mk.startsWith('mystery')) {
+            if (!c.mons[nk]) c.mons[nk] = { ...m, id: nk };
+            delete c.mons[mk];
+          }
+        }
+      }
+    }
+    // Prune any previously-cached "Copying allowed" or generic screen-title ("Builds · Selected Plan") entries & deduplicate items/warnings
+    if (c.builds && typeof c.builds === 'object') {
+      for (const [bk, b] of Object.entries(c.builds)) {
+        const bNm = String(b?.name || '').trim();
+        const bPt = String(b?.partner || '').trim();
+        if (!b || COPYING_SKIP_RE.test(bNm) || COPYING_SKIP_RE.test(bPt) || NON_MON_PARTNER_RE.test(bPt) || (!bPt && /^(?:selected\s*plan|active\s*build\s*plan)$/i.test(bNm))) {
+          delete c.builds[bk];
+          continue;
+        }
+        if (Array.isArray(b.items)) b.items = dedupeBuildItems(b.items);
+        if (Array.isArray(b.warnings)) {
+          const seenW = new Set();
+          b.warnings = b.warnings.map((w) => String(w || '').replace(/\s+/g, ' ').trim()).filter((w) => {
+            const lw = w.toLowerCase();
+            if (!w || seenW.has(lw)) return false;
+            seenW.add(lw);
+            return true;
+          });
+        }
+      }
+    }
+    return c;
+  }
+  // ==================== PokéAPI Dex Number -> Name Resolver (cached once in localStorage) ====================
+  // Dynamically fetches the National Dex species list from PokéAPI (single request, cached 30 days)
+  // so locked "??? #144" League cards automatically resolve to their real Pokémon names (e.g. "Articuno").
+  const POKEAPI_DEX_KEY = 'pbBot.pokeApiDex.v1';
+  let pokeApiDexMap = {};
+  let pokeApiDexState = 'idle';                  // idle | loading | ready | failed
+  const pokeApiWaiters = [];
+
+  function formatPokeApiSlug(slug) {
+    const s = String(slug || '').toLowerCase().trim();
+    if (!s) return '';
+    if (s === 'nidoran-f') return 'Nidoran♀';
+    if (s === 'nidoran-m') return 'Nidoran♂';
+    if (s === 'mr-mime') return 'Mr. Mime';
+    if (s === 'mime-jr') return 'Mime Jr.';
+    if (s === 'mr-rime') return 'Mr. Rime';
+    if (s === 'farfetchd') return "Farfetch'd";
+    if (s === 'sirfetchd') return "Sirfetch'd";
+    if (s === 'type-null') return 'Type: Null';
+    if (s === 'flabebe') return 'Flabébé';
+    if (/^(?:ho-oh|porygon-z|jangmo-o|hakamo-o|kommo-o|wo-chien|chien-pao|ting-lu|chi-yu)$/.test(s)) {
+      return s.split('-').map((p, i) => (i > 0 && p === 'o') ? 'o' : (p[0].toUpperCase() + p.slice(1))).join('-');
+    }
+    return s.split('-').map((p) => p ? (p[0].toUpperCase() + p.slice(1)) : '').join(' ').trim();
+  }
+
+  function loadPokeApiDexCache() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(POKEAPI_DEX_KEY) || '{}');
+      if (raw && raw.map && typeof raw.map === 'object' && Object.keys(raw.map).length >= 150) {
+        pokeApiDexMap = raw.map;
+        if (Date.now() - (raw.updatedAt || 0) < 30 * 86400 * 1000) pokeApiDexState = 'ready';
+      }
+    } catch {}
+  }
+  loadPokeApiDexCache();
+
+  function lookupPokeApiName(dexNum) {
+    const n = parseInt(String(dexNum || '').replace(/^#/, ''), 10);
+    if (!Number.isFinite(n) || n < 1 || n > 2000) return '';
+    return pokeApiDexMap[String(n)] || '';
+  }
+
+  function ensurePokeApiDex(onReady) {
+    if (typeof onReady === 'function') {
+      if (pokeApiDexState === 'ready') { try { onReady(pokeApiDexMap); } catch {} return; }
+      pokeApiWaiters.push(onReady);
+    }
+    if (pokeApiDexState === 'loading' || pokeApiDexState === 'ready') return;
+    pokeApiDexState = 'loading';
+    try {
+      fetch('https://pokeapi.co/api/v2/pokemon-species?limit=1500')
+        .then((res) => (res && res.ok ? res.json() : null))
+        .then((data) => {
+          const results = Array.isArray(data?.results) ? data.results : [];
+          if (results.length < 150) { pokeApiDexState = 'failed'; return; }
+          const map = {};
+          for (const item of results) {
+            const m = /\/(\d+)\/?$/.exec(String(item?.url || ''));
+            if (!m) continue;
+            const num = String(parseInt(m[1], 10));
+            const nm = formatPokeApiSlug(item.name);
+            if (num && nm) map[num] = nm;
+          }
+          pokeApiDexMap = map;
+          pokeApiDexState = 'ready';
+          try { localStorage.setItem(POKEAPI_DEX_KEY, JSON.stringify({ updatedAt: Date.now(), map })); } catch {}
+          while (pokeApiWaiters.length) {
+            const cb = pokeApiWaiters.shift();
+            try { cb(pokeApiDexMap); } catch {}
+          }
+        })
+        .catch(() => { pokeApiDexState = 'failed'; pokeApiWaiters.length = 0; });
+    } catch {
+      pokeApiDexState = 'failed';
+      pokeApiWaiters.length = 0;
+    }
+  }
+
+  function resolveMysteryMonsFromDex(cache) {
+    if (!cache?.mons || !Object.keys(pokeApiDexMap).length) return 0;
+    let resolved = 0;
+    for (const [mk, m] of Object.entries({ ...cache.mons })) {
+      if (!m) continue;
+      const isMystery = mk.startsWith('mystery') || /^\?{2,}/.test(String(m.name || '')) || mk.startsWith('monslot');
+      if (!isMystery) continue;
+      // Only resolve from an explicit National Dex # (never guess from grid slot position!)
+      let dex = m.dexNum || '';
+      if (!dex) {
+        const dm = /^mysterydex0*(\d+)$/i.exec(mk);
+        if (dm) dex = String(parseInt(dm[1], 10));
+      }
+      if (!dex) continue;
+      const realName = lookupPokeApiName(dex);
+      if (!realName) continue;
+      const nk = normId(realName);
+      if (!nk) continue;
+      if (cache.mons[nk] && nk !== mk) {
+        const ex = cache.mons[nk];
+        if (!ex.dexNum) ex.dexNum = dex;
+        if (!ex.reqText && m.reqText) ex.reqText = m.reqText;
+        if (!ex.max && m.max) { ex.cur = m.cur; ex.max = m.max; }
+        delete cache.mons[mk];
+      } else {
+        cache.mons[nk] = { ...m, id: nk, name: realName, dexNum: dex, fromPokeApi: true };
+        if (nk !== mk) delete cache.mons[mk];
+      }
+      resolved++;
+    }
+    return resolved;
+  }
+
+  function saveLeagueCache(c) {
+    c.updatedAt = Date.now();
+    c.__rev = (c.__rev || 0) + 1;
+    try { localStorage.setItem(LEAGUE_KEY, JSON.stringify(c)); } catch {}
+  }
+  function upsertMon(cache, patch) {
+    const k = normId(patch.id || patch.name);
+    if (!k || k.length < 2 || k.length > 44) return false;
+    const existed = !!cache.mons[k];
+    const prev = cache.mons[k] || { id: k, name: titleCase(patch.name || patch.id), types: [], reqText: '', unlocked: false, eligible: false, shiny: false, played: false, cur: 0, max: 0 };
+    const next = { ...prev };
+    let diff = !existed;
+    const isMysteryKey = k.startsWith('mystery');
+    if (patch.name && (!prev.name || isMysteryKey || patch.name.length > prev.name.length)) { if (next.name !== patch.name) { next.name = patch.name; diff = true; } }
+    if (patch.dexNum && next.dexNum !== String(patch.dexNum)) { next.dexNum = String(patch.dexNum); diff = true; }
+    if (patch.region && next.region !== String(patch.region).toLowerCase()) { next.region = String(patch.region).toLowerCase(); diff = true; }
+    if (patch.className && next.className !== String(patch.className)) { next.className = String(patch.className); diff = true; }
+    if (Array.isArray(patch.habitats) && patch.habitats.length) {
+      const mergedH = [...new Set([...(prev.habitats || []), ...patch.habitats.map((h) => String(h).trim()).filter(Boolean)])];
+      if (JSON.stringify(mergedH) !== JSON.stringify(prev.habitats || [])) { next.habitats = mergedH; diff = true; }
+    }
+    if (patch.wanted != null && next.wanted !== !!patch.wanted) { next.wanted = !!patch.wanted; diff = true; }
+    if (patch.fromPokeApi && !next.fromPokeApi) { next.fromPokeApi = true; diff = true; }
+    if (patch.types?.length) {
+      const merged = [...new Set([...(prev.types || []), ...patch.types.map((t) => String(t).toLowerCase())])];
+      if (merged.length !== (prev.types || []).length) { next.types = merged; diff = true; }
+    }
+    if (patch.reqText) {
+      const cleanedReq = cleanChallengeText(patch.reqText);
+      if (cleanedReq && cleanedReq !== prev.reqText && cleanedReq.length >= 4) {
+        next.reqText = cleanedReq; diff = true;
+      }
+    }
+    if (patch.unlocked != null) {
+      const v = patch.forceLock ? !!patch.unlocked : (prev.unlocked || !!patch.unlocked);
+      if (next.unlocked !== v) { next.unlocked = v; diff = true; }
+    }
+    if (patch.eligible != null) { const v = !!patch.eligible; if (next.eligible !== v) { next.eligible = v; diff = true; } }
+    if (patch.shiny != null) { const v = prev.shiny || !!patch.shiny; if (next.shiny !== v) { next.shiny = v; diff = true; } }
+    if (patch.played != null) { const v = prev.played || !!patch.played; if (next.played !== v) { next.played = v; diff = true; } }
+    if (Number.isFinite(patch.cur) && patch.cur >= 0 && next.cur !== patch.cur) { next.cur = patch.cur; diff = true; }
+    if (Number.isFinite(patch.max) && patch.max > 0 && next.max !== patch.max) { next.max = patch.max; diff = true; }
+    if (diff) {
+      cache.mons[k] = next;
+      cache.__rev = (cache.__rev || 0) + 1;
+      // If a real named Pokémon matches an older "???" mystery entry's exact reqText, prune the stale mystery entry!
+      if (!isMysteryKey && next.reqText && next.reqText.length >= 10) {
+        const nr = normId(next.reqText);
+        for (const [mk, mv] of Object.entries(cache.mons)) {
+          if (mk.startsWith('mystery') && mv?.reqText && normId(mv.reqText) === nr) delete cache.mons[mk];
+        }
+      }
+    }
+    return diff;
+  }
+
+  // Harvest League data from (1) live JS bundle extract, (2) localStorage save profile, (3) current run.meta
+  function harvestSaveAndBundle(cache) {
+    let changed = 0;
+    const lockedRoster = !!cache.leagueExact && Object.keys(cache.mons || {}).length >= 8;
+    const allowMon = (id, name) => {
+      if (!lockedRoster) return true;
+      const k1 = normId(id), k2 = normId(name);
+      return (k1 && !!cache.mons[k1]) || (k2 && !!cache.mons[k2]);
+    };
+    if (Array.isArray(window.__pbLeagueBundle)) {
+      for (const b of window.__pbLeagueBundle) {
+        if (!b?.id && !b?.name) continue;
+        if (!allowMon(b.id, b.name)) continue;
+        if (upsertMon(cache, { id: b.id || b.name, name: b.name || titleCase(b.id), types: b.types || [], reqText: b.reqText || '' })) changed++;
+      }
+    }
+    const addIdList = (val, flag) => {
+      if (!val) return;
+      const list = Array.isArray(val) ? val : (typeof val === 'object' ? Object.keys(val).filter((k) => val[k]) : []);
+      for (const item of list) {
+        const id = typeof item === 'string' ? item : (item?.id || item?.species || item?.name);
+        if (!id || typeof id !== 'string' || id.length < 2 || id.length > 32 || /^\d+$/.test(id)) continue;
+        if (!allowMon(id, id)) continue;
+        if (upsertMon(cache, { id, name: titleCase(id), [flag]: true })) changed++;
+      }
+    };
+    const scanObj = (obj, depth = 0) => {
+      if (!obj || typeof obj !== 'object' || depth > 4) return;
+      for (const [k, v] of Object.entries(obj)) {
+        if (v == null) continue;
+        const kl = k.toLowerCase();
+        if (/^(unlocked|owned|league|roster|starters|partners|caught|captured|dex|unlockedmons|unlockedspecies|species)$/.test(kl)) addIdList(v, 'unlocked');
+        else if (/^(shinies|shiny|shinymons|shinyspecies|unlockedshinies)$/.test(kl)) { addIdList(v, 'shiny'); addIdList(v, 'unlocked'); }
+        else if (/^(eligible|ready|catchable|unlockable)$/.test(kl)) addIdList(v, 'eligible');
+        else if (/^(played|used|playedmons|playedpartners)$/.test(kl)) {
+          addIdList(v, 'played');
+          const arr = Array.isArray(v) ? v : Object.keys(v);
+          cache.meta.played = [...new Set([...(cache.meta.played || []), ...arr.map(normId).filter(Boolean)])];
+        } else if (/^(runs|totalruns|completedruns|runcount)$/.test(kl) && typeof v === 'number') {
+          cache.meta.runs = Math.max(cache.meta.runs || 0, v);
+        } else if (/^(biomes|maps|clearedmaps|clears|difficulties)$/.test(kl)) {
+          const arr = Array.isArray(v) ? v : (typeof v === 'object' ? Object.keys(v) : []);
+          cache.meta.maps = [...new Set([...(cache.meta.maps || []), ...arr.map((x) => String(x).toLowerCase())])];
+        } else if (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length <= 120) {
+          scanObj(v, depth + 1);
+        }
+      }
+    };
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key || /^(pbBot\.|pbg\.|pb\.runauto\.)/i.test(key)) continue;
+        const raw = localStorage.getItem(key);
+        if (!raw || raw.length > 300000 || raw[0] !== '{') continue;
+        try { scanObj(JSON.parse(raw), 0); } catch {}
+      }
+    } catch {}
+    try { if (state.run?.meta) scanObj(state.run.meta, 0); } catch {}
+    return changed;
+  }
+
+  // Universal League / Dex / Starter DOM detector (selector match + structural grid fallback — works across UI updates)
+  const LEAGUE_UI_SKIP = /^(all|locked|unlocked|shiny|shinies|common|uncommon|rare|epic|legendary|mythical|mythic|ultra|exotic|secret|special|physical|mixed|starter|starters|owned|unowned|caught|uncaught|available|unavailable|kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea|filter|sort|search|back|close|cancel|confirm|select|selected|active|play|start|launch|reset|clear|stats|moves|items|abilities|ability|passive|kit|signature|skills|info|details|overview|league|the league|in your league|not in your league|challenges|evolution|mega|form|forms|normal|hard|nightmare|classic|ranked|co-?op|duel|equipped|favorite|favorited|favorites|unfavorite|fav|pin|pinned|unpin|plan|build|build plan|claim|to claim|claimed|unclaimed|rewards|continue|retry|settings|lab|shop|rarity|tier|rank|class|type|types|gen\s*\d+|lv\.?\s*\d+|home|menu|profile|achievements|quests|codex|archive|dex|copying\s*(?:allowed|disabled|off|on|not\s*allowed)?|allow\s*copy(?:ing)?)$/i;
+
+  function findLeagueCardsDOM() {
+    // Never mistake Achievements, Lab, or Builds popup/subscreen sprite grids for The League!
+    try {
+      if (isAchScreenOpen() || isLabScreenOpen()) return [];
+      const bSub = typeof findBuildsSubscreenBtn === 'function' ? findBuildsSubscreenBtn(document) : null;
+      if (bSub && isElemActive(bSub)) return [];
+    } catch {}
+    const sels = [
+      '[class*="league"] [class*="card"], [class*="league"] [class*="tile"], [class*="league"] [class*="slot"], [class*="league"] [class*="item"]',
+      '.lg-grid > *, .lg-list > *, .ls-grid > *, .ls-list > *, .dex-grid > *, .char-grid > *, .roster-grid > *',
+      '[class*="dex"] [class*="card"], [class*="starter"] [class*="card"], [class*="partner"] [class*="card"]',
+    ];
+    const seen = new Set();
+    let out = [];
+    const consider = (el) => {
+      if (seen.has(el) || el.closest('#pb-bot, #pb-league')) return false;
+      if (!el.offsetParent) return false;
+      if (el.closest('[class*="detail"], [class*="info"], [class*="side"], [class*="req"], [class*="chal"], [class*="filter"], [class*="sort"], header, nav')) return false;
+      const cls = String(el.className || '').toLowerCase();
+      if (/\btab\b|\bnav\b|\bfilter\b|\bsort\b|\bclose\b|\bback\b/.test(cls)) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 34 || r.height < 34 || r.width > 420 || r.height > 260) return false;
+      const txt = (el.innerText || '').trim();
+      const hasImg = !!el.querySelector('img, canvas, svg');
+      const hasMysteryCue = /\?{2,}|^\?$|🔒/.test(txt);
+      if (!hasImg && !hasMysteryCue && txt.length < 2) return false;
+      const first = (txt.split(/\n/)[0] || el.querySelector('img')?.alt || el.dataset?.name || '').replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆✓✔]/g, '').trim();
+      // Never drop a sprite-bearing or mystery ("???" / "🔒") Pokémon card just because a locked tile says "Locked" / "???"
+      if (first && !hasImg && !hasMysteryCue && LEAGUE_UI_SKIP.test(first)) return false;
+      if (first && hasImg && /^(all|filter|sort|search|back|close|cancel|confirm|play|start|launch|reset|clear|settings|lab|shop|home|menu|achievements?)$/i.test(first)) return false;
+      seen.add(el);
+      out.push(el);
+      return true;
+    };
+    for (const sel of sels) {
+      try { document.querySelectorAll(sel).forEach(consider); } catch {}
+    }
+    // Structural fallback: find any visible grid/flex container holding >= 4 similarly-sized sprite or "???" tiles
+    if (out.length < 4) {
+      try {
+        const containers = document.querySelectorAll('div, section, ul');
+        let bestGroup = [];
+        for (const box of containers) {
+          if (box.closest('#pb-bot, #pb-league') || !box.offsetParent) continue;
+          const kids = [...box.children];
+          if (kids.length < 4 || kids.length > 1200) continue;
+          const tiles = kids.filter((k) => {
+            if (!k.offsetParent) return false;
+            const r = k.getBoundingClientRect();
+            const hasMedia = !!k.querySelector('img, canvas, svg');
+            const isMyst = /\?{2,}|^\?$|🔒/.test((k.innerText || '').trim());
+            return r.width >= 38 && r.height >= 38 && r.width <= 260 && r.height <= 260 && (hasMedia || isMyst);
+          });
+          if (tiles.length >= 4 && tiles.length > bestGroup.length) bestGroup = tiles;
+        }
+        bestGroup.forEach(consider);
+      } catch {}
+    }
+    // Deduplicate nested elements: drop outer row/grid wrappers (containing >=2 cards) and inner badge/icon children inside a card
+    if (out.length >= 2) {
+      out = out.filter((a) => {
+        let sub = 0;
+        for (const b of out) { if (b !== a && a.contains(b)) { sub++; if (sub >= 2) return false; } }
+        return true;
+      });
+      out = out.filter((b) => !out.some((a) => a !== b && a.contains(b)));
+    }
+    // Drop tiny stray non-card UI outliers (e.g. 1–4 header/filter/sidebar items whose container & tile size don't match the primary League grid)
+    if (out.length >= 10) {
+      const byParent = new Map();
+      for (const el of out) {
+        const p = el.parentElement || document.body;
+        if (!byParent.has(p)) byParent.set(p, []);
+        byParent.get(p).push(el);
+      }
+      const groups = [...byParent.values()].sort((a, b) => b.length - a.length);
+      if (groups[0].length >= 8) {
+        const rects = groups[0].map((e) => e.getBoundingClientRect());
+        const ws = rects.map((r) => r.width).sort((a, b) => a - b);
+        const hs = rects.map((r) => r.height).sort((a, b) => a - b);
+        const medW = ws[ws.length >> 1] || 80, medH = hs[hs.length >> 1] || 80;
+        const keep = new Set();
+        for (const g of groups) {
+          if (g.length >= 6) { g.forEach((e) => keep.add(e)); continue; }
+          // Only keep tiny secondary groups if every card matches the primary grid card dimensions closely
+          const allMatchSize = g.every((e) => {
+            const r = e.getBoundingClientRect();
+            return Math.abs(r.width - medW) <= medW * 0.25 && Math.abs(r.height - medH) <= medH * 0.25;
+          });
+          if (allMatchSize) g.forEach((e) => keep.add(e));
+        }
+        out = out.filter((e) => keep.has(e));
+      }
+    }
+    return out;
+  }
+
+  function snapshotDetailCandidates() {
+    const snap = new Map();
+    try {
+      document.querySelectorAll('div, section, aside').forEach((el) => {
+        if (!el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
+        const r = el.getBoundingClientRect();
+        if (r.width < 150 || r.height < 60 || r.width > innerWidth * 0.92) return;
+        const t = (el.innerText || '').trim();
+        if (t.length >= 6 && t.length <= 4500) snap.set(el, t);
+      });
+    } catch {}
+    return snap;
+  }
+
+  function extractChangedDetailEl(prevSnap, cards = []) {
+    const containsGrid = (el) => {
+      if (!cards || cards.length < 4) return false;
+      let hits = 0;
+      for (const c of cards) { if (el.contains(c)) { hits++; if (hits >= 3) return true; } }
+      return false;
+    };
+    if (prevSnap) {
+      const changed = [];
+      try {
+        document.querySelectorAll('div, section, aside').forEach((el) => {
+          if (!el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
+          if (containsGrid(el)) return;
+          const r = el.getBoundingClientRect();
+          if (r.width < 150 || r.height < 60 || r.width > innerWidth * 0.85) return;
+          const t = (el.innerText || '').trim();
+          if (t.length < 6 || t.length > 4500) return;
+          if (prevSnap.get(el) !== t) changed.push({ el, text: t, area: r.width * r.height, lines: t.split(/\n/).filter((l) => l.trim()).length });
+        });
+      } catch {}
+      if (changed.length) {
+        // Keep the outermost changed detail panel (skip tiny inner child divs whose parent detail panel also changed!)
+        const outer = changed.filter((c) => !changed.some((o) => o !== c && o.el.contains(c.el)));
+        const pool = outer.length ? outer : changed;
+        pool.sort((a, b) => (b.lines - a.lines) || (b.text.length - a.text.length) || (b.area - a.area));
+        return { ...pool[0], changed: true };
+      }
+    }
+    const sels = [
+      '[class*="league"] [class*="detail"], [class*="league"] [class*="info"], [class*="league"] [class*="req"], [class*="league"] [class*="chal"]',
+      '.lg-detail, .lg-info, .lg-side, .ls-detail, .ls-info, .dex-detail, .unlock-box, .challenge-box, .modal',
+    ];
+    for (const sel of sels) {
+      try {
+        const el = [...document.querySelectorAll(sel)].find((e) => e.offsetParent && !e.closest('#pb-bot, #pb-league') && !containsGrid(e) && (e.innerText || '').trim().length > 8);
+        if (el) return { el, text: (el.innerText || '').trim(), changed: !prevSnap };
+      } catch {}
+    }
+    return null;
+  }
+
+  function isLeagueCardElLocked(el) {
+    if (!el) return false;
+    const cls = String(el.className || '').toLowerCase();
+    const raw = (el.innerText || '').trim();
+    if (/\block(?:ed)?\b|\bis-lock|\bgray|\bgrey|\bdim|\bunowned|\bmissing|\bsilhouette/.test(cls) && !/\bunlocked\b/.test(cls)) return true;
+    if (el.dataset?.locked === 'true') return true;
+    if (raw.includes('🔒') || /\blocked\b|bloqueado|未解锁/i.test(raw)) return true;
+    const isDarkFilter = (flt) => {
+      const f = String(flt || '').toLowerCase();
+      if (!f || f === 'none') return false;
+      // Only match actual heavy grayscale (>=50%) or silhouette darkness (brightness <=0.49 / 0%), NOT grayscale(0) or brightness(0.85)!
+      return /grayscale\(\s*(?:0?\.[5-9]\d*|1(?:\.0*)?|[5-9]\d%|100%)\s*\)|brightness\(\s*0(?:\.[0-4]\d*)?\s*%?\s*\)/.test(f);
+    };
+    try {
+      const st = getComputedStyle(el);
+      if (parseFloat(st.opacity) < 0.7 && !/\bon\b|\bactive\b|\bsel/.test(cls)) return true;
+      if (isDarkFilter(st.filter)) return true;
+      const img = el.querySelector('img, canvas');
+      if (img) {
+        const ist = getComputedStyle(img);
+        if (parseFloat(ist.opacity) < 0.65 || isDarkFilter(ist.filter)) return true;
+      }
+      // Check descendant lock icons/badges WITHOUT false-matching "unlocked", "unlock", "block", or "clock"
+      const kids = el.querySelectorAll('*');
+      for (const k of kids) {
+        const kc = String(k.className || '').toLowerCase();
+        if (/\block(?:ed|icon|badge)?\b|\bis-lock/.test(kc) && !/\bunlock/.test(kc)) return true;
+        if (k.tagName === 'IMG') {
+          const sa = `${k.getAttribute('src') || ''} ${k.getAttribute('alt') || ''}`.toLowerCase();
+          if (/(?:^|[^a-z])lock(?:ed|icon)?(?:[^a-z]|$)/.test(sa) && !/unlock/.test(sa)) return true;
+        }
+      }
+    } catch {}
+    return false;
+  }
+
+  // Detect green glowing "Ready to Catch! (100%)" silhouette cards in The League grid
+  function isLeagueCardElEligible(el, isLocked = false) {
+    if (!el) return false;
+    const cls = String(el.className || '').toLowerCase();
+    const raw = (el.innerText || '').trim();
+    if (/\beligible\b|\bready\b|\bcatchable\b|\bwild\b/.test(cls)) return true;
+    if (/ready to catch|ready!|eligible|capturar|可捕捉/i.test(raw)) return true;
+    if (raw.includes('🔒')) return false;
+    // Green glowing card holding a dark silhouette sprite (challenge 100% finished, ready to catch in the wild!)
+    try {
+      const st = getComputedStyle(el);
+      const bg = `${st.backgroundColor || ''} ${st.backgroundImage || ''}`;
+      const rgbMatches = [...bg.matchAll(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/gi)];
+      const hasGreenGlow = rgbMatches.some((m) => (+m[2] >= 120 && +m[2] > +m[1] + 32 && +m[2] > +m[3] + 15));
+      if (hasGreenGlow && isLocked) return true;
+      const img = el.querySelector('img, canvas');
+      if (hasGreenGlow && img) {
+        const ist = getComputedStyle(img);
+        if (/brightness\(\s*0(?:\.[0-4]\d*)?\s*%?\s*\)|contrast|grayscale/i.test(ist.filter || '')) return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  // Read PokéBonk's live "PROGRESS 74/213" League footer counter for 1-to-1 verification
+  function readLeagueProgressHUD() {
+    try {
+      const nodes = [...document.querySelectorAll('div, span, p, section')];
+      for (const n of nodes) {
+        if (!n.offsetParent || n.closest('#pb-bot, #pb-league')) continue;
+        const t = (n.innerText || '').replace(/\s+/g, ' ').trim();
+        if (t.length < 7 || t.length > 60) continue;
+        const m = /\bprogress\b[^0-9]{0,16}(\d{1,4})\s*\/\s*(\d{1,4})/i.exec(t);
+        if (m && +m[2] >= 20) return { unlocked: +m[1], total: +m[2] };
+      }
+    } catch {}
+    return null;
+  }
+
+  function harvestLeagueDOM(cache, prevSnap = null, clickedCard = null, cardIndex = 0, scannedKeys = null, scanStats = null, preCards = null) {
+    let hits = 0;
+    const cards = Array.isArray(preCards) ? preCards : findLeagueCardsDOM();
+    const MYSTERY_RE = /^(?:\?{1,}|unknown|mystery|locked|question|silhouette|shadow|hidden|secret|\?\s*\?\s*\?)$/i;
+    const CARD_BADGE_RE = /^(?:new|max|fav|favorite|favorited|favorites|unfavorite|pin|pinned|best|starter|starters|active|selected|equipped|plan|build|shiny|mega|evo|gmax|common|uncommon|rare|epic|legendary|mythical|mythic|ultra|exotic|secret|special|physical|mixed|owned|unowned|caught|uncaught|rarity|tier\s*\w*|rank\s*\w*|lv\.?\s*\d+|w\s*\d+|#?\d+|\d+\s*\/\s*\d+|[sabcdef][+-]?|fire|water|grass|electric|ice|psychic|ghost|poison|ground|rock|fighting|flying|dragon|dark|steel|fairy|bug|normal)$/i;
+    const NOISE_EL_SEL = 'button, [role="button"], svg, [class*="fav" i], [class*="star" i], [class*="rarity" i], [class*="badge" i], [class*="tier" i], [class*="type" i], [class*="tag" i], [class*="pill" i], [class*="chip" i], [class*="btn" i], [class*="count" i], [class*="level" i], [class*="lv" i]';
+    // Clean any Pokémon name candidate: take first line, strip #dex, icons, and glued UI badges ("Favorite", "Common", "Uncommon", etc.)
+    const cleanKeepQ = (s) => String(s || '')
+      .split(/[\r\n]+/)[0]
+      .replace(/^#?\d+\s*/, '')
+      .replace(/[🔒✨★☆⭐♥❤✓✔]/g, '')
+      .replace(/\b(?:un)?favorit(?:e|ed|es)\b/gi, '')
+      .replace(/\b(?:common|uncommon|rare|epic|legendary|mythical|mythic)\b/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const cleanNameCand = (s) => cleanKeepQ(s).replace(/\?/g, '').trim();
+    // Extract text from an element while skipping child buttons/badges/rarity/favorite controls!
+    const textWithoutNoise = (root) => {
+      if (!root) return '';
+      const out = [];
+      const walk = (node) => {
+        if (!node) return;
+        if (node.nodeType === 3) {
+          const t = (node.nodeValue || '').trim();
+          if (t) out.push(t);
+          return;
+        }
+        if (node.nodeType !== 1) return;
+        if (node !== root && node.matches?.(NOISE_EL_SEL)) return;
+        for (const ch of node.childNodes) walk(ch);
+      };
+      walk(root);
+      return out.join('\n').trim();
+    };
+    const stemFromImg = (el) => {
+      const img = el?.querySelector?.('img');
+      if (!img) return '';
+      if (img.alt && img.alt.trim().length >= 2 && !MYSTERY_RE.test(img.alt.trim()) && !CARD_BADGE_RE.test(img.alt.trim()) && !LEAGUE_UI_SKIP.test(img.alt.trim())) return cleanNameCand(img.alt.trim());
+      const src = img.getAttribute('src') || img.src || '';
+      const file = (src.split('/').pop() || '').split('?')[0].replace(/\.[a-z0-9]+$/i, '');
+      const clean = file.replace(/^(?:poke|mon|sprite|icon|char|thumb|shiny|normal|front|portrait)[_-]+/i, '').replace(/[_-]+(?:sprite|icon|thumb|shiny|normal|front|portrait|small|mini)$/i, '').replace(/[_-]+/g, ' ').trim();
+      return (clean.length >= 2 && clean.length <= 28 && !/^\d+$/.test(clean) && !MYSTERY_RE.test(clean) && !CARD_BADGE_RE.test(clean) && !/\b(?:unknown|mystery|question|silhouette|shadow|hidden|secret|locked|favorite|common|uncommon|rare|epic|legendary)\b/i.test(clean) && !LEAGUE_UI_SKIP.test(clean)) ? titleCase(clean) : '';
+    };
+    const rawImgFile = (el) => {
+      const src = el?.querySelector?.('img')?.getAttribute?.('src') || el?.querySelector?.('img')?.src || '';
+      return (src.split('/').pop() || '').split('?')[0].replace(/\.[a-z0-9]+$/i, '').trim();
+    };
+    const extractDexNum = (txt, domEl = null) => {
+      const validDex = (v) => {
+        const n = parseInt(String(v || ''), 10);
+        return (Number.isFinite(n) && n >= 1 && n <= 1200) ? String(n) : '';
+      };
+      // 1) Explicit #025 / No. 025 / Dex #025 in text
+      const m = /(?:^|[\s(])(?:#|no\.?\s*|dex\s*#?\s*)0*(\d{1,4})\b/i.exec(String(txt || ''));
+      if (m && validDex(m[1])) return validDex(m[1]);
+      if (domEl) {
+        // 2) Dataset attributes (data-dex, data-dex-no, data-num, data-species-id)
+        for (const attr of ['dex', 'dexNo', 'dexNum', 'pokedex', 'num', 'speciesId', 'pokemonId']) {
+          const dv = validDex(domEl.dataset?.[attr]);
+          if (dv) return dv;
+        }
+        // 3) Numeric sprite filename (e.g. .../sprites/pokemon/144.png or .../0144_silhouette.webp)
+        const imgs = domEl.tagName === 'IMG' ? [domEl] : [...(domEl.querySelectorAll?.('img') || [])];
+        for (const im of imgs) {
+          const src = im.getAttribute('src') || im.src || '';
+          const sm = /(?:^|[\/_-])0*([1-9]\d{0,3})(?:[_-](?:shiny|front|back|icon|sprite|silhouette|s|f|m))?\.(?:png|webp|gif|svg|jpe?g)(?:\?|$)/i.exec(src);
+          if (sm && validDex(sm[1])) return validDex(sm[1]);
+        }
+      }
+      return '';
+    };
+    const isValidMonName = (s) => !!s && s.length >= 2 && s.length <= 30 && !/^\d/.test(s) && !isAllCapsText(s) && !MYSTERY_RE.test(s) && !LEAGUE_UI_SKIP.test(s) && !CARD_BADGE_RE.test(s) && s.split(/\s+/).length <= 3;
+    const parseCardEl = (el, idxNum = 0) => {
+      const cls = String(el.className || '').toLowerCase();
+      const raw = (el.innerText || '').trim();
+      const dexNum = extractDexNum(raw, el);
+      // 1) First look for an explicit leaf name element inside the card (skipping buttons/badges/rarity/favorite controls)
+      let explicitName = '';
+      try {
+        const nameNodes = [...el.querySelectorAll('[class*="name" i], h1, h2, h3, h4, figcaption, [class*="label" i]')]
+          .filter((n) => !n.matches(NOISE_EL_SEL) && !n.closest(NOISE_EL_SEL));
+        // Prefer innermost leaf elements first so wrapper divs don't concatenate sibling badges/buttons
+        const leaves = nameNodes.filter((n) => !nameNodes.some((o) => o !== n && n.contains(o)));
+        for (const n of (leaves.length ? leaves : nameNodes)) {
+          const t = textWithoutNoise(n);
+          const firstValid = t.split(/\n/).map(cleanNameCand).find(isValidMonName);
+          if (firstValid) { explicitName = firstValid; break; }
+        }
+      } catch {}
+      // 2) Fallback: clean text lines from the card excluding noise children (Favorite button, rarity badge, type tags, etc.)
+      const cleanRaw = textWithoutNoise(el) || raw;
+      const rawLines = cleanRaw.split(/\n/).map((l) => l.replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆⭐♥❤✓✔]/g, '').trim()).filter(Boolean);
+      const isMysteryCard = rawLines.some((l) => MYSTERY_RE.test(l) || /\?{2,}/.test(l)) || /\?{2,}/.test(raw);
+      const alt = el.dataset?.name || el.dataset?.species || el.dataset?.id || stemFromImg(el) || '';
+      const cardNameLine = !isMysteryCard
+        ? (explicitName || rawLines.map(cleanNameCand).find(isValidMonName) || '')
+        : '';
+      const altClean = cleanNameCand(alt);
+      const firstLine = cardNameLine || (isValidMonName(altClean) ? altClean : '');
+      const isLocked = isMysteryCard || isLeagueCardElLocked(el);
+      const isShiny = /\bshiny\b/.test(cls) || raw.includes('✨') || !!el.querySelector('[class*="shiny"]') || /shiny/i.test(el.querySelector('img')?.src || '');
+      const isEligible = isLeagueCardElEligible(el, isLocked);
+      const types = ELEM_TYPES.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(raw + ' ' + cls));
+      const pm = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)/.exec(raw);
+      if (!isValidMonName(firstLine)) {
+        return { id: '', datasetId: el.dataset?.id || '', imgFile: rawImgFile(el), name: '', raw, isMystery: isMysteryCard || isLocked, dexNum, idxNum, unlocked: !isLocked && !isEligible, locked: isLocked, eligible: isEligible, shiny: isShiny || undefined, types, cur: pm ? +pm[1].replace(/,/g, '') : undefined, max: pm ? +pm[2].replace(/,/g, '') : undefined };
+      }
+      return {
+        id: el.dataset?.id || firstLine,
+        datasetId: el.dataset?.id || '',
+        imgFile: rawImgFile(el),
+        name: firstLine,
+        raw,
+        isMystery: false,
+        dexNum,
+        idxNum,
+        unlocked: !isLocked && !isEligible,
+        locked: isLocked,
+        eligible: isEligible,
+        shiny: isShiny || undefined,
+        types,
+        cur: pm ? +pm[1].replace(/,/g, '') : undefined,
+        max: pm ? +pm[2].replace(/,/g, '') : undefined,
+      };
+    };
+    // Only scan visible named grid cards on passive ticks (NOT during click-by-click scans, where every card is read individually with its detail panel!)
+    if (!clickedCard) {
+      cards.forEach((el, i) => {
+        const p = parseCardEl(el, i + 1);
+        if (p && p.name && upsertMon(cache, p)) hits++;
+      });
+    }
+    // Extract exact Pokémon name (or unique "??? #N" mystery entry!), unlocked/locked/eligible status, types, challenge description & progress from the detail panel!
+    const detObj = extractChangedDetailEl(prevSnap, cards);
+    const clickedIdx = cardIndex || (clickedCard ? (cards.indexOf(clickedCard) + 1) : 0);
+    const clickedInfo = clickedCard ? parseCardEl(clickedCard, clickedIdx) : null;
+    let det = detObj?.text || '';
+    let detEl = detObj?.el || null;
+    // Guard against stale detail panel (e.g. clicking an unclickable "???" card leaves the previous Pokémon's detail panel on screen!)
+    if (clickedInfo && det && prevSnap && detObj && !detObj.changed) {
+      const staleLines = det.split(/\n/).map((l) => l.trim()).filter(Boolean);
+      const staleHeadLooksMystery = staleLines.slice(0, 2).some((l) => MYSTERY_RE.test(l.replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆✓✔]/g, '').trim()) || /\?{2,}/.test(l));
+      if (clickedInfo.name) {
+        const nameRe = new RegExp(`\\b${clickedInfo.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+        if (!nameRe.test(det)) { det = ''; detEl = null; }
+      } else if (clickedInfo.isMystery || clickedInfo.locked) {
+        if (!staleHeadLooksMystery) { det = ''; detEl = null; }
+      }
+    }
+    if (det || clickedInfo) {
+      const lines = det ? det.split(/\n/).map((l) => l.trim()).filter(Boolean) : [];
+      // Pick the innermost leaf Pokémon heading (h1/h2/h3 -> leaf name -> leaf title -> h4/b/strong), excluding Favorite buttons & rarity/type badges!
+      let rawDomHead = '';
+      if (detEl) {
+        const isChallengeHeading = (s) => s.split(/\s+/).length > 3 || /\b(?:unlock|challenge|deal|heal|recover|defeat|kill|win|clear|complete|survive|catch|capture|fuse|evolve|level|reach|collect|spend|earn|play|run|runs|damage|gold|coin|partner|member|more)\b/i.test(s);
+        for (const hSel of ['h1, h2, h3', '[class*="name" i]', '[class*="title" i]', 'h4, b, strong']) {
+          const matched = [...detEl.querySelectorAll(hSel)].filter((he) => he.offsetParent && !he.matches(NOISE_EL_SEL) && !he.closest(NOISE_EL_SEL));
+          // Prefer innermost leaf elements so outer title rows containing "<button>Favorite</button>" or "<span>Common</span>" don't hijack the name!
+          const leaves = matched.filter((he) => !matched.some((o) => o !== he && he.contains(o)));
+          for (const he of (leaves.length ? leaves : matched)) {
+            const cleanText = textWithoutNoise(he);
+            for (const ln of cleanText.split(/\n/)) {
+              const rawLn = ln.replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆⭐♥❤✓✔]/g, '').trim();
+              if (!rawLn) continue;
+              if (MYSTERY_RE.test(rawLn) || /\?{2,}/.test(rawLn)) { rawDomHead = rawLn; break; }
+              const cc = cleanNameCand(rawLn);
+              if (isValidMonName(cc) && !isChallengeHeading(cc)) { rawDomHead = cc; break; }
+            }
+            if (rawDomHead) break;
+          }
+          if (rawDomHead) break;
+        }
+      }
+      const rawLine0 = (lines[0] || '').replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆⭐♥❤✓✔]/g, '').trim();
+      const detHasQ = MYSTERY_RE.test(rawDomHead) || MYSTERY_RE.test(rawLine0) || /\?{2,}/.test(rawDomHead) || /\?{2,}/.test(rawLine0) || lines.slice(0, 2).some((l) => MYSTERY_RE.test(l.replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆⭐♥❤✓✔]/g, '').trim()));
+      const headDomCand = cleanNameCand(rawDomHead);
+      const hasValidHeadDom = !detHasQ && isValidMonName(headDomCand);
+      const detIsMystery = detHasQ || (!!clickedInfo?.isMystery && !hasValidHeadDom);
+      const headDom = !detIsMystery && hasValidHeadDom ? headDomCand : '';
+      const isChallengeSentence = (s) => s.split(/\s+/).length > 3 || /\b(?:unlock|challenge|deal|heal|recover|defeat|kill|win|clear|complete|survive|catch|capture|fuse|evolve|level|reach|collect|spend|earn|play|run|runs|damage|gold|coin|partner|member|more)\b/i.test(s);
+      const cleanDetLines = detEl ? textWithoutNoise(detEl).split(/\n/).map((l) => l.trim()).filter(Boolean) : lines;
+      const firstNonUi = !detIsMystery ? (cleanDetLines.map(cleanNameCand).find((l) => isValidMonName(l) && !isChallengeSentence(l) && STARTS_CAP_RE.test(l)) || '') : '';
+      let head = headDom || clickedInfo?.name || firstNonUi;
+      // Extract ONLY the top challenge section ("CHALLENGE TO ADD IT TO YOUR LEAGUE" at the top of the detail panel) —
+      // NEVER read lower boilerplate sections ("How it joins your League", "Wanted Pokémon / WHERE ITS LINE LIVES", "Class & kits", footer)!
+      const SECTION_STOP_RE = /^(?:how\s+it\s+joins|wanted\s+pok[eé]mon|where\s+its\s+line\s+lives|class\s*&\s*kits?|shared\s+kits?|complete\s+its\s+challenge\s+so\s+it\s+appears|look\s+for\s+it)/i;
+      const TOP_NOISE_RE = /^(?:locked|unlocked|favorite|favorited|unfavorite|play|select|selected|close|back|build|builds|stats|moves|items|relics|shiny|shinies|common|uncommon|rare|epic|legendary|mythical|physical|special|mixed|starter|passive|in\s*your\s*league|not\s*in\s*your\s*league(?:\s+yet)?|ready\s*to\s*catch|gen\s*\d+.*|#\d+.*|\d[\d,]*\s*\/\s*\d[\d,]*|\d+%?)$/i;
+      let topChallengeText = '';
+      let topProgressText = '';
+      if (detEl) {
+        try {
+          const detRect = detEl.getBoundingClientRect();
+          const topCutoff = detRect.top + Math.min(260, Math.max(170, detRect.height * 0.34));
+          // 1) Look for the explicit "CHALLENGE TO ADD IT TO YOUR LEAGUE" / challenge heading in the top band of detEl
+          const topHeading = [...detEl.querySelectorAll('*')].find((node) => {
+            if (!node.offsetParent) return false;
+            const r = node.getBoundingClientRect();
+            if (r.top > topCutoff || r.height > 44) return false;
+            const t = (node.innerText || '').trim();
+            return t.length >= 6 && t.length <= 64 && /challenge\s+to\s+add|unlock\s+challenge|to\s+unlock|desaf[íi]o|解锁条件/i.test(t) && !/how\s+it\s+joins|so\s+it\s+appears/i.test(t);
+          });
+          if (topHeading) {
+            // Walk up to the tight top-band container holding both the challenge heading and its body text + progress bar
+            let box = topHeading.parentElement;
+            while (box && box !== detEl) {
+              const br = box.getBoundingClientRect();
+              const bt = (box.innerText || '').trim();
+              if (br.bottom <= topCutoff + 90 && bt.length > (topHeading.innerText || '').trim().length + 6 && !SECTION_STOP_RE.test(bt)) break;
+              if (br.height > 260) { box = topHeading.parentElement; break; }
+              box = box.parentElement;
+            }
+            if (box && box !== detEl) {
+              const rawBoxLines = (box.innerText || '').split(/\n/).map((s) => s.trim()).filter(Boolean);
+              const kept = [];
+              for (const bl of rawBoxLines) {
+                if (SECTION_STOP_RE.test(bl)) break;
+                if (/^\d[\d,]*\s*\/\s*\d[\d,]*$/.test(bl)) { topProgressText = bl; continue; }
+                if (isAllCapsText(bl) || TOP_NOISE_RE.test(bl) || LEAGUE_BOILERPLATE_RE.test(bl)) continue;
+                const cl = cleanKeepQ(bl);
+                if (!cl || MYSTERY_RE.test(cl) || (head && cleanNameCand(bl) === head)) continue;
+                kept.push(bl);
+              }
+              topChallengeText = kept.join(' ').replace(/\s+/g, ' ').trim();
+            }
+          }
+        } catch {}
+      }
+      // 2) Fallback: read ONLY lines in the top header slice BEFORE "How it joins" / "Wanted Pokémon" / "Class & kits"
+      if (!topChallengeText) {
+        const topLines = [];
+        for (const l of lines) {
+          if (SECTION_STOP_RE.test(l)) break;
+          if (/^\d[\d,]*\s*\/\s*\d[\d,]*$/.test(l)) { if (!topProgressText) topProgressText = l; continue; }
+          if (isAllCapsText(l) || TOP_NOISE_RE.test(l) || LEAGUE_BOILERPLATE_RE.test(l)) continue;
+          const cl = cleanKeepQ(l);
+          if (!cl || MYSTERY_RE.test(cl) || (head && cleanNameCand(l) === head) || LEAGUE_UI_SKIP.test(cl) || CARD_BADGE_RE.test(cl)) continue;
+          if (l.length >= 6) topLines.push(l);
+        }
+        topChallengeText = topLines.join(' ').replace(/\s+/g, ' ').trim();
+      }
+      const reqLine = cleanChallengeText(topChallengeText);
+      const pm = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)/.exec(topProgressText || lines.slice(0, 12).join('\n'));
+      const cur = pm ? +pm[1].replace(/,/g, '') : clickedInfo?.cur;
+      const max = pm ? +pm[2].replace(/,/g, '') : clickedInfo?.max;
+      // Extract region ("Gen 2 · Johto") strictly from the top header lines (never from challenge body text!)
+      const topHeaderText = lines.slice(0, 8).join(' ');
+      const genRegM = /gen\s*\d+\s*[·•\-:]?\s*(kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea)\b/i.exec(topHeaderText);
+      const monRegion = genRegM ? genRegM[1].toLowerCase() : (REGIONS_LIST.find((rg) => new RegExp(`\\b${rg}\\b`, 'i').test(lines.slice(0, 5).join(' '))) || '');
+      // Extract Class (e.g. "#179 · BEACON" or "CLASS\nBeacon" inside "Class & kits")
+      let monClass = '';
+      const clsTopM = /#\d{1,4}\s*[·•\-]\s*([A-Za-z][A-Za-z -]{1,20})\b/.exec(lines.slice(0, 5).join('\n'));
+      if (clsTopM && !LEAGUE_UI_SKIP.test(clsTopM[1].trim())) monClass = titleCase(clsTopM[1].trim().toLowerCase());
+      if (!monClass) {
+        const clsIdx = lines.findIndex((l) => /^class$/i.test(l.trim()));
+        if (clsIdx >= 0 && lines[clsIdx + 1]) {
+          const candC = lines[clsIdx + 1].trim();
+          if (candC.length >= 2 && candC.length <= 24 && !LEAGUE_UI_SKIP.test(candC) && !/passive|kit|revealed/i.test(candC)) monClass = titleCase(candC);
+        }
+      }
+      if (monClass) {
+        if (!cache.meta) cache.meta = {};
+        if (!Array.isArray(cache.meta.knownClasses)) cache.meta.knownClasses = [];
+        if (!cache.meta.knownClasses.includes(monClass)) cache.meta.knownClasses.push(monClass);
+      }
+      // Extract Habitat Maps ("WHERE ITS LINE LIVES" -> ["Storm Coast", "Cerulean Cave", "Moomoo Farm"]) & Wanted status!
+      const habitats = [];
+      let isWanted = false;
+      const pushHabitat = (rawH) => {
+        const h = String(rawH || '').replace(/[•·]/g, '').replace(/\s+/g, ' ').trim();
+        if (h.length < 3 || h.length > 34 || isAllCapsText(h) || LEAGUE_UI_SKIP.test(h)) return;
+        if (/^(?:look\s+for\s+it|looking\s+for\s+it|stop\s+looking|wanted|mark\s+it|where\s+its|class|shared|how\s+it|complete\s+its|locked)/i.test(h)) return;
+        if (!habitats.includes(h)) habitats.push(h);
+      };
+      if (detEl) {
+        try {
+          const habHdr = [...detEl.querySelectorAll('*')].find((n) => n.offsetParent && /^where\s+its\s+line\s+lives$/i.test((n.innerText || '').trim()));
+          if (habHdr && habHdr.parentElement) {
+            // Read pill/chip siblings right after "WHERE ITS LINE LIVES" before the "Look for it" button
+            const sibs = [...habHdr.parentElement.children];
+            const hi = sibs.indexOf(habHdr);
+            for (let si = hi + 1; si < sibs.length; si++) {
+              const sEl = sibs[si];
+              if (!sEl.offsetParent) continue;
+              const st = (sEl.innerText || '').trim();
+              if (/look\s+for\s+it|stop\s+looking|looking\s+for/i.test(st)) break;
+              const pills = [...sEl.querySelectorAll('span, div, a, li')].filter((p) => p.children.length === 0 && (p.innerText || '').trim().length >= 3);
+              if (pills.length) pills.forEach((p) => pushHabitat(p.innerText));
+              else st.split(/\n/).forEach(pushHabitat);
+            }
+          }
+          const wantedBtn = [...detEl.querySelectorAll('button, [role="button"]')].find((b) => b.offsetParent && /look(?:ing)?\s+for\s+it|stop\s+looking|wanted|marked/i.test((b.innerText || '').trim()));
+          if (wantedBtn && (/looking\s+for|stop\s+looking|marked|active/i.test((wantedBtn.innerText || '').trim()) || isElemActive(wantedBtn))) isWanted = true;
+        } catch {}
+      }
+      if (!habitats.length) {
+        const wIdx = lines.findIndex((l) => /^where\s+its\s+line\s+lives$/i.test(l.trim()));
+        if (wIdx >= 0) {
+          for (let wi = wIdx + 1; wi < Math.min(lines.length, wIdx + 8); wi++) {
+            if (/^(?:look\s+for\s+it|looking\s+for|stop\s+looking|class\s*&\s*kits?|how\s+it\s+joins|complete\s+its)/i.test(lines[wi])) break;
+            pushHabitat(lines[wi]);
+          }
+        }
+      }
+      if (habitats.length) {
+        if (!cache.meta) cache.meta = {};
+        if (!Array.isArray(cache.meta.knownMaps)) cache.meta.knownMaps = [];
+        for (const h of habitats) { if (!cache.meta.knownMaps.includes(h)) cache.meta.knownMaps.push(h); }
+      }
+      // Extract Pokémon types from "Shares its kit with <Type>" or top header (never from challenge text!)
+      const kitTypeM = /shares?\s+its\s+kit\s+with\s+([^\n.]+)/i.exec(det);
+      const typeSource = `${kitTypeM ? kitTypeM[1] : ''} ${lines.slice(0, 6).join(' ')}`;
+      const types = ELEM_TYPES.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(typeSource));
+      const cardLooksUnlocked = !!clickedInfo && !clickedInfo.locked && !clickedInfo.eligible && !clickedInfo.isMystery;
+      const detExplicitLocked = /\b(?:not in your league|isn'?t in your league|not yet unlocked|not unlocked)\b|bloqueado|未解锁/i.test(det)
+        || lines.slice(0, 2).some((l) => /^\s*(?:🔒\s*)?locked\s*$/i.test(l));
+      const detExplicitUnlocked = /\b(?:in your league|best run|wins?:|select partner|selected|active partner|build plan|play with|mastery|starter)\b/i.test(det)
+        || (/\bunlocked\b/i.test(det) && !/\b(?:not|not yet|to)\s+unlocked?\b/i.test(det));
+      const detExplicitEligible = /ready to catch|eligible|encounter.*catch|可捕捉/i.test(det);
+      let eligible = false, isLockedDet = false;
+      if (cardLooksUnlocked && !detExplicitLocked && !detExplicitEligible) {
+        // Full-color unlocked grid card: do NOT let a locked Shiny / Mega / Move / completed challenge counter flip it to locked or eligible!
+        eligible = false;
+        isLockedDet = false;
+      } else if (detExplicitUnlocked && !detExplicitLocked && !detIsMystery && !clickedInfo?.locked) {
+        eligible = false;
+        isLockedDet = false;
+      } else {
+        eligible = detExplicitEligible || !!clickedInfo?.eligible || (max > 0 && cur >= max && (detIsMystery || !!clickedInfo?.locked || detExplicitLocked));
+        isLockedDet = !eligible && (detIsMystery || !!clickedInfo?.locked || detExplicitLocked || det.includes('🔒') || /\blocked\b|to unlock|unlock by|unlock:/i.test(det) || (!!reqLine && max > 0 && cur < max));
+      }
+      const isUnlockedDet = !isLockedDet && !eligible;
+      const isShinyDet = /shiny\s*(?:unlocked|owned|caught)|✨/i.test(det) || !!clickedInfo?.shiny;
+
+      // Resolve "???" mystery cards via PokéAPI when a National Dex # is present; otherwise give each its own guaranteed-unique slot/Dex entry!
+      const dexNum = extractDexNum(det, detEl) || clickedInfo?.dexNum || '';
+      let monId = clickedInfo?.datasetId || head || clickedInfo?.id;
+      let fromPokeApi = false;
+      if (!head && (detIsMystery || clickedInfo?.isMystery || isLockedDet || clickedIdx > 0)) {
+        const apiName = dexNum ? lookupPokeApiName(dexNum) : '';
+        if (apiName) {
+          head = apiName;
+          monId = apiName;
+          fromPokeApi = true;
+        } else {
+          const slotTag = dexNum ? `#${dexNum}` : (clickedIdx ? `#${clickedIdx}` : '');
+          if (isUnlockedDet && clickedIdx > 0) {
+            // Unlocked card whose name wasn't read: preserve its unlocked count instead of dropping or locking it!
+            monId = `monSlot${clickedIdx}`;
+            head = clickedInfo?.imgFile ? titleCase(clickedInfo.imgFile) : `Mon ${slotTag}`;
+            if (scanStats) scanStats.dropped++;
+          } else {
+            monId = dexNum ? `mysterydex${dexNum}` : (clickedIdx ? `mysteryslot${clickedIdx}` : '');
+            head = slotTag ? `??? ${slotTag}` : '???';
+          }
+        }
+      }
+
+      if (monId && head && head.length >= 2 && head.length <= 36 && !LEAGUE_UI_SKIP.test(head)) {
+        let finalKey = normId(monId);
+        // Never silently overwrite another distinct card in the same League grid (e.g. regional/alternate forms like Alolan Vulpix or Galarian Meowth!)
+        if (scannedKeys && finalKey && scannedKeys.has(finalKey)) {
+          const formM = /\b(alolan|galarian|hisuian|paldean|mega\s*[xy]?|gmax|origin|therian|zen|dusk|dawn|midnight|midday|low\s*key|amped|male|female|attack|defense|speed|heat|wash|frost|fan|mow)\b/i.exec(`${det} ${clickedInfo?.raw || ''} ${clickedInfo?.imgFile || ''}`);
+          const formTag = formM ? titleCase(formM[1]) : '';
+          const altId = formTag ? `${monId}_${formTag}` : (clickedInfo?.imgFile && normId(clickedInfo.imgFile) !== finalKey ? clickedInfo.imgFile : `${monId}_${clickedIdx}`);
+          const altKey = normId(altId);
+          monId = (altKey && !scannedKeys.has(altKey)) ? altId : `${monId}_${clickedIdx}`;
+          finalKey = normId(monId);
+          if (formTag && !new RegExp(formTag, 'i').test(head)) head = `${head} (${formTag})`;
+          if (scanStats) scanStats.dupes.push(head);
+        }
+        // Prevent any slot/dex double-counting when a card resolves to a Dex # or real Pokémon name
+        if (clickedIdx && finalKey !== `mysteryslot${clickedIdx}`) delete cache.mons[`mysteryslot${clickedIdx}`];
+        if (!finalKey.startsWith('mystery') && dexNum) delete cache.mons[`mysterydex${dexNum}`];
+        const patch = {
+          id: monId,
+          name: head,
+          dexNum: dexNum || undefined,
+          region: monRegion || undefined,
+          className: monClass || undefined,
+          habitats: habitats.length ? habitats : undefined,
+          wanted: isWanted || undefined,
+          fromPokeApi: fromPokeApi || undefined,
+          unlocked: isUnlockedDet,
+          forceLock: isLockedDet,
+          eligible,
+          types: types.length ? types : (clickedInfo?.types || []),
+          cur,
+          max,
+          shiny: isShinyDet || undefined,
+        };
+        if (reqLine) patch.reqText = reqLine.slice(0, 1500);
+        if (upsertMon(cache, patch)) hits++;
+        if (scannedKeys && finalKey) scannedKeys.add(finalKey);
+        if (scanStats) scanStats.lastName = head;
+      } else if (clickedCard && scanStats) {
+        scanStats.dropped++;
+      }
+    }
+    return hits;
+  }
+
+  const ELEM_TYPE_RE = new RegExp(`\\b(${ELEM_TYPES.join('|')})\\b`, 'gi');
+  const REGION_NAME_RE = new RegExp(`\\b(${REGIONS_LIST.join('|')})\\b`, 'gi');
+  const escRegex = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Build pre-compiled lookup regexes ONCE per analysis pass (eliminates ~75,000 per-call RegExp allocations!)
+  function buildChallengeIndex(allMons) {
+    const monNames = [];
+    const nameToKey = new Map();
+    const keyToName = new Map();
+    const mapSet = new Set();
+    const classSet = new Set();
+    for (const m of (allMons || [])) {
+      if (!m) continue;
+      if (Array.isArray(m.habitats)) { for (const h of m.habitats) { if (h && h.length >= 3) mapSet.add(h); } }
+      if (m.className && m.className.length >= 3) classSet.add(m.className);
+      const ok = normId(m.name || m.id);
+      const nm = String(m.name || '').trim();
+      if (ok && nm) keyToName.set(ok, nm);
+      if (!ok || nm.length < 3 || /^\?/.test(nm) || ok.startsWith('mystery')) continue;
+      const low = nm.toLowerCase();
+      if (!nameToKey.has(low)) { nameToKey.set(low, ok); monNames.push(nm); }
+    }
+    monNames.sort((a, b) => b.length - a.length);
+    const knownMaps = [...mapSet].sort((a, b) => b.length - a.length);
+    const knownClasses = [...classSet].sort((a, b) => b.length - a.length);
+    return {
+      nameToKey,
+      keyToName,
+      monRe: monNames.length ? new RegExp(`\\b(?:${monNames.map(escRegex).join('|')})\\b`, 'gi') : null,
+      mapRe: knownMaps.length ? new RegExp(`\\b(?:${knownMaps.map(escRegex).join('|')})\\b`, 'i') : null,
+      mapCanon: new Map(knownMaps.map((mp) => [mp.toLowerCase(), mp])),
+      classRe: knownClasses.length ? new RegExp(`\\b(?:${knownClasses.map(escRegex).join('|')})\\b`, 'gi') : null,
+      classCanon: new Map(knownClasses.map((cn) => [cn.toLowerCase(), cn])),
+    };
+  }
+
+  // Parse any live challenge description into individual separated criteria, cross-match signatures, tags, and recommended goal mode
+  function parseChallenge(mon, allMons, idx = null) {
+    const txt = String(mon.reqText || '').trim();
+    const selfKey = normId(mon.name || mon.id);
+    const MAP_RE = /(viridian\s*forest|rocky\s*desert|volcano|magma|snow|tundra|ice\s*cave|cave|forest|desert|sanctuary|cerulean|lavender|mt\.?\s*moon)/i;
+    const TAG_DEFS = [
+      ['heal', 'Heal', /heal|recover|regen|\bhp\b|lifesteal|curar|恢复/i],
+      ['gold', 'Gold', /\bgold\b|coin|₽|oro|金币/i],
+      ['fusion', 'Fusion', /fuse|fusion|bill|evolv|融合|进化/i],
+      ['catch', 'Catch', /catch|capture|ball|shiny|captur|捕捉|闪光/i],
+      ['crit', 'Crit', /\bcrit|crít|暴击/i],
+      ['burn', 'Burn', /\bburn|灼烧|quemar/i],
+      ['poison', 'Poison', /\bpoison|toxic|veneno|中毒/i],
+      ['freeze', 'Freeze', /\bfreeze|frost|congel|冰冻/i],
+      ['paralyze', 'Paralyze', /\bparaly|paral|麻痹/i],
+      ['level', 'Level', /level\s*\d|reach\s*lv/i],
+      ['survive', 'Survive', /survive|minute|overtime|stay|portal/i],
+      ['boss', 'Boss', /\bboss|sanctuary|champion|gym/i],
+      ['rift', 'Rift', /\brift|seal|seals\b/i],
+      ['kills', 'Kills', /\b(?:defeat|kill|ko|slay|elimina)\b/i],
+      ['damage', 'Damage', /\b(?:deal|damage|dps)\b/i],
+      ['items', 'Items', /\b(?:item|items|relic|relics|vitamin|vitamins|equip|hold|buy|shop)\b/i],
+      ['clear', 'Clear', /boss|clear|hard|nightmare|seal|rift|\bwin\b/i],
+    ];
+    const TAG_LABEL = Object.fromEntries(TAG_DEFS.map(([k, lbl]) => [k, lbl]));
+    const cIdx = idx || buildChallengeIndex(allMons);
+
+    // Split multi-part challenge descriptions into individual criteria
+    const rawParts = txt
+      ? txt
+          .replace(/^(?:to\s*unlock|unlock(?:\s*by)?|challenge|requirement)\s*:\s*/i, '')
+          .split(/\s*(?:·|•|;|\||\r?\n|\s+\/\s+)\s*/g)
+          .flatMap((seg) => seg.split(/(?:\s+and\s+|\s*&\s*|,\s+(?:and\s+)?)(?=(?:deal|heal|recover|defeat|kill|win|clear|complete|survive|catch|capture|fuse|evolve|level|reach|collect|spend|earn|play|use|burn|poison|freeze|paralyze|crit|inflict|trigger|take|avoid|stay|open|seal|enter|have|get|obtain|unlock|equip|buy|hold|score|land|hit|with|in|on)\b)/i))
+          .map((s) => s.replace(/^\s*(?:\d+[\.\)]\s*|[-–—*]\s*)/, '').replace(/^(?:to\s*unlock|unlock(?:\s*by)?|challenge)\s*:\s*/i, '').trim())
+          .filter((s) => s.length >= 3 && !isAllCapsText(s))
+      : [];
+    const uniqParts = [];
+    const seenParts = new Set();
+    for (const p of rawParts) {
+      const k = normId(p);
+      if (!k || seenParts.has(k)) continue;
+      seenParts.add(k);
+      uniqParts.push(p);
+    }
+
+    const parseOneCriterion = (cTxt) => {
+      const clow = cTxt.toLowerCase();
+      const oneRun = /in (a |one |1 )?single run|in one run|en una (sola )?partida|单局/i.test(cTxt);
+      const reqCountM = /(\d+)\s*(?:\+\s*)?(?:league\s*members?|pok[eé]mon\s*unlocked|unlocked\s*pok[eé]mon|miembros)/i.exec(cTxt);
+      const reqCount = reqCountM ? +reqCountM[1] : (/all\s*(?:other\s*)?(?:league\s*members?|pok[eé]mon)/i.test(cTxt) ? 999 : 0);
+      const reqDiffM = /(\d+)\s*different\s*(?:partners?|pok[eé]mon|members?)/i.exec(cTxt);
+      const reqDiffPartners = reqDiffM ? +reqDiffM[1] : 0;
+      const reqRunsM = /(\d+)\s*(?:completed\s*|solo\s*)?runs?/i.exec(cTxt);
+      const reqRuns = reqRunsM ? +reqRunsM[1] : 0;
+      const types = [...new Set((clow.match(ELEM_TYPE_RE) || []).map((t) => t.toLowerCase()))];
+      const regions = [...new Set((clow.match(REGION_NAME_RE) || []).map((r) => r.toLowerCase()))];
+      const classes = cIdx.classRe ? [...new Set((cTxt.match(cIdx.classRe) || []).map((cn) => cIdx.classCanon.get(cn.toLowerCase()) || titleCase(cn)))] : [];
+      const dm = cIdx.mapRe ? cIdx.mapRe.exec(cTxt) : null;
+      const dynMap = dm ? (cIdx.mapCanon.get(dm[0].toLowerCase()) || dm[0]) : '';
+      const mapM = dynMap ? null : MAP_RE.exec(cTxt);
+      const map = dynMap || (mapM ? titleCase(mapM[1]) : '');
+      const diff = /\bnightmare\b|pesadilla|噩梦/i.test(cTxt) ? 'Nightmare' : /\bhard\b|difícil|困难/i.test(cTxt) ? 'Hard' : /\bclassic\b|clásico|经典/i.test(cTxt) ? 'Classic' : '';
+      // Distinguish hard required partners from parenthetical hints like "(Dunsparce paralyzes)" using the single pre-compiled monRe!
+      const parenParts = [...cTxt.matchAll(/\(([^)]+)\)/g)].map((m) => m[1]).join(' ');
+      const mainClause = cTxt.replace(/\([^)]*\)/g, ' ');
+      const partners = [];
+      const hintPartners = [];
+      if (cIdx.monRe) {
+        const mainHits = mainClause.match(cIdx.monRe) || [];
+        for (const h of mainHits) {
+          const ok = cIdx.nameToKey.get(h.toLowerCase());
+          if (ok && ok !== selfKey && !partners.includes(ok)) partners.push(ok);
+        }
+        if (parenParts) {
+          const pHits = parenParts.match(cIdx.monRe) || [];
+          for (const h of pHits) {
+            const ok = cIdx.nameToKey.get(h.toLowerCase());
+            if (ok && ok !== selfKey && !partners.includes(ok) && !hintPartners.includes(ok)) hintPartners.push(ok);
+          }
+        }
+      }
+      const tags = [];
+      for (const [tk, , re] of TAG_DEFS) { if (re.test(clow)) tags.push(tk); }
+      if (reqRuns > 0 || reqDiffPartners > 0) tags.push('runs');
+      const numM = /(\d[\d,]*(?:\.\d+)?)\s*(?:k\b|m\b|%|min(?:ute)?s?)?/i.exec(cTxt);
+      const targetNum = numM ? numM[0].trim() : '';
+      const sigs = [];
+      const sigLabels = {};
+      const addSig = (k, lbl) => { if (!sigs.includes(k)) { sigs.push(k); sigLabels[k] = lbl; } };
+      if (map) addSig(`map:${normId(map)}`, `Map: ${map}`);
+      if (diff) addSig(`diff:${diff.toLowerCase()}`, diff);
+      for (const rg of regions) addSig(`region:${rg}`, titleCase(rg));
+      for (const cn of classes) addSig(`class:${normId(cn)}`, `Class: ${cn}`);
+      for (const t of types) addSig(`type:${t}`, titleCase(t));
+      for (const pk of partners) {
+        const pn = cIdx.keyToName.get(pk) || titleCase(pk);
+        addSig(`partner:${pk}`, `Partner: ${pn}`);
+      }
+      for (const tk of tags) {
+        if (tk === 'clear' || tk === 'damage' || tk === 'kills' || tk === 'runs') {
+          if (tk !== 'damage' || !types.length) addSig(`tag:${tk}`, TAG_LABEL[tk] || titleCase(tk));
+        } else {
+          addSig(`tag:${tk}`, TAG_LABEL[tk] || titleCase(tk));
+        }
+      }
+      return { text: cTxt, oneRun, reqCount, reqDiffPartners, reqRuns, types, regions, classes, map, diff, partners, hintPartners, tags, targetNum, sigs, sigLabels };
+    };
+
+    const criteria = uniqParts.map(parseOneCriterion);
+    const oneRun = criteria.some((c) => c.oneRun) || /in (a |one |1 )?single run|in one run|en una (sola )?partida|单局/i.test(txt);
+    const reqCount = criteria.reduce((mx, c) => Math.max(mx, c.reqCount), 0);
+    const reqDiffPartners = criteria.reduce((mx, c) => Math.max(mx, c.reqDiffPartners), 0);
+    const reqRuns = criteria.reduce((mx, c) => Math.max(mx, c.reqRuns), 0);
+    const reqTypes = [...new Set(criteria.flatMap((c) => c.types))];
+    const reqRegions = [...new Set(criteria.flatMap((c) => c.regions || []))];
+    const reqClasses = [...new Set(criteria.flatMap((c) => c.classes || []))];
+    const reqMaps = [...new Set(criteria.map((c) => c.map).filter(Boolean))];
+    const reqMap = reqMaps[0] || '';
+    const reqDiffs = [...new Set(criteria.map((c) => c.diff).filter(Boolean))];
+    const reqDiff = reqDiffs.includes('Nightmare') ? 'Nightmare' : reqDiffs.includes('Hard') ? 'Hard' : reqDiffs[0] || '';
+    const reqPartners = [...new Set(criteria.flatMap((c) => c.partners))];
+    const hintPartners = [...new Set(criteria.flatMap((c) => c.hintPartners || []))];
+    const tags = [...new Set(criteria.flatMap((c) => c.tags))];
+    const sigs = [...new Set(criteria.flatMap((c) => c.sigs))];
+    const sigLabels = Object.assign({}, ...criteria.map((c) => c.sigLabels));
+    const goalMode = tags.includes('heal') ? 'heal'
+      : tags.includes('gold') ? 'gold'
+      : tags.includes('fusion') ? 'fusion'
+      : tags.includes('catch') ? 'catch'
+      : (reqDiff || reqMap || tags.includes('clear')) ? 'clear'
+      : tags.includes('runs') ? 'runs'
+      : 'auto';
+    return { criteria, oneRun, reqCount, reqDiffPartners, reqRuns, reqTypes, reqRegions, reqClasses, reqMap, reqMaps, reqDiff, reqDiffs, reqPartners, hintPartners, tags, sigs, sigLabels, goalMode };
+  }
+
+  // Analyze full League dependency graph + cross-match separated criteria across all challenges + rank best single-run Pokémon clusters
+  function analyzeLeague(cache) {
+    try { syncBuildsWithProgress(cache); } catch {}
+    const allMons = Object.values(cache.mons || {}).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    const cIdx = buildChallengeIndex(allMons);
+    const owned = allMons.filter((m) => m.unlocked);
+    const ownedSet = new Set(owned.map((m) => normId(m.id || m.name)));
+    const unlockedCount = owned.length;
+    const shinyCount = allMons.filter((m) => m.shiny).length;
+    const entries = allMons.map((m) => ({ mon: m, key: normId(m.id || m.name), p: parseChallenge(m, allMons, cIdx) }));
+    const byKey = new Map(entries.map((e) => [e.key, e]));
+    const cross = buildCrossIndex(cache, { allMons, byKey });
+
+    for (const e of entries) {
+      const m = e.mon, p = e.p;
+      const blockers = [];
+      if (m.unlocked) {
+        e.status = 'unlocked';
+      } else if (m.eligible || (m.max > 0 && m.cur >= m.max)) {
+        e.status = 'eligible';
+      } else {
+        const missingPartners = p.reqPartners.filter((pk) => !ownedSet.has(pk));
+        if (missingPartners.length) blockers.push('Needs: ' + missingPartners.map((pk) => byKey.get(pk)?.mon.name || titleCase(pk)).join(', '));
+        const targetCnt = p.reqCount === 999 ? Math.max(allMons.length - 1, unlockedCount + 1) : p.reqCount;
+        if (targetCnt > unlockedCount) blockers.push(`Needs ${targetCnt - unlockedCount} more members (${unlockedCount}/${targetCnt})`);
+        if (p.reqDiffPartners > unlockedCount) blockers.push(`Needs ${p.reqDiffPartners - unlockedCount} more partners`);
+        e.status = blockers.length ? 'blocked' : 'doable';
+      }
+      e.blockers = blockers;
+      e.missingPartners = p.reqPartners.filter((pk) => !ownedSet.has(pk));
+      e.buildNeed = cross.teacherDemand.get(e.key) || null;
+      e.chainValue = 0;
+      e.synergies = [];
+      e.synergyScore = 0;
+    }
+    const countBlocked = entries.filter((e) => e.status === 'blocked' && e.p.reqCount > unlockedCount).length;
+    for (const e of entries) {
+      if (e.status === 'unlocked') continue;
+      let cv = 0;
+      for (const other of entries) {
+        if (other.key === e.key || other.status === 'unlocked') continue;
+        if (other.p.reqPartners.includes(e.key)) cv += 3;
+      }
+      if (countBlocked > 0) cv += 1;
+      // Boost locked League Pokémon that are required move/fusion teachers for your scanned Builds!
+      if (e.buildNeed) cv += 2 + Math.min(4, e.buildNeed.usedBy.length * 2);
+      e.chainValue = cv;
+    }
+
+    const doable = entries.filter((e) => e.status === 'doable');
+    const eligible = entries.filter((e) => e.status === 'eligible');
+    const missingShinies = owned.filter((m) => !m.shiny);
+    const blocked = entries.filter((e) => e.status === 'blocked').sort((a, b) => a.blockers.length - b.blockers.length);
+
+    // Cross-match individual criteria across all doable challenges!
+    const SIG_WEIGHT = (sig) => {
+      if (sig.startsWith('partner:')) return 22;
+      if (sig.startsWith('region:')) return 16;
+      if (sig.startsWith('class:')) return 16;
+      if (sig.startsWith('map:')) return 16;
+      if (sig.startsWith('diff:')) return 12;
+      if (sig.startsWith('type:')) return 14;
+      if (/^tag:(?:burn|poison|freeze|paralyze|heal|gold|fusion|catch|crit|rift|boss|survive|items)$/.test(sig)) return 11;
+      return 5;
+    };
+    const areChallengesCompatible = (a, b) => {
+      const pa = a.p, pb = b.p;
+      if (pa.reqPartners.length && pb.reqPartners.length && !pa.reqPartners.some((pk) => pb.reqPartners.includes(pk))) return false;
+      if (pa.reqRegions?.length && pb.reqRegions?.length && !pa.reqRegions.some((rg) => pb.reqRegions.includes(rg))) return false;
+      if (pa.reqClasses?.length && pb.reqClasses?.length && !pa.reqClasses.some((cn) => pb.reqClasses.includes(cn))) return false;
+      if (pa.reqMap && pb.reqMap && normId(pa.reqMap) !== normId(pb.reqMap)) return false;
+      if (pa.reqDiff && pb.reqDiff && pa.reqDiff !== pb.reqDiff) return false;
+      return true;
+    };
+    const matchCriteriaPair = (a, b) => {
+      if (!areChallengesCompatible(a, b)) return null;
+      const sharedSigs = [];
+      const sharedLabels = [];
+      let pts = 0;
+      for (const s of (a.p.sigs || [])) {
+        if ((b.p.sigs || []).includes(s)) {
+          sharedSigs.push(s);
+          sharedLabels.push(a.p.sigLabels?.[s] || b.p.sigLabels?.[s] || s);
+          pts += SIG_WEIGHT(s);
+        }
+      }
+      return { sharedSigs, sharedLabels, pts };
+    };
+
+    for (let i = 0; i < doable.length; i++) {
+      for (let j = i + 1; j < doable.length; j++) {
+        const a = doable[i], b = doable[j];
+        const m = matchCriteriaPair(a, b);
+        if (!m || !m.sharedSigs.length) continue;
+        a.synergies.push({ key: b.key, name: b.mon.name, shared: m.sharedLabels, pts: m.pts });
+        b.synergies.push({ key: a.key, name: a.mon.name, shared: m.sharedLabels, pts: m.pts });
+        a.synergyScore += m.pts;
+        b.synergyScore += m.pts;
+      }
+    }
+    for (const ch of doable) {
+      ch.synergies.sort((a, b) => (b.pts - a.pts) || a.name.localeCompare(b.name));
+    }
+    doable.sort((a, b) => {
+      const pa = a.mon.max > 0 ? a.mon.cur / a.mon.max : 0;
+      const pb = b.mon.max > 0 ? b.mon.cur / b.mon.max : 0;
+      return (b.chainValue - a.chainValue) || (b.synergyScore - a.synergyScore) || (pb - pa) || (a.mon.name || '').localeCompare(b.mon.name || '');
+    });
+
+    const monFit = (avail, ch) => {
+      const ak = normId(avail.id || avail.name);
+      const p = ch.p;
+      const reasons = [];
+      let pts = 0;
+      const at = new Set((avail.types || []).map((t) => t.toLowerCase()));
+      if (p.reqPartners.length) {
+        if (!p.reqPartners.includes(ak)) return { pts: 0, reasons };
+        pts += 60; reasons.push('Required partner');
+      }
+      if (p.hintPartners?.length && p.hintPartners.includes(ak)) {
+        pts += 32; reasons.push('Hint partner');
+      }
+      if (p.reqRegions?.length) {
+        const ar = String(avail.region || '').toLowerCase();
+        if (ar) {
+          if (p.reqRegions.includes(ar)) { pts += 34; reasons.push(titleCase(ar)); }
+          else return { pts: 0, reasons };
+        }
+      }
+      if (p.reqClasses?.length) {
+        const ac = normId(avail.className || '');
+        if (ac) {
+          if (p.reqClasses.some((cn) => normId(cn) === ac)) { pts += 34; reasons.push(`Class: ${avail.className}`); }
+          else return { pts: 0, reasons };
+        }
+      }
+      if (p.reqTypes.length) {
+        const matchT = p.reqTypes.filter((t) => at.has(t));
+        if (matchT.length) { pts += 24 + matchT.length * 8; reasons.push(`Type: ${matchT.map(titleCase).join('/')}`); }
+        else if (at.size) return { pts: 0, reasons };
+      }
+      // Score individual criteria fit so multi-criteria challenges weigh every requirement
+      const crits = p?.criteria?.length ? p.criteria : [{ tags: p?.tags || [], types: p?.reqTypes || [] }];
+      const hitTags = new Set();
+      for (const c of crits) {
+        const ct = c?.tags || [];
+        if (ct.includes('heal') && (at.has('grass') || at.has('water') || at.has('fairy')) && !hitTags.has('heal')) { hitTags.add('heal'); pts += 18; reasons.push('Sustain kit'); }
+        if (ct.includes('burn') && at.has('fire') && !hitTags.has('burn')) { hitTags.add('burn'); pts += 20; reasons.push('Fire/Burn'); }
+        if (ct.includes('poison') && at.has('poison') && !hitTags.has('poison')) { hitTags.add('poison'); pts += 20; reasons.push('Poison'); }
+        if (ct.includes('paralyze') && at.has('electric') && !hitTags.has('paralyze')) { hitTags.add('paralyze'); pts += 20; reasons.push('Electric'); }
+        if (ct.includes('freeze') && at.has('ice') && !hitTags.has('freeze')) { hitTags.add('freeze'); pts += 20; reasons.push('Ice'); }
+        if (ct.includes('crit') && (at.has('dark') || at.has('fighting') || at.has('electric')) && !hitTags.has('crit')) { hitTags.add('crit'); pts += 12; reasons.push('Crit kit'); }
+      }
+      if (p?.reqDiffPartners > 0 && !avail.played) { pts += 25; reasons.push('Unplayed'); }
+      if (!p?.reqPartners?.length && !p?.reqTypes?.length) { pts += 10; reasons.push('Any partner'); }
+      if (ch?.synergies?.length) {
+        pts += Math.min(24, Math.round((ch.synergyScore || 0) / 6));
+        reasons.push(`Stacks w/ ${ch.synergies.length}`);
+      }
+      // Build Readiness tie-breaker: prefer unlocked Pokémon with a complete/ready scanned Build Plan (especially for Hard/Nightmare!)
+      const bReady = cross.monReadiness.get(ak);
+      if (bReady) {
+        const isTough = p?.reqDiff === 'Nightmare' || p?.reqDiff === 'Hard' || p?.oneRun;
+        if (bReady.complete) { pts += isTough ? 16 : 9; reasons.push('Build ✓'); }
+        else if (bReady.pct >= 50) { pts += isTough ? 9 : 4; reasons.push(`Build ${bReady.pct}%`); }
+      }
+      return { pts, reasons };
+    };
+
+    // Pre-parse non-muted doable Dust achievements once for optional League <-> Dust double-dipping!
+    const dustComboPool = [];
+    if (cfg.leagueDustCombo) {
+      const mutedSet = new Set(Array.isArray(cfg.mutedAchs) ? cfg.mutedAchs : []);
+      for (const a of Object.values(cache.achs || {})) {
+        if (!a || a.claimed || a.done || a.claimable) continue;
+        const ak = normId(a.id || a.name);
+        if (!ak || mutedSet.has(ak)) continue;
+        const fp = parseChallenge({ id: a.id, name: a.name, reqText: `${a.name} ${a.desc || ''}`, types: [] }, allMons, cIdx);
+        if (cfg.dustSkipOneRun && fp.oneRun) continue;
+        if (fp.reqPartners.some((pk) => !ownedSet.has(pk))) continue;
+        dustComboPool.push({ ach: a, key: ak, p: fp });
+      }
+    }
+
+    // Build best SINGLE-RUN compatible cluster per unlocked Pokémon (never mixing conflicting maps/difficulties!)
+    const recommendations = owned.map((avail) => {
+      const allCompat = [];
+      for (const ch of doable) {
+        const fit = monFit(avail, ch);
+        if (fit.pts > 0) {
+          const baseScore = fit.pts + ch.chainValue * 6 + (ch.mon.max > 0 ? Math.round((ch.mon.cur / ch.mon.max) * 15) : 0);
+          allCompat.push({ ch, pts: baseScore, reasons: fit.reasons });
+        }
+      }
+      allCompat.sort((a, b) => b.pts - a.pts);
+
+      // Evaluate compatible single-run clusters seeded by each distinct (map, diff) constraint present in allCompat
+      const constraints = [{ map: '', diff: '' }];
+      const seenCon = new Set(['|']);
+      for (const it of allCompat) {
+        const mk = normId(it.ch.p.reqMap || ''), dk = it.ch.p.reqDiff || '';
+        const ck = `${mk}|${dk}`;
+        if (!seenCon.has(ck)) { seenCon.add(ck); constraints.push({ map: it.ch.p.reqMap || '', diff: dk }); }
+      }
+      let bestCluster = [];
+      let bestClusterScore = -1;
+      let bestMap = '', bestDiff = '', bestShared = [];
+
+      for (const con of constraints) {
+        const pool = allCompat.filter((it) => {
+          const m = it.ch.p.reqMap || '', d = it.ch.p.reqDiff || '';
+          if (m && con.map && normId(m) !== normId(con.map)) return false;
+          if (m && !con.map) return false;
+          if (d && con.diff && d !== con.diff) return false;
+          if (d && !con.diff) return false;
+          return true;
+        });
+        if (!pool.length) continue;
+        // Count shared criteria across challenges inside this single-run cluster!
+        const sigCounts = new Map();
+        const sigLblMap = {};
+        let cScore = 0;
+        for (const it of pool) {
+          cScore += it.pts;
+          for (const s of (it.ch.p.sigs || [])) {
+            sigCounts.set(s, (sigCounts.get(s) || 0) + 1);
+            if (!sigLblMap[s]) sigLblMap[s] = it.ch.p.sigLabels?.[s] || s;
+          }
+        }
+        const shared = [];
+        for (const [s, cnt] of sigCounts.entries()) {
+          if (cnt >= 2) {
+            cScore += (cnt - 1) * SIG_WEIGHT(s);
+            shared.push({ sig: s, lbl: sigLblMap[s] || s, cnt });
+          }
+        }
+        shared.sort((a, b) => (b.cnt - a.cnt) || (SIG_WEIGHT(b.sig) - SIG_WEIGHT(a.sig)));
+        if (cScore > bestClusterScore) {
+          bestClusterScore = cScore;
+          bestCluster = pool;
+          bestMap = con.map || pool.find((x) => x.ch.p.reqMap)?.ch.p.reqMap || '';
+          bestDiff = con.diff || pool.find((x) => x.ch.p.reqDiff)?.ch.p.reqDiff || '';
+          bestShared = shared.map((x) => `${x.lbl} (${x.cnt}×)`);
+        }
+      }
+
+      const matched = bestCluster.length ? bestCluster : allCompat;
+      const needsShiny = !avail.shiny;
+      const ak = normId(avail.id || avail.name);
+      const buildInfo = cross.monReadiness.get(ak) || null;
+      // Optional League <-> Dust double-dipping: find compatible Dust achievements advanced in this same run!
+      let bonusDust = null;
+      let dustBonusPts = 0;
+      if (cfg.leagueDustCombo && dustComboPool.length) {
+        const clusterSigs = new Set(matched.flatMap((x) => x.ch.p.sigs || []));
+        const hitAchs = [];
+        for (const da of dustComboPool) {
+          if (da.p.reqMap && bestMap && normId(da.p.reqMap) !== normId(bestMap)) continue;
+          if (da.p.reqDiff && bestDiff && da.p.reqDiff !== bestDiff) continue;
+          const f = monFit(avail, { p: da.p, mon: { id: da.ach.id, name: da.ach.name, reqText: da.ach.desc } });
+          if (f.pts <= 0) continue;
+          const sigMatch = (da.p.sigs || []).filter((s) => clusterSigs.has(s)).length;
+          // Only count strong double-dips (partner/type/criteria overlap or non-generic achievement)
+          if (sigMatch > 0 || da.p.reqPartners.includes(ak) || da.p.reqTypes.some((t) => (avail.types || []).includes(t))) {
+            hitAchs.push({ ach: da.ach, key: da.key, dust: da.ach.dust || 0, sigMatch });
+          }
+        }
+        if (hitAchs.length) {
+          hitAchs.sort((a, b) => (b.sigMatch - a.sigMatch) || (b.dust - a.dust));
+          const totD = hitAchs.reduce((s, x) => s + x.dust, 0);
+          bonusDust = { count: hitAchs.length, totalDust: totD, topNames: hitAchs.slice(0, 3).map((x) => x.ach.name) };
+          dustBonusPts = Math.min(35, hitAchs.length * 8 + Math.round(totD / 120));
+        }
+      }
+      const totalScore = Math.max(0, bestClusterScore) + (needsShiny ? 5 : 0) + dustBonusPts;
+      return { mon: avail, key: ak, matched, allCompatible: allCompat, bestMap, bestDiff, sharedCriteria: bestShared, buildInfo, bonusDust, totalScore, needsShiny };
+    }).sort((a, b) => (b.totalScore - a.totalScore) || (b.matched.length - a.matched.length) || (a.mon.name || '').localeCompare(b.mon.name || ''));
+
+    for (const ch of doable) {
+      let best = null, bestPts = 0;
+      for (const avail of owned) {
+        const f = monFit(avail, ch);
+        if (f.pts > bestPts) { bestPts = f.pts; best = avail; }
+      }
+      ch.bestMon = best;
+    }
+
+    // Group Ready-to-Catch (eligible) Pokémon by Habitat Map ("WHERE ITS LINE LIVES") so catch runs pick the highest-overlap map!
+    const catchMapGroups = new Map();
+    for (const ch of eligible) {
+      for (const h of (ch.mon.habitats || [])) {
+        const hk = normId(h);
+        if (!hk) continue;
+        if (!catchMapGroups.has(hk)) catchMapGroups.set(hk, { map: h, mons: [] });
+        catchMapGroups.get(hk).mons.push(ch);
+      }
+    }
+    const catchMaps = [...catchMapGroups.values()].sort((a, b) => (b.mons.length - a.mons.length) || a.map.localeCompare(b.map));
+
+    // Group Missing-Shiny Pokémon by Habitat Map ("WHERE ITS LINE LIVES") so All Shinies routes to highest-yield shiny maps!
+    const shinyMapGroups = new Map();
+    for (const m of missingShinies) {
+      for (const h of (m.habitats || [])) {
+        const hk = normId(h);
+        if (!hk) continue;
+        if (!shinyMapGroups.has(hk)) shinyMapGroups.set(hk, { map: h, mons: [], unlockedCount: 0 });
+        const grp = shinyMapGroups.get(hk);
+        grp.mons.push(m);
+        if (m.unlocked) grp.unlockedCount++;
+      }
+    }
+    const shinyMaps = [...shinyMapGroups.values()].sort((a, b) => (b.mons.length - a.mons.length) || (b.unlockedCount - a.unlockedCount) || a.map.localeCompare(b.map));
+
+    return { allMons, owned, unlockedCount, shinyCount, entries, byKey, doable, eligible, missingShinies, blocked, recommendations, monFit, cross, catchMaps, shinyMaps, cIdx };
+  }
+
+  // Recursive dynamic roadmap builder for ANY user target (Unlock <Mon>, Shiny <Mon>, All League, All Shinies, or Custom)
+  // Returns { done, title, pct, next, choices: [top1, alt2, alt3], steps } — Auto-Run always picks choices[0] (next).
+  function buildRoadmap(goal, data) {
+    const g = goal || { kind: 'all_league', key: '', label: 'Complete The League' };
+    const steps = [];
+    const choices = [];
+    const nextAction = (playMon, title, sub, tunePayload, tags = [], meta = {}) => ({ playMon, title, sub, tunePayload, tags, ...meta });
+    const pushChoice = (act) => {
+      if (!act) return;
+      const playK = normId(act.playMon || '');
+      // Group strictly by "Play: <Pokémon>" so Top 3 Choices always offer 3 DISTINCT Pokémon options!
+      const existing = playK ? choices.find((c) => normId(c.playMon || '') === playK) : null;
+      if (existing) {
+        // Merge extra goals/overlaps into the existing Pokémon choice instead of repeating the same Play Pokémon
+        if (!Array.isArray(existing.extraGoals)) existing.extraGoals = [];
+        const addTitle = String(act.title || '').replace(/^Unlock\s+/i, '').trim();
+        if (addTitle && !existing.title.toLowerCase().includes(addTitle.toLowerCase()) && !existing.extraGoals.includes(addTitle)) {
+          existing.extraGoals.push(addTitle);
+          existing.sub = `${existing.sub.split(' · Also advances:')[0]} · Also advances: ${existing.extraGoals.slice(0, 3).join(', ')}`;
+        }
+        return;
+      }
+      if (choices.length >= 3) return;
+      choices.push(act);
+    };
+    // Group doable challenges by their recommended "Play: <Pokémon>" for clean, non-repetitive timeline rows (includes ALL following choices!)
+    const groupDoableByPlay = (chList, maxGroups = Infinity) => {
+      const byPlay = new Map();
+      for (const ch of (chList || [])) {
+        const playName = ch.bestMon?.name || data.recommendations[0]?.mon.name || 'Any partner';
+        const pk = normId(playName) || 'any';
+        if (!byPlay.has(pk)) byPlay.set(pk, { playName, list: [], score: 0 });
+        const ent = byPlay.get(pk);
+        ent.list.push(ch);
+        ent.score += 10 + (ch.chainValue || 0) * 3 + (ch.mon.max > 0 ? Math.round((ch.mon.cur / ch.mon.max) * 5) : 0);
+      }
+      return [...byPlay.values()]
+        .sort((a, b) => (b.list.length - a.list.length) || (b.score - a.score) || a.playName.localeCompare(b.playName))
+        .slice(0, maxGroups)
+        .map(({ playName, list }) => {
+          const primary = list[0];
+          const names = list.map((x) => x.mon.name);
+          const titleTxt = names.length > 1
+            ? `Play ${playName} → ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}`
+            : `Play ${playName} → Unlock ${primary.mon.name}`;
+          const subTxt = list.length > 1
+            ? `${list.length} unlocks in one run · All: ${names.join(', ')}`
+            : (primary.mon.reqText || 'Doable right now');
+          const combinedCh = {
+            ...primary,
+            bestMon: primary.bestMon || { name: playName },
+            mon: { ...primary.mon, name: list.length > 1 ? `${playName} (${list.length} unlocks)` : primary.mon.name, reqText: subTxt },
+            p: {
+              ...primary.p,
+              tags: [...new Set(list.flatMap((x) => x.p.tags || []))],
+              reqTypes: [...new Set(list.flatMap((x) => x.p.reqTypes || []))],
+              oneRun: list.some((x) => x.p.oneRun),
+            },
+          };
+          return { state: 'now', phase: list.length > 1 ? `${list.length}× NOW` : 'NOW', title: titleTxt, sub: subTxt, mon: primary.mon, ch: combinedCh, groupedList: list };
+        });
+    };
+    const makeRecChoice = (rec, reasonTag = '') => {
+      if (!rec) return null;
+      const top = rec.matched.slice(0, 4);
+      const primary = top[0]?.ch;
+      if (!primary) return null;
+      const overlaps = rec.matched.map((x) => x.ch.mon.name);
+      const mapTag = rec.bestMap || primary.p.reqMap || '';
+      const diffTag = rec.bestDiff || primary.p.reqDiff || '';
+      const sharedLine = rec.sharedCriteria?.length ? `Shared criteria: ${rec.sharedCriteria.slice(0, 3).join(' · ')}` : '';
+      const dustLine = rec.bonusDust ? ` · ⭐ +${rec.bonusDust.totalDust ? rec.bonusDust.totalDust.toLocaleString() : rec.bonusDust.count} Dust (${rec.bonusDust.topNames[0]})` : '';
+      const buildNeedHit = top.find((x) => x.ch.buildNeed)?.ch.buildNeed || null;
+      return nextAction(
+        rec.mon.name,
+        overlaps.length > 1 ? `Unlock ${overlaps.slice(0, 2).join(', ')}${overlaps.length > 2 ? ` +${overlaps.length - 2}` : ''}` : `Unlock ${primary.mon.name}`,
+        (sharedLine || primary.mon.reqText || 'Advance top stacked challenges') + dustLine,
+        { name: `${rec.mon.name} (${rec.matched.length} unlocks)`, partner: rec.mon.name, reqText: [mapTag, diffTag, primary.mon.reqText].filter(Boolean).join(' · '), tags: [...new Set(top.flatMap((x) => x.ch.p.tags))], types: [...new Set([...(rec.mon.types || []), ...top.flatMap((x) => x.ch.p.reqTypes)])], oneRun: top.some((x) => x.ch.p.oneRun), goalMode: primary.p.goalMode },
+        [reasonTag || `${rec.matched.length} stacked`, ...(diffTag ? [diffTag] : []), ...(mapTag ? [mapTag] : []), ...(rec.bonusDust ? [`⭐ +${rec.bonusDust.totalDust || rec.bonusDust.count} Dust`] : []), ...(buildNeedHit ? [`🔧 Build Teacher`] : []), ...(rec.buildInfo?.complete ? ['🔧 Build ✓'] : []), ...(rec.sharedCriteria?.slice(0, 2) || []), ...(rec.needsShiny ? ['No Shiny'] : [])].filter(Boolean),
+        { mon: primary.mon, rec, stacked: rec.matched.map((x) => x.ch), sharedCriteria: rec.sharedCriteria || [], buildInfo: rec.buildInfo, bonusDust: rec.bonusDust, reason: reasonTag || `${rec.matched.length} goals in 1 run` }
+      );
+    };
+    const makeChChoice = (ch, suffix = '', reasonTag = '') => {
+      if (!ch) return null;
+      const bestP = ch.bestMon?.name || data.recommendations[0]?.mon.name || 'Any partner';
+      const rec = data.recommendations.find((r) => r.mon.name === bestP);
+      const bonus = ch.synergies?.length
+        ? ch.synergies.slice(0, 2).map((s) => `${s.name} (${s.shared.slice(0, 2).join('/')})`)
+        : (rec ? rec.matched.filter((x) => x.ch.key !== ch.key).slice(0, 2).map((x) => x.ch.mon.name) : []);
+      return nextAction(
+        bestP,
+        `Unlock ${ch.mon.name}${suffix}`,
+        (ch.mon.reqText || 'Complete unlock challenge') + (bonus.length ? ` · Stacks: ${bonus.join(', ')}` : ''),
+        { name: `${ch.mon.name}${suffix}`, partner: bestP, reqText: ch.mon.reqText, tags: ch.p.tags, types: ch.p.reqTypes, oneRun: ch.p.oneRun, goalMode: ch.p.goalMode },
+        [reasonTag, ...(ch.buildNeed ? [`🔧 For ${ch.buildNeed.usedBy[0]}`] : []), ...(ch.p.reqMap ? [ch.p.reqMap] : []), ...(ch.p.reqDiff ? [ch.p.reqDiff] : []), ...(ch.p.oneRun ? ['One-Run'] : []), ...(ch.synergies?.length ? [`Stacks +${ch.synergies.length}`] : []), ...(ch.chainValue > 1 ? [`Unblocks +${ch.chainValue}`] : [])].filter(Boolean),
+        { mon: ch.mon, ch, stacked: [ch], sharedCriteria: ch.synergies?.[0]?.shared || [], buildInfo: rec?.buildInfo || null, reason: reasonTag || (ch.chainValue > 1 ? `Chain +${ch.chainValue}` : 'Direct unlock') }
+      );
+    };
+
+    if (g.kind === 'all_shinies') {
+      const pct = data.allMons.length ? Math.round((data.shinyCount / data.allMons.length) * 100) : 0;
+      const done = data.allMons.length > 0 && data.shinyCount >= data.allMons.length;
+      if (done) return { done: true, title: 'All Shinies Collected ✨', pct: 100, next: null, choices: [], steps: [{ state: 'done', phase: 'DONE', title: 'Complete!', sub: `All ${data.shinyCount} discovered Pokémon are Shiny.` }] };
+      const shinyRecs = data.recommendations.filter((r) => r.needsShiny);
+      const topRec = shinyRecs[0] || data.recommendations[0];
+      const bestShinyMap = data.shinyMaps?.[0] || null;
+      const shinyMapName = bestShinyMap?.map || '';
+      const shinyWanted = bestShinyMap?.mons?.find((m) => m.unlocked)?.name || bestShinyMap?.mons?.[0]?.name || '';
+      const shinyMapList = bestShinyMap ? bestShinyMap.mons.slice(0, 3).map((m) => m.name).join(', ') : '';
+      pushChoice(nextAction(
+        topRec?.mon.name || 'Any unlocked partner',
+        data.eligible.length
+          ? `Catch ${data.eligible[0].mon.name} & Hunt Shinies${shinyMapName ? ` on ${shinyMapName}` : ''}`
+          : (shinyMapName ? `Shiny Hunt on ${shinyMapName} (${bestShinyMap.mons.length} missing)` : `Shiny Hunt (${data.missingShinies.length} missing)`),
+        `Maximize Luck + Stay at Portal + Rifts.${shinyMapName ? ` Top Shiny map: ${shinyMapName} (${shinyMapList}${bestShinyMap.mons.length > 3 ? ` +${bestShinyMap.mons.length - 3}` : ''}).` : ''}${topRec?.matched.length ? ` Bonus: advances ${topRec.matched.length} unlock(s).` : ''}`,
+        { name: shinyMapName ? `Shiny Hunt (${shinyMapName})` : 'All Shinies Hunt', partner: topRec?.mon.name || '', map: shinyMapName, wantedMon: shinyWanted, reqText: shinyMapName ? `Luck + Capture on ${shinyMapName} (${shinyMapList})` : 'Luck + Capture + Stay at Portal', tags: ['catch', 'shiny'], types: [], oneRun: false, goalMode: 'catch' },
+        [...(shinyMapName ? [`Map: ${shinyMapName}`] : []), 'Luck + Catch', 'Stay at Portal'],
+        { catchMap: shinyMapName, wantedMon: shinyWanted }
+      ));
+      for (const altRec of shinyRecs.slice(1, 3)) {
+        const altMap = altRec.mon.habitats?.[0] || data.shinyMaps?.[1]?.map || shinyMapName;
+        pushChoice(nextAction(
+          altRec.mon.name,
+          `Shiny Hunt w/ ${altRec.mon.name}${altMap ? ` (${altMap})` : ''}`,
+          altRec.matched.length ? `No shiny yet · also advances ${altRec.matched.slice(0, 2).map((x) => x.ch.mon.name).join(', ')}.` : 'Unlocked Pokémon still missing Shiny ✨.',
+          { name: `Shiny Hunt (${altRec.mon.name})`, partner: altRec.mon.name, map: altMap, wantedMon: altRec.mon.name, reqText: altMap ? `Luck + Capture on ${altMap}` : 'Luck + Capture + Stay at Portal', tags: ['catch', 'shiny'], types: altRec.mon.types || [], oneRun: false, goalMode: 'catch' },
+          ['No Shiny', ...(altMap ? [`Map: ${altMap}`] : []), ...(altRec.matched.length ? [`${altRec.matched.length} overlaps`] : [])],
+          { catchMap: altMap, wantedMon: altRec.mon.name }
+        ));
+      }
+      if (choices.length < 3 && data.doable[0]) pushChoice(makeChChoice(data.doable[0], '', 'Expand Shiny Pool'));
+      if (data.eligible.length) steps.push({ state: 'now', phase: 'CATCH', title: `Catch ${data.eligible.length} Ready Pokémon`, sub: data.eligible.map((x) => x.mon.name).join(', ') });
+      for (const sr of shinyRecs) {
+        const bonus = sr.matched.slice(0, 3).map((x) => x.ch.mon.name).join(', ');
+        steps.push({ state: 'now', phase: 'HUNT', title: `Play ${sr.mon.name} → Shiny ✨${sr.matched.length ? ` (+${sr.matched.length} unlocks)` : ''}`, sub: bonus ? `Also advances: ${bonus}` : 'Unlocked Pokémon still missing Shiny ✨.' });
+      }
+      for (const grpStep of groupDoableByPlay(data.doable, Infinity)) steps.push({ ...grpStep, phase: 'UNLOCK' });
+      for (const blk of data.blocked) steps.push({ state: 'later', phase: 'LATER', title: `🔒 ${blk.mon.name}`, sub: `${blk.mon.reqText || 'Locked'} · Needs: ${blk.blockers.join(', ')}`, mon: blk.mon, targetKey: blk.key, targetName: blk.mon.name });
+      return { done: false, title: `All Shinies (${data.shinyCount}/${data.allMons.length})`, pct, next: choices[0] || null, choices, steps };
+    }
+
+    if (g.kind === 'all_league') {
+      const pct = data.allMons.length ? Math.round((data.unlockedCount / data.allMons.length) * 100) : 0;
+      const rem = data.allMons.length - data.unlockedCount;
+      if (data.allMons.length > 0 && rem <= 0) return { done: true, title: 'The League Completed!', pct: 100, next: null, choices: [], steps: [{ state: 'done', phase: 'DONE', title: '100% Unlocked!', sub: `All ${data.unlockedCount} discovered League members are unlocked.` }] };
+      if (data.eligible.length) {
+        const bestCatchMap = data.catchMaps?.[0] || null;
+        const el0 = bestCatchMap?.mons?.[0] || data.eligible[0];
+        const catchMapName = bestCatchMap?.map || el0.mon.habitats?.[0] || '';
+        const catchCountOnMap = bestCatchMap ? bestCatchMap.mons.length : data.eligible.length;
+        const catchNamesOnMap = (bestCatchMap ? bestCatchMap.mons : data.eligible).slice(0, 3).map((x) => x.mon.name).join(', ');
+        const topRec = data.recommendations[0];
+        pushChoice(nextAction(
+          topRec?.mon.name || 'Any partner',
+          catchMapName ? `Catch ${el0.mon.name}${catchCountOnMap > 1 ? ` +${catchCountOnMap - 1}` : ''} on ${catchMapName}` : `Catch ${el0.mon.name} (Ready Now!)`,
+          `${data.eligible.length} ready to catch${catchMapName ? ` · Best map: ${catchMapName} (${catchNamesOnMap})` : ' — encounter & catch in a solo run.'}`,
+          { name: `Catch ${el0.mon.name}`, partner: topRec?.mon.name || '', map: catchMapName, wantedMon: el0.mon.name, reqText: catchMapName ? `Ready to catch on ${catchMapName}` : 'Ready to catch in solo run', tags: ['catch'], types: el0.mon.types || [], oneRun: false, goalMode: 'catch' },
+          ['Ready to Catch', ...(catchMapName ? [`Map: ${catchMapName}`] : []), 'Luck'],
+          { mon: el0.mon, wantedMon: el0.mon.name, catchMap: catchMapName }
+        ));
+      }
+      for (const rec of data.recommendations.slice(0, 8)) {
+        if (choices.length >= 3) break;
+        pushChoice(makeRecChoice(rec));
+      }
+      const byNear = [...data.doable].sort((a, b) => ((b.mon.max > 0 ? b.mon.cur / b.mon.max : 0) - (a.mon.max > 0 ? a.mon.cur / a.mon.max : 0)) || (b.chainValue - a.chainValue));
+      for (const ch of byNear) {
+        if (choices.length >= 3) break;
+        const pctDone = ch.mon.max > 0 ? Math.round((ch.mon.cur / ch.mon.max) * 100) : 0;
+        pushChoice(makeChChoice(ch, '', pctDone >= 50 ? `${pctDone}% Done` : ch.chainValue > 1 ? `Chain +${ch.chainValue}` : 'Alt Unlock'));
+      }
+      if (data.eligible.length) steps.push({ state: 'now', phase: 'CATCH', title: `Catch Ready Pokémon (${data.eligible.length})`, sub: data.eligible.map((x) => x.mon.name).join(', ') });
+      for (const grpStep of groupDoableByPlay(data.doable, Infinity)) steps.push(grpStep);
+      const sortedBlocked = [...data.blocked].sort((a, b) => (a.blockers.length - b.blockers.length) || a.mon.name.localeCompare(b.mon.name));
+      for (const blk of sortedBlocked) steps.push({ state: 'later', phase: 'LATER', title: `🔒 ${blk.mon.name}`, sub: `${blk.mon.reqText || 'Locked'} · Needs: ${blk.blockers.join(', ')}`, mon: blk.mon, targetKey: blk.key, targetName: blk.mon.name });
+      return { done: false, title: `Complete The League (${data.unlockedCount}/${data.allMons.length})`, pct, next: choices[0] || null, choices, steps };
+    }
+
+    if (g.kind === 'custom') {
+      const fakeMon = { id: 'custom', name: g.label || 'Custom Target', reqText: g.label || '', types: [] };
+      const p = parseChallenge(fakeMon, data.allMons);
+      const ranked = data.owned.map((m) => ({ m, f: data.monFit(m, { p, mon: fakeMon }) })).sort((a, b) => b.f.pts - a.f.pts);
+      for (const [idx, cand] of ranked.slice(0, 3).entries()) {
+        pushChoice(nextAction(cand.m.name, g.label || 'Custom Goal',
+          `Mode: ${p.goalMode}${p.reqTypes.length ? ' · Types: ' + p.reqTypes.map(titleCase).join('/') : ''}${p.reqMap ? ' · Map: ' + p.reqMap : ''}`,
+          { name: `${g.label || 'Custom Goal'} (${cand.m.name})`, partner: cand.m.name, reqText: g.label || '', tags: p.tags, types: p.reqTypes, oneRun: p.oneRun, goalMode: p.goalMode },
+          [idx === 0 ? 'Best Fit' : 'Alt Fit', p.goalMode, ...(p.oneRun ? ['One-Run'] : [])]));
+      }
+      if (!choices.length) {
+        pushChoice(nextAction('Any unlocked partner', g.label || 'Custom Goal', `Auto-parsed goal mode: ${p.goalMode}`,
+          { name: g.label || 'Custom Goal', partner: '', reqText: g.label || '', tags: p.tags, types: p.reqTypes, oneRun: p.oneRun, goalMode: p.goalMode }, [p.goalMode]));
+      }
+      steps.push({ state: 'now', phase: 'NOW', title: g.label || 'Custom Goal', sub: `Bot tunes for ${p.goalMode} with matching keywords & Build Synergy.` });
+      return { done: false, title: g.label || 'Custom Target', pct: 0, next: choices[0] || null, choices, steps };
+    }
+
+    // Specific Pokémon target: 'unlock_mon' or 'shiny_mon' (e.g. "Shiny Mew")
+    const wantShiny = g.kind === 'shiny_mon';
+    const targetKey = normId(g.key || g.label);
+    const entry = data.byKey.get(targetKey);
+    const targetName = entry?.mon.name || titleCase(g.label || g.key || 'Target');
+    const title = wantShiny ? `Shiny ${targetName} ✨` : `Unlock ${targetName}`;
+
+    if (!entry) {
+      const scanChoice = nextAction(data.owned[0]?.name || 'Any partner', `Scan League to locate ${targetName}`,
+        `Open "The League" in-game and click Auto-Scan League so the planner reads ${targetName}'s live requirements.`,
+        wantShiny ? { name: title, reqText: `Shiny hunt ${targetName}`, tags: ['catch'], types: [], oneRun: false, goalMode: 'catch' } : null,
+        ['Needs Scan']);
+      return {
+        done: false, title, pct: 0, next: scanChoice, choices: [scanChoice],
+        steps: [{ state: 'now', phase: 'SCAN', title: `${targetName} not yet in scanned roster`, sub: 'Click Scan All Screens or open The League and click Auto-Scan League.' }],
+      };
+    }
+
+    if (wantShiny && entry.mon.shiny) {
+      return { done: true, title, pct: 100, next: null, choices: [], steps: [{ state: 'done', phase: 'DONE', title: `Already own Shiny ${targetName} ✨`, sub: 'Pick another target!' }] };
+    }
+    if (!wantShiny && entry.status === 'unlocked') {
+      return { done: true, title, pct: 100, next: null, choices: [], steps: [{ state: 'done', phase: 'DONE', title: `${targetName} is already unlocked!`, sub: entry.mon.shiny ? 'Shiny owned too ✨' : `Tip: Switch mode to Shiny ✨ to hunt Shiny ${targetName}.` }] };
+    }
+
+    // If unlocked and target is Shiny <Target> -> straight to Shiny Hunt (with habitat routing + Wanted)!
+    if (wantShiny && entry.status === 'unlocked') {
+      const shMap = entry.mon.habitats?.[0] || '';
+      pushChoice(nextAction(entry.mon.name, `Hunt Shiny ${targetName} ✨${shMap ? ` on ${shMap}` : ''}`,
+        `${targetName} is unlocked! Maximize Luck, Stay at Portal, Rifts, and Capture priority${shMap ? ` on ${shMap}` : ''} to roll Shiny encounters.`,
+        { name: title, partner: entry.mon.name, map: shMap, wantedMon: targetName, reqText: `Shiny hunt ${targetName}${shMap ? ` on ${shMap}` : ''} (Luck + Catch + Stay at Portal)`, tags: ['catch', 'shiny'], types: entry.mon.types || [], oneRun: false, goalMode: 'catch' },
+        ['Shiny Hunt', ...(shMap ? [`Map: ${shMap}`] : []), 'Luck', 'Stay at Portal'],
+        { catchMap: shMap, wantedMon: targetName }));
+      for (const altRec of data.recommendations.filter((r) => r.mon.name !== entry.mon.name).slice(0, 2)) {
+        pushChoice(nextAction(altRec.mon.name, `Shiny Hunt + ${altRec.matched.length} Unlocks`,
+          `Roll shinies${shMap ? ` on ${shMap}` : ''} while advancing ${altRec.matched.slice(0, 2).map((x) => x.ch.mon.name).join(', ')}.`,
+          { name: `${title} + ${altRec.mon.name}`, partner: altRec.mon.name, map: shMap, wantedMon: targetName, reqText: `Shiny hunt ${targetName}${shMap ? ` on ${shMap}` : ''}`, tags: ['catch', 'shiny'], types: altRec.mon.types || [], oneRun: false, goalMode: 'catch' },
+          ['Alt Partner', ...(shMap ? [`Map: ${shMap}`] : []), `${altRec.matched.length} overlaps`],
+          { catchMap: shMap, wantedMon: targetName }));
+      }
+      steps.push({ state: 'done', phase: 'DONE', title: `Unlock ${targetName}`, sub: 'Completed ✓' });
+      steps.push({ state: 'now', phase: 'NOW', title: `Catch / Roll Shiny ${targetName} ✨`, sub: shMap ? `Habitat: ${entry.mon.habitats.join(', ')} · Luck + Catch + Stay at Portal.` : 'Play solo runs with Luck + Catch + Stay at Portal.' });
+      return { done: false, title, pct: 50, next: choices[0] || null, choices, steps };
+    }
+
+    // Recursively trace prerequisites for locked / eligible target
+    const visited = new Set();
+    const leafDoable = [];
+    const leafEligible = [];
+    const midChain = [];
+    let needMoreMembers = 0;
+
+    const trace = (e, depth = 0) => {
+      if (!e || visited.has(e.key) || depth > 5) return;
+      visited.add(e.key);
+      if (e.status === 'unlocked') return;
+      if (e.status === 'eligible') { leafEligible.push(e); return; }
+      if (e.status === 'doable') { leafDoable.push(e); return; }
+      // Blocked: trace missing specific partners first
+      midChain.push(e);
+      for (const pk of e.missingPartners || []) {
+        const sub = data.byKey.get(pk);
+        if (sub) trace(sub, depth + 1);
+      }
+      const targetCnt = e.p.reqCount === 999 ? Math.max(data.allMons.length - 1, data.unlockedCount + 1) : e.p.reqCount;
+      if (targetCnt > data.unlockedCount) needMoreMembers = Math.max(needMoreMembers, targetCnt - data.unlockedCount);
+    };
+    trace(entry, 0);
+
+    // If blocked by total League member count, pull all doable / catchable unlocks to reach the count!
+    const countHelpers = needMoreMembers > 0 ? data.doable.filter((d) => !leafDoable.some((x) => x.key === d.key)) : [];
+    const eligibleHelpers = needMoreMembers > 0 ? data.eligible.filter((d) => !leafEligible.some((x) => x.key === d.key)) : [];
+
+    // Populate Top 3 ranked choices for this target
+    for (const el0 of [...leafEligible, ...eligibleHelpers].slice(0, 2)) {
+      const bestP = data.recommendations[0]?.mon.name || 'Any partner';
+      pushChoice(nextAction(bestP, `Catch ${el0.mon.name} (Challenge Done!)`,
+        el0.key === entry.key ? `${targetName} is eligible right now — catch it in a solo run!` : `Catching ${el0.mon.name} directly unblocks ${targetName}.`,
+        { name: `Catch ${el0.mon.name} → ${title}`, partner: bestP, reqText: `Catch eligible ${el0.mon.name}`, tags: ['catch'], types: el0.mon.types || [], oneRun: false, goalMode: 'catch' },
+        ['Ready to Catch', 'Luck'], { mon: el0.mon }));
+    }
+    for (const ch of [...leafDoable, ...countHelpers]) {
+      if (choices.length >= 3) break;
+      const suffix = ch.key !== entry.key ? ` (for ${targetName})` : '';
+      pushChoice(makeChChoice(ch, suffix, ch.key === entry.key ? 'Direct Unlock' : 'Prerequisite'));
+    }
+    if (choices.length < 3 && leafDoable[0]) {
+      const mainCh = leafDoable[0];
+      const altPartners = data.owned
+        .map((m) => ({ m, fit: data.monFit(m, mainCh) }))
+        .filter((x) => x.fit.ok && x.m.name !== choices[0]?.playMon)
+        .sort((a, b) => b.fit.pts - a.fit.pts);
+      for (const ap of altPartners.slice(0, 3 - choices.length)) {
+        const rec = data.recommendations.find((r) => r.mon.name === ap.m.name);
+        const bonus = rec ? rec.matched.filter((x) => x.ch.key !== mainCh.key).slice(0, 2).map((x) => x.ch.mon.name) : [];
+        pushChoice(nextAction(
+          ap.m.name,
+          `Unlock ${mainCh.mon.name} w/ ${ap.m.name}`,
+          (mainCh.mon.reqText || 'Complete unlock challenge') + (bonus.length ? ` · Bonus: ${bonus.join(', ')}` : ''),
+          { name: `${mainCh.mon.name} (${ap.m.name})`, partner: ap.m.name, reqText: mainCh.mon.reqText, tags: mainCh.p.tags, types: mainCh.p.reqTypes, oneRun: mainCh.p.oneRun, goalMode: mainCh.p.goalMode },
+          ['Alt Partner', ...ap.fit.reasons.slice(0, 2)], { mon: mainCh.mon }
+        ));
+      }
+    }
+
+    // Build ordered vertical timeline steps (ALL following choices grouped by Play Pokémon!)
+    for (const el0 of [...leafEligible, ...eligibleHelpers]) {
+      steps.push({ state: 'now', phase: 'CATCH', title: `Catch ${el0.mon.name} (Eligible now)`, sub: 'Challenge already complete — encounter & catch in a solo run.', mon: el0.mon });
+    }
+    for (const grpStep of groupDoableByPlay(leafDoable, Infinity)) steps.push(grpStep);
+    if (needMoreMembers > 0) {
+      steps.push({ state: 'now', phase: 'COUNT', title: `Need ${needMoreMembers} more League member${needMoreMembers === 1 ? '' : 's'}`, sub: 'Any of the following runs below advance your League count:' });
+      for (const grpStep of groupDoableByPlay(countHelpers, Infinity)) steps.push({ ...grpStep, phase: 'NEXT' });
+    }
+    for (const mid of [...midChain].reverse()) {
+      const isGoalNode = mid.key === entry.key;
+      steps.push({ state: 'later', phase: isGoalNode ? 'GOAL' : 'NEXT', title: `Unlock ${mid.mon.name}`, sub: `${mid.mon.reqText || ''} (${mid.blockers.join(' · ')})`, mon: mid.mon, targetKey: isGoalNode ? '' : mid.key, targetName: mid.mon.name });
+    }
+    if (wantShiny) {
+      steps.push({ state: 'later', phase: 'GOAL', title: `Hunt Shiny ${targetName} ✨`, sub: `Once ${targetName} is unlocked, run Luck + Capture + Stay at Portal.` });
+    }
+    const totalSteps = Math.max(1, steps.length);
+    const doneSteps = steps.filter((s) => s.state === 'done').length;
+    const directPct = entry.mon.max > 0 ? Math.round((entry.mon.cur / entry.mon.max) * 100) : Math.round((doneSteps / totalSteps) * 100);
+    return { done: false, title, pct: Math.min(99, directPct), next: choices[0] || null, choices, steps };
+  }
+

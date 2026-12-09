@@ -1,0 +1,763 @@
+  // ==================== Target Priority ====================
+  // Higher weight = higher priority; effective score = distance / weight * nearby-enemy penalty. 0 = ignore.
+  // Rough priority: meta resources / Pokémon > free chests > ground gold & items > other free interactables > paid > XP orbs.
+  const PICKUP_W = {                             // Ground pickups (internal game kind -> weight)
+    candy: 9,                                    // Rare Candy
+    chestkey: 10,                                // Chest Key
+    coin: 6,                                     // Coin
+    'tm-swords': 8, 'tm-agility': 8, 'tm-iron': 8, 'tm-thunder': 8, 'tm-payday': 8, // TMs
+    magnet: 8, bomb: 6, repel: 5,                // Magnet, Bomb, Repel
+    heal: 2,                                     // Heal orb (boosted at low HP)
+    xp: 1.2,                                     // XP orb (abundant, lowest weight)
+  };
+  const PICKUP_KINDS = ['xp', 'coin', 'heal', 'magnet', 'bomb', 'repel', 'candy', 'chestkey', 'tm-swords', 'tm-agility', 'tm-iron', 'tm-thunder', 'tm-payday']; // Internal pickup kind order (indexed by kind[i])
+
+  // Final boss stage (game logic: Stage 4 is Sanctuary; on maps without a Sanctuary, Stage 3 is the final battle)
+  // 0.10.51 compatibility: endless/relay changed from booleans to config objects; normalize with !!.
+  //   Old versions: run.endless = true / null; new versions: {...config} / null. Both evaluate truthy.
+  //   Note: relay is classic multi-zone progression (needs boss kills) and must not be excluded as endless — only true endless (tower/expedition/endless.run) skips bosses.
+  const isEndless = (run) => !!(run.endless && (typeof run.endless !== 'object' || run.endless.run)) && !(run.relay && run.relay.active);
+  const isFinal = (run) => !isEndless(run) && !run.tower && !run.expedition && (run.sanctuary || run.stage >= 4 || (run.stage >= 3 && !run.biome?.sanctuary));
+  const bossStartSec = () => { const m = Number.isFinite(+cfg.bossAtMin) ? +cfg.bossAtMin : 4; return m >= 10 ? 0 : Math.max(0, 600 - m * 60); };
+  const bossTime = (run) => !isEndless(run) && !run.tower && !run.expedition && ((run.stageTime || 0) >= bossStartSec() || isFinal(run)); // Configurable boss summon timing; final stage summons immediately.
+
+  // Whether fusion is ready: at least two standalone moves (non-fusion, unlinked, not random/weather) at level 8+ (Bill's Machine requirement)
+  const moveSig = (run) => (run.player?.moves || []).map((m) => m ? (m.def?.id ?? '?') + ':' + (m.level || 0) : '-').join(','); // Move lineup fingerprint
+  // Whether ally team is full (game: cap = meta team slots + ticket item; catching when full triggers a "replace ally" modal)
+  const teamFull = (run) => { const al = run.allies; try { return !!al && typeof al.cap === 'number' && al.cap > 0 && (al.team?.length ?? 0) >= al.cap; } catch { return false; } };
+  function fuseReady(run) {
+    if (state.billSkipSig && state.billSkipSig === moveSig(run)) return false;   // Current moves only fuse into MissingNo. -> skip until moves change
+    const mv = run.player?.moves || [];
+    return mv.filter((m) => m && !m.def?.fusion && !m.link && !(m.parents?.length) && !['random', 'weather', 'fusion'].includes(m.def?.arch) && (m.level || 0) >= 8).length >= 2;
+  }
+  const isPurple = (o) => o && ((o.kind === 'altar' && (o.data?.tier === 2 || o.data?.tier === 3)) || o.kind === 'greed'); // Purple (Epic/Gengar) and Golden altars
+  const purpleOk = (run) => !!cfg.usePurpleAltars && !isFinal(run); // Golden & purple altars: controlled by usePurpleAltars toggle
+  function objectWeight(run, o) {                // Weight for map interactables (0 = ignore)
+    if (!o || (o.used && o.kind !== 'portal')) return 0;      // Skip already-used objects (except portals)
+    const seen = state.visited.get(o);                        // Cooldown for interacted objects: NPCs once per stage; Bill 60s; portals 1.5s (0.5s when escaping); others 4s
+    if (seen && performance.now() - seen < (o.kind === 'bill' ? 60000 : NPC_KINDS.has(o.kind) ? Infinity : o.kind === 'portal' ? (state.portalEscape ? 500 : 1500) : 4000)) return 0; // Chests retry after 4s (1.7s open cooldown); portals retry fast when escaping (requires 2 presses if unopened Great Balls are nearby)
+    const ia = run.interactables, gold = run.gold || 0, hp = run.player.hp / run.player.maxHp;
+    if (o.kind === 'bonk' || o.data?.lead) return cfg.getMeta ? 16 : 0;         // Meta resources: Bonk tokens, quest leads
+    switch (o.kind) {
+      case 'freechest': return cfg.openFree ? 15 : 0;                           // Free Great Ball
+      case 'chest': {
+        if (o.data?.gift) return cfg.openFree ? 15 : 0;                         // Gifted Poké Ball (free)
+        if (cfg.goalMode === 'gold') return 0;                                  // Gold Hoarder goal: never spend gold
+        let cost = Infinity; try { cost = ia.chestCost(); } catch {}
+        return cfg.openPaid && gold >= cost ? 15 : 0;                           // Paid Poké Ball: only if gold is enough
+      }
+      case 'cage': {                                                            // Caged Pokémon: pay to free
+        if (cfg.goalMode === 'gold') return 0;
+        let cost = Infinity; try { cost = ia.cageCost(); } catch {}
+        return cfg.freeCage && gold >= cost ? 15 : 0;                           // Free caged Pokémon: same tier as altars & Poké Balls
+      }
+      case 'magnet': return cfg.useMisc ? 14 : 0;                               // Magnemite: pulls all XP on the map
+      case 'berry': return cfg.useMisc && (hp < 0.7 || (cfg.goalMode === 'heal' && hp < 0.96)) ? (cfg.goalMode === 'heal' ? 16 : 4 + (1 - hp) * 6) : 0; // Berry: restores 50% HP (always prioritized in Heal goal)
+      case 'rock': return cfg.useMisc ? (cfg.goalMode === 'gold' ? 18 : 14) : 0; // Rock: break for coins
+      case 'snorlax': return cfg.useMisc ? 15 : 0;                              // Snorlax
+      case 'altar': return cfg.useMisc && !o.data?.sealed && (!isPurple(o) || purpleOk(run)) && !((state.altarBan.get(o) || 0) > performance.now()) ? 15 : 0; // Blessing altar: stand inside circle to charge
+      case 'challenge': return cfg.useMisc && hp > 0.5 && (run.player.level || 0) >= 30 ? 15 : 0; // Challenge altar: lv 30+ and sufficient HP (rewards Great Ball)
+      case 'cursed': case 'cursedchest': return cfg.risky && hp > 0.5 ? 15 : 0; // Cursed altar / cursed ball
+      case 'greed': return cfg.usePurpleAltars && hp > 0.55 ? 14 : 0;          // Purple Gengar altar (high risk/reward)
+      case 'rhydon': return cfg.risky && hp > 0.6 ? 14 : 0;                     // Rhydon
+      case 'boss': case 'shrine':                                               // Summon boss
+        return cfg.bossAt3 && !run.bossSpawned && bossTime(run) ? 9 : 0;
+      case 'portal':                                                            // Portal (ignored while camping at portal until HP drops below portalLeaveHp%)
+        return cfg.portal && (!cfg.stayAtPortal || state.portalEscape) ? 6 : 0;
+      case 'ditto': return cfg.useNpc && run.player.items?.size ? 14 : 0;       // Ditto: duplicate an item (only if holding items)
+      case 'meowth': return cfg.useNpc && cfg.goalMode !== 'gold' ? 14 : 0;     // Meowth shop: buy affordable items (skipped in Gold Hoarder mode)
+      case 'dojo': return cfg.useNpc && (run.player.level || 0) >= 30 ? 15 : 0; // Dojo challenge: lv 30+ only
+      case 'bill': return cfg.useNpc && fuseReady(run) ? 25 : 0;                // Bill's Fusion Machine: only when 2 moves are lv 8+
+      case 'porygon': case 'nest': return cfg.useNpc ? 14 : 0;                  // Porygon, Nest: pick best option
+      case 'slots': return cfg.useNpc && cfg.slotsMode !== 'off' && cfg.goalMode !== 'gold' ? 6 : 0; // Slot machine: controlled by slotsMode
+      case 'fossil': return cfg.useNpc && hp > 0.6 ? 15 : 0;                    // Fossil (Aerodactyl): pick 2nd option; costs max HP so require high HP
+      case 'hypno': return cfg.useNpc ? 6 : 0;                                  // Hypno: open and click "Done" without forgetting moves
+      default: return 0;                         // Ignore tower/expedition-only objects
+    }
+  }
+  const PAID_KINDS = new Set(['chest', 'cage', 'meowth', 'slots', 'boss', 'shrine', 'portal']); // Paid objects (plus boss/portal which aren't "free interactables")
+  const NEEDS_STAY = new Set(['altar']);         // Must stand inside circle instead of pressing E
+  const WALK_ONLY = new Set(['bonk']);           // Collected on contact without pressing E
+  const NPC_KINDS = new Set(['meowth', 'slots', 'ditto', 'hypno', 'porygon', 'dojo', 'nest', 'bill', 'fossil']); // Persistent NPCs: visit at most once per stage
+
+  // ==================== Auto-Movement (Looting + Dodging) ====================
+  let wander = Math.random() * Math.PI * 2;      // Random wander heading (radians) when nothing is nearby
+  function banAltar(o, why) {                   // Failed altar charge: ignore this altar for 2 minutes
+    state.altarBan.set(o, performance.now() + 120000); state.altar = null; log(`Abandoned altar (${why}), skipping for now`);
+  }
+  function breakoutDir(run) {                    // Trapped at map edge: find an inward direction with fewest enemies
+    const p = run.player.pos, en = run.enemies, lim = run.terrain?.walkLim || 1e9;
+    const cl = Math.hypot(p.x, p.z) || 1;
+    let best = null, bestT = Infinity;
+    for (let a = 0; a < 16; a++) {
+      const ux = Math.cos(a * Math.PI / 8), uz = Math.sin(a * Math.PI / 8);
+      const inward = (-p.x * ux - p.z * uz) / cl;                       // 1 = straight toward map center
+      if (inward < 0.2) continue;                                       // Only consider inward directions
+      let t = -inward * 2;
+      for (const ahead of [6, 14]) {                                    // Check if this heading hits another edge soon
+        const ax = p.x + ux * ahead, az = p.z + uz * ahead;
+        if (Math.abs(ax) > 0.92 * lim || Math.abs(az) > 0.92 * lim) t += 5;
+      }
+      if (en) for (let i = 0; i < en.n; i++) {                          // Penalize enemies directly ahead (closer = worse)
+        if (!en.alive[i] || en.dying?.[i] > 0 || en.charm?.[i] > 0) continue;
+        const ex = en.x[i] - p.x, ez = en.z[i] - p.z, d = Math.hypot(ex, ez);
+        if (d > 16 || d < 1e-3) continue;
+        const c = (ex * ux + ez * uz) / d;
+        if (c > 0.3) t += c * c * 4 / Math.max(1, d);
+      }
+      if (t < bestT) { bestT = t; best = [ux, uz]; }
+    }
+    return best || [-p.x / cl, -p.z / cl];
+  }
+  function steer(run, info, input) {             // Compute desired movement unit vector [x, z] in world space, or null to stand still
+    const p = run.player?.pos;                   // Player position (ground is the x-z plane)
+    const en = run.enemies;                      // Enemy pool: parallel typed arrays (x[i], z[i], alive[i]...)
+    if (!p || !en) return null;                  // Wait until loaded
+    const cap = run.capture;                     // Capture flow: fight/roaming (weaken first) -> weakened (ready to throw ball)
+    const capIdx = cap?.state === 'weakened' ? cap.index : -1;                       // Already weakened, ready to throw ball
+    let capFight = cap && (cap.state === 'fight' || cap.state === 'roaming') ? cap.index : -1; // Needs to be weakened first
+    // Catching Pokémon has top priority: no timeout on capture targets until ball can be thrown (only yields to flee or stage end)
+    // Friend Ball (Amigo Ball): downed Alpha Pokémon within 9m -> press E to throw Friend Ball and recruit as ally
+    const al = run.allies;
+    const amigoPos = (() => {
+      if (!cfg.getMons || teamFull(run) || !al) return null;
+      const canThrowNow = typeof al.canThrow === 'function' && (() => { try { return !!al.canThrow(); } catch { return false; } })();
+      const isDown = al.state === 'down' || al.state === 'downed' || canThrowNow;
+      if (!isDown) return null;
+      if (typeof al.down === 'number' && al.down >= 0 && Number.isFinite(en.x?.[al.down]) && Number.isFinite(en.z?.[al.down])) return { x: en.x[al.down], z: en.z[al.down], idx: al.down };
+      if (al.down && Number.isFinite(al.down.x) && Number.isFinite(al.down.z)) return { x: al.down.x, z: al.down.z, idx: -1 };
+      if (al.downPos && Number.isFinite(al.downPos.x) && Number.isFinite(al.downPos.z)) return { x: al.downPos.x, z: al.downPos.z, idx: -1 };
+      if (Number.isFinite(al.x) && Number.isFinite(al.z)) return { x: al.x, z: al.z, idx: -1 };
+      return null;
+    })();
+    const amigoIdx = amigoPos ? amigoPos.idx : -1;
+    let alphaIdx = -1;                           // Alpha Pokémon moved to regular hunting tier (see hunts below) instead of forced
+    if (false) {
+      let ad = 40;
+      for (let i = 0; i < en.n; i++) {
+        if (!en.alive[i] || en.dying?.[i] > 0 || en.charm?.[i] > 0 || !((en.flags?.[i] || 0) & 2) || (en.flags[i] & 4)) continue;
+        const d = Math.hypot(en.x[i] - p.x, en.z[i] - p.z); if (d < ad) { ad = d; alphaIdx = i; }
+      }
+    }
+    // 2026-12-04: Don't chase catches while boss is active — capturing previously overrode the forced "Fight Boss" target.
+    //   Boss dust/run is 2.5-4x higher than catching, so prioritize boss. Rift alphas are fought naturally in the field.
+    const bossInField = run.boss?.alive && run.boss.bossIndex >= 0;
+    const capturing = cfg.getMons && !bossInField && (capIdx >= 0 || capFight >= 0 || !!amigoPos || alphaIdx >= 0) && (run.stageTime || 0) < 565;
+    const bossIdx = run.boss?.alive ? run.boss.bossIndex : -1;                      // Active boss on field
+    let rx = 0, rz = 0, danger = 0, close = 0;   // rx/rz: repulsion vector; danger: threat level; close: melee enemy count
+    let nearD = Infinity, nx = 0, nz = 0;        // Distance and vector to nearest enemy
+    const R = 10;                                // Enemies within 10m generate repulsion
+    const foes = [];                             // Nearby enemy coordinates (for crowd density checks)
+    const hunts = [];                            // Priority Pokémon to hunt: [index, weight, label, keepDistance]
+    for (let i = 0; i < en.n; i++) {             // Iterate enemy pool
+      if (!en.alive[i] || en.dying?.[i] > 0 || en.charm?.[i] > 0) continue; // Skip empty, dying, or charmed (friendly) slots
+      const dx = p.x - en.x[i], dz = p.z - en.z[i];                         // Vector from enemy to player
+      const d = Math.hypot(dx, dz) - (en.radius?.[i] || 0.5);               // Edge-to-edge distance
+      if (d < 40) foes.push(en.x[i], en.z[i]);
+      if (i === capIdx || i === amigoIdx) continue; // Don't dodge the Pokémon we're throwing a ball at
+      // Target enemy flags: capture=128, shiny=2048, treasure=16384, elite=1 / alpha=2 / totem=4096
+      const f = en.flags?.[i] || 0;
+      if (cfg.hunt) {
+        if (i === capFight) hunts.push([i, 9.5, 'Weaken to catch', 5]);
+        else if (i === bossIdx) hunts.push([i, 6, 'Fight Boss', 11]); // Boss hits hard; kite from farther away
+        else if (f & 2048) hunts.push([i, 16, 'Shiny Pokémon', 5]);
+        else if (f & 16384) hunts.push([i, 8, 'Treasure Pokémon', 5]);
+        else if (f & 2) hunts.push([i, cfg.fightW + 0.5, teamFull(run) ? 'Fight Alpha (team full, loot only)' : 'Fight Alpha (for Friend Ball)', 6]); // Alpha: slightly above regular fighting
+        else if (f & (1 | 4096)) hunts.push([i, cfg.fightW, 'Elite Pokémon', 6]);
+      }
+      if (d < nearD) { nearD = d; nx = -dx; nz = -dz; }
+      if (d < 2.5) close++;                      // Within 2.5m counts as point-blank
+      if (d < 10) info.near10++;                 // Count within 10m (for Ultimate)
+      if (i === bossIdx && d < 15) info.bossNear = true;                    // Boss within 15m (for Ultimate)
+      if (i === bossIdx) info.bossD = d;                                    // Distance to boss (for dashing)
+      const isBoss = i === bossIdx;
+      if (d < (isBoss ? 16 : R)) {             // Boss: start dodging at 16m
+        const w = (i === capFight || i === alphaIdx ? 0.4 : isBoss ? 3 : 1) / Math.max(0.3, d * d) * (isBoss ? 4 : 1); // Stronger push when closer; softer for hunt target; much stronger for boss
+        rx += dx * w; rz += dz * w; danger += w;
+      }
+    }
+    info.danger = danger; info.close = close;
+    const hp = run.player.hp / run.player.maxHp;
+    const lowHp = hp < 0.35;                     // Critical HP
+    const hurt = hp < 0.45;                      // Injured: play more conservatively (wider kiting, avoid diving crowds for loot)
+    const crowd = (x, z) => { let c = 0; for (let j = 0; j < foes.length; j += 2) if (Math.hypot(foes[j] - x, foes[j + 1] - z) < 5) c++; return c; }; // Enemy count within 5m of a point
+
+    // ---- Just summoned boss: run directly away from the summon point for 4s ----
+    if (state.escapeFrom && performance.now() < state.escapeFrom.until) {
+      const ex = p.x - state.escapeFrom.x, ez = p.z - state.escapeFrom.z, ed = Math.hypot(ex, ez) || 1;
+      let ux = ex / ed, uz = ez / ed;
+      if (ed < 0.5) { ux = -p.x / (Math.hypot(p.x, p.z) || 1); uz = -p.z / (Math.hypot(p.x, p.z) || 1); } // Standing right on summon point: run toward map center
+      info.escaping = true; state.target = state.escapeFrom.label || 'Retreating after summon';
+      return [ux, uz];
+    }
+
+    // ---- Stay at Portal (farm as long as possible until HP <= portalLeaveHp%) ----
+    const ia0 = run.interactables;
+    const portalObj = cfg.portal && run.stageCleared ? (ia0?.list || []).find((o) => o.kind === 'portal' && !o.used) : null;
+    if (!run.stageCleared || !portalObj) { state.portalEscape = false; state.portalCamp = false; }
+    else if (cfg.stayAtPortal) {
+      if (!state.portalEscape && hp * 100 <= cfg.portalLeaveHp) {
+        state.portalEscape = true;
+        state.portalCamp = false;
+        log(`HP ${Math.round(hp * 100)}% <= ${cfg.portalLeaveHp}%, leaving via portal!`);
+      }
+      // Emergency portal exit: override low-HP flee and rush straight into the portal
+      if (state.portalEscape) {
+        const pdx = portalObj.x - p.x, pdz = portalObj.z - p.z, pd = Math.hypot(pdx, pdz) || 1;
+        info.escaping = true;
+        state.target = 'portal';
+        // Slight dodging only while far from portal; within 4m push straight onto the portal so enemies can't body-block exit
+        const dodgeK = pd > 4 ? 0.5 : 0;
+        const dx = pdx / pd + rx * dodgeK, dz = pdz / pd + rz * dodgeK;
+        const len = Math.hypot(dx, dz);
+        return len > 1e-3 ? [dx / len, dz / len] : null;
+      }
+    }
+
+    // ---- Survival protection: HP below threshold with nearby enemies -> drop all goals, heal or flee ----
+    const lim0 = run.terrain?.walkLim || 1e9;
+    const fleeAt = bossIdx >= 0 ? Math.max(cfg.fleeHp, 45) : cfg.fleeHp; // Start fleeing at >=45% HP during boss fights
+    const effFleeAt = state.portalCamp ? Math.min(fleeAt, cfg.portalLeaveHp) : fleeAt; // While camping at portal, let portalLeaveHp exit before fleeing away
+    if (cfg.flee && hp < effFleeAt / 100 && nearD < 15) {
+      info.fleeing = true;
+      if (state.altar) banAltar(state.altar.o, 'low HP, fleeing');  // Abandon altar charge if fleeing
+      // 1) Safe heal pickup (heal orb / berry with no nearby enemies) within 25m -> go grab it
+      let hx = 0, hz = 0, hd = Infinity;
+      const tryHeal = (x, z) => { const d = Math.hypot(x - p.x, z - p.z); if (d < 25 && d < hd && crowd(x, z) === 0) { hd = d; hx = x; hz = z; } };
+      const pk0 = run.pickups;
+      if (pk0) for (let i = 0; i < pk0.n; i++) if (pk0.alive[i] && PICKUP_KINDS[pk0.kind[i]] === 'heal') tryHeal(pk0.x[i], pk0.z[i]);
+      for (const o of run.interactables?.list || []) if (o.kind === 'berry' && !o.used) tryHeal(o.x, o.z);
+      let fx, fz;
+      if (hd < Infinity) { fx = (hx - p.x) / hd; fz = (hz - p.z) / hd; state.target = 'Low HP: seeking heal'; }
+      else {
+        // 2) No safe heal -> evaluate 16 directions for fewest enemies and farthest from map edges
+        let bestT = Infinity; fx = 0; fz = 0;
+        for (let a = 0; a < 16; a++) {
+          const ux = Math.cos(a * Math.PI / 8), uz = Math.sin(a * Math.PI / 8);
+          let t = 0;
+          for (let j = 0; j < foes.length; j += 2) {
+            const ex = foes[j] - p.x, ez = foes[j + 1] - p.z, d = Math.hypot(ex, ez);
+            if (d > 15 || d < 1e-3) continue;
+            const c = (ex * ux + ez * uz) / d;   // Alignment with enemy (1 = directly toward enemy)
+            if (c > 0) t += c * c / Math.max(1, d);
+          }
+          for (const ahead of [10, 25]) {                                  // Penalize directions heading into map edges
+            const ax = p.x + ux * ahead, az = p.z + uz * ahead;
+            if (Math.abs(ax) > 0.85 * lim0 || Math.abs(az) > 0.85 * lim0) t += ahead === 10 ? 6 : 3;
+          }
+          const pr = Math.hypot(p.x, p.z) / lim0;                          // Near map edge: strongly bias back toward center
+          if (pr > 0.6) t -= ((-p.x * ux - p.z * uz) / (Math.hypot(p.x, p.z) || 1)) * (pr - 0.6) * 8;
+          if (t < bestT) { bestT = t; fx = ux; fz = uz; }
+        }
+        state.target = 'Low HP: fleeing';
+      }
+      const dx = fx + rx * 2, dz = fz + rz * 2;  // Layer 2x enemy repulsion on top
+      const len = Math.hypot(dx, dz);
+      return len > 1e-3 ? [dx / len, dz / len] : null;
+    }
+
+    // Priority 2: Summon boss at 3 min left / enter portal after boss -> skip ult dive and altars
+    const billObj = cfg.useNpc && (run.stageTime || 0) < 560 && fuseReady(run) ?
+      (run.interactables?.list || []).find((o) => o.kind === 'bill' && objectWeight(run, o) > 0) : null; // Moves ready to fuse and Bill's Machine is on the map
+    const urgent = !!billObj || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned) || state.portalCamp || state.portalEscape ||
+      (cfg.portal && !cfg.stayAtPortal && run.stageCleared && state.clearedAt && performance.now() - state.clearedAt > 15000);
+
+    // ---- Priority 3: Ultimate dive: when Ult is ready and HP is healthy -> dive into densest cluster (fired in frame()), then retreat ----
+    const u0 = run.ult, nowD = performance.now();
+    if (!capturing && !urgent && cfg.autoUlt && cfg.ultDive && u0?.ready && u0.active <= 0 && hp >= 0.5 && nowD > (state.diveBanUntil || 0) &&
+        !(info.bossD != null && info.bossD < 16) && (run.stageTime || 0) < 570) {
+      let bx = 0, bz = 0, bc = 0;                // Find enemy within 30m that has the most neighbors within 8m
+      for (let a = 0; a < foes.length; a += 2) {
+        if (Math.hypot(foes[a] - p.x, foes[a + 1] - p.z) > 30) continue;
+        let c = 0;
+        for (let j = 0; j < foes.length; j += 2) if (Math.abs(foes[j] - foes[a]) < 8 && Math.abs(foes[j + 1] - foes[a + 1]) < 8) c++;
+        if (c > bc) { bc = c; bx = foes[a]; bz = foes[a + 1]; }
+      }
+      if (bc >= Math.max(5, Math.min(cfg.ultMin, 15))) {       // Only dive if cluster is dense enough
+        if (!state.diveSince) state.diveSince = nowD;
+        if (nowD - state.diveSince > 7000) { state.diveSince = 0; state.diveBanUntil = nowD + 10000; } // Give up for 10s if dive lasts >7s without firing
+        else {
+          const dx = bx - p.x, dz = bz - p.z, dd = Math.hypot(dx, dz) || 1;
+          info.diving = true; info.diveFrom = [bx, bz]; info.diveD = dd; state.target = `Ult dive (${bc} enemies)`;
+          return [dx / dd, dz / dd];
+        }
+      } else state.diveSince = 0;
+    } else state.diveSince = 0;
+
+
+    // ---- Priority 4: Altars: once inside the circle, finish charging to 100%; if aborted (fleeing / >60s / 12s stalled) -> ban altar for 2 min ----
+    const nowA = performance.now(), iaList = run.interactables?.list || [];
+    if (capturing && state.altar) state.altar = null;  // Yield to catching without banning the altar
+    const prePurple = state.purpleTarget && !run.bossSpawned && bossTime(run);    // Charging purple altar before boss summon
+    if (urgent && state.altar && !(prePurple && state.altar.o === state.purpleTarget)) banAltar(state.altar.o, 'heading to boss/portal');
+    if (!state.altar && cfg.useMisc && !capturing && (!urgent || prePurple)) {           // Entered an altar's circle -> lock onto it
+      for (const o of iaList) {
+        if (o.kind !== 'altar' || o.used || o.data?.sealed || (state.altarBan.get(o) || 0) > nowA) continue;
+        if (isPurple(o) && !purpleOk(run)) continue;                          // Skip purple altars unless allowed
+        if (Math.hypot(o.x - p.x, o.z - p.z) < (o.r || 3) + 0.5) { state.altar = { o, since: nowA, best: o.charge ?? 0, bestAt: nowA }; log('Started charging altar'); break; }
+      }
+    }
+    if (state.altar && !capturing) {
+      const A = state.altar, o = A.o, ch = o.charge ?? 0, st0 = run.stageTime || 0;
+      if (ch > A.best + 0.005) { A.best = ch; A.bestAt = nowA; }
+      if (o.used || ch >= 1 || !iaList.includes(o)) { state.altar = null; if (o.used || ch >= 1) log('Altar fully charged'); }
+      else if (nowA - A.since > 60000) banAltar(o, 'not full after 60s');
+      else if (nowA - A.bestAt > 12000) banAltar(o, 'no progress for 12s');
+      else if (st0 >= 565 || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned && st0 >= 540)) banAltar(o, 'running out of time');
+      else {
+        const r0 = o.r || 3, dx = o.x - p.x, dz = o.z - p.z, d = Math.hypot(dx, dz) || 1;
+        let gx = 0, gz = 0;
+        if (d > r0 * 0.45) { gx = dx / d * 1.5; gz = dz / d * 1.5; }   // Pull back toward center if drifting out
+        const av = Math.hypot(rx, rz);                                  // Allow slight dodging near center
+        if (av > 1e-3) { const k = Math.min(1, av) * (d < r0 * 0.45 ? 0.8 : 0.3); gx += rx / av * k; gz += rz / av * k; }
+        state.target = `Charging altar ${Math.round(ch * 100)}%`;
+        const gl = Math.hypot(gx, gz);
+        return gl > 0.05 ? [gx / gl, gz / gl] : null;
+      }
+    }
+
+    // ---- Target selection: pick candidate with lowest (distance / weight * crowd penalty) ----
+    let best = null, bestCost = Infinity;
+    const prevT = state.curTarget;               // Target selected on previous frame
+    const consider = (x, z, w, label, stay, keep, crowdK = 0.6, maxD = 110, next = 0) => { // keep = kiting distance; crowdK = crowd penalty factor; next = distance to next hop
+      if (!(w > 0)) return;
+      const d = Math.hypot(x - p.x, z - p.z);
+      if (d > maxD) return;                      // Ignore targets beyond max range (map interactables have infinite range)
+      let cost = (d + 2 + 0.5 * next) / w * (1 + crowdK * crowd(x, z)); // Include half the next-hop distance to chain nearby targets and minimize backtracking
+      if (prevT && prevT.label === label && Math.hypot(prevT.x - x, prevT.z - z) < 1.5) cost *= 0.7; // Target hysteresis: 30% discount for current target to avoid jittering
+      if (cost < bestCost) { bestCost = cost; best = { x, z, d, label, stay, keep }; }
+    };
+    const ia = run.interactables;
+    // ---- Forced targets: summon boss at 3 min left; enter portal after boss is defeated ----
+    let forced = null; state.wantHeal = false;
+    const nearestObj = (kinds) => {              // Nearest unused interactable of given kinds (any distance)
+      let o0 = null, d0 = Infinity;
+      for (const o of ia?.list || []) if (kinds.includes(o.kind) && !o.used) { const d = Math.hypot(o.x - p.x, o.z - p.z); if (d < d0) { d0 = d; o0 = o; } }
+      return o0;
+    };
+    if (cfg.bossAt3 && bossTime(run) && !run.bossSpawned) {
+      // Require >= 65% HP before summoning (otherwise look for heals first); bypass HP check once stageTime >= 360s
+      let g = null;                              // At 7 min: activate purple altar first (before 520s), then summon boss
+      if ((run.stageTime || 0) < 520 && !isFinal(run)) for (const o of ia?.list || []) if (isPurple(o) && !o.used && objectWeight(run, o) > 0 && (!g || Math.hypot(o.x - p.x, o.z - p.z) < Math.hypot(g.x - p.x, g.z - p.z))) g = o;
+      state.purpleTarget = g;
+      const o = nearestObj(['boss', 'shrine']);
+      if (g) forced = { x: g.x, z: g.z, label: g.kind === 'greed' ? 'greed' : 'Purple Altar', stay: g.kind === 'altar' };
+      // Unconditional summon threshold aligned with bossStartSec() (boss rewards far outweigh healing/looting)
+      else if (o && (hp >= 0.65 || (run.stageTime || 0) >= bossStartSec())) forced = { x: o.x, z: o.z, label: o.kind };
+      else if (o) state.wantHeal = true;
+    } else if (cfg.portal && run.stageCleared) {
+      if (!state.clearedAt) state.clearedAt = performance.now();         // After boss dies: spend 15s collecting its drops
+      if (performance.now() - state.clearedAt > 15000) {
+        if (cfg.stayAtPortal && !state.portalEscape) {
+          // Stay as long as possible: finish remaining map interactables first (before 570s), then camp right at the portal until HP <= portalLeaveHp%
+          const hasOtherWork = (run.stageTime || 0) < 570 && (ia?.list || []).some((o) => o.kind !== 'portal' && objectWeight(run, o) > 0);
+          if (!hasOtherWork && portalObj) {
+            if (!state.portalCamp) { state.portalCamp = true; log(`Everything done — camping at portal (leave <= ${cfg.portalLeaveHp}% HP)`); }
+            const pd = Math.hypot(portalObj.x - p.x, portalObj.z - p.z);
+            forced = pd > 5
+              ? { x: portalObj.x, z: portalObj.z, label: 'Portal Camp (returning)' }
+              : { x: portalObj.x, z: portalObj.z, label: `Portal Camp (leave <= ${cfg.portalLeaveHp}% HP)`, keep: 3.5 };
+          } else {
+            state.portalCamp = false;
+          }
+        } else {
+          // Normal exit: open nearby free Poké Balls within 45m before entering portal (game prompts otherwise); ignore after 570s to exit before 600s
+          const free = (ia?.list || []).filter((o) => !o.used && (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) && Math.hypot(o.x - p.x, o.z - p.z) < 45)
+            .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+          const o = free && (run.stageTime || 0) < 570 ? free : nearestObj(['portal']);
+          if (o) forced = { x: o.x, z: o.z, label: o.kind };
+        }
+      }
+    } else state.clearedAt = 0;
+
+    // ===== 2026-12-02 Boss progression fix (0.10.51) =====
+    // Symptom: milestone-spawned boss (run.boss.alive) was active, yet target stayed coin/freechest and stageTime hit 1860s without advancing.
+    // Root causes:
+    //   1) 0.10.51 changed run.endless/run.relay from booleans to objects -> !run.endless was always false -> stopped summoning bosses.
+    //   2) Boss only had weight 6 in hunts, losing to nearby coins/chests.
+    // Fix: whenever a boss is alive, make it a forced target (overriding loot/interactables/fusion) at 11m kiting range.
+    //      Low-HP survival still takes precedence (guarded below); clears automatically once boss dies.
+    // ===== 2026-12-05 Rift navigation (0.11.5 two-stage: use -> tear entrance -> approach & press E -> rift card -> start field) =====
+    //   Verified in 0.11.5 source (build mx9dj4qd buildplan.js): use() only spawns entrance (8m ahead, 30s lifetime);
+    //   nearEntrance() = distance < 3.4m && !busy; press E -> inspect() -> rift card modal (pick options[0]) -> openOnMap -> startField.
+    //   Lower priority than boss / catching: fight boss first if active.
+    if (state.wantRift && bossIdx < 0 && !capturing) {
+      const rw = state.wantRift;
+      const nowR = performance.now();
+      const d = Math.hypot(rw.x - p.x, rw.z - p.z);
+      if (d < 2.6) {
+        // Inside trigger radius (game checks 3.4m; press slightly early for safety): open rift card
+        state.wantRift = null;
+        let opened = false;
+        const rHook = window.__pbHooks?.riftInspect;
+        const rFn = (rHook && run.rifts?.[rHook]) || run.rifts?.inspect;
+        if (typeof rFn === 'function') { try { rFn.call(run.rifts); opened = true; } catch {} }
+        if (!opened) tapKey(input, 'e', 'KeyE', 69);
+        state.target = 'Interact with Rift Entrance';
+        log('Reached rift entrance, pressing E for rift card');
+      } else if (d > 22 && nowR - (state.riftGiveUpAt || 0) > 8000) {
+        state.wantRift = null;  // Too far (won't make the 30s lifetime or already consumed) -> give up with 8s log cooldown
+        state.riftGiveUpAt = nowR;
+        log('Rift entrance too far / expired, giving up navigation');
+      }
+      else forced = { x: rw.x, z: rw.z, label: 'Heading to Rift Entrance' };
+    }
+    if (bossIdx >= 0 && en.alive[bossIdx]) {
+      forced = { x: en.x[bossIdx], z: en.z[bossIdx], label: 'Fight Boss (Stage Progress)', keep: 11 };
+    }
+    // Priority 2: Fuse moves at Bill's Machine. 2026-12-04: yield during boss summon window and while boss is alive.
+    if (billObj && bossIdx < 0 && !(cfg.bossAt3 && bossTime(run) && !run.bossSpawned)) forced = { x: billObj.x, z: billObj.z, label: 'bill' };
+    if (capturing) {                             // Catching Pokémon: overrides all other targets
+      if (capIdx >= 0) forced = { x: en.x[capIdx], z: en.z[capIdx], label: 'Catch Pokémon: throw Poké Ball', keep: 0 };
+      else if (amigoPos) forced = { x: amigoPos.x, z: amigoPos.z, label: 'Catch Alpha: throw Friend Ball', keep: 0 };
+      else if (capFight >= 0) forced = { x: en.x[capFight], z: en.z[capFight], label: 'Catch Pokémon: weaken', keep: 2.5, noOrbit: true };
+      else forced = { x: en.x[alphaIdx], z: en.z[alphaIdx], label: 'Catch Alpha: defeat for Friend Ball', keep: 6 };
+    }
+    const lockIdx = capturing ? (capFight >= 0 ? capFight : alphaIdx >= 0 ? alphaIdx : -1) : -1;
+    if (lockIdx >= 0) { run.lockTarget = lockIdx; state.lockSet = true; }           // Lock onto Pokémon being weakened to focus attacks
+    else if (state.lockSet) { if (run.lockTarget >= 0) run.lockTarget = -1; state.lockSet = false; } // Release bot lock once done
+    if (forced && (state.portalCamp || !(lowHp && danger > 0.15))) {   // Forced target (stay anchored while portal camping; otherwise prioritize survival if low HP and in danger)
+      best = forced;
+    } else {
+      if (cfg.getMons && capIdx >= 0) consider(en.x[capIdx], en.z[capIdx], 10, 'Catch Pokémon'); // Weakened Pokémon: top priority to throw ball
+      if (!lowHp) for (const [i, w, label, keep] of hunts) consider(en.x[i], en.z[i], w, label, false, keep); // Priority hunts (skip at low HP)
+      // Combat leveling: XP mainly comes from kills; approach and orbit nearby enemies when healthy
+      if (cfg.fight && !lowHp && nearD < 30) consider(p.x + nx, p.z + nz, cfg.fightW, 'Fight enemies', false, hurt ? cfg.fightDist + 3 : cfg.fightDist); // nx/nz points to nearest enemy
+      const iaW = new Map();                     // Precompute all desired interactables and their weights
+      if (ia?.list) for (const o of ia.list) { const w = objectWeight(run, o); if (w) iaW.set(o, w); }
+      const iaPts = [...iaW.keys()];
+      const nextHop = (o) => { let m = Infinity; for (const q of iaPts) if (q !== o) { const dd = Math.hypot(q.x - o.x, q.z - o.z); if (dd < m) m = dd; } return m === Infinity ? 0 : Math.min(m, 60); };
+      for (const o of iaPts) {                   // Map interactables
+        let w = iaW.get(o);
+        const d = Math.hypot(o.x - p.x, o.z - p.z);
+        w *= cfg.iaBoost;                        // Global interactable weight boost (adjustable in panel)
+        // Free interactables: higher weight when closer — multiplied by 1 + 2*(1 - d/30), up to 3x at point-blank, 1x beyond 30m
+        if (!PAID_KINDS.has(o.kind) || o.data?.gift) w *= 1 + 2 * Math.max(0, 1 - d / 30);
+        consider(o.x, o.z, w, o.kind, NEEDS_STAY.has(o.kind), 0, 0.3, Infinity, nextHop(o)); // Map-wide range; factor in next hop to chain routes
+      }
+      const pk = run.pickups;                    // Ground pickups
+      if (cfg.getLoot && pk) for (let i = 0; i < pk.n; i++) {
+        if (!pk.alive[i]) continue;
+        const kind = PICKUP_KINDS[pk.kind[i]];
+        let w = PICKUP_W[kind] ?? 2;
+        if (kind === 'heal') w = lowHp ? 9 : cfg.goalMode === 'heal' && hp < 0.96 ? 11 : state.wantHeal && hp < 0.65 ? 8 : hurt ? 7 : hp < 0.8 ? 3 : 0.5; // Heal: boosted in Heal goal or low HP
+        if (kind === 'coin' && cfg.goalMode === 'gold') w = 14;                  // Gold Hoarder goal: prioritize coins strongly
+        if (kind === 'xp') w = cfg.xpW;          // XP orb weight
+        consider(pk.x[i], pk.z[i], w, kind, false, 0, (kind === 'xp' || kind === 'coin') && !hurt ? 0.2 : 0.5); // Slight crowd penalty for XP/coins when healthy; avoid crowds when hurt
+      }
+      if (lowHp && best && best.label !== 'heal' && best.label !== 'berry' && danger > 0.15) best = null; // Only seek heals if low HP and in danger
+      // Crowd clear (>= clearMin enemies within 15m): orbit the outer edge of the pack safely while keeping dodge repulsion active
+      if (cfg.clearMob && !lowHp && hp >= 0.4) {
+        let cx = 0, cz = 0, cn = 0;
+        for (let j = 0; j < foes.length; j += 2) if (Math.hypot(foes[j] - p.x, foes[j + 1] - p.z) < 15) { cx += foes[j]; cz += foes[j + 1]; cn++; }
+        if (cn >= cfg.clearMin) {
+          cx /= cn; cz /= cn;
+          let rad = 0; for (let j = 0; j < foes.length; j += 2) if (Math.hypot(foes[j] - p.x, foes[j + 1] - p.z) < 15) rad += Math.hypot(foes[j] - cx, foes[j + 1] - cz);
+          rad /= cn;                             // Average radius of the pack
+          best = { x: cx, z: cz, label: `Clear mob (${cn}, orbiting edge)`, keep: rad + (hurt ? 7 : 5) }; // Orbit 5m outside pack edge (7m if hurt)
+        }
+      }
+    }
+
+    state.curTarget = best ? { x: best.x, z: best.z, label: best.label } : null; // Save for next-frame target hysteresis
+    let gx = 0, gz = 0;                          // Attraction vector toward target
+    state.target = best ? best.label : '';
+    if (best) {
+      const dx = best.x - p.x, dz = best.z - p.z, d = Math.hypot(dx, dz) || 1;
+      if (best.keep) {                           // Combat target: orbit at kiting distance so auto-attacks hit
+        const ux = dx / d, uz = dz / d;
+        const radial = d > best.keep + (best.noOrbit ? 0.5 : 1.5) ? 1.2 : d < best.keep - 1.5 ? -1 : 0; // Approach if too far, back off if too close
+        const orbit = best.noOrbit ? 0 : 0.8;    // Capture target: stay close without orbiting
+        gx += ux * radial - uz * orbit; gz += uz * radial + ux * orbit;           // Add tangential component to circle around target
+      } else {
+        const pull = best.stay && d < 2 ? 0 : 1.2; // Stand still once at altar center
+        gx += dx / d * pull; gz += dz / d * pull;
+      }
+    } else if (nearD < Infinity && nearD > 7 && !lowHp) {   // Nothing to loot: move closer to enemies so auto-attacks reach
+      const d = Math.hypot(nx, nz) || 1; gx += nx / d * 0.7; gz += nz / d * 0.7;
+    } else if (nearD === Infinity) {             // No enemies visible: wander randomly
+      wander += (Math.random() - 0.5) * 0.1;
+      gx = Math.cos(wander) * 0.5; gz = Math.sin(wander) * 0.5;
+    }
+    // Avoid stepping into golden/purple altar circles (standing inside triggers charging)
+    if (!purpleOk(run)) for (const o of run.interactables?.list || []) {
+      if (!isPurple(o) || o.used) continue;
+      const ox = p.x - o.x, oz = p.z - o.z, od = Math.hypot(ox, oz) || 1, rr = (o.r || 4.5) + 1.5;
+      if (od < rr) { gx += ox / od * 2; gz += oz / od * 2; }
+    }
+    // Keep away from map edges
+    const lim = run.terrain?.walkLim;
+    if (lim) {
+      const edge = (bossIdx >= 0 ? 0.7 : 0.85) * lim; // Stay farther from edges during boss fights to avoid getting cornered
+      if (Math.abs(p.x) > edge) gx -= Math.sign(p.x) * (Math.abs(p.x) - edge) / (lim - edge) * 2;
+      if (Math.abs(p.z) > edge) gz -= Math.sign(p.z) * (Math.abs(p.z) - edge) / (lim - edge) * 2;
+    }
+    // Dodging: always blend enemy repulsion with target attraction; stronger when low HP
+    const k = lowHp ? 3 : capturing ? 0.4 : bossIdx >= 0 ? 1.8 : hurt ? 1.8 : best ? 1.2 : 1.6;
+    let dx = gx + rx * k, dz = gz + rz * k;      // Final vector = attraction + repulsion
+    if (lim) {                                   // Hugging boundary: remove outward component (slide along wall) and nudge inward
+      if (Math.abs(p.x) > 0.93 * lim && Math.sign(dx) === Math.sign(p.x)) dx = -Math.sign(p.x) * 0.3;
+      if (Math.abs(p.z) > 0.93 * lim && Math.sign(dz) === Math.sign(p.z)) dz = -Math.sign(p.z) * 0.3;
+    }
+    const len = Math.hypot(dx, dz);
+    if (!(len > 1e-3)) return null;              // Near-zero (or NaN): stand still
+    return [dx / len, dz / len];
+  }
+
+  // ==================== Per-Frame Update ====================
+  // Called from the game's player update function via a conditional breakpoint that never pauses. run = run object, input = input object.
+  function frame(run, input) {
+    try {
+      const now = performance.now();
+      state.lastFrame = now;                     // Used by panel to check if actively in a run
+      if (state.run !== run) {                   // Started a new run
+        state.run = run;                         // Track current run (for auto-restart and panel)
+        state.billSkipSig = null;                // Reset per-run transient state so nothing leaks from previous run
+        state.billModal = null;
+        state.altar = null;
+        state.wantRift = null;
+        state.escapeFrom = null;
+        state.sidestep = null;
+        state.curTarget = null;
+        state.stuckFor = 0;
+        state.clearedAt = 0;
+        state.portalCamp = false;
+        state.portalEscape = false;
+        state.autoPlanRecomputed = false;
+        state.autoPickedStarter = null;
+        state.postRunClaimPending = false;
+        state.postRunLabPending = false;
+        state.postRunPhase = null;
+        state.diveSince = 0;
+        state.diveBanUntil = 0;
+        state.wdAt = 0;
+        state.wdModalSince = 0;
+        state.lockSet = false;
+        state.lastRift = 0;
+        const orig = run.dispose;                // Wrap dispose() so we know when the run exits to the main menu
+        if (typeof orig === 'function' && !run.__pbWrapped) {
+          run.__pbWrapped = true;
+          run.dispose = function (...a) { this.__pbDisposed = true; return orig.apply(this, a); };
+        }
+      }
+      if (state.holdSpace) { input.keys.delete('Space'); state.holdSpace = false; }   // Release Space held by bot on previous frame
+      const [ok, why] = checkAllowed(run);       // Ranked mode check
+      state.allowed = ok; state.reason = why; state.runAllowed = ok;
+      if (!ok) return;                           // Not allowed -> do nothing this frame
+      if (run.state !== 'play' || run.player?.dead) return;  // Do nothing while paused or dead
+
+      const info = { danger: 0, close: 0, near10: 0, bossNear: false, bossD: null, fleeing: false, escaping: false };
+      let dir = steer(run, info, input);         // Compute direction & situational stats (still needed for Ult even if autoMove is off)
+
+      // --- Rift Automation (2026-12-05 updated for 0.11.5: use -> tear entrance -> approach & press E -> rift card -> start field) ---
+      // Mechanic change (verified in 0.11.5 build mx9dj4qd buildplan.js):
+      //   0.11.1: use(fused) called openField()->startField() immediately.
+      //   0.11.5: use(fused) -> spotAhead() (8m ahead) -> openTear() -> buildEntrance() spawning entrance={x,z,tier,type,life:30,options,alphaIds,fused};
+      //           30s countdown before auto-closing; within 3.4m (nearEntrance) press E -> inspect() -> riftCard modal -> openOnMap() -> startField on current map.
+      // Bot two-stage strategy:
+      //   1) No field, no entrance, have incense -> rf.use(wantFused) -> set state.wantRift={x,z} to navigate.
+      //   2) Press E when close (wantRift branch in steer) -> handleModal picks options[0] to start field.
+      //   3) Once consumed/expired, rf.entrance becomes null -> open next rift on next cycle.
+      //   20s cooldown; skips during boss fights / sanctuary / stage 4.
+      const rf = run.rifts;
+      // 2026-12-04 yield optimization: yield rifts to boss during boss summon window (stageTime >= 360 and boss not yet spawned).
+      //   Boss stardust/run is 2.5-4x higher than no-boss runs; don't open new rifts or overwrite target during the summon window.
+      const bossWindow = !!(cfg.bossAt3 && bossTime(run) && !run.bossSpawned);
+      if (cfg.rifts !== false && rf && run.state === 'play') {
+        const field = rf.field;
+        const inField = !!(field && field.phase);   // Rift field active on current map (waves/alpha phase)
+        if (inField) {
+          // Rift field active: don't open another; alphas are handled by regular combat logic
+          //   Preserve boss navigation target during boss summon window
+          if (!bossWindow) state.target = (state.target === 'boss' || state.target === 'Rift Alpha') ? state.target : 'Fighting in Rift Field';
+          state.wantRift = null;
+        } else if (rf.entrance) {
+          // 0.11.5 two-stage: tear entrance already exists on map -> navigate there and press E
+          //   Even during boss window, still enter an already-opened tear before its 30s timer wastes 1 incense
+          if (!state.wantRift) state.wantRift = { x: rf.entrance.x, z: rf.entrance.z, at: now };
+          if (!bossWindow) state.target = (state.target === 'boss' || state.target === 'Rift Alpha') ? state.target : 'Heading to Rift Entrance';
+        } else if (!bossWindow && !rf.busy && now - (state.lastRift || 0) > 20000 && (run.stageTime || 0) > 55 &&
+                   !run.sanctuary && !(run.stage >= 4 && !isEndless(run)) && !run.boss?.alive) {
+          const incense = run.incense || 0;
+          const minIncense = cfg.saveIncense3 ? 3 : 1;
+          if (incense >= minIncense) {
+            // canFuse is a getter that may depend on internal fuseOn state -> check incense >= 3 directly
+            const wantFused = incense >= 3;
+            try {
+              if (typeof rf.use === 'function') rf.use(wantFused); // 0.11.5: use() only creates the tear entrance; approach & press E to start
+              else tapKey(input, wantFused ? 'x' : 'c', wantFused ? 'KeyX' : 'KeyC', wantFused ? 88 : 67);
+              state.lastRift = now;
+              // entrance is created synchronously on the same frame -> pass coordinates to navigation
+              if (rf.entrance) state.wantRift = { x: rf.entrance.x, z: rf.entrance.z, at: now };
+              log(wantFused ? `Opened Fused Rift tear (${incense} incense)` : `Opened Normal Rift tear (${incense} incense)`);
+            } catch (e) {
+              tapKey(input, wantFused ? 'x' : 'c', wantFused ? 'KeyX' : 'KeyC', wantFused ? 88 : 67);
+              state.lastRift = now - 15000;
+            }  // Retry after 5s on error
+          }
+        }
+      }
+
+      // --- Auto Ultimate (R): save until enemies cluster ---
+      // Cast when any condition holds: enemies within 10m >= threshold; boss within 15m; critical HP (<30%) with >=5 nearby; or Ult dive reached cluster
+      const u = run.ult, hpR = run.player.hp / run.player.maxHp;
+      if (cfg.autoUlt && u && u.ready && u.active <= 0 && now - state.lastUlt > 1000 &&
+          (info.near10 >= cfg.ultMin || info.bossNear || (hpR < 0.3 && info.near10 >= 5) ||
+           (info.diving && info.near10 >= 5 && (info.diveD < 4 || now - state.diveSince > 3500)))) { // Ult dive: fire once inside cluster or after 3.5s
+        state.lastUlt = now;
+        let fired = false;
+        if (typeof u.fire === 'function') { try { u.fire(); fired = true; } catch {} }
+        if (!fired) tapKey(input, 'r', 'KeyR', 82);
+        log(`Cast Ultimate (${info.near10} nearby${info.bossNear ? ', boss nearby' : ''})`);
+        if (cfg.ultDive && !info.bossNear) {     // After casting Ult: retreat away from cluster for 3s
+          const pp = run.player.pos, nb = info.diveFrom || [pp.x - (dir?.[0] || 0), pp.z - (dir?.[1] || 0)];
+          state.escapeFrom = { x: nb[0], z: nb[1], until: now + 3000, label: 'Retreating after Ult' };
+        }
+        state.diveSince = 0;
+      }
+
+      // --- Mega Evolution / Forma Máxima (F): transform based on cfg.formMode ---
+      // Verified in 0.11.1 source (dexmoves Ol class):
+      //   get ready() = charges>0 && !on && !player.dead && !locked; fire() transforms directly without checking ready.
+      //   Check ready ourselves and call forms.fire() directly (with KeyF fallback if obfuscated).
+      const fm = run.forms;
+      const fmReady = !!fm && (typeof fm.ready === 'boolean' ? fm.ready : (fm.charges > 0 && !fm.on && !fm.active && !run.player?.dead && !fm.locked));
+      const formBossIdx = run.boss?.alive ? run.boss.bossIndex : -1;
+      const formBossAlive = formBossIdx >= 0 && run.enemies?.alive?.[formBossIdx];
+      const inRiftField = !!(run.rifts?.inField || run.rifts?.active);
+      const lateOrCamp = (state.portalCamp || (run.stageTime || 0) >= 540 || isEndless(run)) && info.near10 >= 1;
+      const formEmergency = (hpR < 0.45 && info.near10 >= 4) || info.near10 >= Math.max(20, cfg.ultMin);
+      const formMode = cfg.formMode || 'smart';
+      const formReason = formBossAlive ? 'boss fight'
+        : formMode === 'always' && info.near10 >= 1 ? 'ready'
+        : formMode === 'smart' && inRiftField && info.near10 >= 1 ? 'rift field'
+        : formMode === 'smart' && lateOrCamp ? (state.portalCamp ? 'portal camp' : 'late wave')
+        : formMode === 'smart' && formEmergency ? (hpR < 0.45 ? 'low HP' : 'dense crowd')
+        : '';
+      if (cfg.autoForm && fmReady && now - state.lastForm > 4000 && formReason) {
+        state.lastForm = now;
+        let transformed = false;
+        if (typeof fm.fire === 'function') { try { fm.fire(); transformed = true; } catch {} }
+        if (!transformed) tapKey(input, 'f', 'KeyF', 70);
+        log(`Mega / Max Form (${formReason}, charges: ${fm.charges ?? '?'})`);
+      }
+
+      // --- Catch Pokémon: throw ball when weakened Pokémon is within 9m ---
+      // Uses live-detected throw method if available, falling back to async KeyE dispatch so obfuscation changes never break catching.
+      const tryThrow = (obj, hookKey, label) => {
+        const hookName = window.__pbHooks?.[hookKey];
+        const fn = (hookName && obj[hookName]) || obj.throwBall || obj.$303d3r;
+        const prevState = obj.state;
+        if (typeof fn === 'function') {
+          try { fn.call(obj); } catch {}
+          if (obj.state !== prevState) { log(`Threw ${label}`); return; }
+        }
+        tapKey(input, 'e', 'KeyE', 69);
+        log(`Threw ${label} (KeyE)`);
+      };
+      const cap = run.capture;
+      const capIdxNow = cap?.state === 'weakened' ? cap.index : -1;
+      const capDist = capIdxNow >= 0 && run.player?.pos && run.enemies
+        ? Math.hypot(run.enemies.x[capIdxNow] - run.player.pos.x, run.enemies.z[capIdxNow] - run.player.pos.z) : Infinity;
+      const canCapThrow = !!cap && (typeof cap.canThrow === 'function'
+        ? (() => { try { return !!cap.canThrow(); } catch { return capIdxNow >= 0 && capDist < 9.5; } })()
+        : (capIdxNow >= 0 && capDist < 9.5));
+      if (cfg.getMons && canCapThrow && now - state.lastThrow > 1000) {
+        state.lastThrow = now;
+        tryThrow(cap, 'capThrow', 'Poké Ball');
+      }
+      const al = run.allies;
+      const alIdxNow = (al?.state === 'down' || al?.state === 'downed') && typeof al.down === 'number' ? al.down : -1;
+      const alDist = alIdxNow >= 0 && run.player?.pos && run.enemies
+        ? Math.hypot(run.enemies.x[alIdxNow] - run.player.pos.x, run.enemies.z[alIdxNow] - run.player.pos.z) : Infinity;
+      const canAllyThrow = !!al && !teamFull(run) && (typeof al.canThrow === 'function'
+        ? (() => { try { return !!al.canThrow(); } catch { return alIdxNow >= 0 && alDist < 9.5; } })()
+        : (alIdxNow >= 0 && alDist < 9.5));
+      if (cfg.getMons && canAllyThrow && now - state.lastThrow > 1000) { // Skip if ally team is full; throw Friend Ball at downed Alpha
+        state.lastThrow = now;
+        tryThrow(al, 'allyThrow', 'Friend Ball');
+      }
+
+      // --- Auto Interact (E): interact when standing next to a desired object ---
+      const ia = run.interactables, near = ia?.nearest;     // nearest = object currently in E range
+      const busyForced = state.target === 'boss' || state.target === 'shrine' || state.target === 'portal'; // Rushing to summon boss or enter portal
+      const throwingNow = cfg.getMons && (canCapThrow || canAllyThrow); // Prioritize ball throw over nearby interactables
+      const useCd = state.portalEscape && near?.kind === 'portal' ? 350 : 800; // Snappier E presses when escaping via portal
+      if (!throwingNow && near && !NEEDS_STAY.has(near.kind) && !WALK_ONLY.has(near.kind) && !(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0 && now - state.lastUse > useCd) {
+        state.lastUse = now;
+        state.visited.set(near, now);            // Remember to avoid repeating the same object
+        state.session = { kind: near.kind, start: now, acted: false }; // Track who opened the modal and whether we acted
+        if (near.kind === 'boss' || near.kind === 'shrine') state.escapeFrom = { x: near.x, z: near.z, until: now + 4000 }; // Retreat after summoning boss
+        let okUse = false;
+        if (typeof ia.interact === 'function') { try { ia.interact(near); okUse = true; } catch {} }
+        if (!okUse) tapKey(input, 'e', 'KeyE', 69);
+        log('Interact: ' + cn(near.kind));
+      }
+
+      // --- Watchdog: if player hasn't moved >3m in watchMin minutes -> genuinely stuck, restart run ---
+      // 2026-12-04: moved before autoMove check so watchdog operates independently of autoMove toggle
+      const wp = run.player.pos;
+      if (state.portalCamp || !state.wdAt || Math.hypot(wp.x - state.wdX, wp.z - state.wdZ) > 3) { state.wdX = wp.x; state.wdZ = wp.z; state.wdAt = now; }
+      else if (cfg.watchdog && now - state.wdAt > cfg.watchMin * 60000) { state.wdAt = now; restartRun(run, `no movement for ${cfg.watchMin} min`); return; }
+
+      if (!cfg.autoMove) return;                 // Auto-move disabled -> do not take over movement
+      if (input.stickX || input.stickY) return;  // Gamepad/touch stick active -> yield to player
+
+      // --- Auto Dodge (Shift dash): when surrounded at point-blank ---
+      const nearBoss = info.bossD != null && info.bossD < 7;            // Boss is close
+      const dodgeCd = info.fleeing || nearBoss || info.escaping ? 1200 : 2000;  // Dash more frequently when fleeing, near boss, or retreating
+      if (cfg.autoDodge && run.player.grounded && (nearBoss || info.escaping || (info.fleeing ? info.close >= 1 : info.close >= 3 || info.danger > 4)) && now - state.lastDodge > dodgeCd) {
+        state.lastDodge = now;
+        input.pressed.add('ShiftLeft');          // Equivalent to tapping Left Shift; read by game later in the same frame
+      }
+
+      // --- Auto Jump + Anti-Stuck ---
+      let moveDir = dir;
+      const pl = run.player, pos = pl.pos;
+      if (now - state.stuckAt > 500) {           // Check displacement every 0.5s
+        const moved = Math.hypot(pos.x - state.stuckX, pos.z - state.stuckZ);
+        state.stuckFor = dir && moved < 0.4 ? state.stuckFor + 0.5 : 0; // Trying to move with negligible displacement -> stuck
+        state.stuckX = pos.x; state.stuckZ = pos.z; state.stuckAt = now;
+        const limE = run.terrain?.walkLim || 1e9;
+        const atEdge = Math.abs(pos.x) > 0.88 * limE || Math.abs(pos.z) > 0.88 * limE;   // At map edge
+        if (atEdge && state.stuckFor >= 1 && dir) {  // Stuck at map edge for 1s: break out inward
+          const b = breakoutDir(run);
+          state.sidestep = { x: b[0], z: b[1], until: now + 2500 };
+          state.stuckFor = 0; log('Trapped at edge, breaking out');
+          if (cfg.autoDodge && pl.grounded && now - state.lastDodge > 800) { state.lastDodge = now; input.pressed.add('ShiftLeft'); } // Dash out
+        } else if (state.stuckFor >= 2 && dir) { // Stuck mid-map for 2s despite jumping: sidestep left/right for 1.2s
+          const s = Math.random() < 0.5 ? 1 : -1;
+          state.sidestep = { x: -dir[1] * s, z: dir[0] * s, until: now + 1200 };
+          state.stuckFor = 0; log('Stuck on obstacle, sidestepping');
+        }
+      }
+      if (state.sidestep && now < state.sidestep.until) moveDir = [state.sidestep.x, state.sidestep.z];
+      const stuck = state.stuckFor >= 0.5;
+      if (cfg.autoJump && moveDir && (cfg.jumpMode === 'always' || stuck)) {
+        if (pl.grounded) input.pressed.add('Space');                                 // Grounded: jump
+        else if (stuck && pl.jumpsLeft > 0 && pl.vel?.y < 0) input.pressed.add('Space'); // Stuck & falling: double-jump
+        if (stuck && !pl.grounded && (pl.floats || pl.types?.includes?.('flying')) && !input.keys.has('Space')) {
+          input.keys.add('Space'); state.holdSpace = true;                           // Flying/floating Pokémon: hold Space to glide onto ledges
+        }
+      }
+
+      if (!moveDir) return;
+      dir = moveDir;
+      const yaw = run.camYaw || 0;               // Camera horizontal yaw; movement input is camera-relative
+      // In-game basis: forward = (-sin yaw, -cos yaw), right = (cos yaw, -sin yaw)
+      const fwd = dir[0] * -Math.sin(yaw) + dir[1] * -Math.cos(yaw);
+      const right = dir[0] * Math.cos(yaw) + dir[1] * -Math.sin(yaw);
+      input.stickX = right; input.stickY = fwd;  // Write virtual stick; keyboard arrows/WASD override it
+    } catch (e) {
+      // Never crash the game; record a throttled error fingerprint and log it to the panel so breakage after updates is visible
+      try {
+        const tNow = performance.now();
+        if (tNow - (state.lastErrLog || 0) > 30000) {
+          state.lastErrLog = tNow;
+          state.lastError = String(e?.message || e).slice(0, 120);
+          log('Err: ' + state.lastError.slice(0, 60));
+        }
+      } catch {}
+    }
+  }
+

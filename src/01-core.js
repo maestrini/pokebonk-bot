@@ -1,0 +1,185 @@
+// PokéBonk bot script (page-side). Injected into the game page by launcher.mjs.
+// Runs only in offline / unranked solo runs; automatically pauses in ranked, co-op, or duel matches (cannot be disabled).
+(() => {                                         // IIFE: keep all variables in a private scope without polluting the game
+  if (window.__pbBot && !window.__pbReload) return; // Skip if already injected (e.g. page reload or repeated launcher run)
+  if (window.__pbBot?.stop) window.__pbBot.stop(); // Hot-reload (when window.__pbReload = true): stop previous instance first
+  window.__pbReload = false;
+  const timers = [], keyHandlers = [];          // Timers and hotkey listeners created by this instance; cleared in stop()
+  const every = (f, ms) => timers.push(setInterval(f, ms));
+
+  // ==================== Settings ====================
+  const SETTINGS_KEY = 'pbBot.settings.v4';      // localStorage key for persisted settings
+  const RUN_HIST_KEY = 'pbBot.runHistory.v1';    // localStorage key for rolling run history & Dust/hr telemetry
+  const defaults = {                             // Default values for all toggles and parameters
+    autoMove: true,       // Auto-movement (master toggle for looting and dodging)
+    autoDodge: true,      // Auto-dash (Shift) to escape when surrounded
+    autoJump: true,       // Auto-jump (Space) to avoid getting stuck on ledges/walls
+    jumpMode: 'always',   // always = jump continuously | stuck = jump only when stuck
+    autoUlt: true,        // Auto-cast Ultimate (R): hold until enough enemies are nearby
+    autoForm: true,       // Auto-cast Mega Evolution / Forma Máxima (F) when charged
+    formMode: 'smart',    // smart (Boss + End/Swarm/Rift/Low HP) | boss (Boss only) | always (Whenever ready)
+    rifts: true,          // Rift automation (2026-12-03): open tear / fused rift at 3 incense / walk to entrance and press E
+    saveIncense3: true,   // Save up to 3 incense before opening a Fused Rift (instead of spending at 1-2 incense)
+    ultMin: 12,           // Minimum enemies within 10m required to cast Ultimate
+    iaBoost: 2,           // Global weight multiplier for map interactables (higher = prefer interactables over stray coins/XP)
+    clearMob: true,       // Prioritize clearing crowds when surrounded by many enemies (orbit outer edge)
+    clearMin: 30,         // Minimum enemies within 15m to count as a crowd
+    restartOnCatch: false, // Auto-restart the run after catching a Pokémon with a Poké Ball
+    ultDive: true,        // When Ultimate is ready, dive into the densest enemy cluster, cast, then retreat
+    hunt: true,           // Actively hunt high-value Pokémon: capture targets, shinies, treasure, elites, bosses
+    fight: true,          // Fight enemies to level up: approach and orbit nearby enemies
+    fightW: 3,            // Fighting priority weight (relative to looting; higher = prefer combat; adjustable in panel)
+    fightDist: 5,         // Preferred distance (m) to maintain while fighting
+    xpW: 2,               // XP orb priority weight (0 = don't chase XP, only collect passively; adjustable in panel)
+    autoPick: true,       // Auto-pick level-up cards
+    autoItem: true,       // Auto-pick Poké Ball / item choices
+    autoBless: true,      // Auto-pick altar blessings
+    autoModal: true,      // Auto-pick first option on other card modals stuck for >3s
+    prefer: 'farm',       // Card strategy: farm (rewards) | rarity | moves | stats
+    goalMode: 'auto',     // Smart Goal / Build Synergy: auto | heal | gold | fusion | catch | clear | runs | off
+    leagueTarget: null,   // Tuned League challenge target { name, reqText, partner, tags, types, oneRun }
+    usePlan: true,        // Prioritize cards and items in your Build Plan
+    prioStats: [],        // Custom priority stats (e.g. ['luck', 'xpGain']): boosted on level-up, items, blessings, and shop
+    allowCurse: false,    // Allow difficulty/curse/enemy-count stats without applying the -2000 penalty
+    autoReroll: true,     // Auto-reroll when all 3 level-up cards are junk
+    keepReroll: 0,        // Number of rerolls to keep in reserve
+    autoBanish: true,     // Auto-banish recurring junk cards
+    keepBanish: 1,        // Number of banishes to keep in reserve
+    flee: true,           // Survival protection: drop everything at low HP, flee + look for healing
+    fleeHp: 30,           // HP percentage threshold to start fleeing
+    watchdog: true,       // AFK watchdog: auto-restart run if stuck or modal won't close
+    watchMin: 2,          // Minutes stuck before triggering watchdog restart
+    getMeta: true,        // Meta resources (Bonk tokens, quest leads)
+    getMons: true,        // Pokémon: catch weakened wild Pokémon
+    freeCage: true,       // Pokémon: pay to free caged Pokémon (when gold is sufficient)
+    getLoot: true,        // Ground pickups: coins, XP, items, TMs
+    openFree: true,       // Free Poké Balls / Great Balls
+    openPaid: true,       // Paid Poké Balls (when gold is sufficient; lower priority than free)
+    useMisc: true,        // Other safe interactables: Magnemite, berries, rocks, Snorlax, altars, challenge altars
+    risky: true,          // Risky interactables: cursed altar/ball, Rhydon (higher difficulty for rewards)
+    usePurpleAltars: false, // Purple (Epic) / Golden / Gengar altars (high difficulty, high reward)
+    useNpc: true,         // All other NPCs: shop, Ditto, Hypno, Porygon, fossil, dojo, nest, Bill (simple modal handling)
+    shopMultiBuy: true,   // Buy multiple affordable items per Meowth Shop visit (skips blocked curse items)
+    slotsMode: 'off',     // Slot machine (Casino Rocket): off | single | x10 | max (all-in)
+    bossAt3: true,        // Auto-summon stage boss when remaining time reaches bossAtMin
+    bossAtMin: 4,         // Minutes remaining in zone when boss summoning begins (10 = immediately, 4 = default)
+    bossSeals: 3,         // Number of Challenge Seals to awaken boss with (0, 1, 2, or 3)
+    portal: true,         // Enter portal once available
+    stayAtPortal: false,  // Stay in the map as long as possible: camp at portal after clearing until HP <= portalLeaveHp%
+    portalLeaveHp: 40,    // HP % threshold to stop camping and immediately enter the portal
+    enterOvertime: false, // Enter Overtime after Sanctuary boss instead of leaving/ending the run
+    autoRestart: false,   // Auto-start next run after run ends
+    autoDifficulty: true, // Auto-select highest unlocked difficulty (Normal/Hard/Nightmare) on main menu auto-start
+    restartDelay: 5,      // Seconds to wait before auto-restarting
+    maxRuns: 0,           // Max auto-runs (0 = unlimited)
+    collapsed: false,     // Whether panel is collapsed
+    secClosed: {},        // Persisted collapsed state per UI section title
+    leagueOpen: false,    // Whether the separate menu-only League Planner dropdown is expanded
+    leagueTab: 'league', // Active top tab: league | dust | builds | lab
+    leagueView: 'roadmap', // Active sub-view in League tab: roadmap | recommend | byMon | doable | catches | blocked
+    leagueDetail: false,  // false = Summary view, true = Full Detail view across all League lists
+    leagueDustCombo: true, // Optional: cross-score League & Dust runs for double-dipping synergy
+    autoRotateStuck: true, // Optional: auto-rotate Auto-Run to #2 Alt after 3 zero-progress runs
+    autoWanted: false,    // Optional: auto-click "Look for it" (Wanted Pokémon) in League before Catch/Shiny Auto-Runs
+    inRunCriteriaDraft: true, // Optional: boost in-run card/item drafting for active challenge criteria tags & types
+    dustSort: 'value',    // Active sort in Dust tab: value | dust | progress | byMon | muted
+    dustStrategy: 'value', // Stardust Auto-Run priority: value | dust | progress | combo
+    dustSkipOneRun: false, // Exclude tough One-Run achievements from Stardust Grind & Auto-Run
+    dustOnlyDoable: false, // Hide blocked achievements in Dust browser
+    mutedAchs: [],        // Normalized keys of muted achievements (ignored by Dust Grind & Auto-Run)
+    labFilter: 'all',     // Active filter in Lab tab: all | build | avail | maxed
+    leagueMon: '',        // Selected unlocked Pokémon in "By Pokémon" view
+    leagueGoal: { kind: 'all_league', key: '', label: 'Complete The League' }, // Active long-term target (unlock_mon | shiny_mon | all_league | all_shinies | custom)
+    pinnedTargets: [],    // User-pinned quick-switch targets [{ kind, key, label }]
+    goalQueue: [],        // Multi-goal playlist [{ mode: 'build'|'league'|'stardust', label, goal?, monKey?, planId? }]
+    autoPlan: null,       // Autonomous planner loop: null | 'league' | 'stardust' | 'build' (play Classic -> menu -> recompute -> repeat)
+    autoClaimAch: true,   // Auto-claim completed achievements (on Achievements screen & between Auto-Runs)
+    autoLab: false,       // Optional: auto-buy Lab upgrades between Auto-Runs
+    labMode: 'build_roi', // Lab buy strategy: build_only | build_roi | roi | cheapest
+    targetBuild: '',      // Legacy/fallback Build Plan key
+    targetBuildMon: '',   // Selected Pokémon key for Complete Build mode ('' = Auto: active/Auto-Run Pokémon)
+    targetBuildPlan: '',  // Selected Plan key within that Pokémon ('' = Use Pokémon's in-game Selected Plan)
+    x: null, y: null,     // Saved panel position after dragging
+    leagueX: null, leagueY: null, // Saved position of the separate League Planner dropdown
+  };
+  let cfg = { ...defaults };                     // Active config initialized from defaults
+  try { Object.assign(cfg, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch {} // Load saved settings over defaults
+  cfg.autoPlan = null;                           // Must be explicitly reactivated on startup (never auto-launches or auto-scans on launch)
+  cfg.autoRestart = false;                       // Must be explicitly reactivated on startup
+  if (cfg.xpW === 4 && !cfg.xpWSet) cfg.xpW = 2;
+  if (cfg.fightW === 6 && !cfg.fightWSet) cfg.fightW = 3;  // Migrate old defaults (fightW 6->3, xpW 4->2) unless user customized them
+  // Migrate legacy tab/view names cleanly
+  if (cfg.leagueTab === 'target') { cfg.leagueTab = 'league'; if (!cfg.leagueView || cfg.leagueView === 'recommend') cfg.leagueView = 'roadmap'; }
+  else if (cfg.leagueTab === 'runs') { cfg.leagueTab = 'league'; if (!cfg.leagueView || cfg.leagueView === 'roadmap') cfg.leagueView = 'recommend'; }
+  else if (cfg.leagueTab === 'build') { cfg.leagueTab = 'builds'; }
+  const save = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(cfg)); } catch {} }; // Persist settings to localStorage
+
+  const state = {                                // Runtime state (displayed by panel)
+    altar: null,               // Currently charging altar { o, since, best, bestAt }
+    altarBan: new WeakMap(),   // Failed altar -> timestamp until which to ignore it
+    allowed: false,            // Whether the bot is allowed to run in the current match
+    reason: 'Waiting for run to start...', // Panel status text
+    lastFrame: 0,              // Timestamp of last game frame received
+    run: null,                 // Most recent run object
+    runAllowed: false,         // Whether the most recent run was allowed (auto-restart only fires after allowed runs)
+    runsDone: 0,               // Auto-farmed runs completed since launch
+    totalKills: 0,             // Cumulative kills across completed runs
+    restartAt: 0,              // Timestamp of last auto-click on "Play Again"
+    restartTimer: null,        // Timer waiting to start the next run
+    lastUse: 0, lastDodge: 0, lastUlt: 0, lastThrow: 0, lastForm: 0, // Cooldown timestamps per action
+    target: '',                // Current target label (shown in panel)
+    modalEl: null,             // Modal element currently being handled
+    modalSeen: 0,              // Timestamp when this modal was first seen
+    modalStep: 0,              // Handling step: 0 = untouched / 1 = selected once / 2 = closing
+    modalOurs: false,          // Whether this modal was opened by the bot (only auto-closes bot-opened modals)
+    session: null,             // Last bot interaction: { kind, start, acted }
+    oursGoneAt: 0,             // Timestamp when the previous bot-opened modal disappeared
+    exitTry: 0,                // Last time we attempted to close the modal
+    visited: new WeakMap(),    // Already-interacted objects -> timestamp (avoid repeating the same object)
+    stuckX: 0, stuckZ: 0, stuckAt: 0, // Stuck detection: last recorded position and time
+    stuckFor: 0,               // Consecutive seconds stuck
+    sidestep: null,            // Temporary detour direction when stuck { x, z, until }
+    holdSpace: false,          // Whether the bot is holding Space (for gliding); only releases its own hold
+    log: [],                   // Recent action log shown at bottom of panel
+  };
+  const log = (msg) => { state.log.unshift(new Date().toLocaleTimeString() + ' ' + msg); state.log.length = Math.min(state.log.length, 6); }; // Append action log entry (keep latest 6)
+
+  // Dispatch a synthetic key tap asynchronously so it enters input.pressed before the next frame's update loop
+  // (also adds to input.pressed immediately if provided, covering handlers that run later in the same frame).
+  function tapKey(input, key, code, keyCode) {
+    try { input?.pressed?.add?.(code); } catch {}
+    setTimeout(() => {
+      try {
+        const target = document.getElementById('game') || document.querySelector('canvas') || window;
+        const make = (type) => {
+          const ev = new KeyboardEvent(type, { key, code, bubbles: true, cancelable: true, composed: true });
+          try {
+            Object.defineProperty(ev, 'keyCode', { get: () => keyCode });
+            Object.defineProperty(ev, 'which', { get: () => keyCode });
+          } catch {}
+          return ev;
+        };
+        target.dispatchEvent(make('keydown'));
+        setTimeout(() => { try { target.dispatchEvent(make('keyup')); } catch {} }, 80);
+      } catch {}
+    }, 0);
+  }
+
+  // ==================== [Online / Ranked Mode Check] (always on, cannot be disabled) ====================
+  // Returns [allowed, statusText].
+  // Data source: run.meta.ticket — the "run ticket" returned by POST /runs at run start:
+  //   ticket.offline = true  -> unable to reach server, playing offline (untracked/unranked)
+  //   ticket.id empty        -> same as above, no server-side run
+  //   ticket.ranked          -> server flag indicating whether the run counts for leaderboards
+  // All automated features (movement, looting, interactions, catching, boss, portals, cards, items, blessings, modals, auto-restart) pass through here first.
+  function checkAllowed(run) {
+    const t = run?.meta?.ticket;                               // Read run ticket
+    if (!t) return [true, 'No run info'];                      // Missing ticket -> conservative status
+    if (run.coop) return [true, 'Co-op match'];                // Multiplayer co-op
+    if (run.duel) return [true, 'Duel match'];                 // Duel mode
+    if (t.offline || !t.id) return [true, 'Offline run, active']; // Offline run -> allowed
+    if (t.ranked === false) return [true, 'Unranked run, active']; // Server explicitly marked unranked -> allowed
+    return [true, 'Ranked match, paused'];                     // Everything else (ranked) -> paused
+  }
+  // ======================================================================================================
+

@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, basename } from 'node:path';
 import { createInterface } from 'node:readline/promises';
+import { assembleBot } from './build.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = 9333;
@@ -86,7 +87,7 @@ async function findExe() {
   console.log('Game path:', p);
   return p;
 }
-const BOT = readFileSync(join(here, 'bot.js'), 'utf8');
+const BOT = assembleBot(here);
 
 // Hook points: match game source via regex, placing breakpoints at the start or end of each match.
 // cond(m, src) builds a conditional expression that invokes bot.js inside the game function and returns false so the game never actually pauses.
