@@ -5155,7 +5155,8 @@
     let dustQuery = '';
     let labQuery = '';
     let buildSheetCat = 'all';                   // all | move | vitamin | fusion | item | relic | missing
-    let pickerKind = cfg.leagueGoal?.kind || 'all_league';
+    const normPickerKind = (k) => (k === 'all_league' || k === 'all_shinies') ? k : 'custom';
+    let pickerKind = cfg.leagueGoal?.kind ? normPickerKind(cfg.leagueGoal.kind) : 'all_league';
     let clearArmUntil = 0;                       // 2-click confirmation timestamp for Clear button
     let tlExpanded = false;                      // Whether League Roadmap timeline shows all steps
 
@@ -6784,7 +6785,7 @@
     const matchesQ = (...parts) => !query || parts.join(' ').toLowerCase().includes(query);
     const progBar = (m) => m.max > 0 ? `<div class="lprog"><i style="width:${Math.min(100, Math.round((m.cur / m.max) * 100))}%"></i></div>` : '';
     const isTuned = (nm) => !!cfg.leagueTarget && cfg.leagueTarget.name === nm;
-    const setGoal = (goal) => { cfg.leagueGoal = goal; pickerKind = goal.kind; save(); if (cfg.autoPlan === 'league') recomputeAutoPlan(); else render(); };
+    const setGoal = (goal) => { cfg.leagueGoal = goal; pickerKind = normPickerKind(goal.kind); save(); if (cfg.autoPlan === 'league') recomputeAutoPlan(); else render(); };
     const pinGoal = (goal) => {
       const list = Array.isArray(cfg.pinnedTargets) ? [...cfg.pinnedTargets] : [];
       if (!list.some((x) => x.kind === goal.kind && x.key === goal.key && x.label === goal.label)) {
@@ -7041,11 +7042,12 @@
           }
 
           const box = document.createElement('div'); box.className = 'lcard';
-          const kinds = [['unlock_mon', 'Unlock'], ['shiny_mon', 'Shiny ✨'], ['all_league', '100% League'], ['all_shinies', 'All Shinies'], ['custom', 'Custom']];
-          box.innerHTML = `<div class="lpills" id="pbl-k"></div><div class="lrow" id="pbl-pick-row"></div>`;
+          const kinds = [['all_league', '🏆 100% League'], ['all_shinies', '✨ All Shinies'], ['custom', '🎯 Custom']];
+          const activePick = normPickerKind(pickerKind);
+          box.innerHTML = `<div class="lrow" style="justify-content:space-between"><div class="lpills" id="pbl-k"></div>${activePick !== 'custom' ? `<button type="button" class="lbtn sm" id="pbl-pin" title="Pin current goal">+Pin</button>` : ''}</div><div class="lrow" id="pbl-pick-row" style="${activePick === 'custom' ? '' : 'display:none'}"></div>`;
           const kBar = box.querySelector('#pbl-k');
           kinds.forEach(([k, lbl]) => {
-            const kb = document.createElement('button'); kb.type = 'button'; kb.className = 'lpill' + (pickerKind === k ? ' on' : '');
+            const kb = document.createElement('button'); kb.type = 'button'; kb.className = 'lpill' + (activePick === k ? ' on' : '');
             kb.textContent = lbl;
             kb.onclick = () => {
               pickerKind = k;
@@ -7056,30 +7058,19 @@
             kBar.appendChild(kb);
           });
           const pickRow = box.querySelector('#pbl-pick-row');
-          if (pickerKind === 'shiny_mon' || pickerKind === 'unlock_mon') {
-            const pool = pickerKind === 'unlock_mon' ? data.allMons.filter((m) => !m.unlocked) : data.allMons;
-            const opts = pool.map((m) => {
-              const ic = m.shiny ? '✨' : m.unlocked ? '✓' : m.eligible ? '⚡' : '🔒';
-              return `<option value="${escHtml(normId(m.id || m.name))}">${ic} ${escHtml(m.name)}</option>`;
-            }).join('');
-            pickRow.innerHTML = `<select id="pbl-target-mon">${opts || '<option value="">Scan League first…</option>'}</select>` +
-              `<button type="button" class="lbtn sm pri" id="pbl-set">Set</button>` +
-              `<button type="button" class="lbtn sm" id="pbl-pin" title="Pin target">+Pin</button>`;
-            const sel = pickRow.querySelector('#pbl-target-mon');
-            if (cfg.leagueGoal?.key && [...sel.options].some((o) => o.value === cfg.leagueGoal.key)) sel.value = cfg.leagueGoal.key;
-            const makeMonGoal = () => {
-              const k = sel.value; if (!k) return null;
-              const nm = data.byKey.get(k)?.mon.name || titleCase(k);
-              return { kind: pickerKind, key: k, label: pickerKind === 'shiny_mon' ? `✨ ${nm}` : `🔓 ${nm}` };
-            };
-            sel.onchange = () => { const g = makeMonGoal(); if (g) setGoal(g); };
-            pickRow.querySelector('#pbl-set').onclick = () => { const g = makeMonGoal(); if (g) setGoal(g); };
-            pickRow.querySelector('#pbl-pin').onclick = () => { const g = makeMonGoal(); if (g) { pinGoal(g); setGoal(g); } };
-          } else if (pickerKind === 'custom') {
-            pickRow.innerHTML = `<input type="text" class="lsearch" id="pbl-custom" placeholder="e.g. Shiny Mew, Heal 7000, Rocky Desert Hard">` +
-              `<button type="button" class="lbtn sm pri" id="pbl-set">Set</button><button type="button" class="lbtn sm" id="pbl-pin">+Pin</button>`;
+          if (activePick === 'custom') {
+            const monSug = data.allMons
+              .filter((m) => m.name && !/^\?/.test(m.name))
+              .slice(0, 260)
+              .map((m) => `<option value="${escHtml(m.name)}"></option><option value="Shiny ${escHtml(m.name)}"></option>`)
+              .join('');
+            pickRow.innerHTML = `<input type="text" class="lsearch" id="pbl-custom" list="pbl-custom-list" placeholder="Pokémon, Shiny <Mon>, or goal (e.g. Heal 7000)">` +
+              `<datalist id="pbl-custom-list">${monSug}</datalist>` +
+              `<button type="button" class="lbtn sm pri" id="pbl-set">Set</button><button type="button" class="lbtn sm" id="pbl-pin" title="Pin target">+Pin</button>`;
             const inp = pickRow.querySelector('#pbl-custom');
             if (cfg.leagueGoal?.kind === 'custom') inp.value = cfg.leagueGoal.label || '';
+            else if (cfg.leagueGoal?.kind === 'shiny_mon') inp.value = `Shiny ${String(cfg.leagueGoal.label || '').replace(/^✨\s*/, '')}`;
+            else if (cfg.leagueGoal?.kind === 'unlock_mon') inp.value = String(cfg.leagueGoal.label || '').replace(/^🔓\s*/, '');
             const parseCustom = () => {
               const raw = (inp.value || '').trim(); if (!raw) return null;
               const sm = /^shiny\s+(.+)$/i.exec(raw);
@@ -7097,8 +7088,8 @@
             pickRow.querySelector('#pbl-pin').onclick = () => { const g = parseCustom(); if (g) { pinGoal(g); setGoal(g); } };
             inp.onkeydown = (ev) => { if (ev.key === 'Enter') { const g = parseCustom(); if (g) setGoal(g); } };
           } else {
-            pickRow.innerHTML = `<span class="lsub" style="flex:1">Active: <b>${escHtml(cfg.leagueGoal?.label || '100% League')}</b></span><button type="button" class="lbtn sm" id="pbl-pin">+Pin</button>`;
-            pickRow.querySelector('#pbl-pin').onclick = () => { pinGoal(cfg.leagueGoal || { kind: pickerKind, key: '', label: pickerKind === 'all_shinies' ? 'All Shinies' : '100% League' }); render(); };
+            const pinBtn = box.querySelector('#pbl-pin');
+            if (pinBtn) pinBtn.onclick = () => { pinGoal(cfg.leagueGoal || { kind: activePick, key: '', label: activePick === 'all_shinies' ? 'All Shinies' : '100% League' }); render(); };
           }
           wrap.appendChild(box);
 
