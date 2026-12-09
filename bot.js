@@ -801,6 +801,9 @@
         state.billUsedStage = -1;
         state.exploredStage = -1;
         state.exploredCells = new Set();
+        state.runStarterSpecies = String(run.player?.starter || run.player?.baseSpecies || run.player?.species || run.player?.name || run.player?.id || '');
+        state.lastGuideSpecies = '';
+        try { state.syncActiveBuildItems?.(state.runStarterSpecies, true); } catch {}
         state.altar = null;
         state.wantRift = null;
         state.escapeFrom = null;
@@ -2557,92 +2560,97 @@
       if (bGuide) {
         if (inRun && run && run.player) {
           const sp = String(run.player.species || run.player.name || run.player.id || '');
-          if (state.syncActiveBuildItems && state.lastGuideSpecies !== sp) {
-            state.lastGuideSpecies = sp;
-            try { state.syncActiveBuildItems(sp); } catch {}
+          const guideSig = `${state.runStarterSpecies || ''}|${sp}`;
+          if (state.syncActiveBuildItems && state.lastGuideSpecies !== guideSig) {
+            state.lastGuideSpecies = guideSig;
+            try { state.syncActiveBuildItems(sp, true); } catch {}
           }
-          const fp = getFusionPlan(run);
           const bld = state.activeBuildObj;
-          const bldItems = bld ? dedupeBuildItems(bld.items) : [];
-          const escB = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-          const eqMoveKeys = new Set(fp.moves.map((x) => x.key));
-          const planMoves = bldItems.filter((it) => it.kind === 'move').sort((a, b) => (b.forFusion ? 1 : 0) - (a.forFusion ? 1 : 0));
-          const missingMoves = planMoves.filter((it) => !eqMoveKeys.has(it.key));
-          const missingFusionMoves = missingMoves.filter((it) => it.forFusion);
-          const planFusions = bldItems.filter((it) => it.kind === 'fusion');
-          const planGear = bldItems.filter((it) => it.kind === 'item' || it.kind === 'relic' || it.kind === 'vitamin');
-          const emptySlots = Math.max(0, fp.slots - fp.moves.length);
-          const fmtT = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-          // Compute Bill distance & compass direction if visible on map
-          let billHint = '';
-          if (fp.billOnMap && run.player.pos) {
-            const bdx = fp.billOnMap.x - run.player.pos.x, bdz = fp.billOnMap.z - run.player.pos.z;
-            const bd = Math.round(Math.hypot(bdx, bdz));
-            const dirs = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
-            const dirLbl = dirs[Math.round(Math.atan2(bdz, bdx) / (Math.PI / 4) + 8) % 8];
-            billHint = ` · Bill ${bd}m ${dirLbl}`;
-          } else if (fp.billUsedHere) {
-            billHint = ' · Bill used here';
+          if (!bld) {
+            bGuide.style.display = 'none';
           } else {
-            billHint = ' · Explore for Bill';
+            const fp = getFusionPlan(run);
+            const bldItems = dedupeBuildItems(bld.items);
+            const escB = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            const eqMoveKeys = new Set(fp.moves.map((x) => x.key));
+            const planMoves = bldItems.filter((it) => it.kind === 'move').sort((a, b) => (b.forFusion ? 1 : 0) - (a.forFusion ? 1 : 0));
+            const missingMoves = planMoves.filter((it) => !eqMoveKeys.has(it.key));
+            const missingFusionMoves = missingMoves.filter((it) => it.forFusion);
+            const planFusions = bldItems.filter((it) => it.kind === 'fusion');
+            const planGear = bldItems.filter((it) => it.kind === 'item' || it.kind === 'relic' || it.kind === 'vitamin');
+            const emptySlots = Math.max(0, fp.slots - fp.moves.length);
+            const fmtT = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+            // Compute Bill distance & compass direction if visible on map
+            let billHint = '';
+            if (fp.billOnMap && run.player.pos) {
+              const bdx = fp.billOnMap.x - run.player.pos.x, bdz = fp.billOnMap.z - run.player.pos.z;
+              const bd = Math.round(Math.hypot(bdx, bdz));
+              const dirs = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
+              const dirLbl = dirs[Math.round(Math.atan2(bdz, bdx) / (Math.PI / 4) + 8) % 8];
+              billHint = ` · Bill ${bd}m ${dirLbl}`;
+            } else if (fp.billUsedHere) {
+              billHint = ' · Bill used here';
+            } else {
+              billHint = ' · Explore for Bill';
+            }
+            let actCls = 'bg-act';
+            let actMsg = '';
+            if (fp.canFuseNow) {
+              actCls = 'bg-act ready';
+              const pairTxt = fp.ready.slice(0, 2).map((x) => x.name).join(' + ');
+              actMsg = `⚡ Fuse Now: ${pairTxt}${billHint}`;
+            } else if (emptySlots > 0 && missingMoves.length) {
+              const topPicks = (missingFusionMoves.length ? missingFusionMoves : missingMoves).slice(0, 3).map((x) => (x.forFusion ? `★${x.name}` : x.name)).join(', ');
+              actMsg = `➕ Pick Move (${emptySlots} open): ${topPicks}`;
+            } else if (fp.needsLeveling && fp.under8.length) {
+              const needTxt = fp.under8.slice(0, 2).map((x) => `${x.name} (${x.level}/8)`).join(' & ');
+              const urgTxt = cfg.fuseBeforeLeave ? ` · Urgency ${Math.round(fp.urgency * 100)}% (${fmtT(fp.timeLeft)})` : '';
+              actMsg = `🔼 Level for Fusion: ${needTxt}${urgTxt}`;
+            } else if (fp.fused.length) {
+              const dom = state.lastBuild?.dominant || 'mixed';
+              actMsg = `✓ ${fp.fused.length} Fused · Scale ${dom} & planned gear`;
+            } else {
+              actMsg = `Pick moves toward Lv 8 to unlock Bill's Fusion`;
+            }
+            const eqPills = fp.moves.map((x) => {
+              const cls = x.isFused ? 'bg-pill fus' : x.level >= 8 ? 'bg-pill ok' : x.isFusionIng || x.isPlanned ? 'bg-pill plan' : 'bg-pill';
+              const tag = x.isFused ? '⚡' : x.level >= 8 ? '✓' : x.isFusionIng ? '★' : '';
+              return `<span class="${cls}">${tag}${escB(x.name)} Lv${x.level}</span>`;
+            }).join('');
+            const pickNextHtml = missingMoves.length
+              ? `<div class="bg-lbl">Pick Moves for Combos (${planMoves.length - missingMoves.length}/${planMoves.length}):</div><div class="bg-row">${missingMoves.slice(0, 6).map((x) => `<span class="bg-pill ${x.forFusion ? 'plan' : ''}">${x.forFusion ? '★ ' : ''}${escB(x.name)}</span>`).join('')}</div>`
+              : '';
+            const fusionsHtml = planFusions.length
+              ? `<div class="bg-lbl">Target Fusions:</div><div class="bg-row">${planFusions.slice(0, 4).map((x) => `<span class="bg-pill fus">🔮 ${escB(x.name)}</span>`).join('')}</div>`
+              : '';
+            const gearHtml = planGear.length
+              ? `<div class="bg-lbl">Plan Gear (${planGear.length}):</div><div class="bg-row">${planGear.slice(0, 6).map((x) => `<span class="bg-pill">${escB(x.name)}</span>`).join('')}${planGear.length > 6 ? `<span class="bg-pill">+${planGear.length - 6}</span>` : ''}</div>`
+              : '';
+            const urgBar = (cfg.fuseBeforeLeave && fp.urgency > 0)
+              ? `<div class="bg-bar" title="Pre-exit fusion urgency: ${Math.round(fp.urgency * 100)}%"><i style="width:${Math.round(fp.urgency * 100)}%"></i></div>`
+              : '';
+            const open = cfg.buildGuideOpen !== false;
+            bGuide.className = 'bguide' + (open ? '' : ' closed');
+            const ttl = `🧭 ${escB(bld.partner || sp)} · ${escB(bld.name)}`;
+            const nextGuideHtml = `<div class="bg-hd" id="pb-bg-tog"><span>${ttl}</span><i>${open ? '▾' : '▸'}</i></div>`
+              + `<div class="bg-body"><div class="${actCls}">${escB(actMsg)}</div>${urgBar}`
+              + (eqPills ? `<div class="bg-lbl">Equipped Moves (${fp.moves.length}/${fp.slots}):</div><div class="bg-row">${eqPills}</div>` : '')
+              + pickNextHtml + fusionsHtml + gearHtml + `</div>`;
+            if (bGuide.__lastHtml !== nextGuideHtml) {
+              bGuide.__lastHtml = nextGuideHtml;
+              bGuide.innerHTML = nextGuideHtml;
+              const bgTog = bGuide.querySelector('#pb-bg-tog');
+              if (bgTog) bgTog.onclick = () => {
+                cfg.buildGuideOpen = !(cfg.buildGuideOpen !== false);
+                save();
+                bGuide.classList.toggle('closed', !cfg.buildGuideOpen);
+                const ic = bgTog.querySelector('i');
+                if (ic) ic.textContent = cfg.buildGuideOpen ? '▾' : '▸';
+                bGuide.__lastHtml = '';
+              };
+            }
+            bGuide.style.display = 'block';
           }
-          let actCls = 'bg-act';
-          let actMsg = '';
-          if (fp.canFuseNow) {
-            actCls = 'bg-act ready';
-            const pairTxt = fp.ready.slice(0, 2).map((x) => x.name).join(' + ');
-            actMsg = `⚡ Fuse Now: ${pairTxt}${billHint}`;
-          } else if (emptySlots > 0 && missingMoves.length) {
-            const topPicks = (missingFusionMoves.length ? missingFusionMoves : missingMoves).slice(0, 3).map((x) => (x.forFusion ? `★${x.name}` : x.name)).join(', ');
-            actMsg = `➕ Pick Move (${emptySlots} open): ${topPicks}`;
-          } else if (fp.needsLeveling && fp.under8.length) {
-            const needTxt = fp.under8.slice(0, 2).map((x) => `${x.name} (${x.level}/8)`).join(' & ');
-            const urgTxt = cfg.fuseBeforeLeave ? ` · Urgency ${Math.round(fp.urgency * 100)}% (${fmtT(fp.timeLeft)})` : '';
-            actMsg = `🔼 Level for Fusion: ${needTxt}${urgTxt}`;
-          } else if (fp.fused.length) {
-            const dom = state.lastBuild?.dominant || 'mixed';
-            actMsg = `✓ ${fp.fused.length} Fused · Scale ${dom} & planned gear`;
-          } else {
-            actMsg = `Pick moves toward Lv 8 to unlock Bill's Fusion`;
-          }
-          const eqPills = fp.moves.map((x) => {
-            const cls = x.isFused ? 'bg-pill fus' : x.level >= 8 ? 'bg-pill ok' : x.isFusionIng || x.isPlanned ? 'bg-pill plan' : 'bg-pill';
-            const tag = x.isFused ? '⚡' : x.level >= 8 ? '✓' : x.isFusionIng ? '★' : '';
-            return `<span class="${cls}">${tag}${escB(x.name)} Lv${x.level}</span>`;
-          }).join('');
-          const pickNextHtml = missingMoves.length
-            ? `<div class="bg-lbl">Pick Moves for Combos (${planMoves.length - missingMoves.length}/${planMoves.length}):</div><div class="bg-row">${missingMoves.slice(0, 6).map((x) => `<span class="bg-pill ${x.forFusion ? 'plan' : ''}">${x.forFusion ? '★ ' : ''}${escB(x.name)}</span>`).join('')}</div>`
-            : '';
-          const fusionsHtml = planFusions.length
-            ? `<div class="bg-lbl">Target Fusions:</div><div class="bg-row">${planFusions.slice(0, 4).map((x) => `<span class="bg-pill fus">🔮 ${escB(x.name)}</span>`).join('')}</div>`
-            : '';
-          const gearHtml = planGear.length
-            ? `<div class="bg-lbl">Plan Gear (${planGear.length}):</div><div class="bg-row">${planGear.slice(0, 6).map((x) => `<span class="bg-pill">${escB(x.name)}</span>`).join('')}${planGear.length > 6 ? `<span class="bg-pill">+${planGear.length - 6}</span>` : ''}</div>`
-            : '';
-          const urgBar = (cfg.fuseBeforeLeave && fp.urgency > 0)
-            ? `<div class="bg-bar" title="Pre-exit fusion urgency: ${Math.round(fp.urgency * 100)}%"><i style="width:${Math.round(fp.urgency * 100)}%"></i></div>`
-            : '';
-          const open = cfg.buildGuideOpen !== false;
-          bGuide.className = 'bguide' + (open ? '' : ' closed');
-          const ttl = bld ? `🧭 ${escB(bld.partner || sp)} · ${escB(bld.name)}` : `🧭 Live Build & Fusion Guide`;
-          const nextGuideHtml = `<div class="bg-hd" id="pb-bg-tog"><span>${ttl}</span><i>${open ? '▾' : '▸'}</i></div>`
-            + `<div class="bg-body"><div class="${actCls}">${escB(actMsg)}</div>${urgBar}`
-            + (eqPills ? `<div class="bg-lbl">Equipped Moves (${fp.moves.length}/${fp.slots}):</div><div class="bg-row">${eqPills}</div>` : '')
-            + pickNextHtml + fusionsHtml + gearHtml + `</div>`;
-          if (bGuide.__lastHtml !== nextGuideHtml) {
-            bGuide.__lastHtml = nextGuideHtml;
-            bGuide.innerHTML = nextGuideHtml;
-            const bgTog = bGuide.querySelector('#pb-bg-tog');
-            if (bgTog) bgTog.onclick = () => {
-              cfg.buildGuideOpen = !(cfg.buildGuideOpen !== false);
-              save();
-              bGuide.classList.toggle('closed', !cfg.buildGuideOpen);
-              const ic = bgTog.querySelector('i');
-              if (ic) ic.textContent = cfg.buildGuideOpen ? '▾' : '▸';
-              bGuide.__lastHtml = '';
-            };
-          }
-          bGuide.style.display = 'block';
         } else {
           state.lastGuideSpecies = '';
           bGuide.style.display = 'none';
@@ -8601,21 +8609,36 @@
       }
     };
 
-    // Sync active scanned Build Plan (moves, fusion ingredients, fusions, vitamins, items, relics) to state for Smart Shop, Fusion, & Live Build Guide
-    const syncActiveBuildItems = (partnerHint = '') => {
+    // Sync active scanned Build Plan strictly for the matching Pokémon (never falls back to another Pokémon's build!)
+    const syncActiveBuildItems = (partnerHint = '', strictInRun = false) => {
       const allB = Object.values(cache.builds || {});
-      const pk = normId(partnerHint || state.run?.player?.species || state.autoPlanTarget?.partner || cfg.leagueTarget?.partner || '');
-      let bld = null;
-      if (cfg.targetBuildPlan && cache.builds?.[cfg.targetBuildPlan]) {
-        const tb = cache.builds[cfg.targetBuildPlan];
-        if (!pk || !tb.partnerKey || tb.partnerKey === pk) bld = tb;
+      const candKeys = new Set();
+      const addK = (v) => { const k = normId(v || ''); if (k && k.length >= 2) candKeys.add(k); };
+      addK(partnerHint);
+      if (strictInRun || state.run) {
+        addK(state.runStarterSpecies);
+        addK(state.run?.player?.starter);
+        addK(state.run?.player?.baseSpecies);
+        addK(state.run?.player?.species);
+        addK(state.run?.player?.name);
+      } else if (!candKeys.size) {
+        addK(state.autoPlanTarget?.partner);
+        addK(cfg.leagueTarget?.partner);
       }
-      if (!bld && pk) {
-        bld = allB.find((b) => (b.partnerKey || normId(b.partner || '')) === pk && b.selected)
-          || allB.find((b) => (b.partnerKey || normId(b.partner || '')) === pk)
+      const matchesMon = (b) => {
+        if (!b || !candKeys.size) return false;
+        const bpk = b.partnerKey || normId(b.partner || '');
+        return !!bpk && candKeys.has(bpk);
+      };
+      let bld = null;
+      if (cfg.targetBuildPlan && cache.builds?.[cfg.targetBuildPlan] && matchesMon(cache.builds[cfg.targetBuildPlan])) {
+        bld = cache.builds[cfg.targetBuildPlan];
+      }
+      if (!bld && candKeys.size) {
+        bld = allB.find((b) => matchesMon(b) && b.selected)
+          || allB.find((b) => matchesMon(b))
           || null;
       }
-      if (!bld) bld = resolveTargetBuild(cache).build || null;
       const itemSet = new Set();
       const moveSet = new Set();
       const fusionMoveSet = new Set();
@@ -8647,7 +8670,8 @@
       if (!pk) return '';
       if (cfg.targetBuildPlan && cache.builds?.[cfg.targetBuildPlan]) {
         const tb = cache.builds[cfg.targetBuildPlan];
-        if (!tb.partnerKey || tb.partnerKey === pk) return tb.name || '';
+        const tbPk = tb.partnerKey || normId(tb.partner || '');
+        if (tbPk && tbPk === pk) return tb.name || '';
       }
       return '';
     };
@@ -10134,7 +10158,7 @@
           el.style.display = want;
           if (!vis) {
             // Entering a run: snapshot current progress for post-run delta summary, run history & stuck-target detection
-            syncActiveBuildItems(state.run?.player?.species || state.autoPlanTarget?.partner || '');
+            syncActiveBuildItems(state.runStarterSpecies || state.run?.player?.species || '', true);
             preRunSnap = takeProgressSnapshot(cache);
             preRunTargetSig = cfg.autoPlan && state.autoPlanTarget
               ? `${cfg.autoPlan}::${state.autoPlanTarget.partner || ''}::${state.autoPlanTarget.title || ''}`
