@@ -4659,33 +4659,40 @@
           [/^relics?\b/i, 'relic'],
         ];
         const collectRows = (selector, requirePointer) => {
-          const byRow = new Map();
+          const raw = [];
           try {
             popup.querySelectorAll(selector).forEach((el) => {
               if (!el.offsetParent || el.disabled || el.closest('#pb-bot, #pb-league')) return;
-              if (el.children.length > 5) return;
+              if (el.children.length > 6) return;
               const r = el.getBoundingClientRect();
-              if (r.width < 36 || r.width > 210 || r.height < 18 || r.height > 48) return;
+              if (r.width < 36 || r.width > 220 || r.height < 18 || r.height > 48) return;
               if (requirePointer && getComputedStyle(el).cursor !== 'pointer') return;
               const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
-              if (!txt || txt.length > 32) return;
+              if (!txt || txt.length > 36) return;
               const matched = CAT_MAP.find(([re]) => re.test(txt));
               if (!matched) return;
-              const rowKey = Math.round(r.top / 20);
               const cntM = /(\d+(?:\s*\/\s*\d+)?)/.exec(txt);
-              if (!byRow.has(rowKey)) byRow.set(rowKey, []);
-              byRow.get(rowKey).push({ el, kind: matched[1], count: cntM ? cntM[1].replace(/\s+/g, '') : '', active: isPillHighlighted(el), rect: r });
+              raw.push({ el, kind: matched[1], count: cntM ? cntM[1].replace(/\s+/g, '') : '', active: isPillHighlighted(el), rect: r });
             });
           } catch {}
-          // Pick the row with >= 3 distinct categories; if both Row 4 headers and Row 5 tabs ever matched, prefer the LOWER row (Row 5)
+          // Cluster by vertical proximity (<= 18px) instead of rounding buckets so subpixel differences never split a row!
+          const clusters = [];
+          for (const item of raw) {
+            const grp = clusters.find((g) => Math.abs(g[0].rect.top - item.rect.top) <= 18);
+            if (grp) grp.push(item); else clusters.push([item]);
+          }
+          // Pick the row with >= 3 distinct categories; if both Row 4 headers and Row 5 tabs match, prefer the LOWER row (Row 5)
           let best = [];
+          let bestKinds = 0;
           let bestTop = -1;
-          for (const grp of byRow.values()) {
+          for (const grp of clusters) {
             const dedup = grp.filter((x) => !grp.some((o) => o !== x && o.el.contains(x.el)));
-            const uniqKinds = new Set(dedup.map((x) => x.kind));
-            const avgTop = dedup.reduce((s, x) => s + x.rect.top, 0) / Math.max(1, dedup.length);
-            if (uniqKinds.size >= 3 && (uniqKinds.size > new Set(best.map((x) => x.kind)).size || (uniqKinds.size === new Set(best.map((x) => x.kind)).size && avgTop > bestTop))) {
-              best = dedup; bestTop = avgTop;
+            const byKind = new Map();
+            dedup.forEach((x) => { if (!byKind.has(x.kind)) byKind.set(x.kind, x); });
+            const uniq = [...byKind.values()];
+            const avgTop = uniq.reduce((s, x) => s + x.rect.top, 0) / Math.max(1, uniq.length);
+            if (uniq.length >= 3 && (uniq.length > bestKinds || (uniq.length === bestKinds && avgTop > bestTop))) {
+              best = uniq; bestKinds = uniq.length; bestTop = avgTop;
             }
           }
           return best.sort((a, b) => a.rect.left - b.rect.left);
@@ -4731,7 +4738,7 @@
             const r = b.getBoundingClientRect();
             if (r.top < catBottom - 4 || r.top > catBottom + 260 || r.height < 16 || r.height > 44 || r.width > 210) return false;
             if (reqPtr && getComputedStyle(b).cursor !== 'pointer') return false;
-            return /^in\s*your\s*plan\b/i.test((b.innerText || '').replace(/\s+/g, ' ').trim());
+            return /^in\s*(?:your\s*)?plan\b/i.test((b.innerText || '').replace(/\s+/g, ' ').trim());
           };
           return [...popup.querySelectorAll('button, [role="tab"], [role="button"]')].find((b) => check(b, false))
             || [...popup.querySelectorAll('div, span')].find((b) => check(b, true))
@@ -4739,18 +4746,18 @@
         } catch { return null; }
       };
 
-      // Harvest rows from the scrollable list below the 5 category tabs (strictly READ-ONLY — never clicks any row or star!)
-      const harvestPopupCategoryListDOM = (popup, catBottom, kind, inPlanOnly, warnings, collectedMap) => {
+      // Harvest rows/cards from the list below the 5 category tabs (strictly READ-ONLY — never clicks any row or star!)
+      const harvestPopupCategoryListDOM = (popup, catBottom, filterBottom, kind, inPlanOnly, warnings, collectedMap) => {
         if (!popup) return null;
-        const listTop = catBottom + 24;
-        // Find the scrollable list container below the category tabs (the left list column, not the right detail pane)
+        const listTop = Math.max(catBottom + 20, filterBottom > 0 ? filterBottom + 2 : catBottom + 20);
+        // Find the scrollable list container below the category tabs & filter bar (the left list column, not the right detail pane)
         let listScroller = null;
         let bestArea = 0;
         try {
           popup.querySelectorAll('div, ul, section').forEach((el) => {
             if (!el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
             const r = el.getBoundingClientRect();
-            if (r.top < listTop - 16 || r.width < 180 || r.height < 80) return;
+            if (r.top < listTop - 16 || r.width < 160 || r.height < 70) return;
             const st = getComputedStyle(el);
             if ((st.overflowY === 'auto' || st.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 8) {
               const area = r.width * r.height;
@@ -4761,24 +4768,40 @@
 
         const scope = listScroller || popup;
         const warnLower = (warnings || []).map((w) => ({ raw: w, low: w.toLowerCase() }));
-        const BADGE_RE = /^(?:for\s*your\s*fusion|archived|its\s*kit|its\s*line|physical|special|locked|owned|common|uncommon|rare|epic|legendary|mythic|kit|copying\s*(?:allowed|disabled|off|on|not\s*allowed)?|allow\s*copy(?:ing)?)$/i;
+        const BADGE_RE = /^(?:for\s*your\s*fusion|archived|its\s*kit|its\s*line|physical|special|locked|owned|common|uncommon|rare|epic|legendary|mythic|kit|all|in\s*your\s*plan|order|form|by\s*level|by\s*name|copying\s*(?:allowed|disabled|off|on|not\s*allowed)?|allow\s*copy(?:ing)?)$/i;
+        const isWarmGold = (cssColor) => {
+          const m = /rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/.exec(cssColor || '');
+          if (!m) return false;
+          const [r, g, b, a] = [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]];
+          return a >= 0.4 && r >= 175 && g >= 125 && b <= 125;
+        };
+        const isRowPlanned = (row, txt) => {
+          const st = getComputedStyle(row);
+          const cls = String(row.className || '').toLowerCase();
+          if (isWarmGold(st.borderColor) || isWarmGold(st.outlineColor)) return true;
+          if (/\bon\b|\bsel|\bactive\b|\bplanned\b|\bbp-on\b|\bin-plan\b|\bequipped\b|\bchosen\b/.test(cls)) return true;
+          if (row.getAttribute('aria-selected') === 'true' || row.getAttribute('aria-pressed') === 'true') return true;
+          if (/for\s*your\s*fusion|\bin\s*(?:your\s*)?plan\b|\bplanned\b/i.test(txt)) return true;
+          // Also check if an inner star/toggle button inside the row is highlighted gold/active
+          for (const b of row.querySelectorAll('button, [role="button"], svg, span')) {
+            if (!b.offsetParent) continue;
+            if (isElemActive(b)) return true;
+            const bst = getComputedStyle(b);
+            if (isWarmGold(bst.backgroundColor) || isWarmGold(bst.fill)) return true;
+          }
+          return false;
+        };
+
         const parseRow = (row) => {
           if (!row.offsetParent || row.closest('#pb-bot, #pb-league')) return;
           const r = row.getBoundingClientRect();
-          if (r.top < listTop || r.width < 90 || r.height < 28 || r.height > 150) return;
+          if (r.top < listTop - 4 || r.width < 70 || r.height < 28 || r.height > 240) return;
           const txt = (row.innerText || '').trim();
-          if (!txt || txt.length < 2 || txt.length > 360) return;
+          if (!txt || txt.length < 2 || txt.length > 420) return;
           if (/^pick\s+a\s+/i.test(txt)) return;
           const isArchived = /\barchived\b/i.test(txt) && !inPlanOnly;
           if (isArchived) return;
-          // If "In your plan" filter wasn't active, only take planned rows (gold/highlighted border or active class)
-          if (!inPlanOnly) {
-            const st = getComputedStyle(row);
-            const cls = String(row.className || '').toLowerCase();
-            const goldBorder = /rgb\(\s*(?:1[8-9]\d|2\d\d),\s*(?:1[4-9]\d|2\d\d),\s*(?:[0-9]|[1-9]\d|1[0-2]\d)\)/.test(st.borderColor || '');
-            const isPlanned = goldBorder || /\bon\b|\bsel|\bactive\b|\bplanned\b|\bbp-on\b|\bin-plan\b/.test(cls) || /for\s*your\s*fusion/i.test(txt);
-            if (!isPlanned) return;
-          }
+          if (!inPlanOnly && !isRowPlanned(row, txt)) return;
           const lines = txt.split(/\n/).map((l) => l.replace(/[★☆⭐✓✔🔒]/g, '').trim()).filter(Boolean);
           const headEl = row.querySelector('h3, h4, b, strong, [class*="name"], [class*="title"]');
           let nm = cleanBuildItemName(headEl?.innerText || lines[0] || '');
@@ -4804,11 +4827,14 @@
           }
         };
 
-        // Find the container holding the list rows below the tabs
+        // Find the container holding the item rows/cards below the category tabs & filter bar.
+        // Prioritize containers whose children actually have item icons (<img>/<canvas>) so a 3–5 item tab
+        // (Vitamins, Fusions, Relics) NEVER loses to a 7-button filter bar!
         let rowList = [];
         try {
           let bestKids = [];
-          const boxes = listScroller ? [listScroller, ...listScroller.querySelectorAll('div, ul')] : [...scope.querySelectorAll('div, ul')];
+          let bestScore = -1;
+          const boxes = listScroller ? [listScroller, ...listScroller.querySelectorAll('div, ul, ol, section')] : [...scope.querySelectorAll('div, ul, ol, section')];
           for (const box of boxes) {
             if (!box.offsetParent || box.closest('#pb-bot, #pb-league')) continue;
             const br = box.getBoundingClientRect();
@@ -4816,9 +4842,19 @@
             const kids = [...box.children].filter((c) => {
               if (!c.offsetParent) return false;
               const cr = c.getBoundingClientRect();
-              return cr.top >= listTop - 10 && cr.width >= 90 && cr.height >= 28 && cr.height <= 150 && (c.innerText || '').trim().length >= 2;
+              if (cr.top < listTop - 6 || cr.width < 70 || cr.height < 28 || cr.height > 240) return false;
+              const ct = (c.innerText || '').trim();
+              if (ct.length < 2 || /^pick\s+a\s+/i.test(ct)) return false;
+              // Skip filter-bar pills/dropdowns (short text-only buttons/selects with no item icon)
+              const hasIcon = !!c.querySelector('img, canvas');
+              if (!hasIcon && (c.tagName === 'SELECT' || cr.height < 38 || BADGE_RE.test(ct.split(/\n/)[0].trim()))) return false;
+              return true;
             });
-            if (kids.length > bestKids.length) bestKids = kids;
+            if (!kids.length) continue;
+            const imgKids = kids.filter((c) => !!c.querySelector('img, canvas')).length;
+            // Weight icon-bearing item rows heavily so real item lists always beat text-only bars
+            const score = imgKids * 20 + kids.length;
+            if (score > bestScore) { bestScore = score; bestKids = kids; }
           }
           rowList = bestKids;
         } catch {}
@@ -4829,23 +4865,23 @@
       // Scan ALL 5 category tabs (Moves, Vitamins, Fusions, Items, Relics) for the currently active plan inside a Pokémon's build popup!
       const scanActivePlanAllCategories = (popup, monName, monKey, planName, isSelectedPlan, donePlan) => {
         if (!alive() || !popup || !popup.isConnected) { donePlan(); return; }
-        const catTabs = findPopupCategoryTabsDOM(popup);
-        if (catTabs.length < 3) {
+        const initTabs = findPopupCategoryTabsDOM(popup);
+        if (initTabs.length < 3) {
           // Fallback for any other layout
           scrollHarvestBuild(popup, { partner: monName, partnerKey: monKey, planName, markSelected: isSelectedPlan, inPopup: true }, donePlan);
           return;
         }
-        const origCatTab = catTabs.find((t) => t.active) || catTabs[0];
+        const origCatKind = (initTabs.find((t) => t.active) || initTabs[0]).kind;
+        const targetKinds = initTabs.map((t) => t.kind);
         const startingAttack = readStartingAttackDOM(popup);
         const counts = {};
-        catTabs.forEach((t) => { if (t.count) counts[t.kind] = t.count; });
+        initTabs.forEach((t) => { if (t.count) counts[t.kind] = t.count; });
         const collectedMap = new Map();
         const allWarnings = [];
         let ci = 0;
 
-        const scrollAndHarvestTab = (tabObj, nextTab) => {
+        const scrollAndHarvestTab = (kind, catBottom, nextTab) => {
           if (!alive() || !popup.isConnected) { donePlan(); return; }
-          const catBottom = tabObj.el.getBoundingClientRect().bottom;
           // 1) Read any red warning banner lines for this category (e.g. "Magma Storm Taught by Slugma, who isn't in your League yet.")
           const warns = readPopupWarningsDOM(popup, catBottom);
           warns.forEach((w) => {
@@ -4853,10 +4889,10 @@
             if (!allWarnings.some((x) => x.toLowerCase() === lw)) allWarnings.push(w);
           });
 
-          // 2) Click "In your plan" filter pill (read-only filter!) if present so we read ONLY items in this plan
-          const runListScroll = (inPlanOnly) => {
+          // 2) Click "In your plan" read-only radio filter pill if present so we read ONLY items in this plan
+          const runListScroll = (inPlanOnly, filterBottom) => {
             if (!alive() || !popup.isConnected) { donePlan(); return; }
-            const scroller = harvestPopupCategoryListDOM(popup, catBottom, tabObj.kind, inPlanOnly, warns, collectedMap);
+            const scroller = harvestPopupCategoryListDOM(popup, catBottom, filterBottom, kind, inPlanOnly, warns, collectedMap);
             if (!scroller) { nextTab(); return; }
             const origTop = scroller.scrollTop;
             let pos = 0, hops = 0;
@@ -4869,9 +4905,9 @@
               scroller.scrollTop = pos;
               setTimeout(() => {
                 if (!alive()) { donePlan(); return; }
-                harvestPopupCategoryListDOM(popup, catBottom, tabObj.kind, inPlanOnly, warns, collectedMap);
+                harvestPopupCategoryListDOM(popup, catBottom, filterBottom, kind, inPlanOnly, warns, collectedMap);
                 const maxTop = scroller.scrollHeight - scroller.clientHeight;
-                if (pos >= maxTop - 2 || hops >= 40) {
+                if (pos >= maxTop - 2 || hops >= 80) {
                   try { scroller.scrollTop = origTop; } catch {}
                   nextTab(); return;
                 }
@@ -4884,16 +4920,18 @@
           };
 
           const inPlanBtn = findInYourPlanFilterDOM(popup, catBottom);
-          if (inPlanBtn && !isPillHighlighted(inPlanBtn)) {
+          if (inPlanBtn) {
+            const filterBottom = inPlanBtn.getBoundingClientRect().bottom;
+            // "In your plan" is a radio filter pill next to "All" / "Archived" — ALWAYS click it so we never miss it on Vitamins/Fusions/Items/Relics!
             try { inPlanBtn.click(); } catch {}
-            setTimeout(() => runListScroll(true), 150);
+            setTimeout(() => runListScroll(true, filterBottom), 180);
           } else {
-            runListScroll(!!inPlanBtn && isPillHighlighted(inPlanBtn));
+            runListScroll(false, 0);
           }
         };
 
         const stepCat = () => {
-          if (!alive() || !popup.isConnected || ci >= catTabs.length) {
+          if (!alive() || !popup.isConnected || ci >= targetKinds.length) {
             // Also register any warned-about items/moves that did NOT appear in the list (deduping against collected items!)
             for (const w of allWarnings) {
               const wm = /^([A-Z][A-Za-z0-9' -]{1,28}?)\s+(?:Taught by|Locked|Requires|Not unlocked)/i.exec(w);
@@ -4928,20 +4966,26 @@
               items: [...collectedMap.values()],
               replaceItems: collectedMap.size > 0,
             });
-            // Restore original category tab cleanly
-            if (origCatTab?.el?.isConnected && !isPillHighlighted(origCatTab.el)) {
-              try { origCatTab.el.click(); } catch {}
+            // Restore original category tab cleanly (re-query live DOM)
+            const restoreTab = findPopupCategoryTabsDOM(popup).find((t) => t.kind === origCatKind);
+            if (restoreTab?.el?.isConnected) {
+              try { restoreTab.el.click(); } catch {}
             }
             setTimeout(donePlan, 90);
             return;
           }
-          const tabObj = catTabs[ci++];
-          if (tabObj.el.isConnected && !isPillHighlighted(tabObj.el)) {
-            try { tabObj.el.click(); } catch {}
-            setTimeout(() => scrollAndHarvestTab(tabObj, stepCat), 160);
-          } else {
-            scrollAndHarvestTab(tabObj, stepCat);
-          }
+          const wantKind = targetKinds[ci++];
+          // Always re-query live category tabs (in case React re-rendered the DOM) and ALWAYS click the target radio tab!
+          const liveTab = findPopupCategoryTabsDOM(popup).find((t) => t.kind === wantKind);
+          if (!liveTab?.el?.isConnected) { stepCat(); return; }
+          if (liveTab.count) counts[liveTab.kind] = liveTab.count;
+          setStatus(`Scanning ${monName || 'build'} · ${wantKind}…`, '#f59e0b');
+          try { liveTab.el.click(); } catch {}
+          setTimeout(() => {
+            const refreshedTab = findPopupCategoryTabsDOM(popup).find((t) => t.kind === wantKind) || liveTab;
+            const catBottom = refreshedTab.el.isConnected ? refreshedTab.el.getBoundingClientRect().bottom : liveTab.rect.bottom;
+            scrollAndHarvestTab(wantKind, catBottom, stepCat);
+          }, 220);
         };
         stepCat();
       };
