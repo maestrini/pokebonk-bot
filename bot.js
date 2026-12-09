@@ -2163,9 +2163,23 @@
   const titleCase = (s) => String(s || '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim();
   const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+  const COPYING_SKIP_RE = /^(?:copying\s*(?:allowed|disabled|off|on|not\s*allowed)?|allow\s*copy(?:ing)?)$/i;
+
   function loadLeagueCache() {
     let c = { updatedAt: 0, mons: {}, achs: {}, lab: {}, builds: {}, meta: { runs: 0, maps: [], diffs: [], played: [] } };
     try { const raw = JSON.parse(localStorage.getItem(LEAGUE_KEY) || '{}'); if (raw && typeof raw === 'object') c = { ...c, ...raw, mons: { ...(raw.mons || {}) }, achs: { ...(raw.achs || {}) }, lab: { ...(raw.lab || {}) }, builds: { ...(raw.builds || {}) }, meta: { ...c.meta, ...(raw.meta || {}) } }; } catch {}
+    // Prune any previously-cached "Copying allowed" toggle entries
+    if (c.builds && typeof c.builds === 'object') {
+      for (const [bk, b] of Object.entries(c.builds)) {
+        if (!b || COPYING_SKIP_RE.test(String(b.name || '').trim()) || COPYING_SKIP_RE.test(String(b.partner || '').trim())) {
+          delete c.builds[bk];
+          continue;
+        }
+        if (Array.isArray(b.items)) {
+          b.items = b.items.filter((it) => it && !COPYING_SKIP_RE.test(String(it.name || '').trim()));
+        }
+      }
+    }
     return c;
   }
   function saveLeagueCache(c) { c.updatedAt = Date.now(); try { localStorage.setItem(LEAGUE_KEY, JSON.stringify(c)); } catch {} }
@@ -2248,7 +2262,7 @@
   }
 
   // Universal League / Dex / Starter DOM detector (selector match + structural grid fallback — works across UI updates)
-  const LEAGUE_UI_SKIP = /^(all|locked|unlocked|shiny|shinies|kanto|johto|hoenn|sinnoh|filter|sort|search|back|close|cancel|confirm|select|play|start|launch|reset|clear|stats|moves|items|abilities|skills|info|details|overview|league|the league|challenges|evolution|mega|form|forms|normal|hard|nightmare|classic|ranked|co-?op|duel|equipped|favorite|favorites|plan|build|build plan|claim|to claim|claimed|unclaimed|rewards|continue|retry|settings|lab|shop|gen\s*\d+|lv\.?\s*\d+|home|menu|profile|achievements|quests|codex|archive|dex)$/i;
+  const LEAGUE_UI_SKIP = /^(all|locked|unlocked|shiny|shinies|kanto|johto|hoenn|sinnoh|filter|sort|search|back|close|cancel|confirm|select|play|start|launch|reset|clear|stats|moves|items|abilities|skills|info|details|overview|league|the league|challenges|evolution|mega|form|forms|normal|hard|nightmare|classic|ranked|co-?op|duel|equipped|favorite|favorites|plan|build|build plan|claim|to claim|claimed|unclaimed|rewards|continue|retry|settings|lab|shop|gen\s*\d+|lv\.?\s*\d+|home|menu|profile|achievements|quests|codex|archive|dex|copying\s*(?:allowed|disabled|off|on|not\s*allowed)?|allow\s*copy(?:ing)?)$/i;
 
   function findLeagueCardsDOM() {
     const sels = [
@@ -3056,6 +3070,7 @@
 
   function upsertBuild(cache, patch) {
     if (!cache.builds) cache.builds = {};
+    if (COPYING_SKIP_RE.test(String(patch.name || '').trim()) || COPYING_SKIP_RE.test(String(patch.partner || '').trim())) return false;
     const pKey = normId(patch.partnerKey || patch.partner || '');
     const rawId = String(patch.id || patch.name || '').trim();
     const baseK = rawId.includes('::') ? rawId.toLowerCase().replace(/[^a-z0-9:]/g, '') : normId(rawId);
@@ -3096,6 +3111,7 @@
     if (Array.isArray(patch.items) && (patch.items.length || patch.replaceItems)) {
       const byK = new Map(patch.replaceItems ? [] : next.items.map((x) => [x.key, x]));
       for (const it of patch.items) {
+        if (!it || COPYING_SKIP_RE.test(String(it.name || '').trim())) continue;
         const ik = normId(it.key || it.name);
         if (!ik || ik.length < 2) continue;
         const ex = byK.get(ik);
@@ -3661,8 +3677,9 @@
       if (!ch) return true;
       if (wbFilterEl && (ch === wbFilterEl || ch.contains(wbFilterEl))) return true;
       if (ch.querySelector?.('input[type="text"], input[type="search"]')) return true;
+      if (!ch.querySelector?.('img, canvas') && ch.querySelector?.('input[type="checkbox"]')) return true;
       const ct = (ch.innerText || '').replace(/\s+/g, ' ').trim();
-      if (!ch.querySelector?.('img, canvas') && /^(?:all|with\s*a?\s*build|without\s*a?\s*build|my\s*builds?|rental|rentals?|filter|sort|no\s*builds?.*|empty|none)(\s*[\(\[]?\d+[\)\]]?)?$/i.test(ct)) return true;
+      if (!ch.querySelector?.('img, canvas') && (/^(?:all|with\s*a?\s*build|without\s*a?\s*build|my\s*builds?|rental|rentals?|filter|sort|no\s*builds?.*|empty|none)(\s*[\(\[]?\d+[\)\]]?)?$/i.test(ct) || COPYING_SKIP_RE.test(ct))) return true;
       return false;
     };
 
@@ -4545,7 +4562,7 @@
             if (Math.abs(r.top - actR.top) > 36) return false;
             if (r.left < actR.right - 8 || r.right > newR.left + 8) return false;
             const t = strip(el.innerText);
-            if (!t || t.length > 44 || /^(?:active\s*plan|(?:[+＋]\s*)?new(?:\s*plan)?|add\s*notes|rename|duplicate|delete)$/i.test(t)) return false;
+            if (!t || t.length > 44 || /^(?:active\s*plan|(?:[+＋]\s*)?new(?:\s*plan)?|add\s*notes|rename|duplicate|delete)$/i.test(t) || COPYING_SKIP_RE.test(t)) return false;
             return true;
           };
           // Prefer real button/tab elements first so inner label+count <span>s inside a <button> are NEVER split into separate pills!
@@ -4696,7 +4713,7 @@
 
         const scope = listScroller || popup;
         const warnLower = (warnings || []).map((w) => ({ raw: w, low: w.toLowerCase() }));
-        const BADGE_RE = /^(?:for\s*your\s*fusion|archived|its\s*kit|its\s*line|physical|special|locked|owned|common|uncommon|rare|epic|legendary|mythic|kit)$/i;
+        const BADGE_RE = /^(?:for\s*your\s*fusion|archived|its\s*kit|its\s*line|physical|special|locked|owned|common|uncommon|rare|epic|legendary|mythic|kit|copying\s*(?:allowed|disabled|off|on|not\s*allowed)?|allow\s*copy(?:ing)?)$/i;
         const parseRow = (row) => {
           if (!row.offsetParent || row.closest('#pb-bot, #pb-league')) return;
           const r = row.getBoundingClientRect();
