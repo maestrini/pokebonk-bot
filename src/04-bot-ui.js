@@ -1,7 +1,7 @@
   // ==================== Panel UI ====================
   const TOGGLES = [                              // [Section, [[settingKey, label, hotkey], ...]]
     ['Movement', [['autoMove', 'Auto-move + loot', 'F8'], ['autoDodge', 'Dash when surrounded'], ['safeDash', 'Safe dash vector & adaptive kiting'], ['dodgeHazards', 'Dodge projectiles & boss AoE'], ['autoJump', 'Auto-jump (anti-stuck)', 'F6'], ['exploreMap', 'Explore whole map for all zones'], ['secondaryGoal', 'Secondary goals (loot/open on the way)']]],
-    ['Priority Loot', [['getMeta', 'Meta resources (Bonk, leads)'], ['getMons', 'Catch weakened Pokémon'], ['freeCage', 'Free caged Pokémon (paid)'],
+    ['Priority Loot', [['getMeta', 'Meta resources (Bonk, leads)'], ['getMons', 'Catch weakened Pokémon'], ['replaceShinyAlly', 'Replace weakest ally for Shiny Alpha'], ['freeCage', 'Free caged Pokémon (paid)'],
       ['openFree', 'Free Poké Balls'], ['getLoot', 'Coins / Items / XP'], ['smartMagnet', 'Smart Magnet hold & pre-exit sweep'], ['openPaid', 'Paid Poké Balls (if affordable)'], ['goldReserve', 'Reserve gold for Shop / Caged Mons']]],
     ['Interactables', [['useMisc', 'Magnemite / Berries / Rocks / Altars'], ['risky', 'Cursed Altar / Ball / Rhydon (risky)'], ['usePurpleAltars', 'Purple / Golden / Gengar altars'],
       ['useNpc', 'Shop / Ditto / Dojo / Bill etc.'], ['shopMultiBuy', 'Shop: buy multiple items'], ['fuseBeforeLeave', 'Fuse moves before leaving zone'], ['allowMissingNoSoftlock', 'Allow MissingNo. fusion if softlocked'], ['rifts', 'Rift automation (open & enter)'], ['saveIncense3', 'Save 3 incense for Fused Rifts'], ['bossAt3', 'Auto-summon stage boss'], ['portal', 'Enter portal when ready'], ['stayAtPortal', 'Stay at portal until low HP'], ['enterOvertime', 'Enter Overtime after Sanctuary']]],
@@ -43,6 +43,16 @@
         #pb-bot .live-stats .ls-ebar{height:3px;border-radius:2px;background:rgba(255,255,255,.1);margin-top:2px;overflow:hidden}
         #pb-bot .live-stats .ls-ebar i{display:block;height:100%;background:linear-gradient(90deg,#4ea1ff,#7ce38b);transition:width .25s ease}
         #pb-bot .live-stats .ls-exp.full .ls-ebar i{background:#46d369}
+        #pb-bot .radar-box{display:none;margin:4px 10px 4px;padding:5px 7px;border-radius:6px;background:rgba(16,22,34,.55);border:1px solid rgba(110,168,255,.26);font-size:10.5px}
+        #pb-bot .radar-hd{display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-weight:700;color:#b8d4ff}
+        #pb-bot .radar-hd i{font-style:normal;font-size:10px;opacity:.8}
+        #pb-bot .radar-box.closed .radar-body{display:none}
+        #pb-bot .radar-body{display:flex;align-items:center;gap:8px;margin-top:5px}
+        #pb-bot #pb-radar{width:118px;height:118px;border-radius:6px;background:#0d121e;border:1px solid rgba(255,255,255,.12);flex:0 0 auto}
+        #pb-bot .radar-leg{display:flex;flex-direction:column;gap:2px;font-size:9.5px;color:#9eb0d0;line-height:1.25}
+        #pb-bot .radar-leg span{display:flex;align-items:center;gap:4px}
+        #pb-bot .radar-leg i{display:inline-block;width:7px;height:7px;border-radius:50%;flex:0 0 auto}
+        #pb-bot .bk-row{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:5px}
         #pb-bot.live-off .live-wrap{display:none}
         #pb-bot .st{margin:8px 10px 2px;padding:4px 8px;border-radius:6px;font-weight:600;text-align:center}
         #pb-bot .on{background:#1d5e36;color:#c9f7d8}#pb-bot .off{background:#6b2525;color:#ffd6d6}
@@ -137,6 +147,20 @@
       <button type="button" class="ap-stop" id="pb-stop-ap">⏹ Stop Auto-Run</button>
       <div class="live-wrap" id="pb-live-wrap">
         <div class="live-stats" id="pb-live-stats"></div>
+        <div class="radar-box" id="pb-radar-box">
+          <div class="radar-hd" id="pb-radar-tog"><span>🗺️ Live Radar</span><i id="pb-radar-arr">▾</i></div>
+          <div class="radar-body">
+            <canvas id="pb-radar" width="144" height="144"></canvas>
+            <div class="radar-leg">
+              <span><i style="background:#fff"></i>You</span>
+              <span><i style="background:#ff5c5c"></i>Boss / Shrine</span>
+              <span><i style="background:#b97cff"></i>Portal</span>
+              <span><i style="background:#38bdf8"></i>Bill / Path</span>
+              <span><i style="background:#fbbf24"></i>Chest / 2nd</span>
+              <span><i style="background:#4ade80"></i>Catch / Seen</span>
+            </div>
+          </div>
+        </div>
         <div class="goal-hud" id="pb-goal-hud"></div>
         <div class="bguide" id="pb-build-guide"></div>
         <div class="tg" id="pb-tg"></div>
@@ -148,6 +172,11 @@
             <button type="button" class="pbtn" data-pre="luck" title="Prioritize Luck/XP/Gold, allow Curse & Purple Altars">Luck</button>
             <button type="button" class="pbtn" data-pre="rush" title="Immediate boss rush with DPS stats & 3 seals">Boss Rush</button>
             <button type="button" class="pbtn rst" data-pre="reset" title="Reset all settings to defaults">Reset</button>
+          </div>
+          <div class="bk-row">
+            <button type="button" class="pbtn" id="pb-export" title="Download JSON backup of Bot settings, Planner cache, and Run History">💾 Export JSON</button>
+            <button type="button" class="pbtn" id="pb-import" title="Restore Bot settings, Planner cache, and Run History from a JSON backup">📥 Import JSON</button>
+            <input type="file" id="pb-import-file" accept=".json,application/json" style="display:none">
           </div>
         </div></div>
         <div id="pb-toggles"></div>
@@ -196,6 +225,9 @@
           <label class="row">Dojo / Porygon / Nest <select id="pb-dojo">
             <option value="smart">Smart (HP-aware)</option><option value="safe">Safe (avoid risk)</option>
             <option value="risky">Risky (max reward)</option></select></label>
+          <label class="row">Rift affix <select id="pb-raffix">
+            <option value="smart">Goal &amp; Safe</option><option value="stars">Highest Stars</option>
+            <option value="safe">Safest</option></select></label>
           <label class="row">Fusion urgency <select id="pb-furg">
             <option value="off">Off</option><option value="linear">Linear (0→100%)</option>
             <option value="late">Late / Back-loaded</option><option value="early">Early / Front-loaded</option>
@@ -308,7 +340,7 @@
       chips[def.key] = c;
       $('pb-prio').appendChild(c);
     }
-    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo'), furgSel = $('pb-furg'), brushSel = $('pb-brush'), rdiffSel = $('pb-rdiff'), rmapSel = $('pb-rmap'), rpickSel = $('pb-rpick');
+    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo'), raffixSel = $('pb-raffix'), furgSel = $('pb-furg'), brushSel = $('pb-brush'), rdiffSel = $('pb-rdiff'), rmapSel = $('pb-rmap'), rpickSel = $('pb-rpick');
     jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
     seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); save(); sync(); }; // Update boss seal count
     bmin.onchange = () => { cfg.bossAtMin = Math.max(1, Math.min(10, Math.round(+bmin.value))); save(); sync(); };   // Update boss summon time
@@ -317,6 +349,7 @@
     dittoSel.onchange = () => { cfg.dittoMode = dittoSel.value; save(); sync(); }; // Update Ditto copy ranking mode
     fossilSel.onchange = () => { cfg.fossilMode = fossilSel.value; save(); sync(); }; // Update Fossil choice mode
     dojoSel.onchange = () => { cfg.dojoMode = dojoSel.value; save(); sync(); };    // Update Dojo / Porygon / Nest choice mode
+    raffixSel.onchange = () => { cfg.riftAffixMode = raffixSel.value; save(); sync(); }; // Update Rift Card affix selection mode
     furgSel.onchange = () => {
       cfg.fuseUrgency = furgSel.value;
       if (furgSel.value !== 'off') cfg.lastFuseUrgency = furgSel.value;
@@ -361,7 +394,7 @@
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
-      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
+      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; raffixSel.value = cfg.riftAffixMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';
@@ -379,6 +412,56 @@
     max.onchange = () => { cfg.maxRuns = Math.max(0, Math.floor(+max.value || 0)); save(); sync(); };
     $('pb-live-tog').onclick = () => { cfg.liveDetailsOpen = !(cfg.liveDetailsOpen !== false); save(); sync(); };
     $('pb-min').onclick = () => { cfg.collapsed = !cfg.collapsed; save(); sync(); };
+    const radarTog = $('pb-radar-tog');
+    if (radarTog) radarTog.onclick = () => { cfg.radarOpen = !(cfg.radarOpen !== false); save(); };
+    // Export / Import JSON backup (Bot settings + Planner cache + Run History)
+    const expBtn = $('pb-export'), impBtn = $('pb-import'), impFile = $('pb-import-file');
+    if (expBtn) expBtn.onclick = () => {
+      try {
+        const bundle = {
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          settings: cfg,
+          plannerCache: JSON.parse(localStorage.getItem(LEAGUE_KEY) || 'null'),
+          runHistory: JSON.parse(localStorage.getItem(RUN_HIST_KEY) || '[]'),
+        };
+        const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `pokebonk-bot-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        log('💾 Exported settings & planner backup JSON');
+      } catch (e) { log('Export failed: ' + (e?.message || e)); }
+    };
+    if (impBtn && impFile) {
+      impBtn.onclick = () => { impFile.value = ''; impFile.click(); };
+      impFile.onchange = () => {
+        const f = impFile.files?.[0];
+        if (!f) return;
+        const rd = new FileReader();
+        rd.onload = () => {
+          try {
+            const data = JSON.parse(String(rd.result || '{}'));
+            if (data.settings && typeof data.settings === 'object') {
+              Object.assign(cfg, defaults, data.settings, { autoPlan: null, autoRestart: false });
+              save();
+            }
+            if (data.plannerCache && typeof data.plannerCache === 'object') {
+              localStorage.setItem(LEAGUE_KEY, JSON.stringify(data.plannerCache));
+            }
+            if (Array.isArray(data.runHistory)) {
+              localStorage.setItem(RUN_HIST_KEY, JSON.stringify(data.runHistory.slice(0, 25)));
+            }
+            sync(); bindSections();
+            try { leagueApi?.render?.(); } catch {}
+            log('📥 Imported backup JSON (press R or reopen Planner to refresh cache)');
+          } catch (e) { log('Import failed: invalid JSON'); }
+        };
+        rd.readAsText(f);
+      };
+    }
 
     // Dragging: drag the header to reposition the panel; position is persisted
     const hd = el.querySelector('.hd');
@@ -827,6 +910,97 @@
           liveStatsEl.style.display = 'grid';
         } else {
           liveStatsEl.style.display = 'none';
+        }
+      }
+      const radarBox = $('pb-radar-box');
+      if (radarBox) {
+        if (inRun && run && run.player?.pos) {
+          const rOpen = cfg.radarOpen !== false;
+          radarBox.style.display = 'block';
+          radarBox.classList.toggle('closed', !rOpen);
+          const rArr = $('pb-radar-arr');
+          if (rArr) rArr.textContent = rOpen ? '▾' : '▸';
+          if (rOpen) {
+            const cv = $('pb-radar');
+            const ctx = cv?.getContext?.('2d');
+            if (ctx) {
+              const W = cv.width, H = cv.height, pad = 8;
+              const limR = Math.max(40, run.terrain?.walkLim || 95);
+              const toX = (wx) => pad + ((wx + limR) / (2 * limR)) * (W - 2 * pad);
+              const toY = (wz) => pad + ((wz + limR) / (2 * limR)) * (H - 2 * pad);
+              ctx.clearRect(0, 0, W, H);
+              ctx.fillStyle = '#0d121e';
+              ctx.fillRect(0, 0, W, H);
+              // 5x5 explored sector grid
+              const expSpanR = Math.min(limR * 0.76, 115);
+              const cellStep = (expSpanR / 2);
+              const seenR = state.exploredStage === run.stage ? (state.exploredSeen || state.exploredCells) : null;
+              for (let gx = -2; gx <= 2; gx++) {
+                for (let gz = -2; gz <= 2; gz++) {
+                  const cx = gx * cellStep, cz = gz * cellStep;
+                  const x0 = toX(cx - cellStep * 0.5), y0 = toY(cz - cellStep * 0.5);
+                  const cw = Math.max(2, toX(cx + cellStep * 0.5) - x0);
+                  const ch = Math.max(2, toY(cz + cellStep * 0.5) - y0);
+                  const visited = seenR?.has(`${gx},${gz}`);
+                  ctx.fillStyle = visited ? 'rgba(74, 222, 128, 0.16)' : 'rgba(255, 255, 255, 0.025)';
+                  ctx.fillRect(x0 + 0.5, y0 + 0.5, cw - 1, ch - 1);
+                }
+              }
+              ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+              ctx.strokeRect(pad, pad, W - 2 * pad, H - 2 * pad);
+              const dot = (wx, wz, col, r = 2.6, ring = false) => {
+                const sx = toX(wx), sy = toY(wz);
+                ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2);
+                if (ring) { ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke(); }
+                else { ctx.fillStyle = col; ctx.fill(); }
+              };
+              // Plot map interactables
+              for (const o of run.interactables?.list || []) {
+                if (!o || (o.used && o.kind !== 'portal')) continue;
+                if (o.kind === 'boss' || o.kind === 'shrine') dot(o.x, o.z, '#ff5c5c', 3.8);
+                else if (o.kind === 'portal') dot(o.x, o.z, '#b97cff', 4.2, true);
+                else if (o.kind === 'bill') dot(o.x, o.z, '#38bdf8', 3.4);
+                else if (o.kind === 'freechest' || o.kind === 'chest' || o.kind === 'bonk') dot(o.x, o.z, '#fbbf24', 2.2);
+                else if (o.kind === 'magnet') dot(o.x, o.z, '#f472b6', 2.8);
+                else if (o.kind === 'meowth') dot(o.x, o.z, '#fb923c', 2.8);
+              }
+              // Plot saved ground magnets
+              const pkR = run.pickups;
+              if (pkR) for (let i = 0; i < pkR.n; i++) {
+                if (pkR.alive[i] && PICKUP_KINDS[pkR.kind[i]] === 'magnet') dot(pkR.x[i], pkR.z[i], '#f472b6', 2.4);
+              }
+              // Plot active boss & catchable Pokémon
+              const enR = run.enemies;
+              if (run.boss?.alive && run.boss.bossIndex >= 0 && enR?.alive?.[run.boss.bossIndex]) {
+                dot(enR.x[run.boss.bossIndex], enR.z[run.boss.bossIndex], '#ff4d4d', 4.8, true);
+              }
+              if (run.capture && run.capture.index >= 0 && enR?.alive?.[run.capture.index]) {
+                dot(enR.x[run.capture.index], enR.z[run.capture.index], '#4ade80', 4.2, true);
+              }
+              // Plot primary & secondary target paths
+              const pp = run.player.pos;
+              const px = toX(pp.x), py = toY(pp.z);
+              const pGoal = state.primaryPos || state.curTarget;
+              if (state.subPos) {
+                const sx = toX(state.subPos.x), sy = toY(state.subPos.z);
+                ctx.save(); ctx.setLineDash([3, 2]); ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 1.4;
+                ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(sx, sy); ctx.stroke(); ctx.restore();
+                dot(state.subPos.x, state.subPos.z, '#fbbf24', 3.2, true);
+                if (pGoal && Math.hypot(pGoal.x - state.subPos.x, pGoal.z - state.subPos.z) > 3) {
+                  ctx.save(); ctx.strokeStyle = 'rgba(56,189,248,0.65)'; ctx.lineWidth = 1.2;
+                  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(toX(pGoal.x), toY(pGoal.z)); ctx.stroke(); ctx.restore();
+                }
+              } else if (pGoal) {
+                ctx.save(); ctx.strokeStyle = 'rgba(56,189,248,0.8)'; ctx.lineWidth = 1.3;
+                ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(toX(pGoal.x), toY(pGoal.z)); ctx.stroke(); ctx.restore();
+              }
+              // Player dot on top
+              dot(pp.x, pp.z, '#000', 4.2);
+              dot(pp.x, pp.z, '#fff', 2.8);
+            }
+          }
+        } else {
+          radarBox.style.display = 'none';
         }
       }
       const cell = (k, v) => `<div><span>${k}</span><b>${v}</b></div>`;

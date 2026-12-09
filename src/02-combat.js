@@ -25,6 +25,19 @@
   const moveSig = (run) => (run.player?.moves || []).map((m) => m ? (m.def?.id ?? '?') + ':' + (m.level || 0) : '-').join(','); // Move lineup fingerprint
   // Whether ally team is full (game: cap = meta team slots + ticket item; catching when full triggers a "replace ally" modal)
   const teamFull = (run) => { const al = run.allies; try { return !!al && typeof al.cap === 'number' && al.cap > 0 && (al.team?.length ?? 0) >= al.cap; } catch { return false; } };
+  const isDownedAlphaShiny = (al, en) => {
+    if (!al) return false;
+    if (al.shiny || al.isShiny || al.downShiny || al.down?.shiny || al.down?.isShiny) return true;
+    if (typeof al.down === 'number' && al.down >= 0 && en?.flags && ((en.flags[al.down] || 0) & 2048)) return true;
+    return false;
+  };
+  const canRecruitAlpha = (run, al, en) => {
+    if (!al) return false;
+    if (!teamFull(run)) return true;
+    if (!cfg.replaceShinyAlly || !isDownedAlphaShiny(al, en)) return false;
+    const team = al.team || [];
+    return !team.length || team.some((a) => !(a?.shiny || a?.isShiny));
+  };
   function fuseReady(run) {
     return getFusionPlan(run).canFuseNow;
   }
@@ -269,7 +282,7 @@
     // Friend Ball (Amigo Ball): downed Alpha Pokémon within 9m -> press E to throw Friend Ball and recruit as ally
     const al = run.allies;
     const amigoPos = (() => {
-      if (!cfg.getMons || teamFull(run) || !al) return null;
+      if (!cfg.getMons || !canRecruitAlpha(run, al, en)) return null;
       const canThrowNow = typeof al.canThrow === 'function' && (() => { try { return !!al.canThrow(); } catch { return false; } })();
       const isDown = al.state === 'down' || al.state === 'downed' || canThrowNow;
       if (!isDown) return null;
@@ -447,6 +460,8 @@
     }
     const crowd = (x, z) => { let c = 0; for (let j = 0; j < foes.length; j += 2) if (Math.hypot(foes[j] - x, foes[j + 1] - z) < 5) c++; return c; }; // Enemy count within 5m of a point
     state.subTarget = '';                        // Clear secondary goal each frame unless actively used
+    state.subPos = null;
+    state.primaryPos = null;
 
     // ---- Secondary Priority Goal Picker (reused during Ult retreat, Low-HP flee, Portal camping, & traveling to overarching goals) ----
     // Finds the best safe, quick interactable or pickup that fits within the primary action's safety/corridor constraints.
@@ -526,6 +541,7 @@
       const sec = findSecondaryTarget({ mode: 'retreat', dirX: ux, dirZ: uz, minDot: 0.2, maxDist: 26, maxCrowd: lowHp ? 0 : 1, onlyHeal: lowHp });
       if (sec) {
         state.subTarget = sec.label;
+        state.subPos = { x: sec.x, z: sec.z };
         const sx = (sec.x - p.x) / (sec.d || 1), sz = (sec.z - p.z) / (sec.d || 1);
         const bx = ux * 0.65 + sx * 0.55 + rx * 0.6, bz = uz * 0.65 + sz * 0.55 + rz * 0.6;
         const bl = Math.hypot(bx, bz);
@@ -603,9 +619,11 @@
         // If a completely safe secondary target sits right inside our chosen safe escape cone, scoop/open it on the fly!
         if (fleeSec && (fgx * fx + fgz * fz) >= 0.45) {
           state.subTarget = fleeSec.label;
+          state.subPos = { x: fleeSec.x, z: fleeSec.z };
           if (fleeSec.d <= 14) { fx = fx * 0.55 + fgx * 0.45; fz = fz * 0.55 + fgz * 0.45; }
         } else if (fleeGuide && (fgx * fx + fgz * fz) >= 0.5) {
           state.subTarget = fleeGuide.label;
+          state.subPos = { x: fleeGuide.x, z: fleeGuide.z };
         }
       }
       const dx = fx + rx * 2, dz = fz + rz * 2;  // Layer 2x enemy repulsion on top
@@ -869,7 +887,8 @@
     else if (state.lockSet) { if (run.lockTarget >= 0) run.lockTarget = -1; state.lockSet = false; } // Release bot lock once done
     if (forced && (state.portalCamp || !(lowHp && danger > 0.15))) {   // Forced target (stay anchored while portal camping; otherwise prioritize survival if low HP and in danger)
       best = forced;
-      if (forced.subLabel) state.subTarget = forced.subLabel;
+      state.primaryPos = { x: forced.x, z: forced.z };
+      if (forced.subLabel) { state.subTarget = forced.subLabel; state.subPos = { x: forced.x, z: forced.z }; if (portalObj) state.primaryPos = { x: portalObj.x, z: portalObj.z }; }
       // Secondary on-the-way corridor goal while traveling to a distant overarching goal (Boss Summon, Bill, Explore, Portal, Rift, Purple Altar)
       // Strictly never interrupts active Boss Fight, Catching Pokémon, Emergency Portal Escape, or Portal Camp itself.
       const isTravelForced = !forced.isSecondary && !forced.stay && !capturing && bossIdx < 0 && !state.portalEscape
@@ -890,6 +909,7 @@
           if (onWay) {
             best = { x: onWay.x, z: onWay.z, label: forced.label };
             state.subTarget = onWay.label;
+            state.subPos = { x: onWay.x, z: onWay.z };
           }
         }
       }
@@ -1169,7 +1189,7 @@
       const alIdxNow = (al?.state === 'down' || al?.state === 'downed') && typeof al.down === 'number' ? al.down : -1;
       const alDist = alIdxNow >= 0 && run.player?.pos && run.enemies
         ? Math.hypot(run.enemies.x[alIdxNow] - run.player.pos.x, run.enemies.z[alIdxNow] - run.player.pos.z) : Infinity;
-      const canAllyThrow = !!al && !teamFull(run) && (typeof al.canThrow === 'function'
+      const canAllyThrow = !!al && canRecruitAlpha(run, al, run.enemies) && (typeof al.canThrow === 'function'
         ? (() => { try { return !!al.canThrow(); } catch { return alIdxNow >= 0 && alDist < 9.5; } })()
         : (alIdxNow >= 0 && alDist < 9.5));
       if (cfg.getMons && canAllyThrow && now - state.lastThrow > 1000) { // Skip if ally team is full; throw Friend Ball at downed Alpha

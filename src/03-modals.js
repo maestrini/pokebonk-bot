@@ -426,7 +426,7 @@
     }
     // ===== Rift Card Modal (.rc-card / .rc-modal, stage 2 of two-stage rifts) =====
     // Checked before .modal so it works whether nested inside .modal or rendered standalone.
-    // Picks highest-star .rc-opt affix (most .rc-star.on), then clicks .rc-go to start. Never cancels.
+    // Respects cfg.riftAffixMode: 'smart' (Goal & Safe) | 'stars' (Highest Stars) | 'safe' (Safest).
     const rcCard = document.querySelector('.rc-card, .rc-modal');
     if (rcCard && rcCard.offsetParent !== null) {
       if (cfg.rifts === false && !cfg.autoModal) return;
@@ -434,15 +434,36 @@
       if (now - state.modalSeen < 700) return;                     // Wait for DOM to settle
       const opts = [...rcCard.querySelectorAll('.rc-opt')];
       if (opts.length > 1) {
-        let bestOpt = opts[0], bestStars = -1;
+        const mode = cfg.riftAffixMode || 'smart';
+        const hpNow = state.run?.player?.maxHp ? (state.run.player.hp / state.run.player.maxHp) : 1;
+        const gm = cfg.goalMode || 'auto';
+        const tgtTags = cfg.leagueTarget?.tags || [];
+        const scoreRiftOpt = (o) => {
+          const stars = o.querySelectorAll('.rc-star.on').length;
+          if (mode === 'stars') return stars * 100;
+          const txt = (o.textContent || '').toLowerCase();
+          const risky = /no\s*heal|half\s*hp|-\d+%\s*(?:max\s*)?hp|double\s*(?:enemy|boss)?\s*dmg|enemy\s*damage\s*\+|frenzy|enrag|berserk|lethal|glass|deadly|sin\s*curaci/i.test(txt);
+          const moderateRisk = /faster\s*enem|more\s*elite|shield|armored|curse|maldici/i.test(txt);
+          let sc = mode === 'safe' ? (100 - stars * 22) : (stars * 30);
+          if (risky) sc -= (mode === 'safe' || hpNow < 0.65) ? 95 : 35;
+          else if (moderateRisk && (mode === 'safe' || hpNow < 0.55)) sc -= 30;
+          if (mode === 'smart') {
+            if ((gm === 'stardust' || gm === 'catch') && /dust|stardust|luck|shiny|relic|rarity|drop|polvo|suerte/i.test(txt)) sc += 32;
+            if ((gm === 'gold' || tgtTags.includes('gold')) && /gold|coin|treasure|oro/i.test(txt)) sc += 28;
+            if ((gm === 'heal' || hpNow < 0.65) && /heal|regen|berry|hp|vida|curar/i.test(txt)) sc += 25;
+            if ((gm === 'fusion' || tgtTags.includes('level')) && /xp|exp|level|candy/i.test(txt)) sc += 24;
+          }
+          return sc;
+        };
+        let bestOpt = opts[0], bestScore = -Infinity, bestStars = 0;
         for (const o of opts) {
-          const st = o.querySelectorAll('.rc-star.on').length;
-          if (st > bestStars) { bestStars = st; bestOpt = o; }
+          const sc = scoreRiftOpt(o);
+          if (sc > bestScore) { bestScore = sc; bestOpt = o; bestStars = o.querySelectorAll('.rc-star.on').length; }
         }
         if (bestOpt && !bestOpt.classList.contains('on')) {
           bestOpt.click();
           state.modalSeen = now - 300; // Brief settle before clicking .rc-go
-          log(`Rift card: selected ${bestStars}★ affix`);
+          log(`Rift card: selected ${bestStars}★ affix (${mode})`);
           return;
         }
       } else if (opts.length === 1 && !opts[0].classList.contains('on')) {
@@ -843,6 +864,31 @@
       const isDitto = (ours && ses?.kind === 'ditto') || /ditto|百变怪|duplicate|copy\s+(?:an?\s+)?item|duplicar/i.test(headText);
       const isFossil = (ours && ses?.kind === 'fossil') || /aerodactyl|fossil|fósil|化石/i.test(headText);
       const isDojoLike = (ours && ['dojo', 'porygon', 'nest'].includes(ses?.kind)) || /dojo|porygon|nest|pact|pacto|道馆|多边兽/i.test(headText);
+      const isReplaceAlly = /replace.*(?:ally|partner|team)|team\s*(?:is\s*)?full|swap.*ally|reemplazar.*aliad|替换.*队友/i.test(headText);
+      if (isReplaceAlly && cards.length) {
+        // Smart Ally Replacement: replace the weakest non-shiny ally (never overwrite an existing Shiny unless all are Shiny)
+        const allyRank = (c) => {
+          const t = `${c.className || ''} ${c.textContent || ''}`.toLowerCase();
+          let s = 0;
+          if (/shiny|✨|★|variocolor|闪光/.test(t)) s += 10000;
+          if (/mythic|legendary/.test(t)) s += 400;
+          else if (/epic/.test(t)) s += 300;
+          else if (/rare/.test(t)) s += 200;
+          else if (/uncommon/.test(t)) s += 100;
+          const lvM = /lv\.?\s*(\d+)/i.exec(t);
+          if (lvM) s += +lvM[1];
+          return s;
+        };
+        const sorted = cards.map((c) => ({ c, s: allyRank(c) })).sort((a, b) => a.s - b.s);
+        if (sorted[0].s < 10000) {
+          sorted[0].c.click();
+          const nm = (sorted[0].c.textContent || '').trim().split(/\n/)[0].slice(0, 20);
+          log(`Replace Ally: swapped weakest (${nm || 'ally'}) for Shiny Alpha`);
+        } else {
+          log('Replace Ally: all allies already Shiny — skipping replacement');
+        }
+        return;
+      }
       // Sanctuary modals:
       //   showSanctuaryPath:  cards[0]=sanctuary/legendary, cards[1]=direct overtime -> always pick Sanctuary/Legendary (0)
       //   showLeaveSanctuary: cards[0]=overtime, cards[1]=leave -> pick Overtime if cfg.enterOvertime, else Leave

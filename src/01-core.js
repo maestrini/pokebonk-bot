@@ -78,6 +78,9 @@
     dittoMode: 'smart',   // Ditto copy priority: smart | plan | rarity | damage | econ | survival | manual
     fossilMode: 'smart',  // Fossil (Aerodactyl) choice: smart | option1 | option2 | skip
     dojoMode: 'smart',    // Dojo / Porygon / Nest choice: smart | safe | risky
+    riftAffixMode: 'smart', // Rift Card affix choice: smart (Goal & Safe) | stars (Highest Stars) | safe (Safest)
+    replaceShinyAlly: true, // Still throw Friend Ball at Shiny Alphas when team is full & replace weakest non-shiny ally
+    radarOpen: true,      // Collapsible Live Mini-Radar inside Live Run Details
     buildGuideOpen: true, // Live Build-Guided View inside #pb-bot showing best next moves & fusion combos
     goalHudOpen: true,    // Collapsible Active Challenge Visualization inside #pb-bot
     liveDetailsOpen: true, // Toggleable Live Run Details drawer (button next to Collapse/Expand in #pb-bot header)
@@ -160,6 +163,8 @@
     lastUse: 0, lastDodge: 0, lastUlt: 0, lastThrow: 0, lastForm: 0, // Cooldown timestamps per action
     target: '',                // Current target label (shown in panel)
     subTarget: '',             // Current secondary goal label (shown alongside primary target in panel)
+    subPos: null,              // World coordinates { x, z } of active secondary goal (for Live Mini-Radar)
+    primaryPos: null,          // World coordinates { x, z } of overarching primary goal (for Live Mini-Radar)
     modalEl: null,             // Modal element currently being handled
     modalSeen: 0,              // Timestamp when this modal was first seen
     modalStep: 0,              // Handling step: 0 = untouched / 1 = selected once / 2 = closing
