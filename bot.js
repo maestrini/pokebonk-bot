@@ -2638,10 +2638,54 @@
     const choices = [];
     const nextAction = (playMon, title, sub, tunePayload, tags = [], meta = {}) => ({ playMon, title, sub, tunePayload, tags, ...meta });
     const pushChoice = (act) => {
-      if (!act || choices.length >= 3) return;
-      const sig = `${normId(act.playMon)}::${normId(act.title)}`;
-      if (choices.some((c) => `${normId(c.playMon)}::${normId(c.title)}` === sig)) return;
+      if (!act) return;
+      const playK = normId(act.playMon || '');
+      // Group strictly by "Play: <Pokémon>" so Top 3 Choices always offer 3 DISTINCT Pokémon options!
+      const existing = playK ? choices.find((c) => normId(c.playMon || '') === playK) : null;
+      if (existing) {
+        // Merge extra goals/overlaps into the existing Pokémon choice instead of repeating the same Play Pokémon
+        if (!Array.isArray(existing.extraGoals)) existing.extraGoals = [];
+        const addTitle = String(act.title || '').replace(/^Unlock\s+/i, '').trim();
+        if (addTitle && !existing.title.toLowerCase().includes(addTitle.toLowerCase()) && !existing.extraGoals.includes(addTitle)) {
+          existing.extraGoals.push(addTitle);
+          existing.sub = `${existing.sub.split(' · Also advances:')[0]} · Also advances: ${existing.extraGoals.slice(0, 3).join(', ')}`;
+        }
+        return;
+      }
+      if (choices.length >= 3) return;
       choices.push(act);
+    };
+    // Group doable challenges by their recommended "Play: <Pokémon>" for clean, non-repetitive timeline rows
+    const groupDoableByPlay = (chList, maxGroups = 6) => {
+      const byPlay = new Map();
+      for (const ch of (chList || [])) {
+        const playName = ch.bestMon?.name || data.recommendations[0]?.mon.name || 'Any partner';
+        const pk = normId(playName) || 'any';
+        if (!byPlay.has(pk)) byPlay.set(pk, { playName, list: [] });
+        byPlay.get(pk).list.push(ch);
+      }
+      return [...byPlay.values()].slice(0, maxGroups).map(({ playName, list }) => {
+        const primary = list[0];
+        const names = list.map((x) => x.mon.name);
+        const titleTxt = names.length > 1
+          ? `Play ${playName} → ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}`
+          : `Play ${playName} → Unlock ${primary.mon.name}`;
+        const subTxt = list.length > 1
+          ? `${list.length} unlocks in one run · Top: ${primary.mon.reqText || primary.mon.name}`
+          : (primary.mon.reqText || 'Doable right now');
+        const combinedCh = {
+          ...primary,
+          bestMon: primary.bestMon || { name: playName },
+          mon: { ...primary.mon, name: list.length > 1 ? `${playName} (${list.length} unlocks)` : primary.mon.name, reqText: subTxt },
+          p: {
+            ...primary.p,
+            tags: [...new Set(list.flatMap((x) => x.p.tags || []))],
+            reqTypes: [...new Set(list.flatMap((x) => x.p.reqTypes || []))],
+            oneRun: list.some((x) => x.p.oneRun),
+          },
+        };
+        return { state: 'now', phase: list.length > 1 ? `${list.length}× NOW` : 'NOW', title: titleTxt, sub: subTxt, mon: primary.mon, ch: combinedCh };
+      });
     };
     const makeRecChoice = (rec, reasonTag = '') => {
       if (!rec) return null;
@@ -2714,7 +2758,7 @@
           { name: `Catch ${el0.mon.name}`, partner: topRec?.mon.name || '', reqText: 'Ready to catch in solo run', tags: ['catch'], types: el0.mon.types || [], oneRun: false, goalMode: 'catch' },
           ['Ready to Catch', 'Luck'], { mon: el0.mon }));
       }
-      for (const rec of data.recommendations.slice(0, 4)) {
+      for (const rec of data.recommendations.slice(0, 8)) {
         if (choices.length >= 3) break;
         pushChoice(makeRecChoice(rec));
       }
@@ -2725,7 +2769,7 @@
         pushChoice(makeChChoice(ch, '', pctDone >= 50 ? `${pctDone}% Done` : ch.chainValue > 1 ? `Chain +${ch.chainValue}` : 'Alt Unlock'));
       }
       if (data.eligible.length) steps.push({ state: 'now', phase: 'CATCH', title: `Catch Ready Pokémon (${data.eligible.length})`, sub: data.eligible.slice(0, 8).map((x) => x.mon.name).join(', ') });
-      for (const ch of data.doable.slice(0, 8)) steps.push({ state: 'now', phase: 'NOW', title: `Unlock ${ch.mon.name}${ch.bestMon ? ` · Play ${ch.bestMon.name}` : ''}`, sub: ch.mon.reqText || 'Doable now', mon: ch.mon, ch });
+      for (const grpStep of groupDoableByPlay(data.doable, 6)) steps.push(grpStep);
       for (const blk of data.blocked.slice(0, 5)) steps.push({ state: 'later', phase: 'LATER', title: `🔒 ${blk.mon.name}`, sub: `${blk.mon.reqText || 'Locked'} · Needs: ${blk.blockers.join(', ')}`, mon: blk.mon, targetKey: blk.key, targetName: blk.mon.name });
       return { done: false, title: `Complete The League (${data.unlockedCount}/${data.allMons.length})`, pct, next: choices[0] || null, choices, steps };
     }
@@ -2850,13 +2894,11 @@
       }
     }
 
-    // Build ordered vertical timeline steps
+    // Build ordered vertical timeline steps (grouped by Play Pokémon so each row offers a distinct partner!)
     for (const el0 of [...leafEligible, ...eligibleHelpers].slice(0, 3)) {
       steps.push({ state: 'now', phase: 'CATCH', title: `Catch ${el0.mon.name} (Eligible now)`, sub: 'Challenge already complete — encounter & catch in a solo run.', mon: el0.mon });
     }
-    for (const ch of leafDoable.slice(0, 4)) {
-      steps.push({ state: 'now', phase: 'NOW', title: `Unlock ${ch.mon.name}${ch.bestMon ? ` · Play ${ch.bestMon.name}` : ''}`, sub: ch.mon.reqText || 'Doable right now', mon: ch.mon, ch });
-    }
+    for (const grpStep of groupDoableByPlay(leafDoable, 4)) steps.push(grpStep);
     if (needMoreMembers > 0) {
       const fastList = countHelpers.slice(0, 3).map((x) => x.mon.name).join(', ');
       steps.push({ state: 'now', phase: 'COUNT', title: `Unlock ${needMoreMembers} more League member${needMoreMembers === 1 ? '' : 's'}`, sub: fastList ? `Fastest doable now: ${fastList}` : 'Scan The League to find fastest doable unlocks.' });
@@ -6576,7 +6618,7 @@
           const topChoices = Array.isArray(rm.choices) && rm.choices.length ? rm.choices : (rm.next ? [rm.next] : []);
           if (topChoices.length) {
             const cHdr = document.createElement('div'); cHdr.className = 'bsec';
-            cHdr.innerHTML = `<span>⚡ Top ${topChoices.length} Next Choice${topChoices.length > 1 ? 's' : ''}</span><span>Auto-Run uses #1</span>`;
+            cHdr.innerHTML = `<span>⚡ Top ${topChoices.length} Pokémon to Play</span><span>Auto-Run uses #1</span>`;
             wrap.appendChild(cHdr);
 
             const cList = document.createElement('div'); cList.className = 'lchoices';
@@ -6586,9 +6628,9 @@
               const card = document.createElement('div');
               card.className = 'lchoice' + (idx === 0 ? ' top1' : '') + (act ? ' tuned' : '');
               card.innerHTML = `<div class="lchoice-hd"><span class="lrank">${rankLabels[idx] || `#${idx + 1}`}</span>` +
-                `<b title="${escHtml(ch.title)}">${escHtml(ch.title)}</b>` +
+                `<b title="${escHtml(ch.playMon)} — ${escHtml(ch.title)}">Play: ${escHtml(ch.playMon)}</b>` +
                 `${ch.tunePayload ? `<button type="button" class="lbtn sm ${act ? 'act' : idx === 0 ? 'pri' : ''}">${act ? 'Tuned ✓' : '🎯 Tune'}</button>` : ''}</div>` +
-                `<div class="ltags"><span class="ltag ok">Play: ${escHtml(ch.playMon)}</span>${(ch.tags || []).slice(0, 3).map((t) => `<span class="ltag">${escHtml(t)}</span>`).join('')}</div>` +
+                `<div class="ltags"><span class="ltag ok">${escHtml(ch.title)}</span>${(ch.tags || []).slice(0, 3).map((t) => `<span class="ltag">${escHtml(t)}</span>`).join('')}</div>` +
                 `<div class="lsub">${escHtml(ch.sub)}</div>${ch.mon ? progBar(ch.mon) : ''}`;
               const tBtn = card.querySelector('button');
               if (tBtn && ch.tunePayload) {
