@@ -189,8 +189,8 @@
       case 'rhydon': return cfg.risky && hp > 0.6 ? 14 : 0;                     // Rhydon
       case 'boss': case 'shrine':                                               // Summon boss
         return cfg.bossAt3 && !run.bossSpawned && bossTime(run) ? 9 : 0;
-      case 'portal':                                                            // Portal (ignored while camping at portal until HP drops below portalLeaveHp%)
-        return cfg.portal && (!cfg.stayAtPortal || state.portalEscape) ? 6 : 0;
+      case 'portal':                                                            // Portal: always top priority once open (ignored while camping until HP <= portalLeaveHp%)
+        return cfg.portal && (!cfg.stayAtPortal || state.portalEscape) ? ((run.stageTime || 0) >= 565 ? 50 : 28) : 0;
       case 'ditto': return cfg.useNpc && run.player.items?.size ? 14 : 0;       // Ditto: duplicate an item (only if holding items)
       case 'meowth': return cfg.useNpc && cfg.goalMode !== 'gold' ? 14 : 0;     // Meowth shop: buy affordable items (skipped in Gold Hoarder mode)
       case 'dojo': return cfg.useNpc && (run.player.level || 0) >= 30 ? 15 : 0; // Dojo challenge: lv 30+ only
@@ -474,9 +474,10 @@
         dirX = 0, dirZ = 0, minDot = 0.2,
         anchorX = 0, anchorZ = 0, maxAnchorDist = Infinity,
         goalX = 0, goalZ = 0, maxDetour = 14,
-        maxDist = 28, maxCrowd = 2, onlyHeal = false,
+        maxDist = 28, maxCrowd = 2, onlyHeal = false, highValueOnly = false,
       } = opts || {};
       const goalD = mode === 'corridor' ? Math.hypot(goalX - p.x, goalZ - p.z) : 0;
+      const prevSub = state.lastSubPos;
       let sec = null, secScore = Infinity;
       const evalCand = (x, z, w, label) => {
         if (!(w > 0)) return;
@@ -484,6 +485,7 @@
         if (d < 0.7 || d > maxDist) return;
         const cr = crowd(x, z);
         if (cr > maxCrowd) return;
+        if (highValueOnly && (label === 'xp' || label === 'coin') && d > 5.5) return;
         if (mode === 'retreat' || (mode === 'flee' && (dirX || dirZ))) {
           const dot = ((x - p.x) * dirX + (z - p.z) * dirZ) / d;
           if (dot < minDot) return;
@@ -496,10 +498,12 @@
           if (d >= goalD - 2.5) return;          // Never overshoot past the main goal
           const toGoal = Math.hypot(goalX - x, goalZ - z);
           detour = d + toGoal - goalD;
-          const effDetour = (label === 'xp' || label === 'coin') ? Math.min(maxDetour, 6) : maxDetour;
+          const effDetour = (label === 'xp' || label === 'coin') ? Math.min(maxDetour, 4.5) : maxDetour;
           if (detour > effDetour) return;
         }
-        const sc = (d + 2 + detour * 1.4) / w * (1 + 0.45 * cr);
+        let sc = (d + 2 + detour * 1.5) / w * (1 + 0.5 * cr);
+        // Secondary hysteresis: 25% discount for current secondary target to prevent flip-flopping
+        if (prevSub && prevSub.label === label && Math.hypot(prevSub.x - x, prevSub.z - z) < 1.5) sc *= 0.75;
         if (sc < secScore) { secScore = sc; sec = { x, z, d, label }; }
       };
       // 1) Quick safe map interactables (chests, bonk, berries, cages, rocks — never altars/NPC modals during flee/retreat/corridor)
@@ -756,7 +760,7 @@
       for (const o of ia?.list || []) if (kinds.includes(o.kind) && !o.used) { const d = Math.hypot(o.x - p.x, o.z - p.z); if (d < d0) { d0 = d; o0 = o; } }
       return o0;
     };
-    if (cfg.bossAt3 && bossTime(run) && !run.bossSpawned) {
+    if (cfg.bossAt3 && bossTime(run) && !run.bossSpawned && !run.stageCleared) {
       // Require >= 65% HP before summoning (otherwise look for heals first); bypass HP check once stageTime >= 360s
       let g = null;                              // At 7 min: activate purple altar first (before 520s), then summon boss
       if ((run.stageTime || 0) < 520 && !isFinal(run)) for (const o of ia?.list || []) if (isPurple(o) && !o.used && objectWeight(run, o) > 0 && (!g || Math.hypot(o.x - p.x, o.z - p.z) < Math.hypot(g.x - p.x, g.z - p.z))) g = o;
@@ -766,63 +770,79 @@
       // Unconditional summon threshold aligned with bossStartSec() (boss rewards far outweigh healing/looting)
       else if (o && (hp >= 0.65 || (run.stageTime || 0) >= bossStartSec())) forced = { x: o.x, z: o.z, label: o.kind };
       else if (o) state.wantHeal = true;
-    } else if (cfg.portal && run.stageCleared) {
-      if (!state.clearedAt) state.clearedAt = performance.now();         // After boss dies: spend 15s collecting its drops
-      if (performance.now() - state.clearedAt > 15000) {
-        if (cfg.stayAtPortal && !state.portalEscape) {
-          // Stay as long as possible: finish remaining map interactables, fusion, & full-map exploration first (before 570s), then camp right at the portal until HP <= portalLeaveHp%
-          const hasOtherWork = wantExploreMap || wantExploreForBill || !!billObj || (fp.fuseActive && fp.canFuseNow && fp.billCooling && (run.stageTime || 0) < 580)
-            || ((run.stageTime || 0) < 570 && (ia?.list || []).some((o) => o.kind !== 'portal' && objectWeight(run, o) > 0));
-          if (!hasOtherWork && portalObj) {
-            if (!state.portalCamp) { state.portalCamp = true; log(`Everything done — camping at portal (leave <= ${cfg.portalLeaveHp}% HP)`); }
-            const pd = Math.hypot(portalObj.x - p.x, portalObj.z - p.z);
-            // Secondary goal while Portal Camping (when HP is comfortably above leave threshold): scoop nearby loot/chests within a safe 22m leash around the portal!
-            const campSec = (hp * 100 > (cfg.portalLeaveHp || 35) + 8 && pd <= 22)
-              ? findSecondaryTarget({ mode: 'camp', anchorX: portalObj.x, anchorZ: portalObj.z, maxAnchorDist: 22, maxDist: 24, maxCrowd: hurt ? 1 : 3 })
-              : null;
-            if (campSec) {
-              forced = { x: campSec.x, z: campSec.z, label: 'Portal Camp', subLabel: campSec.label, isSecondary: true };
-            } else {
-              forced = pd > 5
-                ? { x: portalObj.x, z: portalObj.z, label: 'Portal Camp (returning)' }
-                : { x: portalObj.x, z: portalObj.z, label: `Portal Camp (leave <= ${cfg.portalLeaveHp}% HP)`, keep: 3.5 };
-            }
+    } else if (cfg.portal && run.stageCleared && portalObj) {
+      if (!state.clearedAt) state.clearedAt = performance.now();
+      const sinceClear = performance.now() - state.clearedAt;
+      const pdPortal = Math.hypot(portalObj.x - p.x, portalObj.z - p.z);
+      const hpPctNow = hp * 100;
+      const leaveHp = cfg.portalLeaveHp || 35;
+      if (cfg.stayAtPortal && !state.portalEscape) {
+        // Stay at Portal: once HP gets within +20% of leave threshold, or late zone (>=540s), or no remaining map work -> anchor tightly at Portal as Goal #1
+        const urgentCampNow = hpPctNow <= leaveHp + 20 || (run.stageTime || 0) >= 540;
+        const hasOtherWork = !urgentCampNow && (wantExploreMap || wantExploreForBill || !!billObj || (fp.fuseActive && fp.canFuseNow && fp.billCooling && (run.stageTime || 0) < 575)
+          || ((run.stageTime || 0) < 540 && (ia?.list || []).some((o) => o.kind !== 'portal' && objectWeight(run, o) > 0)));
+        if (!hasOtherWork) {
+          if (!state.portalCamp) { state.portalCamp = true; log(`Camping at portal (leave <= ${leaveHp}% HP)`); }
+          // Softened secondary goal while Portal Camping: tight 11m leash, safe HP margin (+15%), low crowd/danger, & gentle tether back toward portal
+          const campSec = (hpPctNow > leaveHp + 15 && pdPortal <= 11 && danger < 2.0)
+            ? findSecondaryTarget({ mode: 'camp', anchorX: portalObj.x, anchorZ: portalObj.z, maxAnchorDist: 11, maxDist: 12.5, maxCrowd: hurt ? 0 : 1, highValueOnly: true })
+            : null;
+          if (campSec) {
+            // Soft blend: pull gently toward secondary pickup while staying tethered toward portal
+            const tx = pdPortal > 5 ? (campSec.x * 0.72 + portalObj.x * 0.28) : campSec.x;
+            const tz = pdPortal > 5 ? (campSec.z * 0.72 + portalObj.z * 0.28) : campSec.z;
+            forced = { x: tx, z: tz, label: 'Portal Camp', subLabel: campSec.label, subRaw: { x: campSec.x, z: campSec.z }, isSecondary: true };
           } else {
-            state.portalCamp = false;
+            forced = pdPortal > 4.5
+              ? { x: portalObj.x, z: portalObj.z, label: 'Portal Camp (returning)' }
+              : { x: portalObj.x, z: portalObj.z, label: `Portal Camp (leave <= ${leaveHp}% HP)`, keep: 3.0 };
           }
         } else {
-          // Normal exit: delay portal if fusion needs Bill (including brief retry cooldown) OR exploreMap still has unvisited sectors (while HP is safe & time permits)
-          const delayForFuse = !!(fp.fuseActive && fp.canFuseNow && (billObj || wantExploreForBill || fp.billCooling) && hp * 100 > (cfg.portalLeaveHp || 35) && (run.stageTime || 0) < 585);
-          const delayForExplore = !!(wantExploreMap && hp * 100 > Math.max(40, cfg.portalLeaveHp || 35) && (run.stageTime || 0) < 555);
-          if (!delayForFuse && !delayForExplore) {
-            // Pre-Exit Magnet Sweep: if we saved a Magnet (ground pickup or Magnemite) within 70m, grab it right before leaving the zone!
-            let preMag = null;
-            if (cfg.smartMagnet && (run.stageTime || 0) < 576 && hp * 100 > (cfg.portalLeaveHp || 35) + 5) {
-              let md = 70;
-              const pkE = run.pickups;
-              if (cfg.getLoot && pkE) {
-                for (let i = 0; i < pkE.n; i++) {
-                  if (!pkE.alive[i] || PICKUP_KINDS[pkE.kind[i]] !== 'magnet') continue;
-                  const d = Math.hypot(pkE.x[i] - p.x, pkE.z[i] - p.z);
-                  if (d < md) { md = d; preMag = { x: pkE.x[i], z: pkE.z[i], label: 'Pre-exit Magnet sweep' }; }
-                }
-              }
-              for (const o of ia?.list || []) {
-                if (o.kind !== 'magnet' || o.used || state.visited.get(o)) continue;
-                const d = Math.hypot(o.x - p.x, o.z - p.z);
-                if (d < md) { md = d; preMag = { x: o.x, z: o.z, label: 'Pre-exit Magnemite sweep' }; }
+          state.portalCamp = false;
+          // Even while finishing remaining work, keep Portal as overarching anchor!
+          state.primaryPos = { x: portalObj.x, z: portalObj.z };
+        }
+      } else {
+        // Normal exit: Portal ALWAYS stays Goal #1 as soon as it is on the map!
+        // Any brief post-boss sweep (Magnet, nearby Free Poké Ball, Bill fusion, or map explore) runs strictly as a Secondary Goal while HP & timer are safe.
+        forced = { x: portalObj.x, z: portalObj.z, label: 'portal', isPortalPrimary: true };
+        const safeTime = (run.stageTime || 0) < 572 && hpPctNow > Math.max(leaveHp + 5, 42);
+        const delayForFuse = !!(fp.fuseActive && fp.canFuseNow && (billObj || wantExploreForBill || fp.billCooling) && hpPctNow > leaveHp && (run.stageTime || 0) < 582);
+        const delayForExplore = !!(wantExploreMap && hpPctNow > Math.max(40, leaveHp) && (run.stageTime || 0) < 555);
+        if (!delayForFuse && !delayForExplore && safeTime) {
+          // 1) Pre-Exit Magnet Sweep (only within 55m so we don't trek across the whole map away from portal)
+          let secPick = null;
+          if (cfg.smartMagnet) {
+            let md = 55;
+            const pkE = run.pickups;
+            if (cfg.getLoot && pkE) {
+              for (let i = 0; i < pkE.n; i++) {
+                if (!pkE.alive[i] || PICKUP_KINDS[pkE.kind[i]] !== 'magnet') continue;
+                const d = Math.hypot(pkE.x[i] - p.x, pkE.z[i] - p.z);
+                if (d < md) { md = d; secPick = { x: pkE.x[i], z: pkE.z[i], label: 'Pre-exit Magnet' }; }
               }
             }
-            if (preMag) {
-              forced = preMag;
-            } else {
-              // Open nearby free Poké Balls within 45m before entering portal (game prompts otherwise); ignore after 570s to exit before 600s
-              const free = (ia?.list || []).filter((o) => !o.used && (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) && Math.hypot(o.x - p.x, o.z - p.z) < 45)
-                .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
-              const o = free && (run.stageTime || 0) < 570 ? free : nearestObj(['portal']);
-              if (o) forced = { x: o.x, z: o.z, label: o.kind };
+            for (const o of ia?.list || []) {
+              if (o.kind !== 'magnet' || o.used || state.visited.get(o)) continue;
+              const d = Math.hypot(o.x - p.x, o.z - p.z);
+              if (d < md) { md = d; secPick = { x: o.x, z: o.z, label: 'Pre-exit Magnemite' }; }
             }
           }
+          // 2) Nearby Free Poké Ball (within 32m; game prompts if unopened nearby)
+          if (!secPick && (run.stageTime || 0) < 568) {
+            const free = (ia?.list || []).filter((o) => !o.used && (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) && Math.hypot(o.x - p.x, o.z - p.z) < 32)
+              .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+            if (free) secPick = { x: free.x, z: free.z, label: free.kind };
+          }
+          // 3) Brief boss-drop pickup within 14m during the first 8s after boss death
+          if (!secPick && sinceClear < 8000) {
+            secPick = findSecondaryTarget({ mode: 'camp', anchorX: p.x, anchorZ: p.z, maxAnchorDist: 14, maxDist: 14, maxCrowd: 1, highValueOnly: true });
+          }
+          if (secPick) {
+            forced = { x: secPick.x, z: secPick.z, label: 'portal', subLabel: secPick.label, subRaw: { x: secPick.x, z: secPick.z }, isSecondary: true, isPortalPrimary: true };
+          }
+        } else if (delayForExplore && nextSector) {
+          forced = { x: nextSector.x, z: nextSector.z, label: 'portal', subLabel: `Explore map (${nextSector.visited}/${nextSector.total})`, subRaw: { x: nextSector.x, z: nextSector.z }, isSecondary: true, isPortalPrimary: true };
         }
       }
     } else state.clearedAt = 0;
@@ -838,7 +858,7 @@
     //   Verified in 0.11.5 source (build mx9dj4qd buildplan.js): use() only spawns entrance (8m ahead, 30s lifetime);
     //   nearEntrance() = distance < 3.4m && !busy; press E -> inspect() -> rift card modal (pick options[0]) -> openOnMap -> startField.
     //   Lower priority than boss / catching: fight boss first if active.
-    if (state.wantRift && bossIdx < 0 && !capturing) {
+    if (state.wantRift && bossIdx < 0 && !capturing && !(forced?.isPortalPrimary && !cfg.stayAtPortal)) {
       const rw = state.wantRift;
       const nowR = performance.now();
       const d = Math.hypot(rw.x - p.x, rw.z - p.z);
@@ -863,15 +883,18 @@
       forced = { x: en.x[bossIdx], z: en.z[bossIdx], label: 'Fight Boss (Stage Progress)', keep: bossKeepDist };
     }
     // Priority 2: Fuse moves at Bill's Machine (or explore map to find Bill when ready at max attacks / urgent).
-    // Strictly yields to active Bosses, Boss Summon window, and Catching Pokémon!
+    // Strictly yields to active Bosses, Boss Summon window, and Catching Pokémon! When Portal is Goal #1, Bill runs as Secondary Goal so Portal stays Goal #1.
     const bossWindowNow = !!(cfg.bossAt3 && bossTime(run) && !run.bossSpawned);
+    const portalGoal1 = !!(forced?.isPortalPrimary && portalObj);
     if (billObj && bossIdx < 0 && !bossWindowNow) {
-      forced = { x: billObj.x, z: billObj.z, label: `bill (fuse ${Math.round(fp.urgency * 100)}%)` };
+      if (portalGoal1) forced = { x: billObj.x, z: billObj.z, label: 'portal', subLabel: `bill (fuse ${Math.round(fp.urgency * 100)}%)`, subRaw: { x: billObj.x, z: billObj.z }, isSecondary: true, isPortalPrimary: true };
+      else forced = { x: billObj.x, z: billObj.z, label: `bill (fuse ${Math.round(fp.urgency * 100)}%)` };
     } else if (wantExploreForBill && bossIdx < 0 && !bossWindowNow && !capturing) {
       let exBest = nextSector;
       if (!exBest && state.exploredCells) { state.exploredCells.clear(); exBest = findNextSector(); }
       if (exBest && (fp.rushBillNow || fp.urgency >= 0.65 || run.stageCleared)) {
-        forced = { x: exBest.x, z: exBest.z, label: `Explore for Bill (${Math.round(fp.urgency * 100)}%)` };
+        if (portalGoal1) forced = { x: exBest.x, z: exBest.z, label: 'portal', subLabel: `Explore for Bill (${Math.round(fp.urgency * 100)}%)`, subRaw: { x: exBest.x, z: exBest.z }, isSecondary: true, isPortalPrimary: true };
+        else forced = { x: exBest.x, z: exBest.z, label: `Explore for Bill (${Math.round(fp.urgency * 100)}%)` };
       } else if (exBest) {
         consider(exBest.x, exBest.z, 12 + fp.urgency * 40 + (fp.rushBillNow ? 28 : 0), 'Explore for Bill', false, 0, 0.3, Infinity);
       }
@@ -885,26 +908,31 @@
     const lockIdx = capturing ? (capFight >= 0 ? capFight : alphaIdx >= 0 ? alphaIdx : -1) : -1;
     if (lockIdx >= 0) { run.lockTarget = lockIdx; state.lockSet = true; }           // Lock onto Pokémon being weakened to focus attacks
     else if (state.lockSet) { if (run.lockTarget >= 0) run.lockTarget = -1; state.lockSet = false; } // Release bot lock once done
-    if (forced && (state.portalCamp || !(lowHp && danger > 0.15))) {   // Forced target (stay anchored while portal camping; otherwise prioritize survival if low HP and in danger)
+    if (forced && (state.portalCamp || forced.isPortalPrimary || !(lowHp && danger > 0.15))) {   // Portal stays Goal #1 when present; otherwise yield to survival if low HP and in danger
       best = forced;
-      state.primaryPos = { x: forced.x, z: forced.z };
-      if (forced.subLabel) { state.subTarget = forced.subLabel; state.subPos = { x: forced.x, z: forced.z }; if (portalObj) state.primaryPos = { x: portalObj.x, z: portalObj.z }; }
+      state.primaryPos = (forced.isPortalPrimary || state.portalCamp) && portalObj ? { x: portalObj.x, z: portalObj.z } : { x: forced.x, z: forced.z };
+      if (forced.subLabel) {
+        state.subTarget = forced.subLabel;
+        state.subPos = forced.subRaw || { x: forced.x, z: forced.z };
+      }
       // Secondary on-the-way corridor goal while traveling to a distant overarching goal (Boss Summon, Bill, Explore, Portal, Rift, Purple Altar)
       // Strictly never interrupts active Boss Fight, Catching Pokémon, Emergency Portal Escape, or Portal Camp itself.
       const isTravelForced = !forced.isSecondary && !forced.stay && !capturing && bossIdx < 0 && !state.portalEscape
-        && !/^Fight Boss|^Catch /i.test(forced.label || '') && (run.stageTime || 0) < 578;
+        && !/^Fight Boss|^Catch /i.test(forced.label || '') && (run.stageTime || 0) < (forced.isPortalPrimary ? 572 : 578);
       if (isTravelForced) {
         const forcedD = Math.hypot(forced.x - p.x, forced.z - p.z);
-        if (forcedD > 13) {
-          const tightGoal = /^(?:boss|shrine|portal|Heading to Rift)/i.test(forced.label || '');
-          const maxDetour = tightGoal ? 10 : 18;
+        if (forcedD > (forced.isPortalPrimary ? 10 : 13)) {
+          const isPortalPath = !!forced.isPortalPrimary || forced.label === 'portal';
+          const tightGoal = isPortalPath || /^(?:boss|shrine|Heading to Rift)/i.test(forced.label || '');
+          const maxDetour = isPortalPath ? 7 : tightGoal ? 10 : 18;
           const onWay = findSecondaryTarget({
             mode: 'corridor',
             goalX: forced.x, goalZ: forced.z,
             maxDetour,
-            maxDist: Math.min(34, forcedD - 3),
-            maxCrowd: lowHp ? 0 : (hurt ? 1 : 3),
+            maxDist: Math.min(isPortalPath ? 22 : 34, forcedD - 3),
+            maxCrowd: lowHp ? 0 : (isPortalPath || hurt ? 1 : 3),
             onlyHeal: lowHp,
+            highValueOnly: isPortalPath,
           });
           if (onWay) {
             best = { x: onWay.x, z: onWay.z, label: forced.label };
@@ -964,6 +992,7 @@
     }
 
     state.curTarget = best ? { x: best.x, z: best.z, label: best.label } : null; // Save for next-frame target hysteresis
+    state.lastSubPos = state.subPos && state.subTarget ? { x: state.subPos.x, z: state.subPos.z, label: state.subTarget } : null;
     let gx = 0, gz = 0;                          // Attraction vector toward target
     state.target = best ? best.label : '';
     if (best) {

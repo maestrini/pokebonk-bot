@@ -271,4 +271,50 @@ test('Fusion urgency & Rush Bill at max work independently', () => {
   bot.stop();
 });
 
+test('Portal stays Goal #1 when open and Portal Camp keeps a softened tight leash', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  // 1) Normal portal exit: Portal stays Goal #1 even when a nearby free chest is picked up as secondary
+  bot.cfg.stayAtPortal = false;
+  const runOpen = {
+    state: 'play', stage: 1, stageCleared: true, stageTime: 460, time: 460, gold: 0,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 25, grounded: true, species: 'Charmander', moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: {
+      list: [
+        { kind: 'portal', x: 50, z: 0, used: false },
+        { kind: 'freechest', x: 18, z: 1, used: false },
+      ],
+      chestCost: () => 50, cageCost: () => 60,
+    },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.frame(runOpen, input);
+  assert.equal(bot.state.target, 'portal', 'Portal must remain Goal #1 as soon as it spawns');
+  assert.equal(bot.state.primaryPos?.x, 50, 'primaryPos must stay anchored to Portal');
+  assert.equal(bot.state.subTarget, 'freechest', 'nearby free chest should run as Secondary Goal');
+
+  // 2) Portal Camp: pickup at 16m from portal is outside the softened 11m leash -> stay anchored to Portal!
+  bot.cfg.stayAtPortal = true;
+  bot.cfg.portalLeaveHp = 35;
+  const runCamp = {
+    ...runOpen,
+    player: { ...runOpen.player, pos: { x: 48, z: 0 }, hp: 90, maxHp: 100 },
+    interactables: {
+      list: [{ kind: 'portal', x: 50, z: 0, used: false }],
+      chestCost: () => 50, cageCost: () => 60,
+    },
+    pickups: { n: 1, alive: [1], kind: [6], x: [34], z: [0] }, // candy 16m from portal (> 11m softened leash)
+  };
+  bot.frame(runCamp, input);
+  assert.match(bot.state.target, /^Portal Camp/i, 'should stay in Portal Camp');
+  assert.equal(bot.state.subTarget, '', 'should not leave softened 11m portal leash for distant pickup');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
