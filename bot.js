@@ -2427,7 +2427,11 @@
     return resolved;
   }
 
-  function saveLeagueCache(c) { c.updatedAt = Date.now(); try { localStorage.setItem(LEAGUE_KEY, JSON.stringify(c)); } catch {} }
+  function saveLeagueCache(c) {
+    c.updatedAt = Date.now();
+    c.__rev = (c.__rev || 0) + 1;
+    try { localStorage.setItem(LEAGUE_KEY, JSON.stringify(c)); } catch {}
+  }
   function upsertMon(cache, patch) {
     const k = normId(patch.id || patch.name);
     if (!k || k.length < 2 || k.length > 44) return false;
@@ -2467,6 +2471,7 @@
     if (Number.isFinite(patch.max) && patch.max > 0 && next.max !== patch.max) { next.max = patch.max; diff = true; }
     if (diff) {
       cache.mons[k] = next;
+      cache.__rev = (cache.__rev || 0) + 1;
       // If a real named Pokémon matches an older "???" mystery entry's exact reqText, prune the stale mystery entry!
       if (!isMysteryKey && next.reqText && next.reqText.length >= 10) {
         const nr = normId(next.reqText);
@@ -3170,8 +3175,43 @@
     return hits;
   }
 
+  const ELEM_TYPE_RE = new RegExp(`\\b(${ELEM_TYPES.join('|')})\\b`, 'gi');
+  const REGION_NAME_RE = new RegExp(`\\b(${REGIONS_LIST.join('|')})\\b`, 'gi');
+  const escRegex = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Build pre-compiled lookup regexes ONCE per analysis pass (eliminates ~75,000 per-call RegExp allocations!)
+  function buildChallengeIndex(allMons) {
+    const monNames = [];
+    const nameToKey = new Map();
+    const keyToName = new Map();
+    const mapSet = new Set();
+    const classSet = new Set();
+    for (const m of (allMons || [])) {
+      if (!m) continue;
+      if (Array.isArray(m.habitats)) { for (const h of m.habitats) { if (h && h.length >= 3) mapSet.add(h); } }
+      if (m.className && m.className.length >= 3) classSet.add(m.className);
+      const ok = normId(m.name || m.id);
+      const nm = String(m.name || '').trim();
+      if (ok && nm) keyToName.set(ok, nm);
+      if (!ok || nm.length < 3 || /^\?/.test(nm) || ok.startsWith('mystery')) continue;
+      const low = nm.toLowerCase();
+      if (!nameToKey.has(low)) { nameToKey.set(low, ok); monNames.push(nm); }
+    }
+    monNames.sort((a, b) => b.length - a.length);
+    const knownMaps = [...mapSet].sort((a, b) => b.length - a.length);
+    const knownClasses = [...classSet].sort((a, b) => b.length - a.length);
+    return {
+      nameToKey,
+      keyToName,
+      monRe: monNames.length ? new RegExp(`\\b(?:${monNames.map(escRegex).join('|')})\\b`, 'gi') : null,
+      mapRe: knownMaps.length ? new RegExp(`\\b(?:${knownMaps.map(escRegex).join('|')})\\b`, 'i') : null,
+      mapCanon: new Map(knownMaps.map((mp) => [mp.toLowerCase(), mp])),
+      classRe: knownClasses.length ? new RegExp(`\\b(?:${knownClasses.map(escRegex).join('|')})\\b`, 'gi') : null,
+      classCanon: new Map(knownClasses.map((cn) => [cn.toLowerCase(), cn])),
+    };
+  }
+
   // Parse any live challenge description into individual separated criteria, cross-match signatures, tags, and recommended goal mode
-  function parseChallenge(mon, allMons) {
+  function parseChallenge(mon, allMons, idx = null) {
     const txt = String(mon.reqText || '').trim();
     const selfKey = normId(mon.name || mon.id);
     const MAP_RE = /(viridian\s*forest|rocky\s*desert|volcano|magma|snow|tundra|ice\s*cave|cave|forest|desert|sanctuary|cerulean|lavender|mt\.?\s*moon)/i;
@@ -3195,6 +3235,7 @@
       ['clear', 'Clear', /boss|clear|hard|nightmare|seal|rift|\bwin\b/i],
     ];
     const TAG_LABEL = Object.fromEntries(TAG_DEFS.map(([k, lbl]) => [k, lbl]));
+    const cIdx = idx || buildChallengeIndex(allMons);
 
     // Split multi-part challenge descriptions into individual criteria
     const rawParts = txt
@@ -3214,10 +3255,6 @@
       uniqParts.push(p);
     }
 
-    // Dynamically collect real map names (from WHERE ITS LINE LIVES) and class names (from CLASS: Beacon, etc.) across all scanned Pokémon!
-    const knownMaps = [...new Set((allMons || []).flatMap((m) => Array.isArray(m?.habitats) ? m.habitats : []).filter((x) => x && x.length >= 3))];
-    const knownClasses = [...new Set((allMons || []).map((m) => m?.className).filter((x) => x && x.length >= 3))];
-
     const parseOneCriterion = (cTxt) => {
       const clow = cTxt.toLowerCase();
       const oneRun = /in (a |one |1 )?single run|in one run|en una (sola )?partida|单局/i.test(cTxt);
@@ -3227,24 +3264,32 @@
       const reqDiffPartners = reqDiffM ? +reqDiffM[1] : 0;
       const reqRunsM = /(\d+)\s*(?:completed\s*|solo\s*)?runs?/i.exec(cTxt);
       const reqRuns = reqRunsM ? +reqRunsM[1] : 0;
-      const types = ELEM_TYPES.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(clow));
-      const regions = REGIONS_LIST.filter((rg) => new RegExp(`\\b${rg}\\b`, 'i').test(clow));
-      const classes = knownClasses.filter((cn) => new RegExp(`\\b${cn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(cTxt));
-      const dynMap = knownMaps.find((mp) => new RegExp(`\\b${mp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(cTxt)) || '';
+      const types = [...new Set((clow.match(ELEM_TYPE_RE) || []).map((t) => t.toLowerCase()))];
+      const regions = [...new Set((clow.match(REGION_NAME_RE) || []).map((r) => r.toLowerCase()))];
+      const classes = cIdx.classRe ? [...new Set((cTxt.match(cIdx.classRe) || []).map((cn) => cIdx.classCanon.get(cn.toLowerCase()) || titleCase(cn)))] : [];
+      const dm = cIdx.mapRe ? cIdx.mapRe.exec(cTxt) : null;
+      const dynMap = dm ? (cIdx.mapCanon.get(dm[0].toLowerCase()) || dm[0]) : '';
       const mapM = dynMap ? null : MAP_RE.exec(cTxt);
       const map = dynMap || (mapM ? titleCase(mapM[1]) : '');
       const diff = /\bnightmare\b|pesadilla|噩梦/i.test(cTxt) ? 'Nightmare' : /\bhard\b|difícil|困难/i.test(cTxt) ? 'Hard' : /\bclassic\b|clásico|经典/i.test(cTxt) ? 'Classic' : '';
-      // Distinguish hard required partners from parenthetical hints like "(Dunsparce paralyzes)" so hints boost monFit instead of falsely blocking!
+      // Distinguish hard required partners from parenthetical hints like "(Dunsparce paralyzes)" using the single pre-compiled monRe!
       const parenParts = [...cTxt.matchAll(/\(([^)]+)\)/g)].map((m) => m[1]).join(' ');
       const mainClause = cTxt.replace(/\([^)]*\)/g, ' ');
       const partners = [];
       const hintPartners = [];
-      for (const other of allMons) {
-        const ok = normId(other.name || other.id);
-        if (!ok || ok === selfKey || (other.name || '').length < 3 || /^\?/.test(other.name || '') || ok.startsWith('mystery')) continue;
-        const re = new RegExp(`\\b${other.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-        if (re.test(mainClause)) partners.push(ok);
-        else if (parenParts && re.test(parenParts)) hintPartners.push(ok);
+      if (cIdx.monRe) {
+        const mainHits = mainClause.match(cIdx.monRe) || [];
+        for (const h of mainHits) {
+          const ok = cIdx.nameToKey.get(h.toLowerCase());
+          if (ok && ok !== selfKey && !partners.includes(ok)) partners.push(ok);
+        }
+        if (parenParts) {
+          const pHits = parenParts.match(cIdx.monRe) || [];
+          for (const h of pHits) {
+            const ok = cIdx.nameToKey.get(h.toLowerCase());
+            if (ok && ok !== selfKey && !partners.includes(ok) && !hintPartners.includes(ok)) hintPartners.push(ok);
+          }
+        }
       }
       const tags = [];
       for (const [tk, , re] of TAG_DEFS) { if (re.test(clow)) tags.push(tk); }
@@ -3260,12 +3305,11 @@
       for (const cn of classes) addSig(`class:${normId(cn)}`, `Class: ${cn}`);
       for (const t of types) addSig(`type:${t}`, titleCase(t));
       for (const pk of partners) {
-        const pn = allMons.find((o) => normId(o.name || o.id) === pk)?.name || titleCase(pk);
+        const pn = cIdx.keyToName.get(pk) || titleCase(pk);
         addSig(`partner:${pk}`, `Partner: ${pn}`);
       }
       for (const tk of tags) {
         if (tk === 'clear' || tk === 'damage' || tk === 'kills' || tk === 'runs') {
-          // Only add generic mechanic tags if specific enough or paired with no tighter tag
           if (tk !== 'damage' || !types.length) addSig(`tag:${tk}`, TAG_LABEL[tk] || titleCase(tk));
         } else {
           addSig(`tag:${tk}`, TAG_LABEL[tk] || titleCase(tk));
@@ -3305,11 +3349,12 @@
   function analyzeLeague(cache) {
     try { syncBuildsWithProgress(cache); } catch {}
     const allMons = Object.values(cache.mons || {}).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    const cIdx = buildChallengeIndex(allMons);
     const owned = allMons.filter((m) => m.unlocked);
     const ownedSet = new Set(owned.map((m) => normId(m.id || m.name)));
     const unlockedCount = owned.length;
     const shinyCount = allMons.filter((m) => m.shiny).length;
-    const entries = allMons.map((m) => ({ mon: m, key: normId(m.id || m.name), p: parseChallenge(m, allMons) }));
+    const entries = allMons.map((m) => ({ mon: m, key: normId(m.id || m.name), p: parseChallenge(m, allMons, cIdx) }));
     const byKey = new Map(entries.map((e) => [e.key, e]));
     const cross = buildCrossIndex(cache, { allMons, byKey });
 
@@ -3477,7 +3522,7 @@
         if (!a || a.claimed || a.done || a.claimable) continue;
         const ak = normId(a.id || a.name);
         if (!ak || mutedSet.has(ak)) continue;
-        const fp = parseChallenge({ id: a.id, name: a.name, reqText: `${a.name} ${a.desc || ''}`, types: [] }, allMons);
+        const fp = parseChallenge({ id: a.id, name: a.name, reqText: `${a.name} ${a.desc || ''}`, types: [] }, allMons, cIdx);
         if (cfg.dustSkipOneRun && fp.oneRun) continue;
         if (fp.reqPartners.some((pk) => !ownedSet.has(pk))) continue;
         dustComboPool.push({ ach: a, key: ak, p: fp });
@@ -3599,7 +3644,7 @@
     }
     const catchMaps = [...catchMapGroups.values()].sort((a, b) => (b.mons.length - a.mons.length) || a.map.localeCompare(b.map));
 
-    return { allMons, owned, unlockedCount, shinyCount, entries, byKey, doable, eligible, missingShinies, blocked, recommendations, monFit, cross, catchMaps };
+    return { allMons, owned, unlockedCount, shinyCount, entries, byKey, doable, eligible, missingShinies, blocked, recommendations, monFit, cross, catchMaps, cIdx };
   }
 
   // Recursive dynamic roadmap builder for ANY user target (Unlock <Mon>, Shiny <Mon>, All League, All Shinies, or Custom)
@@ -3930,7 +3975,7 @@
     if (patch.done != null) { const v = prev.done || !!patch.done; if (next.done !== v) { next.done = v; diff = true; } }
     if (patch.claimed != null) { const v = prev.claimed || !!patch.claimed; if (next.claimed !== v) { next.claimed = v; next.done = next.done || v; diff = true; } }
     if (patch.claimable != null) { const v = !!patch.claimable; if (next.claimable !== v) { next.claimable = v; diff = true; } }
-    if (diff) cache.achs[k] = next;
+    if (diff) { cache.achs[k] = next; cache.__rev = (cache.__rev || 0) + 1; }
     return diff;
   }
 
@@ -4201,10 +4246,11 @@
     const skipOneRun = !!cfg.dustSkipOneRun;
     const strat = cfg.dustStrategy || 'value';
 
+    const achCIdx = leagueData?.cIdx || buildChallengeIndex(leagueData?.allMons || []);
     const items = all.map((a) => {
       const key = normId(a.id || a.name);
       const fakeMon = { id: a.id, name: a.name, reqText: `${a.name} ${a.desc || ''}`, types: [] };
-      const p = parseChallenge(fakeMon, leagueData?.allMons || []);
+      const p = parseChallenge(fakeMon, leagueData?.allMons || [], achCIdx);
       const missingPartners = p.reqPartners.filter((pk) => !ownedSet.has(pk));
       const pct = a.done || a.claimed ? 1 : (a.max > 0 ? Math.min(1, (a.cur || 0) / a.max) : 0);
       const status = a.claimed ? 'claimed' : (a.claimable || (a.done && !a.claimed)) ? 'claimable' : missingPartners.length ? 'blocked' : 'doable';
@@ -4397,7 +4443,7 @@
     if (patch.maxed != null && next.maxed !== !!patch.maxed) { next.maxed = !!patch.maxed; diff = true; }
     if (patch.locked != null && next.locked !== !!patch.locked) { next.locked = !!patch.locked; diff = true; }
     if (patch.affordable != null && next.affordable !== !!patch.affordable) { next.affordable = !!patch.affordable; diff = true; }
-    if (diff) cache.lab[k] = next;
+    if (diff) { cache.lab[k] = next; cache.__rev = (cache.__rev || 0) + 1; }
     return diff;
   }
 
@@ -4459,7 +4505,7 @@
         diff = true;
       }
     }
-    if (diff) cache.builds[k] = next;
+    if (diff) { cache.builds[k] = next; cache.__rev = (cache.__rev || 0) + 1; }
     return diff;
   }
 
@@ -7004,43 +7050,27 @@
       runInside();
     };
 
-    // Zero-lag async progress painter for League scanning (coalesced on rAF, skips heavy O(N^2) re-analysis so scanning never pauses)
-    let scanPaintRaf = 0;
-    let scanPaintArgs = null;
-    const paintLeagueScanAsync = (done, total, lastName = '') => {
-      scanPaintArgs = { done, total, lastName };
-      if (scanPaintRaf) return;
-      const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
-      scanPaintRaf = raf(() => {
-        scanPaintRaf = 0;
-        if (!scanPaintArgs || (scanning !== 'league' && scanning !== 'all')) return;
-        const { done: d, total: tot, lastName: nm } = scanPaintArgs;
-        const pct = tot > 0 ? Math.min(100, Math.round((d / tot) * 100)) : 0;
-        const mons = Object.values(cache.mons || {});
-        let unl = 0, elig = 0, sh = 0;
-        for (const m of mons) {
-          if (m.unlocked) unl++;
-          else if (m.eligible || (m.max > 0 && m.cur >= m.max)) elig++;
-          if (m.shiny) sh++;
-        }
-        const bg = L('pbl-badge');
-        if (bg) bg.textContent = `League ${d}/${tot} (${pct}%)`;
-        if (cfg.leagueTab === 'league') {
-          const st = L('pbl-stats');
-          if (st) {
-            st.innerHTML =
-              `<div class="lstat"><b>${unl}/${mons.length}</b><span>Unlocked</span></div>` +
-              `<div class="lstat"><b>${d}/${tot}</b><span>Scanned</span></div>` +
-              `<div class="lstat"><b>${elig}</b><span>Catchable</span></div>` +
-              `<div class="lstat"><b>${sh}</b><span>Shinies</span></div>`;
-          }
-        }
-        const note = L('pbl-note');
-        if (note) {
-          note.innerHTML = `<div style="display:flex;justify-content:space-between;gap:6px"><span>🔍 Scanning League ${d}/${tot} (${pct}%)${nm ? ` · <b>${escHtml(nm)}</b>` : ''}</span></div>` +
-            `<div class="lprog" style="margin-top:3px"><i style="width:${pct}%"></i></div>`;
-        }
-      });
+    // Throttled async full-UI refresher for live scanning (updates the real Planner UI smoothly every ~220ms without blocking card clicks!)
+    let liveScanInfo = null;                     // { done, total, lastName } while scanning League
+    let scanRenderTimer = 0;
+    let lastScanRenderAt = 0;
+    const scheduleScanRenderAsync = (done, total, lastName = '') => {
+      liveScanInfo = { done, total, lastName };
+      const bg = L('pbl-badge');
+      const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+      if (bg) bg.textContent = `League ${done}/${total} (${pct}%)`;
+      const now = performance.now();
+      const wait = Math.max(0, 220 - (now - lastScanRenderAt));
+      if (scanRenderTimer) return;
+      scanRenderTimer = setTimeout(() => {
+        scanRenderTimer = 0;
+        if (scanning !== 'league' && scanning !== 'all') return;
+        const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
+        raf(() => {
+          lastScanRenderAt = performance.now();
+          try { render(); } catch {}
+        });
+      }, wait);
     };
 
     // Event-driven League card click helper: resolves immediately after DOM mutation settles (18ms) or 60ms cap for non-mutating cards (~2-3x faster!)
@@ -7301,7 +7331,7 @@
             const snap = snapshotDetailCandidates();
             clickCardAndWait(card, alive, () => {
               try { harvestLeagueDOM(cache, snap, card, li, scannedKeys, scanStats, queue); } catch {}
-              paintLeagueScanAsync(li, queue.length, scanStats.lastName || '');
+              scheduleScanRenderAsync(li, queue.length, scanStats.lastName || '');
               setTimeout(stepL, 12);
             });
           };
@@ -7518,7 +7548,7 @@
           const snap = snapshotDetailCandidates();
           clickCardAndWait(card, alive, () => {
             try { harvestLeagueDOM(cache, snap, card, idx, scannedKeys, scanStats, queue); } catch {}
-            paintLeagueScanAsync(idx, queue.length, scanStats.lastName || '');
+            scheduleScanRenderAsync(idx, queue.length, scanStats.lastName || '');
             setTimeout(step, 12);
           });
         };
@@ -8026,6 +8056,25 @@
       render();
     };
 
+    // Memoized analysis cache: switching tabs/sub-views/Summary↔Detail does 0ms analysis unless cache or scoring settings actually changed!
+    let memoLeagueKey = '', memoLeagueData = null;
+    let memoAchKey = '', memoAchData = null;
+    const getLeagueData = () => {
+      const k = `${cache.__rev || 0}|${cfg.leagueDustCombo ? 1 : 0}|${cfg.dustSkipOneRun ? 1 : 0}|${(cfg.mutedAchs || []).join(',')}`;
+      if (memoLeagueData && memoLeagueKey === k) return memoLeagueData;
+      memoLeagueKey = k;
+      memoLeagueData = analyzeLeague(cache);
+      return memoLeagueData;
+    };
+    const getAchData = (ld = null) => {
+      const data = ld || getLeagueData();
+      const k = `${memoLeagueKey}|${cfg.dustStrategy || 'value'}|${cfg.dustSkipOneRun ? 1 : 0}|${(cfg.mutedAchs || []).join(',')}`;
+      if (memoAchData && memoAchKey === k) return memoAchData;
+      memoAchKey = k;
+      memoAchData = analyzeAchievements(cache, data);
+      return memoAchData;
+    };
+
     const render = () => {
       el.classList.toggle('closed', !cfg.leagueOpen);
       L('pbl-tog').textContent = cfg.leagueOpen ? '▾' : '▸';
@@ -8033,17 +8082,24 @@
       if (cfg.leagueTab !== tab) cfg.leagueTab = tab;
       el.querySelectorAll('.ltab').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
 
-      const data = analyzeLeague(cache);
-      const achData = analyzeAchievements(cache, data);
+      const data = getLeagueData();
+      // Lazy-compute achData ONLY when rendering the Dust tab (saves an entire pass on League / Builds / Lab tab switches & live League scans!)
+      const achData = tab === 'dust' ? getAchData(data) : null;
       const allBuilds = Object.values(cache.builds || {});
       const allLab = Object.values(cache.lab || {});
-      const resolvedBuild = resolveTargetBuild(cache);
+      const resolvedBuild = (tab === 'builds' || tab === 'lab') ? resolveTargetBuild(cache) : { build: null, monKey: '', monName: '' };
       const curBlk = resolvedBuild.build ? analyzeBuildBlockers(resolvedBuild.build, cache, data) : null;
 
       // Header badge + Stop button ONLY shown in collapsed header (when expanded, the banner owns the single Stop button)
-      L('pbl-badge').textContent = cfg.autoPlan
-        ? (cfg.autoPlan === 'stardust' ? 'Auto: Dust' : cfg.autoPlan === 'build' ? 'Auto: Build' : 'Auto: League')
-        : (data.allMons.length ? `${data.unlockedCount}/${data.allMons.length} · ${data.doable.length} doable` : 'Scan Screens');
+      if ((scanning === 'league' || scanning === 'all') && liveScanInfo && liveScanInfo.total > 0) {
+        const pct = Math.min(100, Math.round((liveScanInfo.done / liveScanInfo.total) * 100));
+        L('pbl-badge').textContent = `League ${liveScanInfo.done}/${liveScanInfo.total} (${pct}%)`;
+      } else {
+        liveScanInfo = null;
+        L('pbl-badge').textContent = cfg.autoPlan
+          ? (cfg.autoPlan === 'stardust' ? 'Auto: Dust' : cfg.autoPlan === 'build' ? 'Auto: Build' : 'Auto: League')
+          : (data.allMons.length ? `${data.unlockedCount}/${data.allMons.length} · ${data.doable.length} doable` : 'Scan Screens');
+      }
       const hdStop = L('pbl-hd-stop');
       if (hdStop) hdStop.style.display = (cfg.autoPlan && !cfg.leagueOpen) ? 'inline-flex' : 'none';
 
@@ -9076,7 +9132,7 @@
             <option value="off">Off (Manual settings only)</option></select></div>`;
         const gSel = goalCard.querySelector('#pbl-goal'); gSel.value = cfg.goalMode || 'auto';
         gSel.onchange = () => {
-          if (gSel.value === 'stardust') startStardustGrind(data, achData, syncBot);
+          if (gSel.value === 'stardust') startStardustGrind(data, getAchData(data), syncBot);
           else { cfg.goalMode = gSel.value; save(); if (typeof syncBot === 'function') syncBot(); }
           render();
         };
@@ -9114,30 +9170,20 @@
         clrBtn.textContent = armed ? 'Clear?' : '↺';
         clrBtn.className = 'lbtn sm' + (armed ? ' stop' : '');
       }
-      const cardsOnScreen = findLeagueCardsDOM().length;
-      const achOnScreen = findAchCardsDOM().length;
-      const achOpen = isAchScreenOpen();
-      const bldOpen = isBuildScreenOpen();
-      const labOpen = isLabScreenOpen();
+      const achTotalCnt = Object.keys(cache.achs || {}).length;
       L('pbl-note').textContent = scanning === 'all'
-        ? `Scanning all screens: ${scanStage}…`
+        ? `Scanning all screens: ${scanStage}${liveScanInfo ? ` (${liveScanInfo.done}/${liveScanInfo.total}${liveScanInfo.lastName ? ` · ${liveScanInfo.lastName}` : ''})` : ''}…`
         : scanning === 'league'
-          ? 'Auto-scanning League cards…'
+          ? `Scanning League${liveScanInfo ? ` ${liveScanInfo.done}/${liveScanInfo.total}${liveScanInfo.lastName ? ` · ${liveScanInfo.lastName}` : ''}` : ''}…`
           : scanning === 'ach'
             ? 'Auto-scanning Achievements (All)…'
             : scanning === 'builds'
               ? `Auto-scanning Builds${scanStage ? `: ${scanStage}` : ''}…`
               : scanning === 'lab'
                 ? 'Auto-scanning Lab upgrades…'
-                : achOpen
-                ? `Achievements open (${achOnScreen} visible, auto-scanned).`
-                : bldOpen
-                  ? `Builds open (${allBuilds.length} plan(s) scanned — use Scan Active / All).`
-                  : labOpen
-                    ? `Lab open (${allLab.length} upgrade(s) scanned).`
-                    : cardsOnScreen >= 4
-                      ? `Found ${cardsOnScreen} League tiles — click "Auto-Scan League" to harvest challenges.`
-                      : `Loaded: ${data.allMons.length} Mons · ${achData.all.length} Ach · ${allBuilds.length} Plans · ${allLab.length} Lab`;
+                : scanning === 'wanted'
+                  ? `Marking ${scanStage}…`
+                  : `Loaded: ${data.allMons.length} Mons · ${achTotalCnt} Ach · ${allBuilds.length} Plans · ${allLab.length} Lab`;
     };
 
     // Instant auto-scan whenever Achievements, The League, or Lab opens (debounced MutationObserver, menu-only; Builds are manual-scan only)
