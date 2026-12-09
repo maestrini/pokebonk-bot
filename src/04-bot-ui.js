@@ -241,6 +241,10 @@
           <label class="row">Boss seals <select id="pb-seals">
             <option value="0">0 seals</option><option value="1">1 seal</option>
             <option value="2">2 seals</option><option value="3">3 seals</option></select></label>
+          <label class="row">Auto-adjust diff/seals <select id="pb-adj">
+            <option value="0">Off</option><option value="1">After 1 run</option>
+            <option value="2">After 2 same</option><option value="3">After 3 same</option>
+            <option value="4">After 4 same</option><option value="5">After 5 same</option></select></label>
           <label class="row">Jump mode <select id="pb-jump">
             <option value="always">Always jump</option><option value="stuck">Only when stuck</option></select></label>
           <label class="row">Card preference <select id="pb-pref">
@@ -339,9 +343,10 @@
       chips[def.key] = c;
       $('pb-prio').appendChild(c);
     }
-    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo'), raffixSel = $('pb-raffix'), furgSel = $('pb-furg'), brushSel = $('pb-brush'), rdiffSel = $('pb-rdiff'), rmapSel = $('pb-rmap'), rpickSel = $('pb-rpick');
+    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), adjSel = $('pb-adj'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo'), raffixSel = $('pb-raffix'), furgSel = $('pb-furg'), brushSel = $('pb-brush'), rdiffSel = $('pb-rdiff'), rmapSel = $('pb-rmap'), rpickSel = $('pb-rpick');
     jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
-    seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); save(); sync(); }; // Update boss seal count
+    seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); if (state.outcomeDiag) { state.outcomeDiag.count = 0; state.outcomeDiag.causes = []; } save(); sync(); }; // Update boss seal count
+    adjSel.onchange = () => { cfg.autoAdjustStreak = Math.max(0, Math.min(10, Math.floor(+adjSel.value || 0))); save(); sync(); }; // Update auto-adjust N-streak threshold
     bmin.onchange = () => { cfg.bossAtMin = Math.max(1, Math.min(10, Math.round(+bmin.value))); save(); sync(); };   // Update boss summon time
     slotsSel.onchange = () => { cfg.slotsMode = slotsSel.value; save(); sync(); }; // Update slot machine mode
     fmodeSel.onchange = () => { cfg.formMode = fmodeSel.value; save(); sync(); };  // Update Mega / Max Form timing mode
@@ -359,6 +364,7 @@
     rdiffSel.onchange = () => {
       cfg.runDifficulty = rdiffSel.value;
       cfg.autoDifficulty = rdiffSel.value === 'highest';
+      if (state.outcomeDiag) { state.outcomeDiag.count = 0; state.outcomeDiag.causes = []; }
       save(); sync();
       try { document.querySelectorAll('#pbl-rdiff .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.d === cfg.runDifficulty)); } catch {}
     };
@@ -393,7 +399,7 @@
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
-      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; raffixSel.value = cfg.riftAffixMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
+      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); adjSel.value = String(cfg.autoAdjustStreak ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; raffixSel.value = cfg.riftAffixMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';
@@ -405,6 +411,7 @@
         liveBtn.title = liveOn ? 'Hide Live Run Details' : 'Show Live Run Details';
       }
     }
+    state.syncBotUI = sync;
     sync();
     pref.onchange = () => { cfg.prefer = pref.value; save(); };
     delay.onchange = () => { cfg.restartDelay = Math.max(0, Math.min(60, +delay.value || 0)); save(); sync(); };
@@ -1052,11 +1059,18 @@
         }
       }
       const cell = (k, v) => `<div><span>${k}</span><b>${v}</b></div>`;
+      const od = state.outcomeDiag;
+      const adjN = Math.max(0, Math.floor(cfg.autoAdjustStreak ?? 3));
+      const streakTxt = od?.streakKind && od.count > 0
+        ? `${od.streakKind === 'win' ? '🏆 Win' : '💀 Loss'} ${od.count}${adjN > 0 ? `/${adjN}` : ''}`
+        : (od?.lastAction ? od.lastAction.slice(0, 22) : (adjN > 0 ? `Ready (0/${adjN})` : 'Off'));
+      const diagTitle = od?.lastAction || od?.lastCause || 'Consecutive win/loss auto-adjuster';
       $('pb-stats').innerHTML =
         cell('Run Time', run ? fmt(run.time || 0) : '-') + cell('Zone Left', left) +
         cell('Map Explored', expPct != null ? `${expPct}%` : '-') +
         cell('Level', run?.player?.level ?? '-') + cell('Gold', run ? Math.floor(run.gold || 0) : '-') +
-        cell('Kills', run?.stats?.kills ?? '-') + cell('Runs Done', state.runsDone) + cell('Total Kills', state.totalKills);
+        cell('Kills', run?.stats?.kills ?? '-') + cell('Runs Done', state.runsDone) +
+        `<div title="${diagTitle.replace(/"/g, '&quot;')}"><span>Diag Streak</span><b>${streakTxt}</b></div>`;
       $('pb-log').textContent = state.log.join('\n');
       const now = performance.now();
       if (inRun && run) {

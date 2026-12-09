@@ -557,4 +557,63 @@ test('Scanned builds preserve exact item lists while background progress updates
   bot.stop();
 });
 
+test('Fail & Win diagnosis adjusts Difficulty/Boss Seals strictly after N consecutive same results', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  bot.cfg.autoAdjustStreak = 3;
+  bot.cfg.runDifficulty = 'nightmare';
+  bot.cfg.bossSeals = 3;
+  bot.state.actualRunDiff = 'nightmare';
+
+  // 1) 2 consecutive early deaths must NOT adjust yet (threshold N = 3)
+  const lossEarly = { state: 'over', stage: 1, time: 95, bossSpawned: false, stageCleared: false, player: { dead: true } };
+  const smLoss = { innerText: 'Defeat\nStage 1' };
+  const r1 = bot.state.diagnoseRunOutcome(lossEarly, smLoss);
+  const r2 = bot.state.diagnoseRunOutcome(lossEarly, smLoss);
+  assert.equal(r1.adjusted, false);
+  assert.equal(r2.adjusted, false);
+  assert.equal(bot.cfg.runDifficulty, 'nightmare', 'must not step down before N consecutive losses');
+
+  // 3rd consecutive early death steps Nightmare -> Hard and resets streak to 0
+  const r3 = bot.state.diagnoseRunOutcome(lossEarly, smLoss);
+  assert.equal(r3.adjusted, true);
+  assert.equal(bot.cfg.runDifficulty, 'hard', '3 consecutive non-boss losses should step Difficulty Nightmare -> Hard');
+  assert.equal(bot.state.outcomeDiag.count, 0, 'streak counter should reset after adjustment');
+
+  // 2) 3 consecutive Boss deaths step Boss Seals 3 -> 2 first (preserving Difficulty = Hard)
+  const lossBoss = { state: 'over', stage: 2, time: 340, bossSpawned: true, stageCleared: false, player: { dead: true } };
+  bot.state.diagnoseRunOutcome(lossBoss, smLoss);
+  bot.state.diagnoseRunOutcome(lossBoss, smLoss);
+  const rBoss3 = bot.state.diagnoseRunOutcome(lossBoss, smLoss);
+  assert.equal(rBoss3.adjusted, true);
+  assert.equal(bot.cfg.bossSeals, 2, '3 consecutive boss losses should step Boss Seals 3 -> 2');
+  assert.equal(bot.cfg.runDifficulty, 'hard', 'boss death adjustment should dial down seals before dropping difficulty');
+
+  // 3) Switching to 2 wins then 1 loss resets streak without adjusting
+  const winRun = { state: 'over', stage: 3, time: 720, stageCleared: true, victory: true, player: { dead: false } };
+  const smWin = { innerText: 'Victory!\nCleared Stage 3' };
+  bot.state.diagnoseRunOutcome(winRun, smWin);
+  bot.state.diagnoseRunOutcome(winRun, smWin);
+  assert.equal(bot.state.outcomeDiag.count, 2);
+  bot.state.diagnoseRunOutcome(lossEarly, smLoss);
+  assert.equal(bot.state.outcomeDiag.streakKind, 'loss', 'loss breaks win streak');
+  assert.equal(bot.state.outcomeDiag.count, 1);
+
+  // 4) 3 consecutive wins step Difficulty Hard -> Nightmare, then next 3 wins step Boss Seals 2 -> 3
+  bot.state.diagnoseRunOutcome(winRun, smWin);
+  bot.state.diagnoseRunOutcome(winRun, smWin);
+  const rWin3 = bot.state.diagnoseRunOutcome(winRun, smWin);
+  assert.equal(rWin3.adjusted, true);
+  assert.equal(bot.cfg.runDifficulty, 'nightmare', '3 consecutive wins should step Difficulty Hard -> Nightmare');
+  bot.state.diagnoseRunOutcome(winRun, smWin);
+  bot.state.diagnoseRunOutcome(winRun, smWin);
+  const rWin6 = bot.state.diagnoseRunOutcome(winRun, smWin);
+  assert.equal(rWin6.adjusted, true);
+  assert.equal(bot.cfg.bossSeals, 3, '3 more consecutive wins at Nightmare should step Boss Seals 2 -> 3');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

@@ -1392,8 +1392,18 @@
                 for (let k = 0; k < tiers.length; k++) if (!tiers[k].classList.contains('locked')) pick = k;
               }
             }
+            const activeTier = tiers.find((t) => t.classList.contains('on'));
+            const tierNameOf = (el, idx) => {
+              const txt = String(el?.textContent || '').toLowerCase();
+              if (/nightmare|pesadilla|噩梦/.test(txt)) return 'nightmare';
+              if (/hard|dif[íi]cil|困难/.test(txt)) return 'hard';
+              if (/normal|普通/.test(txt)) return 'normal';
+              return idx === 2 ? 'nightmare' : idx === 1 ? 'hard' : 'normal';
+            };
+            if (activeTier) state.actualRunDiff = tierNameOf(activeTier, tiers.indexOf(activeTier));
             if (pick < 0 || tiers[pick].classList.contains('on')) return false;
             const lbl = (tiers[pick].textContent || '').trim().split(/\s+/)[0] || ('Tier ' + pick);
+            state.actualRunDiff = tierNameOf(tiers[pick], pick);
             tiers[pick].click();
             log('Auto-start: difficulty ' + lbl);
             return true;
@@ -1497,6 +1507,15 @@
         const btns = document.querySelectorAll('.season-modal .cl-mbtns button'); // Order: Cancel / Play Offline / Retry
         if (btns.length === 3) { btns[1].click(); log('Playing offline'); state.restartAt = 0; }
       }
+      // Diagnose finished run once as soon as summary modal appears (works for both Auto-Run and manual runs)
+      if (run && run.state === 'over' && state.runAllowed && state.diagnosedRunRef !== run) {
+        const smDiag = document.querySelector('.sm-modal');
+        if (smDiag) {
+          state.diagnosedRunRef = run;
+          try { state.diagnoseRunOutcome?.(run, smDiag); } catch {}
+        }
+      }
+
       if (!wantMenuAuto || !run || run.state !== 'over' || state.restartTimer) return;
       if (!state.runAllowed) return;             // Previous run was not allowed (e.g. ranked) -> do not auto-restart
       const sm = document.querySelector('.sm-modal');
@@ -1544,4 +1563,112 @@
       }, cfg.restartDelay * 1000);
     } catch {}
   }, 500);
+
+  // ---- Fail & Win Diagnosis + N-Consecutive Auto-Adjust Knob (Difficulty / Boss Seals) ----
+  state.diagnoseRunOutcome = function diagnoseRunOutcome(runObj, smEl) {
+    const d = state.outcomeDiag || (state.outcomeDiag = { streakKind: null, count: 0, causes: [], lastOutcome: '', lastCause: '', lastAction: '' });
+    const smTxt = String(smEl?.innerText || smEl?.textContent || '').replace(/\s+/g, ' ').trim();
+    const isWinText = /\b(victory|win|won|cleared|completed|champion|congrats?|triumph)\b|victoria|胜利|通关/i.test(smTxt);
+    const isLossText = /\b(defeat|game\s*over|lost|died|fainted|failed)\b|derrota|失败|阵亡/i.test(smTxt);
+    const outcome = isWinText && !isLossText
+      ? 'win'
+      : isLossText && !isWinText
+        ? 'loss'
+        : ((!runObj?.player?.dead && (runObj?.victory || runObj?.won || runObj?.stageCleared)) ? 'win' : 'loss');
+    const stg = runObj?.stage || state.lastRunStats?.stage || 1;
+    const sec = Math.floor(runObj?.time ?? state.lastRunStats?.time ?? 0);
+    const sealsNow = Math.max(0, Math.min(3, Math.round(cfg.bossSeals ?? 3)));
+    const bossActive = !!(runObj?.bossSpawned && !runObj?.stageCleared);
+    let cause = 'victory';
+    let causeLabel = `Cleared Stage ${stg}${sealsNow ? ` (${sealsNow}S)` : ''}`;
+    if (outcome === 'loss') {
+      if (bossActive || /\bboss\b/i.test(smTxt)) {
+        cause = 'boss_death';
+        causeLabel = `Boss death (Stage ${stg}, ${sealsNow}S)`;
+      } else if (runObj?.stageTime != null && runObj.stageTime >= 595) {
+        cause = 'timeout';
+        causeLabel = `Zone timeout (Stage ${stg})`;
+      } else if (sec > 0 && sec < 180) {
+        cause = 'early_death';
+        causeLabel = `Early death (${sec}s, Stage ${stg})`;
+      } else {
+        cause = 'mid_death';
+        causeLabel = `Defeat (${sec}s, Stage ${stg})`;
+      }
+    }
+    if (state.lastRunStats) {
+      state.lastRunStats.outcome = outcome;
+      state.lastRunStats.cause = cause;
+      state.lastRunStats.diff = state.actualRunDiff || cfg.runDifficulty || '';
+      state.lastRunStats.seals = sealsNow;
+    }
+    if (d.streakKind === outcome) {
+      d.count++;
+      d.causes.push(cause);
+    } else {
+      d.streakKind = outcome;
+      d.count = 1;
+      d.causes = [cause];
+    }
+    d.lastOutcome = outcome;
+    d.lastCause = causeLabel;
+    const N = Math.max(0, Math.floor(cfg.autoAdjustStreak ?? 3));
+    log(`${outcome === 'win' ? '🏆 Win' : '💀 Loss'} [${d.count}${N > 0 ? `/${N}` : ''}]: ${causeLabel}`);
+    if (N <= 0 || d.count < N) return { outcome, cause, causeLabel, adjusted: false };
+
+    const DIFF_ORDER = ['normal', 'hard', 'nightmare'];
+    const rd = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current');
+    const curDiffName = DIFF_ORDER.includes(rd)
+      ? rd
+      : (DIFF_ORDER.includes(state.actualRunDiff) ? state.actualRunDiff : (rd === 'highest' ? 'nightmare' : 'normal'));
+    const curIdx = Math.max(0, DIFF_ORDER.indexOf(curDiffName));
+    const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+    let action = '';
+    let adjusted = false;
+
+    if (outcome === 'loss') {
+      const bossDeaths = d.causes.filter((c) => c === 'boss_death').length;
+      if (bossDeaths >= Math.ceil(N / 2) && sealsNow > 0) {
+        cfg.bossSeals = sealsNow - 1;
+        action = `📉 ${N} losses (Boss) → Boss Seals ${sealsNow}→${cfg.bossSeals}`;
+        adjusted = true;
+      } else if (rd !== 'current' && curIdx > 0) {
+        const nextDiff = DIFF_ORDER[curIdx - 1];
+        cfg.runDifficulty = nextDiff;
+        cfg.autoDifficulty = false;
+        action = `📉 ${N} losses (${causeLabel.split('(')[0].trim()}) → Diff ${cap(curDiffName)}→${cap(nextDiff)}`;
+        adjusted = true;
+      } else if (sealsNow > 0) {
+        cfg.bossSeals = sealsNow - 1;
+        action = `📉 ${N} losses → Boss Seals ${sealsNow}→${cfg.bossSeals}`;
+        adjusted = true;
+      } else {
+        action = `📉 ${N} losses (already at Normal · 0 Seals)`;
+      }
+    } else {
+      if (rd !== 'current' && curIdx < DIFF_ORDER.length - 1) {
+        const nextDiff = DIFF_ORDER[curIdx + 1];
+        cfg.runDifficulty = nextDiff;
+        cfg.autoDifficulty = (nextDiff === 'nightmare');
+        action = `📈 ${N} wins → Diff ${cap(curDiffName)}→${cap(nextDiff)}`;
+        adjusted = true;
+      } else if (sealsNow < 3) {
+        cfg.bossSeals = sealsNow + 1;
+        action = `📈 ${N} wins → Boss Seals ${sealsNow}→${cfg.bossSeals}`;
+        adjusted = true;
+      } else {
+        action = `📈 ${N} wins (already at Nightmare · 3 Seals)`;
+      }
+    }
+    d.count = 0;
+    d.causes = [];
+    d.lastAction = action;
+    if (adjusted) {
+      save();
+      try { state.syncBotUI?.(); } catch {}
+      try { document.querySelectorAll('#pbl-rdiff .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.d === cfg.runDifficulty)); } catch {}
+    }
+    log(action);
+    return { outcome, cause, causeLabel, adjusted, action };
+  };
 

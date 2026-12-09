@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PokéBonk Background AFK Helper (AFK Auto-Player)
 // @namespace    pokebonk-afk
-// @version 2.8.6
-// @description  Prevents auto-pause on tab switch, runs continuously in background, auto WASD circling + main menu auto-start + auto modal handling + save 3 incense & press X for Fused Rift; picks cards/relics/shop by Plan > Fav > Goal > Prio > Rarity (skips shop in Gold Hoarder mode); F8 toggle, F9 hide/show panel, F2 collapse/expand. Active only on pokebonk.com.
+// @version 2.9.0
+// @description  Prevents auto-pause on tab switch, runs continuously in background, auto WASD circling + main menu auto-start + auto modal handling + save 3 incense & press X for Fused Rift (goal/safe affix scoring) + N-consecutive Win/Loss diagnosis & adaptive Difficulty/Boss Seals adjuster; picks cards/relics/shop by Plan > Fav > Goal > Prio > Rarity (skips shop in Gold Hoarder mode); F8 toggle, F9 hide/show panel, F2 collapse/expand. Active only on pokebonk.com.
 // @author       ZCode
 // @match        https://pokebonk.com/*
 // @match        https://*.pokebonk.com/*
@@ -22,7 +22,7 @@
  * ============================================================ */
 function PB_AFK_CORE() {
   'use strict';
-  var PB_AFK_VERSION = "2.8.6"; // Synced with userscript @version / extension manifest (verified by build.js)
+  var PB_AFK_VERSION = "2.9.0"; // Synced with userscript @version / extension manifest (verified by build.js)
   if (window.__pbg_run) return;
   window.__pbg_run = true;
 
@@ -53,7 +53,8 @@ function PB_AFK_CORE() {
     autoRestart: true,                          // Auto-restart after defeat/victory summary screen
     autoReconnect: true,                        // Auto-click "Retry" after disconnect
     autoStart: true,                            // v2.7.0: on main menu / character select, auto-click Play -> Classic Mode -> Starter -> Start
-    rifts: true,                                // v2.7.3: save 3 incense, press X for Fused Rift, pick highest-star affix, pick highest-rarity relic
+    rifts: true,                                // v2.7.3: save 3 incense, press X for Fused Rift, pick affix & highest-rarity relic
+    riftAffixMode: 'smart',                     // v2.9.0: Rift affix choice: smart (Goal & Safe) | stars (Highest Stars) | safe (Safest)
     smartUlt: true,                             // v2.7.6: Smart Ult — press R only when charged and enemies within 10m >= ultMin
     ultMin: 12,                                 // v2.7.6: minimum enemies within 10m to cast R
     smartForm: true,                            // v2.7.6: Auto Mega / Max Form (F) when charged
@@ -68,8 +69,10 @@ function PB_AFK_CORE() {
     bossAt3: true,                              // v2.7.6: prioritize Guardian/summon point when remaining time reaches bossAtMin
     bossAtMin: '4',                             // Minutes remaining when boss summon/rush starts ('10'=Immediately, '5','4','3','2','1')
     bossSeals: '3',                             // Number of Challenge Seals to awaken boss with ('0' | '1' | '2' | '3')
+    autoAdjustStreak: 3,                        // v2.9.0: Auto-adjust difficulty / boss seals after N consecutive same results (0 = off, default 3)
     maxRuns: 0,                                 // v2.7.6: stop automatically after N runs (0 = unlimited)
-    autoDifficulty: true,                       // v2.7.9: auto-select highest unlocked difficulty (Hard/Nightmare) on start
+    autoDifficulty: true,                       // v2.7.9: legacy toggle synced with runDifficulty
+    runDifficulty: 'highest',                   // v2.9.0: highest | normal | hard | nightmare | current
     bossRush: true,                             // v2.8.0: rush boss coordinates from save to summon/fight boss
     edgeEscape: true,                           // v2.8.1: detect stuck/edge-trapped via save pos and break out toward map center
     smartPick: true,                            // v2.7.7: Smart Pickup — prioritize pickups.kind from save by value (works off-screen)
@@ -673,6 +676,93 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
   });
   var startedAt = 0, lastTick = 0, lastAssert = 0;
   var lastSpace = 0, lastShift = 0, lastUlt = 0, lastInteract = 0, pickRetry = 0, lastForm = 0, lastReroll = 0, lastBanish = 0;
+  var rerollModalRef = null, rerollModalCnt = 0;
+  var actualRunDiff = '';
+  var diagnosedModalRef = null;
+  var outcomeDiag = { streakKind: null, count: 0, causes: [], lastOutcome: '', lastCause: '', lastAction: '' };
+  var uiCtrlMap = {};
+
+  function syncUiControls() {
+    try {
+      Object.keys(uiCtrlMap).forEach(function (k) {
+        var el = uiCtrlMap[k];
+        if (!el) return;
+        if (el.type === 'checkbox') el.checked = !!settings[k];
+        else el.value = String(settings[k]);
+      });
+    } catch (e) {}
+  }
+
+  function diagnoseSummaryOutcome(smEl) {
+    if (!smEl || smEl === diagnosedModalRef) return;
+    diagnosedModalRef = smEl;
+    var txt = String(smEl.innerText || smEl.textContent || '').replace(/\s+/g, ' ').trim();
+    var isWin = /\b(victory|win|won|cleared|completed|champion|congrats?|triumph)\b|victoria|胜利|通关/i.test(txt);
+    var isLoss = /\b(defeat|game\s*over|lost|died|fainted|failed)\b|derrota|失败|阵亡/i.test(txt);
+    var outcome = (isWin && !isLoss) ? 'win' : 'loss';
+    var cause = outcome === 'win' ? 'victory' : (/\bboss\b/i.test(txt) ? 'boss_death' : 'defeat');
+    if (outcomeDiag.streakKind === outcome) {
+      outcomeDiag.count++;
+      outcomeDiag.causes.push(cause);
+    } else {
+      outcomeDiag.streakKind = outcome;
+      outcomeDiag.count = 1;
+      outcomeDiag.causes = [cause];
+    }
+    outcomeDiag.lastOutcome = outcome;
+    outcomeDiag.lastCause = cause;
+    var N = Math.max(0, Math.floor(+settings.autoAdjustStreak || 0));
+    if (N <= 0 || outcomeDiag.count < N) {
+      pbToastOnce('diagStreak', 3500, (outcome === 'win' ? '🏆 Win' : '💀 Loss') + ' [' + outcomeDiag.count + (N > 0 ? '/' + N : '') + ']', outcome === 'win' ? '#3fd769' : '#ff6b6b');
+      updateStatus();
+      return;
+    }
+    var DIFF_ORDER = ['normal', 'hard', 'nightmare'];
+    var rd = settings.runDifficulty || (settings.autoDifficulty ? 'highest' : 'current');
+    var curDiff = DIFF_ORDER.indexOf(rd) >= 0 ? rd : (DIFF_ORDER.indexOf(actualRunDiff) >= 0 ? actualRunDiff : (rd === 'highest' ? 'nightmare' : 'normal'));
+    var curIdx = Math.max(0, DIFF_ORDER.indexOf(curDiff));
+    var sealsNow = Math.max(0, Math.min(3, isFinite(+settings.bossSeals) ? Math.round(+settings.bossSeals) : 3));
+    var action = '';
+    var adjusted = false;
+    if (outcome === 'loss') {
+      var bossDeaths = outcomeDiag.causes.filter(function (c) { return c === 'boss_death'; }).length;
+      if (bossDeaths >= Math.ceil(N / 2) && sealsNow > 0) {
+        settings.bossSeals = String(sealsNow - 1);
+        action = '📉 ' + N + ' losses (Boss) → Seals ' + sealsNow + '→' + settings.bossSeals;
+        adjusted = true;
+      } else if (rd !== 'current' && curIdx > 0) {
+        settings.runDifficulty = DIFF_ORDER[curIdx - 1];
+        settings.autoDifficulty = false;
+        action = '📉 ' + N + ' losses → Diff ' + curDiff + '→' + settings.runDifficulty;
+        adjusted = true;
+      } else if (sealsNow > 0) {
+        settings.bossSeals = String(sealsNow - 1);
+        action = '📉 ' + N + ' losses → Seals ' + sealsNow + '→' + settings.bossSeals;
+        adjusted = true;
+      } else {
+        action = '📉 ' + N + ' losses (already at Normal · 0 Seals)';
+      }
+    } else {
+      if (rd !== 'current' && curIdx < DIFF_ORDER.length - 1) {
+        settings.runDifficulty = DIFF_ORDER[curIdx + 1];
+        settings.autoDifficulty = (settings.runDifficulty === 'nightmare');
+        action = '📈 ' + N + ' wins → Diff ' + curDiff + '→' + settings.runDifficulty;
+        adjusted = true;
+      } else if (sealsNow < 3) {
+        settings.bossSeals = String(sealsNow + 1);
+        action = '📈 ' + N + ' wins → Seals ' + sealsNow + '→' + settings.bossSeals;
+        adjusted = true;
+      } else {
+        action = '📈 ' + N + ' wins (already at Nightmare · 3 Seals)';
+      }
+    }
+    outcomeDiag.count = 0;
+    outcomeDiag.causes = [];
+    outcomeDiag.lastAction = action;
+    if (adjusted) { save(); syncUiControls(); }
+    pbToastOnce('diagAdj', 6000, action, outcome === 'win' ? '#3fd769' : '#f2a516');
+    updateStatus();
+  }
   // Adaptive backoff for E interaction: doubles interval if Esc fallback fires (unpickable modal),
   // halves every 15s of clean operation to prevent modal -> Esc -> modal loops.
   var interactBackoff = 0, lastBackoffAt = 0;
@@ -835,19 +925,42 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     var flow = [
       ['button.mm-item.play', null],                       // Play
       ['.mh-pill', /经典模式|clásico|classic/i],           // Classic Mode (unranked)
-      // v2.7.9: Select highest unlocked difficulty (.rg-tier inside .rg-tiers: 0=Normal, 1=Hard, 2=Nightmare; .locked = locked, .on = selected).
+      // v2.9.0: Select configured difficulty (.rg-tier: 0=Normal, 1=Hard, 2=Nightmare; .locked = locked, .on = selected).
       { action: function () {
-          if (!settings.autoDifficulty) return false;
+          var rd = settings.runDifficulty || (settings.autoDifficulty ? 'highest' : 'current');
           var tiers = document.querySelectorAll('.rg-tier');
           if (!tiers.length) return false;
+          function tierName(el, idx) {
+            var t = String((el && el.textContent) || '').toLowerCase();
+            if (/nightmare|pesadilla|噩梦/.test(t)) return 'nightmare';
+            if (/hard|dif[íi]cil|困难/.test(t)) return 'hard';
+            if (/normal|普通/.test(t)) return 'normal';
+            return idx === 2 ? 'nightmare' : (idx === 1 ? 'hard' : 'normal');
+          }
+          for (var a = 0; a < tiers.length; a++) {
+            if (tiers[a].classList.contains('on')) actualRunDiff = tierName(tiers[a], a);
+          }
+          if (rd === 'current') return false;
           var best = -1;
-          for (var k = 0; k < tiers.length; k++) {
-            if (tiers[k].classList.contains('locked')) continue;
-            best = k; // Higher index = higher difficulty; pick last unlocked
+          if (rd === 'normal' || rd === 'hard' || rd === 'nightmare') {
+            var idxMap = { normal: 0, hard: 1, nightmare: 2 };
+            for (var k = 0; k < tiers.length; k++) {
+              if (!tiers[k].classList.contains('locked') && tierName(tiers[k], k) === rd) { best = k; break; }
+            }
+            if (best < 0) {
+              for (var fb = Math.min(idxMap[rd], tiers.length - 1); fb >= 0; fb--) {
+                if (!tiers[fb].classList.contains('locked')) { best = fb; break; }
+              }
+            }
+          } else {
+            for (var h = 0; h < tiers.length; h++) {
+              if (!tiers[h].classList.contains('locked')) best = h;
+            }
           }
           if (best < 0 || tiers[best].classList.contains('on')) return false;
           var label = (tiers[best].textContent || '').trim().split(/\s+/)[0] || ('Tier ' + best);
-          pbToastOnce('autoDiff', 6000, '⚔ Auto-selected highest unlocked difficulty: ' + label, '#f2a516');
+          actualRunDiff = tierName(tiers[best], best);
+          pbToastOnce('autoDiff', 6000, '⚔ Auto-selected difficulty: ' + label, '#f2a516');
           try { tiers[best].click(); } catch (e) {}
           return true;
         } },
@@ -971,23 +1084,39 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       return;
     }
 
-    // v2.7.1 Rift Card modal (.rc-card / .rc-modal): stage 2 of 0.11.5 two-stage rifts.
-    //   Pick highest-star .rc-opt affix (most .rc-star.on), then click green .rc-go to start field. Never cancel.
+    // v2.9.0 Rift Card modal (.rc-card / .rc-modal): goal/safety-aware affix selection (smart | stars | safe)
     try {
       var rcCard = document.querySelector('.rc-card, .rc-modal');
       if (rcCard && rcCard.offsetParent !== null) {
         var opts = [].slice.call(rcCard.querySelectorAll('.rc-opt'));
         if (opts.length > 1) {
-          var bestOpt = opts[0], bestStars = -1;
+          var mode = settings.riftAffixMode || 'smart';
+          var lowHp = false;
+          try { var snapR = getSaveState(); if (snapR && snapR.maxHp > 0 && (snapR.hp / snapR.maxHp) < 0.55) lowHp = true; } catch (e) {}
+          var bestOpt = opts[0], bestSc = -1e9;
           for (var oi = 0; oi < opts.length; oi++) {
-            var st = opts[oi].querySelectorAll('.rc-star.on').length;
-            if (st > bestStars) { bestStars = st; bestOpt = opts[oi]; }
+            var opt = opts[oi];
+            var st = opt.querySelectorAll('.rc-star.on').length;
+            var txt = (opt.textContent || '').toLowerCase();
+            var sc = 0;
+            if (mode === 'stars') {
+              sc = st * 100;
+            } else if (mode === 'safe') {
+              sc = -st * 100;
+              if (/no\s*heal|halve|one\s*hit|fragile|damage\s*taken|\+.*enemy\s*damage|boss\s*hp|regen\s*disabled/i.test(txt)) sc -= 120;
+            } else {
+              sc = st * (lowHp ? 15 : 40);
+              if (lowHp && /no\s*heal|halve|one\s*hit|fragile|damage\s*taken|regen\s*disabled|enemy\s*damage/i.test(txt)) sc -= 160;
+              if (settings.goalMode === 'heal' && /no\s*heal|heal.*reduc|regen\s*disabled/i.test(txt)) sc -= 200;
+              if (/stardust|dust|luck|relic|shiny|drop|xp|gold/i.test(txt)) sc += 35;
+            }
+            if (sc > bestSc) { bestSc = sc; bestOpt = opt; }
           }
           if (bestOpt && !bestOpt.classList.contains('on')) { bestOpt.click(); return; }
         }
         var goBtn = rcCard.querySelector('.rc-go');
         if (goBtn && !goBtn.disabled) {
-          pbToastOnce('riftOpen', 6000, '🌀 Rift: picked highest-star affix, starting field', '#36c96a');
+          pbToastOnce('riftOpen', 6000, '🌀 Rift (' + (settings.riftAffixMode || 'smart') + '): starting field', '#36c96a');
           try { goBtn.click(); } catch (e) {}
           return;
         }
@@ -1282,10 +1411,12 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
           pbToastOnce('banish', 5000, '🗑 Banished recurring junk card: ' + junkKey, '#ff6b6b');
           return;
         }
-        if (settings.autoReroll && rerollBtn && allJunk && seen && now - lastReroll > 800) {
+        if (modal !== rerollModalRef) { rerollModalRef = modal; rerollModalCnt = 0; }
+        if (settings.autoReroll && rerollBtn && allJunk && seen && rerollModalCnt < 2 && now - lastReroll > 800) {
           lastReroll = now;
+          rerollModalCnt++;
           try { rerollBtn.click(); } catch (e) {}
-          pbToastOnce('reroll', 5000, '🔄 All 3 cards are junk, auto-rerolling', '#3aa0ff');
+          pbToastOnce('reroll', 5000, '🔄 All 3 cards are junk, auto-rerolling (' + rerollModalCnt + '/2)', '#3aa0ff');
           return;
         }
       } catch (e) {}
@@ -1429,7 +1560,11 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       }
     }
 
-    // 3) End-of-run summary (defeat/victory) -> click "Play Again"
+    // 3) End-of-run summary (defeat/victory) -> diagnose Win/Loss streak & click "Play Again"
+    try {
+      var smEl = document.querySelector('.sm-modal');
+      if (smEl && smEl.offsetParent !== null) diagnoseSummaryOutcome(smEl);
+    } catch (e) {}
     if (settings.autoRestart) {
       var rb = findRestartButton();
       if (rb) {
@@ -2056,7 +2191,8 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         (settings.smartForm ? ' · 💪Smart F' : '') +
         (settings.smartFlee ? ' · 🏃Flee' : '') +
         (settings.hunt ? ' · 🎯Hunt' : '') +
-        (settings.autoDifficulty ? ' · ⚔Max Diff' : '') +
+        ((settings.runDifficulty && settings.runDifficulty !== 'current') ? ' · ⚔' + settings.runDifficulty : (settings.autoDifficulty ? ' · ⚔Max Diff' : '')) +
+        (outcomeDiag.streakKind && outcomeDiag.count > 0 ? ' · ' + (outcomeDiag.streakKind === 'win' ? '🏆W' : '💀L') + outcomeDiag.count + (+settings.autoAdjustStreak > 0 ? '/' + settings.autoAdjustStreak : '') : '') +
         (settings.smartPick ? ' · 💎Smart Pick' : '') +
         (settings.smartCatch ? ' · 🎯Smart Catch' : '') +
         (settings.interactMode === 'off' ? '' : ' · E Loot') +
@@ -2082,6 +2218,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     var wrap = document.createElement('label'); wrap.className = 'pb-row pb-chk';
     var box = document.createElement('input'); box.type = 'checkbox';
     box.checked = !!settings[key];
+    uiCtrlMap[key] = box;
     box.addEventListener('change', function () { settings[key] = box.checked; save(); });
     var span = document.createElement('span'); span.textContent = labelText;
     wrap.appendChild(box); wrap.appendChild(span);
@@ -2092,6 +2229,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     input.type = 'number'; input.className = 'pb-num';
     input.min = min; input.max = max; input.step = step || 10;
     input.value = settings[key];
+    uiCtrlMap[key] = input;
     input.addEventListener('change', function () {
       var v = +input.value; if (!isFinite(v)) v = DEFAULTS[key];
       v = Math.min(max, Math.max(min, v));
@@ -2104,8 +2242,14 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     opts.forEach(function (o) {
       var op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; sel.appendChild(op);
     });
-    sel.value = settings[key];
-    sel.addEventListener('change', function () { settings[key] = sel.value; save(); updateStatus(); });
+    sel.value = String(settings[key]);
+    uiCtrlMap[key] = sel;
+    sel.addEventListener('change', function () {
+      settings[key] = sel.value;
+      if (key === 'runDifficulty') { settings.autoDifficulty = sel.value === 'highest'; outcomeDiag.count = 0; outcomeDiag.causes = []; }
+      if (key === 'bossSeals') { outcomeDiag.count = 0; outcomeDiag.causes = []; }
+      save(); updateStatus();
+    });
     return row(labelText, sel);
   }
 
@@ -2298,8 +2442,9 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         b.appendChild(checkRow('New moves first while slots open', 'skillFirst'));
         b.appendChild(selRow('Fallback Pick #', 'interactPick', [['1', '1st'], ['2', '2nd'], ['3', '3rd'], ['4', '4th']]));
         b.appendChild(checkRow('Main menu auto-start', 'autoStart'));
-        b.appendChild(checkRow('Auto-select highest difficulty', 'autoDifficulty'));
+        b.appendChild(selRow('Run Difficulty', 'runDifficulty', [['highest', 'Auto (Highest)'], ['normal', 'Normal'], ['hard', 'Hard'], ['nightmare', 'Nightmare'], ['current', 'Keep Current']]));
         b.appendChild(checkRow('3-Incense Fused Rift + Best Relic', 'rifts'));
+        b.appendChild(selRow('Rift Affix', 'riftAffixMode', [['smart', 'Goal & Safe'], ['stars', 'Highest Stars'], ['safe', 'Safest']]));
         b.appendChild(checkRow('Auto-pick level-up cards', 'autoPick'));
         b.appendChild(checkRow('Auto-reroll junk cards', 'autoReroll'));
         b.appendChild(numRow('Keep Rerolls', 'keepReroll', 0, 5, 1));
@@ -2310,6 +2455,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         b.appendChild(checkRow('Auto boss summon / rush', 'bossRush'));
         b.appendChild(selRow('Summon Boss At', 'bossAtMin', [['10', 'Immediately'], ['5', '5 min left'], ['4', '4 min left'], ['3', '3 min left'], ['2', '2 min left'], ['1', '1 min left']]));
         b.appendChild(selRow('Boss Seals', 'bossSeals', [['0', '0 seals'], ['1', '1 seal'], ['2', '2 seals'], ['3', '3 seals']]));
+        b.appendChild(selRow('Auto-Adjust Diff/Seals', 'autoAdjustStreak', [['0', 'Off'], ['1', 'After 1 run'], ['2', 'After 2 same'], ['3', 'After 3 same'], ['4', 'After 4 same'], ['5', 'After 5 same']]));
         b.appendChild(checkRow('Chase Guardian at boss time', 'bossAt3'));
         b.appendChild(numRow('Max Runs (0=unlimited)', 'maxRuns', 0, 999, 10));
         b.appendChild(checkRow('Auto-resume pause menu', 'autoUnpause'));

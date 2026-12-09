@@ -73,6 +73,7 @@
     bossAt3: true,        // Auto-summon stage boss when remaining time reaches bossAtMin
     bossAtMin: 4,         // Minutes remaining in zone when boss summoning begins (10 = immediately, 4 = default)
     bossSeals: 3,         // Number of Challenge Seals to awaken boss with (0, 1, 2, or 3)
+    autoAdjustStreak: 3,  // Auto-adjust difficulty / boss seals after N consecutive same results (0 = off, default 3)
     fuseBeforeLeave: true, // Legacy toggle synced with fuseUrgency !== 'off'
     fuseUrgency: 'linear', // Zone fusion urgency curve: off | linear | late | early | endOnly | always
     billRushMode: 'allMaxed', // Separate urgent-to-Bill trigger: off | allMaxed | fullSlots | anyReady
@@ -184,6 +185,9 @@
     stuckFor: 0,               // Consecutive seconds stuck
     sidestep: null,            // Temporary detour direction when stuck { x, z, until }
     holdSpace: false,          // Whether the bot is holding Space (for gliding); only releases its own hold
+    actualRunDiff: '',         // Actual difficulty selected for the active/last run (normal | hard | nightmare)
+    diagnosedRunRef: null,     // Guard so each finished run is diagnosed exactly once
+    outcomeDiag: { streakKind: null, count: 0, causes: [], lastOutcome: '', lastCause: '', lastAction: '' }, // Consecutive Win/Loss diagnosis & adaptive knob adjustment
     log: [],                   // Recent action log shown at bottom of panel
   };
   const log = (msg) => { state.log.unshift(new Date().toLocaleTimeString() + ' ' + msg); state.log.length = Math.min(state.log.length, 6); }; // Append action log entry (keep latest 6)
