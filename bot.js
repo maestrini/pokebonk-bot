@@ -2655,37 +2655,42 @@
       if (choices.length >= 3) return;
       choices.push(act);
     };
-    // Group doable challenges by their recommended "Play: <Pokémon>" for clean, non-repetitive timeline rows
-    const groupDoableByPlay = (chList, maxGroups = 6) => {
+    // Group doable challenges by their recommended "Play: <Pokémon>" for clean, non-repetitive timeline rows (includes ALL following choices!)
+    const groupDoableByPlay = (chList, maxGroups = Infinity) => {
       const byPlay = new Map();
       for (const ch of (chList || [])) {
         const playName = ch.bestMon?.name || data.recommendations[0]?.mon.name || 'Any partner';
         const pk = normId(playName) || 'any';
-        if (!byPlay.has(pk)) byPlay.set(pk, { playName, list: [] });
-        byPlay.get(pk).list.push(ch);
+        if (!byPlay.has(pk)) byPlay.set(pk, { playName, list: [], score: 0 });
+        const ent = byPlay.get(pk);
+        ent.list.push(ch);
+        ent.score += 10 + (ch.chainValue || 0) * 3 + (ch.mon.max > 0 ? Math.round((ch.mon.cur / ch.mon.max) * 5) : 0);
       }
-      return [...byPlay.values()].slice(0, maxGroups).map(({ playName, list }) => {
-        const primary = list[0];
-        const names = list.map((x) => x.mon.name);
-        const titleTxt = names.length > 1
-          ? `Play ${playName} → ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}`
-          : `Play ${playName} → Unlock ${primary.mon.name}`;
-        const subTxt = list.length > 1
-          ? `${list.length} unlocks in one run · Top: ${primary.mon.reqText || primary.mon.name}`
-          : (primary.mon.reqText || 'Doable right now');
-        const combinedCh = {
-          ...primary,
-          bestMon: primary.bestMon || { name: playName },
-          mon: { ...primary.mon, name: list.length > 1 ? `${playName} (${list.length} unlocks)` : primary.mon.name, reqText: subTxt },
-          p: {
-            ...primary.p,
-            tags: [...new Set(list.flatMap((x) => x.p.tags || []))],
-            reqTypes: [...new Set(list.flatMap((x) => x.p.reqTypes || []))],
-            oneRun: list.some((x) => x.p.oneRun),
-          },
-        };
-        return { state: 'now', phase: list.length > 1 ? `${list.length}× NOW` : 'NOW', title: titleTxt, sub: subTxt, mon: primary.mon, ch: combinedCh };
-      });
+      return [...byPlay.values()]
+        .sort((a, b) => (b.list.length - a.list.length) || (b.score - a.score) || a.playName.localeCompare(b.playName))
+        .slice(0, maxGroups)
+        .map(({ playName, list }) => {
+          const primary = list[0];
+          const names = list.map((x) => x.mon.name);
+          const titleTxt = names.length > 1
+            ? `Play ${playName} → ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}`
+            : `Play ${playName} → Unlock ${primary.mon.name}`;
+          const subTxt = list.length > 1
+            ? `${list.length} unlocks in one run · All: ${names.join(', ')}`
+            : (primary.mon.reqText || 'Doable right now');
+          const combinedCh = {
+            ...primary,
+            bestMon: primary.bestMon || { name: playName },
+            mon: { ...primary.mon, name: list.length > 1 ? `${playName} (${list.length} unlocks)` : primary.mon.name, reqText: subTxt },
+            p: {
+              ...primary.p,
+              tags: [...new Set(list.flatMap((x) => x.p.tags || []))],
+              reqTypes: [...new Set(list.flatMap((x) => x.p.reqTypes || []))],
+              oneRun: list.some((x) => x.p.oneRun),
+            },
+          };
+          return { state: 'now', phase: list.length > 1 ? `${list.length}× NOW` : 'NOW', title: titleTxt, sub: subTxt, mon: primary.mon, ch: combinedCh };
+        });
     };
     const makeRecChoice = (rec, reasonTag = '') => {
       if (!rec) return null;
@@ -2740,9 +2745,13 @@
         ));
       }
       if (choices.length < 3 && data.doable[0]) pushChoice(makeChChoice(data.doable[0], '', 'Expand Shiny Pool'));
-      if (data.eligible.length) steps.push({ state: 'now', phase: 'CATCH', title: `Catch ${data.eligible.length} Ready Pokémon`, sub: data.eligible.slice(0, 8).map((x) => x.mon.name).join(', ') });
-      if (data.missingShinies.length) steps.push({ state: 'now', phase: 'HUNT', title: `Hunt ${data.missingShinies.length} Missing Shinies (Unlocked)`, sub: data.missingShinies.slice(0, 10).map((m) => m.name).join(', ') });
-      if (data.doable.length) steps.push({ state: 'later', phase: 'NEXT', title: `Unlock Remaining ${data.doable.length + data.blocked.length} Pokémon`, sub: 'Unlock more League members to expand your shiny pool.' });
+      if (data.eligible.length) steps.push({ state: 'now', phase: 'CATCH', title: `Catch ${data.eligible.length} Ready Pokémon`, sub: data.eligible.map((x) => x.mon.name).join(', ') });
+      for (const sr of shinyRecs) {
+        const bonus = sr.matched.slice(0, 3).map((x) => x.ch.mon.name).join(', ');
+        steps.push({ state: 'now', phase: 'HUNT', title: `Play ${sr.mon.name} → Shiny ✨${sr.matched.length ? ` (+${sr.matched.length} unlocks)` : ''}`, sub: bonus ? `Also advances: ${bonus}` : 'Unlocked Pokémon still missing Shiny ✨.' });
+      }
+      for (const grpStep of groupDoableByPlay(data.doable, Infinity)) steps.push({ ...grpStep, phase: 'UNLOCK' });
+      for (const blk of data.blocked) steps.push({ state: 'later', phase: 'LATER', title: `🔒 ${blk.mon.name}`, sub: `${blk.mon.reqText || 'Locked'} · Needs: ${blk.blockers.join(', ')}`, mon: blk.mon, targetKey: blk.key, targetName: blk.mon.name });
       return { done: false, title: `All Shinies (${data.shinyCount}/${data.allMons.length})`, pct, next: choices[0] || null, choices, steps };
     }
 
@@ -2768,9 +2777,10 @@
         const pctDone = ch.mon.max > 0 ? Math.round((ch.mon.cur / ch.mon.max) * 100) : 0;
         pushChoice(makeChChoice(ch, '', pctDone >= 50 ? `${pctDone}% Done` : ch.chainValue > 1 ? `Chain +${ch.chainValue}` : 'Alt Unlock'));
       }
-      if (data.eligible.length) steps.push({ state: 'now', phase: 'CATCH', title: `Catch Ready Pokémon (${data.eligible.length})`, sub: data.eligible.slice(0, 8).map((x) => x.mon.name).join(', ') });
-      for (const grpStep of groupDoableByPlay(data.doable, 6)) steps.push(grpStep);
-      for (const blk of data.blocked.slice(0, 5)) steps.push({ state: 'later', phase: 'LATER', title: `🔒 ${blk.mon.name}`, sub: `${blk.mon.reqText || 'Locked'} · Needs: ${blk.blockers.join(', ')}`, mon: blk.mon, targetKey: blk.key, targetName: blk.mon.name });
+      if (data.eligible.length) steps.push({ state: 'now', phase: 'CATCH', title: `Catch Ready Pokémon (${data.eligible.length})`, sub: data.eligible.map((x) => x.mon.name).join(', ') });
+      for (const grpStep of groupDoableByPlay(data.doable, Infinity)) steps.push(grpStep);
+      const sortedBlocked = [...data.blocked].sort((a, b) => (a.blockers.length - b.blockers.length) || a.mon.name.localeCompare(b.mon.name));
+      for (const blk of sortedBlocked) steps.push({ state: 'later', phase: 'LATER', title: `🔒 ${blk.mon.name}`, sub: `${blk.mon.reqText || 'Locked'} · Needs: ${blk.blockers.join(', ')}`, mon: blk.mon, targetKey: blk.key, targetName: blk.mon.name });
       return { done: false, title: `Complete The League (${data.unlockedCount}/${data.allMons.length})`, pct, next: choices[0] || null, choices, steps };
     }
 
@@ -2858,8 +2868,8 @@
     };
     trace(entry, 0);
 
-    // If blocked by total League member count, pull fastest doable / catchable unlocks to reach the count!
-    const countHelpers = needMoreMembers > 0 ? data.doable.filter((d) => !leafDoable.some((x) => x.key === d.key)).slice(0, 4) : [];
+    // If blocked by total League member count, pull all doable / catchable unlocks to reach the count!
+    const countHelpers = needMoreMembers > 0 ? data.doable.filter((d) => !leafDoable.some((x) => x.key === d.key)) : [];
     const eligibleHelpers = needMoreMembers > 0 ? data.eligible.filter((d) => !leafEligible.some((x) => x.key === d.key)) : [];
 
     // Populate Top 3 ranked choices for this target
@@ -2894,14 +2904,14 @@
       }
     }
 
-    // Build ordered vertical timeline steps (grouped by Play Pokémon so each row offers a distinct partner!)
-    for (const el0 of [...leafEligible, ...eligibleHelpers].slice(0, 3)) {
+    // Build ordered vertical timeline steps (ALL following choices grouped by Play Pokémon!)
+    for (const el0 of [...leafEligible, ...eligibleHelpers]) {
       steps.push({ state: 'now', phase: 'CATCH', title: `Catch ${el0.mon.name} (Eligible now)`, sub: 'Challenge already complete — encounter & catch in a solo run.', mon: el0.mon });
     }
-    for (const grpStep of groupDoableByPlay(leafDoable, 4)) steps.push(grpStep);
+    for (const grpStep of groupDoableByPlay(leafDoable, Infinity)) steps.push(grpStep);
     if (needMoreMembers > 0) {
-      const fastList = countHelpers.slice(0, 3).map((x) => x.mon.name).join(', ');
-      steps.push({ state: 'now', phase: 'COUNT', title: `Unlock ${needMoreMembers} more League member${needMoreMembers === 1 ? '' : 's'}`, sub: fastList ? `Fastest doable now: ${fastList}` : 'Scan The League to find fastest doable unlocks.' });
+      steps.push({ state: 'now', phase: 'COUNT', title: `Need ${needMoreMembers} more League member${needMoreMembers === 1 ? '' : 's'}`, sub: 'Any of the following runs below advance your League count:' });
+      for (const grpStep of groupDoableByPlay(countHelpers, Infinity)) steps.push({ ...grpStep, phase: 'NEXT' });
     }
     for (const mid of [...midChain].reverse()) {
       const isGoalNode = mid.key === entry.key;
@@ -6645,17 +6655,18 @@
             wrap.appendChild(doneC);
           }
 
-          // 3) Connected Visual Progression Timeline (All stages: DONE -> NOW -> NEXT -> GOAL)
+          // 3) Connected Visual Progression Timeline (All following choices: DONE -> CATCH -> NOW -> NEXT -> LATER -> GOAL)
           if (rm.steps.length) {
             const tlHdr = document.createElement('div'); tlHdr.className = 'bsec';
-            const showCount = tlExpanded ? rm.steps.length : Math.min(rm.steps.length, 6);
+            const showCount = tlExpanded ? rm.steps.length : Math.min(rm.steps.length, 8);
             tlHdr.innerHTML = `<span>📍 Progression Timeline (${rm.steps.length})</span>` +
-              `${rm.steps.length > 6 ? `<button type="button" class="lpill" id="pbl-tl-tog">${tlExpanded ? 'Collapse' : `Show all (${rm.steps.length})`}</button>` : '<span>Now → Goal</span>'}`;
+              `${rm.steps.length > 8 ? `<button type="button" class="lpill" id="pbl-tl-tog">${tlExpanded ? 'Collapse' : `Show all (${rm.steps.length})`}</button>` : '<span>Now → Goal</span>'}`;
             const tlTog = tlHdr.querySelector('#pbl-tl-tog');
             if (tlTog) tlTog.onclick = () => { tlExpanded = !tlExpanded; render(); };
             wrap.appendChild(tlHdr);
 
             const tl = document.createElement('div'); tl.className = 'ltl';
+            if (tlExpanded && rm.steps.length > 8) { tl.style.maxHeight = '360px'; tl.style.overflowY = 'auto'; tl.style.paddingRight = '3px'; }
             rm.steps.slice(0, showCount).forEach((st, idx) => {
               const stCls = st.state === 'done' ? 'done' : st.state === 'later' ? 'later' : 'now';
               const act = st.ch && isTuned(st.ch.mon.name);
