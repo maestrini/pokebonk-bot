@@ -2435,41 +2435,124 @@
       return memoAchData;
     };
 
-    // Cached snapshot for the in-game Challenge Visualization HUD (works for Auto-Run, Tuned, AND manual runs!)
+    // Cached full-roster snapshot for the in-game Challenge Visualization HUD (returns ALL applicable challenges for the current run's Pokémon + allows live mid-run focus switching!)
     let snapSig = '', snapVal = null;
     state.getRunChallengeSnapshot = (speciesName = '') => {
       const spKey = normId(speciesName || state.runStarterSpecies || '');
-      const sig = `${cache.__rev || 0}|${spKey}|${cfg.autoPlan || ''}|${cfg.leagueGoal?.kind || ''}:${cfg.leagueGoal?.key || ''}|${cfg.leagueTarget?.name || ''}`;
+      const sig = `${cache.__rev || 0}|${spKey}|${cfg.autoPlan || ''}|${cfg.leagueGoal?.kind || ''}:${cfg.leagueGoal?.key || ''}|${cfg.leagueTarget?.name || ''}|${cfg.leagueTarget?.focusedId || ''}`;
       if (snapVal && snapSig === sig) return snapVal;
       snapSig = sig;
       const ld = getLeagueData();
       if (!ld.allMons.length && !cfg.leagueTarget) { snapVal = null; return null; }
       const rm = buildRoadmap(cfg.leagueGoal, ld);
       const spRec = spKey ? ld.recommendations.find((r) => r.key === spKey) : null;
-      const monTargets = [];
+      const seenIds = new Set();
+      const mergedTargets = [];
+      const pushT = (it) => {
+        if (!it || !it.name) return;
+        const id = it.id || `${it.kind || 'league'}:${normId(it.name)}`;
+        if (seenIds.has(id)) return;
+        seenIds.add(id);
+        mergedTargets.push({ ...it, id });
+      };
+      // 1) Primary tuned/Auto-Run targets first
+      for (const t of (cfg.leagueTarget?.targets || [])) pushT(t);
+      // 2) ALL League challenges compatible with the currently played Pokémon in this run!
       if (spRec) {
-        for (const m of spRec.matched.slice(0, 4)) {
-          monTargets.push({ kind: 'league', name: m.ch.mon.name, reqText: m.ch.mon.reqText || 'Unlock challenge', cur: m.ch.mon.cur || 0, max: m.ch.mon.max || 0, oneRun: !!m.ch.p.oneRun, tags: m.ch.p.tags || [] });
+        for (const m of spRec.matched.slice(0, 15)) {
+          pushT({
+            id: `league:${m.ch.key}`,
+            kind: 'league',
+            name: m.ch.mon.name,
+            reqText: m.ch.mon.reqText || 'Unlock challenge',
+            cur: m.ch.mon.cur || 0,
+            max: m.ch.mon.max || 0,
+            oneRun: !!m.ch.p.oneRun,
+            tags: m.ch.p.tags || [],
+            types: m.ch.p.reqTypes || [],
+            goalMode: m.ch.p.goalMode || 'auto',
+          });
         }
-        if (spRec.bonusDust?.topNames?.length) {
-          monTargets.push({ kind: 'dust', name: spRec.bonusDust.topNames[0] + (spRec.bonusDust.count > 1 ? ` +${spRec.bonusDust.count - 1}` : ''), reqText: 'Compatible Stardust achievement', dust: spRec.bonusDust.totalDust || 0, cur: 0, max: 0, tags: [] });
+      }
+      // 3) ALL compatible Stardust Achievements applicable to the currently played Pokémon!
+      if (spKey && Object.keys(cache.achs || {}).length) {
+        const ad = getAchData(ld);
+        const playMonObj = ld.owned.find((m) => normId(m.name || m.id) === spKey) || null;
+        if (playMonObj) {
+          for (const a of ad.doable) {
+            if (mergedTargets.length >= 22) break;
+            const fit = ld.monFit(playMonObj, { p: a.p, mon: { id: a.ach.id, name: a.ach.name, reqText: a.ach.desc } });
+            if (!fit.ok) continue;
+            pushT({
+              id: `dust:${a.key}`,
+              kind: 'dust',
+              name: a.ach.name,
+              reqText: a.ach.desc || a.ach.name,
+              cur: a.ach.cur || 0,
+              max: a.ach.max || 0,
+              dust: a.ach.dust || 0,
+              oneRun: !!a.p.oneRun,
+              tags: a.p.tags || [],
+              types: a.p.reqTypes || [],
+              goalMode: a.p.goalMode || 'stardust',
+            });
+          }
         }
-      } else if (rm.next?.tunePayload?.targets?.length) {
-        monTargets.push(...rm.next.tunePayload.targets.slice(0, 4));
-      } else if (rm.next) {
-        monTargets.push({ kind: 'league', name: rm.next.title, reqText: rm.next.sub || '', cur: 0, max: 0, tags: rm.next.tunePayload?.tags || [] });
+      }
+      // 4) Ready-to-catch Pokémon (if any)
+      for (const elM of ld.eligible.slice(0, 6)) {
+        pushT({
+          id: `catch:${elM.key}`,
+          kind: 'catch',
+          name: elM.mon.name,
+          reqText: elM.mon.habitats?.length ? `Ready to catch · ${elM.mon.habitats.slice(0, 3).join(', ')}` : 'Ready to catch in solo run',
+          cur: 1, max: 1, tags: ['catch'], types: elM.mon.types || [], goalMode: 'catch',
+        });
+      }
+      // Fallback to roadmap #1 if nothing matched yet
+      if (!mergedTargets.length && rm.next) {
+        for (const t of (rm.next.tunePayload?.targets || [])) pushT(t);
+        if (!mergedTargets.length) pushT({ id: `league:${normId(rm.next.title)}`, kind: 'league', name: rm.next.title, reqText: rm.next.sub || '', cur: 0, max: 0, tags: rm.next.tunePayload?.tags || [], types: rm.next.tunePayload?.types || [], goalMode: rm.next.tunePayload?.goalMode || 'auto' });
       }
       snapVal = {
-        goalLabel: rm.title || cfg.leagueGoal?.label || 'The League',
-        goalPct: rm.pct ?? 0,
-        partner: spRec?.mon.name || rm.next?.playMon || '',
-        map: spRec?.bestMap || rm.next?.tunePayload?.map || '',
-        diff: spRec?.bestDiff || rm.next?.tunePayload?.diff || '',
-        targets: monTargets,
-        totalStacked: spRec ? spRec.matched.length : monTargets.length,
-        tags: spRec ? [...new Set(spRec.matched.slice(0, 4).flatMap((x) => x.ch.p.tags || []))] : (rm.next?.tunePayload?.tags || []),
+        goalLabel: cfg.leagueTarget?.goalLabel || rm.title || cfg.leagueGoal?.label || 'The League',
+        goalPct: cfg.leagueTarget?.goalPct ?? (rm.pct ?? 0),
+        partner: cfg.leagueTarget?.partner || spRec?.mon.name || rm.next?.playMon || '',
+        map: cfg.leagueTarget?.map || spRec?.bestMap || rm.next?.tunePayload?.map || '',
+        diff: cfg.leagueTarget?.diff || spRec?.bestDiff || rm.next?.tunePayload?.diff || '',
+        targets: mergedTargets,
+        totalStacked: mergedTargets.length,
+        tags: spRec ? [...new Set(spRec.matched.slice(0, 6).flatMap((x) => x.ch.p.tags || []))] : (rm.next?.tunePayload?.tags || []),
       };
       return snapVal;
+    };
+
+    // Live mid-run focus switch: click any applicable challenge in the HUD to pivot card drafting, priority stats, & pacing immediately!
+    state.focusInRunChallenge = (item, allItems = []) => {
+      if (!item) return;
+      const cur = cfg.leagueTarget || {};
+      const list = (Array.isArray(allItems) && allItems.length ? allItems : (cur.targets || [item])).slice(0, 15);
+      // Put focused item first while preserving all other applicable challenges in the list
+      const ordered = [item, ...list.filter((x) => x.id !== item.id)];
+      applyLeagueTune({
+        name: item.name,
+        goalLabel: cur.goalLabel || cfg.leagueGoal?.label || item.name,
+        goalPct: cur.goalPct ?? null,
+        partner: cur.partner || state.runStarterSpecies || '',
+        map: cur.map || '',
+        diff: cur.diff || '',
+        wantedMon: cur.wantedMon || '',
+        reqText: item.reqText || item.name,
+        tags: item.tags || [],
+        types: item.types || [],
+        oneRun: !!item.oneRun,
+        goalMode: item.goalMode || (item.kind === 'catch' || item.kind === 'shiny' ? 'catch' : item.kind === 'dust' ? 'stardust' : 'auto'),
+        targets: ordered,
+        focusedId: item.id,
+        totalStacked: ordered.length,
+      }, syncBot);
+      snapSig = '';
+      log(`🎯 Focused live challenge: ${item.name} (${cfg.goalMode})`);
     };
 
     const render = () => {

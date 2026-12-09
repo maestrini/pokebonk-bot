@@ -2373,17 +2373,30 @@
         #pb-bot .goal-hud .gh-chip.warn{background:rgba(255,193,7,.22);color:#ffe49c}
         #pb-bot .goal-hud .gh-list{display:flex;flex-direction:column;gap:4px;margin-top:5px}
         #pb-bot .goal-hud .gh-item{padding:4px 6px;border-radius:5px;background:rgba(12,16,28,.45);border:1px solid rgba(255,255,255,.08)}
-        #pb-bot .goal-hud .gh-item.pri{border-color:rgba(114,166,255,.35);background:rgba(30,48,84,.36)}
-        #pb-bot .goal-hud .gh-it-top{display:flex;align-items:center;justify-content:space-between;gap:5px}
-        #pb-bot .goal-hud .gh-it-top b{font-size:10.5px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-bot .goal-hud .gh-item.pri{border-color:rgba(114,166,255,.55);background:rgba(30,52,92,.44)}
+        #pb-bot .goal-hud .gh-item.met{border-color:rgba(82,224,116,.5);background:rgba(28,68,42,.36)}
+        #pb-bot .goal-hud .gh-it-top{display:flex;align-items:center;justify-content:space-between;gap:4px}
+        #pb-bot .goal-hud .gh-it-top b{font-size:10.5px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
         #pb-bot .goal-hud .gh-it-stat{flex:0 0 auto;font-size:9.5px;font-weight:700;color:#ffd98e}
         #pb-bot .goal-hud .gh-it-stat.ok{color:#8ff0a4}
+        #pb-bot .goal-hud .gh-fbtn{flex:0 0 auto;border:1px solid rgba(114,166,255,.35);border-radius:4px;background:rgba(47,129,247,.16);color:#cfe4ff;font:600 9px/1.1 system-ui;padding:1px 4px;cursor:pointer}
+        #pb-bot .goal-hud .gh-fbtn:hover{background:rgba(47,129,247,.38);color:#fff}
+        #pb-bot .goal-hud .gh-fbtn.on{border-color:rgba(255,204,102,.65);background:rgba(255,204,102,.22);color:#ffe8a3;cursor:default}
         #pb-bot .goal-hud .gh-it-req{font-size:10px;color:#b8c8e2;margin-top:2px;line-height:1.3;white-space:normal;overflow-wrap:anywhere}
+        #pb-bot .goal-hud .gh-it-live{margin-top:2px;font-size:9.5px;font-weight:600;color:#98f2a7}
         #pb-bot .goal-hud .gh-pbar{height:3px;border-radius:2px;background:rgba(255,255,255,.1);margin-top:3px;overflow:hidden}
         #pb-bot .goal-hud .gh-pbar i{display:block;height:100%;background:#5aa9ff}
+        #pb-bot .goal-hud .gh-pbar.met i{background:#46d369}
+        #pb-bot .goal-hud .gh-fbar{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px}
+        #pb-bot .goal-hud .gh-fpill{border:1px solid rgba(255,255,255,.12);border-radius:9px;background:rgba(255,255,255,.05);color:#a9bbd8;font:600 9px/1.2 system-ui;padding:1px 6px;cursor:pointer}
+        #pb-bot .goal-hud .gh-fpill.on{background:rgba(47,129,247,.32);border-color:rgba(114,166,255,.6);color:#fff}
+        #pb-bot .goal-hud .gh-more{width:100%;margin-top:4px;border:1px dashed rgba(114,166,255,.35);border-radius:5px;background:rgba(255,255,255,.03);color:#9ec5ff;font:600 9.5px/1.3 system-ui;padding:2px 6px;cursor:pointer;text-align:center}
+        #pb-bot .goal-hud .gh-more:hover{background:rgba(47,129,247,.16);color:#fff}
         #pb-bot .goal-hud .gh-live{display:flex;flex-wrap:wrap;gap:3px;margin-top:5px;padding-top:4px;border-top:1px solid rgba(255,255,255,.08)}
         #pb-bot .goal-hud .gh-tag{padding:1px 5px;border-radius:4px;background:rgba(92,166,255,.16);color:#cfe4ff;font-size:9.5px}
         #pb-bot .goal-hud .gh-tag.live{background:rgba(52,208,88,.18);color:#c2f7cc}
+        #pb-bot .goal-hud .gh-tag.btn{cursor:pointer;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#d7e7ff}
+        #pb-bot .goal-hud .gh-tag.btn.on{border-color:rgba(82,224,116,.55);background:rgba(46,160,67,.28);color:#c9f7d8}
         #pb-bot .goal-hud .gh-q{margin-top:4px;font-size:9.5px;color:#ffd98e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         #pb-bot .bguide{display:none;margin:4px 10px 4px;padding:6px 7px;border-radius:6px;background:rgba(36,52,44,.42);border:1px solid rgba(92,214,141,.35);font-size:11px;line-height:1.35}
         #pb-bot .bguide .bg-hd{display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-weight:700;color:#b8f5cf}
@@ -2684,8 +2697,8 @@
         const tgt = cfg.leagueTarget;
         const ap = cfg.autoPlan ? state.autoPlanTarget : null;
         const runSp = inRun && run?.player ? String(run.player.species || run.player.name || run.player.id || '') : '';
-        const snap = (!tgt && !ap && inRun && state.getRunChallengeSnapshot) ? state.getRunChallengeSnapshot(runSp) : null;
-        const src = tgt || ap || snap;
+        const snap = state.getRunChallengeSnapshot ? state.getRunChallengeSnapshot(runSp) : null;
+        const src = tgt || ap || (inRun ? snap : null);
         if (src) {
           const escH = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
           const normK = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -2714,52 +2727,145 @@
           if (planNm) chips.push(`<span class="gh-chip">🔧 ${escH(planNm)}</span>`);
           if (wanted) chips.push(`<span class="gh-chip">🏷 ${escH(wanted)}</span>`);
 
-          // Active targets being worked toward (primary + stacked double-dips)
-          let items = Array.isArray(tgt?.targets) && tgt.targets.length ? tgt.targets
-            : Array.isArray(snap?.targets) && snap.targets.length ? snap.targets
-              : [];
-          if (!items.length) {
-            items = [{
+          // Merge ALL applicable challenges for this run (primary tuned targets + all compatible League/Dust/Catch challenges!)
+          const seenIt = new Set();
+          const allItems = [];
+          const pushIt = (it) => {
+            if (!it || !it.name) return;
+            const id = it.id || `${it.kind || 'league'}:${normK(it.name)}`;
+            if (seenIt.has(id)) return;
+            seenIt.add(id);
+            allItems.push({ ...it, id });
+          };
+          for (const it of (tgt?.targets || [])) pushIt(it);
+          for (const it of (snap?.targets || [])) pushIt(it);
+          if (!allItems.length) {
+            pushIt({
+              id: `active:${normK(tgt?.name || ap?.title || goalLabel)}`,
               kind: cfg.goalMode === 'stardust' ? 'dust' : cfg.goalMode === 'catch' ? 'catch' : 'league',
               name: tgt?.name || ap?.title || goalLabel,
               reqText: tgt?.reqText || '',
               cur: 0, max: 0, oneRun: !!tgt?.oneRun,
-              tags: tgt?.tags || [],
-            }];
+              tags: tgt?.tags || [], types: tgt?.types || [],
+              goalMode: cfg.goalMode || 'auto',
+            });
           }
+
+          // Category counts & filter pills (shown when 2+ categories apply to this run)
+          const catCounts = { league: 0, dust: 0, catch: 0, build: 0 };
+          for (const it of allItems) {
+            if (it.kind === 'catch' || it.kind === 'shiny') catCounts.catch++;
+            else if (it.kind === 'dust') catCounts.dust++;
+            else if (it.kind === 'build') catCounts.build++;
+            else catCounts.league++;
+          }
+          const activeCats = Object.entries(catCounts).filter(([, c]) => c > 0);
+          let curCat = state.goalHudCat || 'all';
+          if (curCat !== 'all' && !catCounts[curCat]) curCat = 'all';
+          const filteredItems = curCat === 'all' ? allItems : allItems.filter((it) => {
+            if (curCat === 'catch') return it.kind === 'catch' || it.kind === 'shiny';
+            if (curCat === 'dust') return it.kind === 'dust';
+            if (curCat === 'build') return it.kind === 'build';
+            return it.kind !== 'catch' && it.kind !== 'shiny' && it.kind !== 'dust' && it.kind !== 'build';
+          });
+          const fBarHtml = activeCats.length >= 2
+            ? `<div class="gh-fbar">`
+              + `<button type="button" class="gh-fpill${curCat === 'all' ? ' on' : ''}" data-gcat="all">All (${allItems.length})</button>`
+              + (catCounts.league ? `<button type="button" class="gh-fpill${curCat === 'league' ? ' on' : ''}" data-gcat="league">🔓 ${catCounts.league}</button>` : '')
+              + (catCounts.dust ? `<button type="button" class="gh-fpill${curCat === 'dust' ? ' on' : ''}" data-gcat="dust">⭐ ${catCounts.dust}</button>` : '')
+              + (catCounts.catch ? `<button type="button" class="gh-fpill${curCat === 'catch' ? ' on' : ''}" data-gcat="catch">🟢 ${catCounts.catch}</button>` : '')
+              + (catCounts.build ? `<button type="button" class="gh-fpill${curCat === 'build' ? ' on' : ''}" data-gcat="build">🔧 ${catCounts.build}</button>` : '')
+              + `</div>`
+            : '';
+
+          // Live per-challenge progress estimator against current in-run stats!
+          const fpNow = inRun && run ? getFusionPlan(run) : null;
+          const liveMetric = (it) => {
+            if (!inRun || !run) return null;
+            const rx = `${it.reqText || ''} ${it.name || ''}`;
+            const numOf = (re) => { const m = re.exec(rx); return m ? +m[1].replace(/,/g, '') : 0; };
+            const goldNeed = numOf(/(\d[\d,]*)\s*(?:gold|coins?|₽)/i);
+            if (goldNeed > 0 && /gold|coin|hold|have|collect|spend/i.test(rx)) {
+              const gNow = Math.floor(run.gold || 0);
+              return { txt: gNow >= goldNeed ? `✓ Gold met (${gNow.toLocaleString()}g)` : `Live: ${gNow.toLocaleString()} / ${goldNeed.toLocaleString()}g`, met: gNow >= goldNeed, pct: Math.min(100, Math.round((gNow / goldNeed) * 100)) };
+            }
+            const lvNeed = numOf(/(?:reach|hit|get\s+to)?\s*(?:level|lv\.?)\s*(\d{1,3})\b/i);
+            if (lvNeed >= 5 && lvNeed <= 200) {
+              const lvNow = run.player?.level || 1;
+              return { txt: lvNow >= lvNeed ? `✓ Level ${lvNeed} met!` : `Live: Lv ${lvNow} / ${lvNeed}`, met: lvNow >= lvNeed, pct: Math.min(100, Math.round((lvNow / lvNeed) * 100)) };
+            }
+            const minNeed = numOf(/(\d{1,3})\s*(?:min|minute|minutes)\b/i);
+            if (minNeed >= 1 && minNeed <= 60 && /survive|last|stay|reach|play/i.test(rx)) {
+              const sNow = Math.floor(run.time || 0), sNeed = minNeed * 60;
+              const fm = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+              return { txt: sNow >= sNeed ? `✓ ${minNeed}m survived!` : `Live: ${fm(sNow)} / ${minNeed}:00`, met: sNow >= sNeed, pct: Math.min(100, Math.round((sNow / sNeed) * 100)) };
+            }
+            const fuseNeed = numOf(/fuse\s*(\d{1,2})\b|(\d{1,2})\s*fusions?/i);
+            if (fpNow && (/fuse|fusion/i.test(rx))) {
+              const fNeed = fuseNeed || 1, fNow = fpNow.fused.length;
+              return { txt: fNow >= fNeed ? `✓ Fused ${fNow}/${fNeed}!` : `Live: ${fNow}/${fNeed} fused · Lv8: ${fpNow.ready.length}/2`, met: fNow >= fNeed, pct: Math.min(100, Math.round((fNow / fNeed) * 100)) };
+            }
+            const itemNeed = numOf(/(\d{1,2})\s*(?:items?|relics?)\b/i);
+            if (itemNeed >= 2 && itemNeed <= 40 && /hold|have|equip|carry|collect/i.test(rx)) {
+              const iNow = run.player?.items?.size ?? (Array.isArray(run.player?.items) ? run.player.items.length : 0);
+              return { txt: iNow >= itemNeed ? `✓ ${iNow}/${itemNeed} items!` : `Live: ${iNow} / ${itemNeed} items`, met: iNow >= itemNeed, pct: Math.min(100, Math.round((iNow / itemNeed) * 100)) };
+            }
+            const capNow = (run.stats?.captured?.length || 0) + (run.stats?.shinies?.length || 0);
+            if ((it.kind === 'catch' || /catch|capture/i.test(rx)) && capNow > 0) {
+              return { txt: `Live: ${capNow} caught this run`, met: it.kind === 'catch' && capNow >= 1, pct: -1 };
+            }
+            const killNeed = numOf(/(?:defeat|kill|ko|beat)\s*(\d[\d,]*)\b/i);
+            if (killNeed >= 20 && it.oneRun) {
+              const kNow = run.stats?.kills || 0;
+              return { txt: kNow >= killNeed ? `✓ ${killNeed.toLocaleString()} kills met!` : `Live: ${kNow.toLocaleString()} / ${killNeed.toLocaleString()} kills`, met: kNow >= killNeed, pct: Math.min(100, Math.round((kNow / killNeed) * 100)) };
+            }
+            return null;
+          };
+
+          const focusedId = tgt?.focusedId || allItems[0]?.id || '';
+          const showAll = !!state.goalHudExpanded;
+          const visibleItems = showAll ? filteredItems : filteredItems.slice(0, 3);
+          const hiddenCount = Math.max(0, filteredItems.length - visibleItems.length);
           const iconFor = (k) => k === 'catch' ? '🟢' : k === 'shiny' ? '✨' : k === 'dust' ? '⭐' : k === 'build' ? '🔧' : '🔓';
-          const listHtml = items.slice(0, 4).map((it, idx) => {
-            const pct = it.max > 0 ? Math.min(100, Math.round(((it.cur || 0) / it.max) * 100)) : -1;
+          const listHtml = visibleItems.map((it) => {
+            const isFoc = it.id === focusedId;
+            const lm = liveMetric(it);
+            const pct = it.max > 0 ? Math.min(100, Math.round(((it.cur || 0) / it.max) * 100)) : (lm && lm.pct >= 0 ? lm.pct : -1);
             const statTxt = it.kind === 'catch' ? 'Ready!'
               : it.max > 0 ? `${(it.cur || 0).toLocaleString()}/${it.max.toLocaleString()} (${pct}%)`
                 : it.dust > 0 ? `+${it.dust.toLocaleString()}✦`
                   : it.oneRun ? 'One-Run' : '';
-            const statOk = it.kind === 'catch' || pct >= 100;
-            return `<div class="gh-item${idx === 0 ? ' pri' : ''}">`
-              + `<div class="gh-it-top"><b>${iconFor(it.kind)} ${escH(it.name)}</b>${statTxt ? `<span class="gh-it-stat${statOk ? ' ok' : ''}">${escH(statTxt)}</span>` : ''}</div>`
+            const statOk = lm?.met || it.kind === 'catch' || (it.max > 0 && pct >= 100);
+            return `<div class="gh-item${isFoc ? ' pri' : ''}${lm?.met ? ' met' : ''}">`
+              + `<div class="gh-it-top"><b>${iconFor(it.kind)} ${escH(it.name)}</b>`
+              + `${statTxt ? `<span class="gh-it-stat${statOk ? ' ok' : ''}">${escH(statTxt)}</span>` : ''}`
+              + `<button type="button" class="gh-fbtn${isFoc ? ' on' : ''}" data-fid="${escH(it.id)}" title="${isFoc ? 'Currently focused for card drafting & pacing' : 'Switch live in-run focus & card drafting to this challenge'}">${isFoc ? '★ Focus' : 'Focus'}</button></div>`
               + (it.reqText ? `<div class="gh-it-req">${escH(it.reqText)}</div>` : '')
-              + (it.max > 0 ? `<div class="gh-pbar"><i style="width:${pct}%"></i></div>` : '')
+              + (lm ? `<div class="gh-it-live">${escH(lm.txt)}</div>` : '')
+              + (pct >= 0 ? `<div class="gh-pbar${lm?.met ? ' met' : ''}"><i style="width:${pct}%"></i></div>` : '')
               + `</div>`;
           }).join('');
-          const extraStacked = (tgt?.totalStacked || snap?.totalStacked || 0) - Math.min(4, items.length);
+          const moreBtnHtml = (hiddenCount > 0 || (showAll && filteredItems.length > 3))
+            ? `<button type="button" class="gh-more" id="pb-gh-more">${showAll ? 'Show fewer ▴' : `Show +${hiddenCount} more applicable challenge${hiddenCount === 1 ? '' : 's'} ▾`}</button>`
+            : '';
 
-          // Live in-run relevance metrics + active criteria boost tags
+          // Live in-run relevance metrics + active criteria boost tags + quick Stay-at-Portal toggle
           const tags = [...new Set([...(tgt?.tags || snap?.tags || []), ...(tgt?.types || [])])];
           const liveChips = [];
           if (inRun && run) {
-            const fpNow = getFusionPlan(run);
             if (tags.includes('gold') || cfg.goalMode === 'gold') liveChips.push(`<span class="gh-tag live">💰 ${Math.floor(run.gold || 0).toLocaleString()}g</span>`);
             if (tags.includes('catch') || tags.includes('shiny') || cfg.goalMode === 'catch') liveChips.push(`<span class="gh-tag live">🔴 Caught: ${(run.stats?.captured?.length || 0) + (run.stats?.shinies?.length || 0)}</span>`);
-            if (tags.includes('fusion') || cfg.goalMode === 'fusion') liveChips.push(`<span class="gh-tag live">⚡ Lv8: ${fpNow.ready.length}/2 · Fused: ${fpNow.fused.length}</span>`);
+            if (fpNow && (tags.includes('fusion') || cfg.goalMode === 'fusion')) liveChips.push(`<span class="gh-tag live">⚡ Lv8: ${fpNow.ready.length}/2 · Fused: ${fpNow.fused.length}</span>`);
             if (tags.includes('heal') || tags.includes('survive') || cfg.goalMode === 'heal') {
               const hpP = run.player?.maxHp ? Math.round((run.player.hp / run.player.maxHp) * 100) : 100;
               liveChips.push(`<span class="gh-tag live">❤ ${hpP}% HP · S${run.stage || 1}</span>`);
             }
             if (tags.includes('kills') || tags.includes('boss') || tags.includes('clear') || tags.includes('damage')) liveChips.push(`<span class="gh-tag live">💀 ${(run.stats?.kills || 0).toLocaleString()} kills</span>`);
             if (tags.includes('level')) liveChips.push(`<span class="gh-tag live">⬆ Lv ${run.player?.level || 1}</span>`);
+            liveChips.push(`<button type="button" class="gh-tag btn${cfg.stayAtPortal ? ' on' : ''}" id="pb-gh-stay" title="Toggle Stay at Portal mid-run to extend or finish the zone">🚪 Stay: ${cfg.stayAtPortal ? 'ON' : 'OFF'}</button>`);
           }
           if (cfg.inRunCriteriaDraft !== false && tags.length) {
-            for (const t of tags.slice(0, 5)) liveChips.push(`<span class="gh-tag">✨ ${escH(t)}</span>`);
+            for (const t of tags.slice(0, 4)) liveChips.push(`<span class="gh-tag">✨ ${escH(t)}</span>`);
           }
 
           const qArr = Array.isArray(cfg.goalQueue) ? cfg.goalQueue : [];
@@ -2771,8 +2877,9 @@
             + (goalPct != null ? `<div class="gh-gbar"><i style="width:${Math.min(100, Math.max(0, goalPct))}%"></i></div>` : '')
             + `<div class="gh-body">`
             + (chips.length ? `<div class="gh-ctx">${chips.join('')}</div>` : '')
+            + fBarHtml
             + `<div class="gh-list">${listHtml}</div>`
-            + (extraStacked > 0 ? `<div style="margin-top:3px;font-size:9.5px;color:#9ab6e0">+${extraStacked} more compatible challenge${extraStacked === 1 ? '' : 's'} stacked in this run</div>` : '')
+            + moreBtnHtml
             + (liveChips.length ? `<div class="gh-live">${liveChips.join('')}</div>` : '')
             + qHtml + `</div>`;
           if (goalHud.__lastHtml !== nextGoalHtml) {
@@ -2787,6 +2894,19 @@
               if (ic) ic.textContent = cfg.goalHudOpen ? '▾' : '▸';
               goalHud.__lastHtml = '';
             };
+            goalHud.querySelectorAll('.gh-fpill').forEach((b) => {
+              b.onclick = () => { state.goalHudCat = b.dataset.gcat || 'all'; goalHud.__lastHtml = ''; };
+            });
+            const moreBtn = goalHud.querySelector('#pb-gh-more');
+            if (moreBtn) moreBtn.onclick = () => { state.goalHudExpanded = !state.goalHudExpanded; goalHud.__lastHtml = ''; };
+            const stayBtn = goalHud.querySelector('#pb-gh-stay');
+            if (stayBtn) stayBtn.onclick = () => { cfg.stayAtPortal = !cfg.stayAtPortal; save(); sync(); goalHud.__lastHtml = ''; };
+            goalHud.querySelectorAll('.gh-fbtn').forEach((b) => {
+              b.onclick = () => {
+                const picked = allItems.find((x) => x.id === b.dataset.fid);
+                if (picked && state.focusInRunChallenge) { state.focusInRunChallenge(picked, allItems); goalHud.__lastHtml = ''; }
+              };
+            });
           }
           goalHud.style.display = 'block';
         } else {
@@ -4501,7 +4621,8 @@
       const sharedLine = rec.sharedCriteria?.length ? `Shared criteria: ${rec.sharedCriteria.slice(0, 3).join(' · ')}` : '';
       const dustLine = rec.bonusDust ? ` · ⭐ +${rec.bonusDust.totalDust ? rec.bonusDust.totalDust.toLocaleString() : rec.bonusDust.count} Dust (${rec.bonusDust.topNames[0]})` : '';
       const buildNeedHit = top.find((x) => x.ch.buildNeed)?.ch.buildNeed || null;
-      const hudTargets = top.map((x) => ({
+      const hudTargets = rec.matched.slice(0, 12).map((x) => ({
+        id: `league:${x.ch.key}`,
         kind: 'league',
         name: x.ch.mon.name,
         reqText: x.ch.mon.reqText || 'Complete unlock challenge',
@@ -4509,14 +4630,17 @@
         max: x.ch.mon.max || 0,
         oneRun: !!x.ch.p.oneRun,
         tags: x.ch.p.tags || [],
+        types: x.ch.p.reqTypes || [],
+        goalMode: x.ch.p.goalMode || 'auto',
       }));
       if (rec.bonusDust?.topNames?.length) {
         hudTargets.push({
+          id: `dust:${normId(rec.bonusDust.topNames[0])}`,
           kind: 'dust',
           name: rec.bonusDust.topNames[0] + (rec.bonusDust.count > 1 ? ` +${rec.bonusDust.count - 1}` : ''),
           reqText: `Double-dip Stardust achievement${rec.bonusDust.count > 1 ? 's' : ''}`,
           dust: rec.bonusDust.totalDust || 0,
-          cur: 0, max: 0, tags: [],
+          cur: 0, max: 0, tags: [], types: [], goalMode: 'stardust',
         });
       }
       return nextAction(
@@ -4536,6 +4660,7 @@
         ? ch.synergies.slice(0, 2).map((s) => `${s.name} (${s.shared.slice(0, 2).join('/')})`)
         : (rec ? rec.matched.filter((x) => x.ch.key !== ch.key).slice(0, 2).map((x) => x.ch.mon.name) : []);
       const hudTargets = [{
+        id: `league:${ch.key}`,
         kind: 'league',
         name: ch.mon.name,
         reqText: ch.mon.reqText || 'Complete unlock challenge',
@@ -4543,10 +4668,12 @@
         max: ch.mon.max || 0,
         oneRun: !!ch.p.oneRun,
         tags: ch.p.tags || [],
+        types: ch.p.reqTypes || [],
+        goalMode: ch.p.goalMode || 'auto',
       }];
       if (rec) {
-        for (const extra of rec.matched.filter((x) => x.ch.key !== ch.key).slice(0, 2)) {
-          hudTargets.push({ kind: 'league', name: extra.ch.mon.name, reqText: extra.ch.mon.reqText || '', cur: extra.ch.mon.cur || 0, max: extra.ch.mon.max || 0, oneRun: !!extra.ch.p.oneRun, tags: extra.ch.p.tags || [] });
+        for (const extra of rec.matched.filter((x) => x.ch.key !== ch.key).slice(0, 9)) {
+          hudTargets.push({ id: `league:${extra.ch.key}`, kind: 'league', name: extra.ch.mon.name, reqText: extra.ch.mon.reqText || '', cur: extra.ch.mon.cur || 0, max: extra.ch.mon.max || 0, oneRun: !!extra.ch.p.oneRun, tags: extra.ch.p.tags || [], types: extra.ch.p.reqTypes || [], goalMode: extra.ch.p.goalMode || 'auto' });
         }
       }
       return nextAction(
@@ -4570,9 +4697,9 @@
       const shinyWanted = bestShinyMap?.mons?.find((m) => m.unlocked)?.name || bestShinyMap?.mons?.[0]?.name || '';
       const shinyMapList = bestShinyMap ? bestShinyMap.mons.slice(0, 3).map((m) => m.name).join(', ') : '';
       const shinyHudTargets = [
-        ...(data.eligible.slice(0, 2).map((x) => ({ kind: 'catch', name: x.mon.name, reqText: `Ready to catch${x.mon.habitats?.length ? ` (${x.mon.habitats.slice(0, 2).join(', ')})` : ''}`, cur: 1, max: 1, tags: ['catch'] }))),
-        ...((bestShinyMap ? bestShinyMap.mons : data.missingShinies).slice(0, 3).map((m) => ({ kind: 'shiny', name: `Shiny ${m.name}`, reqText: shinyMapName ? `Hunt on ${shinyMapName} (Luck + Stay at Portal)` : 'Maximize Luck + Rifts + Catch', cur: 0, max: 1, tags: ['shiny', 'catch'] }))),
-      ].slice(0, 4);
+        ...(data.eligible.slice(0, 4).map((x) => ({ id: `catch:${x.key}`, kind: 'catch', name: x.mon.name, reqText: `Ready to catch${x.mon.habitats?.length ? ` (${x.mon.habitats.slice(0, 2).join(', ')})` : ''}`, cur: 1, max: 1, tags: ['catch'], types: x.mon.types || [], goalMode: 'catch' }))),
+        ...((bestShinyMap ? bestShinyMap.mons : data.missingShinies).slice(0, 8).map((m) => ({ id: `shiny:${normId(m.name)}`, kind: 'shiny', name: `Shiny ${m.name}`, reqText: shinyMapName ? `Hunt on ${shinyMapName} (Luck + Stay at Portal)` : 'Maximize Luck + Rifts + Catch', cur: 0, max: 1, tags: ['shiny', 'catch'], types: m.types || [], goalMode: 'catch' }))),
+      ].slice(0, 12);
       pushChoice(nextAction(
         topRec?.mon.name || 'Any unlocked partner',
         data.eligible.length
@@ -4616,11 +4743,12 @@
         const catchCountOnMap = bestCatchMap ? bestCatchMap.mons.length : data.eligible.length;
         const catchNamesOnMap = (bestCatchMap ? bestCatchMap.mons : data.eligible).slice(0, 3).map((x) => x.mon.name).join(', ');
         const topRec = data.recommendations[0];
-        const catchTargets = (bestCatchMap ? bestCatchMap.mons : data.eligible).slice(0, 4).map((x) => ({
+        const catchTargets = (bestCatchMap ? bestCatchMap.mons : data.eligible).slice(0, 10).map((x) => ({
+          id: `catch:${x.key}`,
           kind: 'catch',
           name: x.mon.name,
           reqText: x.mon.habitats?.length ? `Ready to catch · Lives in ${x.mon.habitats.join(', ')}` : 'Challenge 100% done — encounter & catch in solo run',
-          cur: 1, max: 1, tags: ['catch'],
+          cur: 1, max: 1, tags: ['catch'], types: x.mon.types || [], goalMode: 'catch',
         }));
         pushChoice(nextAction(
           topRec?.mon.name || 'Any partner',
@@ -6699,6 +6827,7 @@
     const dustTargets = [];
     if (topItem) {
       dustTargets.push({
+        id: `dust:${topItem.key}`,
         kind: 'dust',
         name: topItem.ach.name,
         reqText: topItem.ach.desc || topItem.ach.name,
@@ -6706,14 +6835,15 @@
         max: topItem.ach.max || 0,
         dust: topItem.ach.dust || 0,
         oneRun: !!topItem.p.oneRun,
-        tags,
+        tags, types,
+        goalMode: topItem.p.goalMode || 'stardust',
       });
     }
     if (topRun?.items?.length) {
       for (const ex of topRun.items) {
         if (topItem && ex.key === topItem.key) continue;
-        if (dustTargets.length >= 3) break;
-        dustTargets.push({ kind: 'dust', name: ex.ach.name, reqText: ex.ach.desc || ex.ach.name, cur: ex.ach.cur || 0, max: ex.ach.max || 0, dust: ex.ach.dust || 0, oneRun: !!ex.p.oneRun, tags: ex.p.tags || [] });
+        if (dustTargets.length >= 10) break;
+        dustTargets.push({ id: `dust:${ex.key}`, kind: 'dust', name: ex.ach.name, reqText: ex.ach.desc || ex.ach.name, cur: ex.ach.cur || 0, max: ex.ach.max || 0, dust: ex.ach.dust || 0, oneRun: !!ex.p.oneRun, tags: ex.p.tags || [], types: ex.p.reqTypes || [], goalMode: ex.p.goalMode || 'stardust' });
       }
     }
     cfg.leagueTarget = {
@@ -6782,8 +6912,9 @@
       reqText: target.reqText || '',
       tags, types, oneRun: !!target.oneRun,
       goalMode: target.goalMode || 'auto',
-      targets: Array.isArray(target.targets) ? target.targets.slice(0, 5) : [],
-      totalStacked: target.totalStacked || 0,
+      targets: Array.isArray(target.targets) ? target.targets.slice(0, 15) : [],
+      focusedId: target.focusedId || target.targets?.[0]?.id || '',
+      totalStacked: target.totalStacked || (Array.isArray(target.targets) ? target.targets.length : 0),
     };
     cfg.goalMode = target.goalMode || 'auto';
     const prio = new Set();
@@ -9256,41 +9387,124 @@
       return memoAchData;
     };
 
-    // Cached snapshot for the in-game Challenge Visualization HUD (works for Auto-Run, Tuned, AND manual runs!)
+    // Cached full-roster snapshot for the in-game Challenge Visualization HUD (returns ALL applicable challenges for the current run's Pokémon + allows live mid-run focus switching!)
     let snapSig = '', snapVal = null;
     state.getRunChallengeSnapshot = (speciesName = '') => {
       const spKey = normId(speciesName || state.runStarterSpecies || '');
-      const sig = `${cache.__rev || 0}|${spKey}|${cfg.autoPlan || ''}|${cfg.leagueGoal?.kind || ''}:${cfg.leagueGoal?.key || ''}|${cfg.leagueTarget?.name || ''}`;
+      const sig = `${cache.__rev || 0}|${spKey}|${cfg.autoPlan || ''}|${cfg.leagueGoal?.kind || ''}:${cfg.leagueGoal?.key || ''}|${cfg.leagueTarget?.name || ''}|${cfg.leagueTarget?.focusedId || ''}`;
       if (snapVal && snapSig === sig) return snapVal;
       snapSig = sig;
       const ld = getLeagueData();
       if (!ld.allMons.length && !cfg.leagueTarget) { snapVal = null; return null; }
       const rm = buildRoadmap(cfg.leagueGoal, ld);
       const spRec = spKey ? ld.recommendations.find((r) => r.key === spKey) : null;
-      const monTargets = [];
+      const seenIds = new Set();
+      const mergedTargets = [];
+      const pushT = (it) => {
+        if (!it || !it.name) return;
+        const id = it.id || `${it.kind || 'league'}:${normId(it.name)}`;
+        if (seenIds.has(id)) return;
+        seenIds.add(id);
+        mergedTargets.push({ ...it, id });
+      };
+      // 1) Primary tuned/Auto-Run targets first
+      for (const t of (cfg.leagueTarget?.targets || [])) pushT(t);
+      // 2) ALL League challenges compatible with the currently played Pokémon in this run!
       if (spRec) {
-        for (const m of spRec.matched.slice(0, 4)) {
-          monTargets.push({ kind: 'league', name: m.ch.mon.name, reqText: m.ch.mon.reqText || 'Unlock challenge', cur: m.ch.mon.cur || 0, max: m.ch.mon.max || 0, oneRun: !!m.ch.p.oneRun, tags: m.ch.p.tags || [] });
+        for (const m of spRec.matched.slice(0, 15)) {
+          pushT({
+            id: `league:${m.ch.key}`,
+            kind: 'league',
+            name: m.ch.mon.name,
+            reqText: m.ch.mon.reqText || 'Unlock challenge',
+            cur: m.ch.mon.cur || 0,
+            max: m.ch.mon.max || 0,
+            oneRun: !!m.ch.p.oneRun,
+            tags: m.ch.p.tags || [],
+            types: m.ch.p.reqTypes || [],
+            goalMode: m.ch.p.goalMode || 'auto',
+          });
         }
-        if (spRec.bonusDust?.topNames?.length) {
-          monTargets.push({ kind: 'dust', name: spRec.bonusDust.topNames[0] + (spRec.bonusDust.count > 1 ? ` +${spRec.bonusDust.count - 1}` : ''), reqText: 'Compatible Stardust achievement', dust: spRec.bonusDust.totalDust || 0, cur: 0, max: 0, tags: [] });
+      }
+      // 3) ALL compatible Stardust Achievements applicable to the currently played Pokémon!
+      if (spKey && Object.keys(cache.achs || {}).length) {
+        const ad = getAchData(ld);
+        const playMonObj = ld.owned.find((m) => normId(m.name || m.id) === spKey) || null;
+        if (playMonObj) {
+          for (const a of ad.doable) {
+            if (mergedTargets.length >= 22) break;
+            const fit = ld.monFit(playMonObj, { p: a.p, mon: { id: a.ach.id, name: a.ach.name, reqText: a.ach.desc } });
+            if (!fit.ok) continue;
+            pushT({
+              id: `dust:${a.key}`,
+              kind: 'dust',
+              name: a.ach.name,
+              reqText: a.ach.desc || a.ach.name,
+              cur: a.ach.cur || 0,
+              max: a.ach.max || 0,
+              dust: a.ach.dust || 0,
+              oneRun: !!a.p.oneRun,
+              tags: a.p.tags || [],
+              types: a.p.reqTypes || [],
+              goalMode: a.p.goalMode || 'stardust',
+            });
+          }
         }
-      } else if (rm.next?.tunePayload?.targets?.length) {
-        monTargets.push(...rm.next.tunePayload.targets.slice(0, 4));
-      } else if (rm.next) {
-        monTargets.push({ kind: 'league', name: rm.next.title, reqText: rm.next.sub || '', cur: 0, max: 0, tags: rm.next.tunePayload?.tags || [] });
+      }
+      // 4) Ready-to-catch Pokémon (if any)
+      for (const elM of ld.eligible.slice(0, 6)) {
+        pushT({
+          id: `catch:${elM.key}`,
+          kind: 'catch',
+          name: elM.mon.name,
+          reqText: elM.mon.habitats?.length ? `Ready to catch · ${elM.mon.habitats.slice(0, 3).join(', ')}` : 'Ready to catch in solo run',
+          cur: 1, max: 1, tags: ['catch'], types: elM.mon.types || [], goalMode: 'catch',
+        });
+      }
+      // Fallback to roadmap #1 if nothing matched yet
+      if (!mergedTargets.length && rm.next) {
+        for (const t of (rm.next.tunePayload?.targets || [])) pushT(t);
+        if (!mergedTargets.length) pushT({ id: `league:${normId(rm.next.title)}`, kind: 'league', name: rm.next.title, reqText: rm.next.sub || '', cur: 0, max: 0, tags: rm.next.tunePayload?.tags || [], types: rm.next.tunePayload?.types || [], goalMode: rm.next.tunePayload?.goalMode || 'auto' });
       }
       snapVal = {
-        goalLabel: rm.title || cfg.leagueGoal?.label || 'The League',
-        goalPct: rm.pct ?? 0,
-        partner: spRec?.mon.name || rm.next?.playMon || '',
-        map: spRec?.bestMap || rm.next?.tunePayload?.map || '',
-        diff: spRec?.bestDiff || rm.next?.tunePayload?.diff || '',
-        targets: monTargets,
-        totalStacked: spRec ? spRec.matched.length : monTargets.length,
-        tags: spRec ? [...new Set(spRec.matched.slice(0, 4).flatMap((x) => x.ch.p.tags || []))] : (rm.next?.tunePayload?.tags || []),
+        goalLabel: cfg.leagueTarget?.goalLabel || rm.title || cfg.leagueGoal?.label || 'The League',
+        goalPct: cfg.leagueTarget?.goalPct ?? (rm.pct ?? 0),
+        partner: cfg.leagueTarget?.partner || spRec?.mon.name || rm.next?.playMon || '',
+        map: cfg.leagueTarget?.map || spRec?.bestMap || rm.next?.tunePayload?.map || '',
+        diff: cfg.leagueTarget?.diff || spRec?.bestDiff || rm.next?.tunePayload?.diff || '',
+        targets: mergedTargets,
+        totalStacked: mergedTargets.length,
+        tags: spRec ? [...new Set(spRec.matched.slice(0, 6).flatMap((x) => x.ch.p.tags || []))] : (rm.next?.tunePayload?.tags || []),
       };
       return snapVal;
+    };
+
+    // Live mid-run focus switch: click any applicable challenge in the HUD to pivot card drafting, priority stats, & pacing immediately!
+    state.focusInRunChallenge = (item, allItems = []) => {
+      if (!item) return;
+      const cur = cfg.leagueTarget || {};
+      const list = (Array.isArray(allItems) && allItems.length ? allItems : (cur.targets || [item])).slice(0, 15);
+      // Put focused item first while preserving all other applicable challenges in the list
+      const ordered = [item, ...list.filter((x) => x.id !== item.id)];
+      applyLeagueTune({
+        name: item.name,
+        goalLabel: cur.goalLabel || cfg.leagueGoal?.label || item.name,
+        goalPct: cur.goalPct ?? null,
+        partner: cur.partner || state.runStarterSpecies || '',
+        map: cur.map || '',
+        diff: cur.diff || '',
+        wantedMon: cur.wantedMon || '',
+        reqText: item.reqText || item.name,
+        tags: item.tags || [],
+        types: item.types || [],
+        oneRun: !!item.oneRun,
+        goalMode: item.goalMode || (item.kind === 'catch' || item.kind === 'shiny' ? 'catch' : item.kind === 'dust' ? 'stardust' : 'auto'),
+        targets: ordered,
+        focusedId: item.id,
+        totalStacked: ordered.length,
+      }, syncBot);
+      snapSig = '';
+      log(`🎯 Focused live challenge: ${item.name} (${cfg.goalMode})`);
     };
 
     const render = () => {

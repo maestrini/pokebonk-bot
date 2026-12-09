@@ -1904,6 +1904,7 @@
     const dustTargets = [];
     if (topItem) {
       dustTargets.push({
+        id: `dust:${topItem.key}`,
         kind: 'dust',
         name: topItem.ach.name,
         reqText: topItem.ach.desc || topItem.ach.name,
@@ -1911,14 +1912,15 @@
         max: topItem.ach.max || 0,
         dust: topItem.ach.dust || 0,
         oneRun: !!topItem.p.oneRun,
-        tags,
+        tags, types,
+        goalMode: topItem.p.goalMode || 'stardust',
       });
     }
     if (topRun?.items?.length) {
       for (const ex of topRun.items) {
         if (topItem && ex.key === topItem.key) continue;
-        if (dustTargets.length >= 3) break;
-        dustTargets.push({ kind: 'dust', name: ex.ach.name, reqText: ex.ach.desc || ex.ach.name, cur: ex.ach.cur || 0, max: ex.ach.max || 0, dust: ex.ach.dust || 0, oneRun: !!ex.p.oneRun, tags: ex.p.tags || [] });
+        if (dustTargets.length >= 10) break;
+        dustTargets.push({ id: `dust:${ex.key}`, kind: 'dust', name: ex.ach.name, reqText: ex.ach.desc || ex.ach.name, cur: ex.ach.cur || 0, max: ex.ach.max || 0, dust: ex.ach.dust || 0, oneRun: !!ex.p.oneRun, tags: ex.p.tags || [], types: ex.p.reqTypes || [], goalMode: ex.p.goalMode || 'stardust' });
       }
     }
     cfg.leagueTarget = {
@@ -1987,8 +1989,9 @@
       reqText: target.reqText || '',
       tags, types, oneRun: !!target.oneRun,
       goalMode: target.goalMode || 'auto',
-      targets: Array.isArray(target.targets) ? target.targets.slice(0, 5) : [],
-      totalStacked: target.totalStacked || 0,
+      targets: Array.isArray(target.targets) ? target.targets.slice(0, 15) : [],
+      focusedId: target.focusedId || target.targets?.[0]?.id || '',
+      totalStacked: target.totalStacked || (Array.isArray(target.targets) ? target.targets.length : 0),
     };
     cfg.goalMode = target.goalMode || 'auto';
     const prio = new Set();
