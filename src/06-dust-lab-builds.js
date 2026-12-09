@@ -85,23 +85,52 @@
   function isRealClaimBtn(b) {
     if (!b || !b.offsetParent || b.disabled || b.closest('#pb-bot, #pb-league')) return false;
     const cls = String(b.className || '').toLowerCase();
-    // Exclude "To claim" headers, filter tabs, and nav pills
-    if (/\btab\b|\bfilter\b|\bpill\b|\bheader\b|\bhdr\b|\bnav\b|\bcat\b/.test(cls) || b.getAttribute('role') === 'tab') return false;
-    const t = (b.innerText || '').trim();
-    if (!t || /\b(to\s*claim|por\s*reclamar|待领取|unclaimed|claimed|reclamado|已领取)\b/i.test(t)) return false;
-    return /^(claim|reclamar|领取|collect)(\s+all|\s*\+?\d.*|\s*reward.*|\s*dust.*|$)/i.test(t);
+    // Exclude tab/filter/nav bars (but allow pill-styled action buttons!)
+    if (/\btab\b|\bfilter\b|\bheader\b|\bhdr\b|\bnav\b|\bcat\b/.test(cls) || b.getAttribute('role') === 'tab') return false;
+    const rawT = (b.innerText || '').replace(/\s+/g, ' ').trim();
+    if (!rawT || rawT.length > 48) return false;
+    if (/\b(to\s*claim|por\s*reclamar|待领取|unclaimed|claimed|reclamado|已领取|auto[-\s]*claim)\b/i.test(rawT)) return false;
+    const cleanT = rawT.replace(/^[\s✦✧✨⭐🌟★🎁🏆🎉•·+\-!]+/, '').trim();
+    return /^(claim|reclamar|领取|collect)(\s+all|\s*\(\d+\)|\s*\+?\d[\d,]*.*|\s*reward.*|\s*dust.*|\s*stardust.*|!|$)/i.test(cleanT);
   }
 
-  function findClaimableAchButtons() {
+  function findClaimableAchButtons(scope = document) {
     const out = [];
+    const seen = new Set();
     try {
-      document.querySelectorAll('button').forEach((b) => { if (isRealClaimBtn(b)) out.push(b); });
+      (scope || document).querySelectorAll('button, [role="button"]').forEach((b) => {
+        if (!seen.has(b) && isRealClaimBtn(b)) { seen.add(b); out.push(b); }
+      });
     } catch {}
+    // Prioritize "Claim All" buttons first so one click claims everything when available
+    out.sort((a, b) => {
+      const aAll = /\b(claim\s*all|collect\s*all|reclamar\s*todo|全部领取|一键领取)\b/i.test(a.innerText || '') ? 1 : 0;
+      const bAll = /\b(claim\s*all|collect\s*all|reclamar\s*todo|全部领取|一键领取)\b/i.test(b.innerText || '') ? 1 : 0;
+      return bAll - aAll;
+    });
     return out;
+  }
+
+  function findAchToClaimTabDOM(root = null) {
+    const scope = root || findAchContainer();
+    if (!scope) return null;
+    try {
+      const scopeRect = scope.getBoundingClientRect();
+      const els = [...scope.querySelectorAll('button, [role="tab"]')].filter((el) => {
+        if (!el.offsetParent || el.disabled || el.closest('#pb-bot, #pb-league')) return false;
+        const r = el.getBoundingClientRect();
+        if (r.width < 28 || r.width > 220 || r.height < 18 || r.height > 54) return false;
+        if (r.top > scopeRect.top + Math.min(280, scopeRect.height * 0.45)) return false;
+        const t = (el.innerText || '').replace(/\s+/g, ' ').trim();
+        return /\b(to\s*claim|claimable|ready|unclaimed|por\s*reclamar)\b|待领取|可领取/i.test(t) && !/\bclaim\s*all\b/i.test(t);
+      });
+      return els[0] || null;
+    } catch { return null; }
   }
 
   function findAchContainer() {
     try {
+      if (document.querySelector('button.mm-item.play')?.offsetParent) return null;
       // 1) Look for a visible Achievements heading and walk up to its panel/modal root
       const heads = document.querySelectorAll('h1, h2, h3, [class*="head"], [class*="title"], [class*="hdr"]');
       for (const h of heads) {
@@ -658,47 +687,166 @@
     return { items, missing, leagueBlockers, labBlockers, otherMissing, totalLabDust };
   }
 
-  // Read live Stardust balance dynamically from save data, run.meta, or visible menu HUD (zero hardcoding)
-  function readCurrentStardust() {
+  // Parse compact currency strings such as "0", "45", "1,250", "2.4K", "1.5M" -> integer (or -1)
+  function parseCompactDustNumber(txt) {
+    const s = String(txt || '').replace(/\s+/g, ' ').trim();
+    if (!s || /[/%:]/.test(s) || /\blv\.?\s*\d/i.test(s) || /^\+/.test(s)) return -1;
+    const m = /(\d[\d,]*(?:\.\d+)?)\s*([kKmM])?(?![a-zA-Z0-9])/.exec(s);
+    if (!m) return -1;
+    const base = parseFloat(m[1].replace(/,/g, ''));
+    if (!Number.isFinite(base) || base < 0) return -1;
+    const mult = m[2] ? (m[2].toLowerCase() === 'm' ? 1e6 : 1e3) : 1;
+    return Math.floor(base * mult);
+  }
+
+  // Read live Stardust balance directly from the Main Screen / Lab / Builds HUD DOM first, then safe save fallback (zero hardcoding)
+  function readDOMStardust() {
+    let best = null;
+    try {
+      const topLimit = Math.max(200, (typeof innerHeight === 'number' ? innerHeight : 900) * 0.28);
+      const BAD_TXT = /\b(buy|unlock|upgrade|claim|cost|price|play|classic|ranked|achievements?|league|builds?|settings?|version|v\d|fps|hp|xp|exp|gold|coins?|poke\s*balls?|shiny|shinies|runs?|kills?)\b/i;
+      const seen = new Set();
+      const scoreEl = (el, baseTier) => {
+        if (!el || seen.has(el) || !el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
+        seen.add(el);
+        const r = el.getBoundingClientRect();
+        if (r.width < 18 || r.width > 320 || r.height < 12 || r.height > 84) return;
+        const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length > 40 || BAD_TXT.test(txt)) return;
+        // Skip buttons inside shop/achievement cards (cost labels, not wallet balance)
+        if (el.closest('button') && !/dust|stardust|currency|wallet|balance/i.test(`${el.className || ''} ${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''}`)) return;
+        const val = parseCompactDustNumber(txt);
+        if (val < 0) return;
+        // Reject wrappers that contain multiple distinct numbers (e.g. "120  74/213")
+        const numTokens = txt.match(/\d[\d,]*(?:\.\d+)?[kKmM]?/g) || [];
+        if (numTokens.length !== 1) return;
+        let sc = baseTier;
+        if (r.top <= topLimit) sc += 30;
+        const meta = `${el.className || ''} ${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''} ${el.getAttribute('data-testid') || ''}`.toLowerCase();
+        if (/stardust|star_dust|star-dust/.test(meta) || /\bstardust\b/i.test(txt)) sc += 50;
+        else if (/\bdust\b|polvo|星尘/.test(meta) || /\bdust\b|polvo|星尘/i.test(txt)) sc += 35;
+        // Prefer innermost clean node over larger parent container
+        sc -= Math.min(20, Math.floor((r.width * r.height) / 1500));
+        if (!best || sc > best.score) best = { amount: val, score: sc, source: 'dom' };
+      };
+
+      // Pass 1: Explicit dust/stardust/currency/wallet selectors anywhere visible
+      document.querySelectorAll('[class*="stardust" i], [class*="dust" i], [class*="currency" i], [class*="wallet" i], [class*="balance" i], [aria-label*="dust" i], [title*="dust" i], [data-testid*="dust" i]').forEach((el) => {
+        const cls = String(el.className || '').toLowerCase();
+        scoreEl(el, /dust/.test(cls) ? 110 : 75);
+      });
+
+      // Pass 2: Top-bar / Main Menu HUD compact elements showing "Stardust N", "✦ N", or a dust/star icon + single number
+      const hudCandidates = document.querySelectorAll('header *, nav *, [class*="hud" i] *, [class*="top" i] *, [class*="bar" i] *, [class*="mm-" i] *, [class*="menu" i] *, div, span');
+      let scanned = 0;
+      for (const el of hudCandidates) {
+        if (++scanned > 900) break;
+        if (!el.offsetParent || el.closest('#pb-bot, #pb-league')) continue;
+        if (el.children.length > 4) continue;
+        const r = el.getBoundingClientRect();
+        if (r.top > topLimit || r.height > 64 || r.width > 260 || r.width < 22) continue;
+        const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length > 32 || !/\d/.test(txt)) continue;
+        if (/\b(?:stardust|dust|polvo)\b|星尘/i.test(txt)) {
+          scoreEl(el, 115);
+          continue;
+        }
+        const hasGlyph = /[✦✧✨⭐🌟★]/.test(txt);
+        const iconEl = !hasGlyph && el.querySelector('img, svg, canvas');
+        const iconMeta = iconEl ? `${iconEl.getAttribute?.('src') || ''} ${iconEl.getAttribute?.('alt') || ''} ${iconEl.getAttribute?.('title') || ''} ${iconEl.className || ''}`.toLowerCase() : '';
+        if (hasGlyph || /stardust|dust|star|sparkle|crystal/.test(iconMeta)) {
+          scoreEl(el, /stardust|dust/.test(iconMeta) ? 105 : 70);
+        }
+      }
+    } catch {}
+    return best ? best.amount : -1;
+  }
+
+  function readSaveStardust() {
     let best = -1;
+    const SKIP_BRANCH = /ach|stat|hist|run|record|life|total|earn|reward|shop|upgrade|lab|cost|mission|quest|log|best|max/i;
     const scanDustObj = (obj, depth = 0) => {
-      if (!obj || typeof obj !== 'object' || depth > 4) return;
+      if (!obj || typeof obj !== 'object' || depth > 3) return;
       for (const [k, v] of Object.entries(obj)) {
         if (v == null) continue;
         const kl = k.toLowerCase();
-        if (/^(?:stardust|dust|star_dust|polvo)$/.test(kl) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
-          best = Math.max(best, Math.floor(v));
-        } else if (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length <= 80) {
+        if (/^(?:stardust|dust|star_dust|polvo|currentstardust|currentdust)$/.test(kl) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+          if (best < 0 || depth === 0) best = Math.floor(v);
+        } else if (typeof v === 'object' && !Array.isArray(v) && !SKIP_BRANCH.test(kl) && Object.keys(v).length <= 60) {
           scanDustObj(v, depth + 1);
         }
       }
     };
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (!key || /^(pbBot\.|pbg\.|pb\.runauto\.)/i.test(key)) continue;
-        const raw = localStorage.getItem(key);
-        if (!raw || raw.length > 300000 || raw[0] !== '{') continue;
-        try { scanDustObj(JSON.parse(raw), 0); } catch {}
-      }
-    } catch {}
     try { if (state.run?.meta) scanDustObj(state.run.meta, 0); } catch {}
     if (best < 0) {
       try {
-        const nodes = document.querySelectorAll('[class*="dust" i], [class*="stardust" i], [class*="currency" i]');
-        for (const n of nodes) {
-          if (!n.offsetParent || n.closest('#pb-bot, #pb-league')) continue;
-          const t = (n.innerText || '').trim();
-          if (t.length > 36) continue;
-          const m = /(\d[\d,]*)/.exec(t);
-          if (m) {
-            const val = parseInt(m[1].replace(/,/g, ''), 10);
-            if (Number.isFinite(val) && val >= 0) best = Math.max(best, val);
-          }
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (!key || /^(pbBot\.|pbg\.|pb\.runauto\.)/i.test(key)) continue;
+          const raw = localStorage.getItem(key);
+          if (!raw || raw.length > 300000 || raw[0] !== '{') continue;
+          try { scanDustObj(JSON.parse(raw), 0); } catch {}
         }
       } catch {}
     }
     return best;
+  }
+
+  function readCurrentStardust() {
+    const domVal = readDOMStardust();
+    if (domVal >= 0) {
+      state.lastKnownStardust = { amount: domVal, at: performance.now(), source: 'dom' };
+      return domVal;
+    }
+    const saveVal = readSaveStardust();
+    if (saveVal >= 0) {
+      state.lastKnownStardust = { amount: saveVal, at: performance.now(), source: 'save' };
+      return saveVal;
+    }
+    return -1;
+  }
+
+  // Decide whether current Stardust is enough to justify opening Builds and/or Lab for pre-run upgrades
+  function evalStardustForUpgrades(cache, dustOverride = null) {
+    const dust = (typeof dustOverride === 'number') ? dustOverride : readCurrentStardust();
+    const MIN_DUST_FLOOR = 50;
+    const tgtBuild = resolveTargetBuild(cache).build;
+    const buildItems = dedupeBuildItems(tgtBuild?.items || []);
+    const missingItems = buildItems.filter((it) => !it.owned || it.locked);
+    const knownMissingCosts = missingItems.map((it) => it.cost || 0).filter((c) => c > 0);
+    // Only use exact build-item minimum if all missing items have known costs; otherwise fall back to MIN_DUST_FLOOR
+    const minBuildCost = (missingItems.length > 0 && knownMissingCosts.length === missingItems.length)
+      ? Math.min(...knownMissingCosts)
+      : MIN_DUST_FLOOR;
+
+    // Collect lowest non-maxed Lab upgrade cost related to the build (or general Lab if Auto-Lab is enabled in non-build-only mode)
+    const buildItemKeys = new Set(buildItems.map((it) => normId(it.key || it.name)).filter((k) => k.length >= 3));
+    for (const w of (tgtBuild?.warnings || [])) {
+      const m = /^([A-Z][A-Za-z0-9' -]{1,36}?)\s+(?:is\s+locked|locked|missing|needs?|requires?)/i.exec(String(w || '').trim());
+      if (m) { const wk = normId(m[1]); if (wk.length >= 3) buildItemKeys.add(wk); }
+    }
+    const labEntries = Object.values(cache?.lab || {}).filter((u) => u && !u.maxed && (u.cost || 0) > 0);
+    const matchingLabCosts = labEntries.filter((u) => {
+      if (cfg.autoLab && cfg.labMode !== 'build_only') return true;
+      const uk = normId(u.id || u.name);
+      const dk = normId(u.desc || '');
+      for (const bk of buildItemKeys) {
+        if (uk === bk || uk.includes(bk) || bk.includes(uk) || (bk.length >= 5 && dk.includes(bk))) return true;
+      }
+      return false;
+    }).map((u) => u.cost);
+    const minLabCost = matchingLabCosts.length ? Math.min(...matchingLabCosts) : MIN_DUST_FLOOR;
+
+    if (dust < 0) {
+      return { dust: -1, minBuildCost, minLabCost, canUpgradeBuild: true, canUpgradeLab: true, skipAll: false, reason: 'Stardust unreadable — checking upgrades' };
+    }
+    const canUpgradeBuild = dust >= minBuildCost;
+    const canUpgradeLab = dust >= minLabCost;
+    const skipAll = !canUpgradeBuild && !canUpgradeLab;
+    const reason = skipAll
+      ? `Stardust ${dust.toLocaleString()} < min upgrade threshold (${Math.min(minBuildCost, minLabCost).toLocaleString()})`
+      : `Stardust ${dust.toLocaleString()} (Builds ≥${minBuildCost.toLocaleString()} ${canUpgradeBuild ? '✓' : 'skip'}, Lab ≥${minLabCost.toLocaleString()} ${canUpgradeLab ? '✓' : 'skip'})`;
+    return { dust, minBuildCost, minLabCost, canUpgradeBuild, canUpgradeLab, skipAll, reason };
   }
 
   // Build unified cross-tab index connecting Builds <-> League <-> Lab:

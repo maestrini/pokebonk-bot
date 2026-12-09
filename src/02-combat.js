@@ -1245,6 +1245,7 @@
         state.autoPickedMap = null;
         state.postRunClaimPending = false;
         state.postRunLabPending = false;
+        state.preRunDustChecked = false;
         state.preRunBuildUpgradePending = false;
         state.preRunLabUpgradePending = false;
         state.preRunUpgradeBusy = false;

@@ -1108,8 +1108,21 @@
           return true;
         };
 
-        // Phase A: Post-run Auto-Claim Achievements (when returning to menu in Auto-Run)
-        if (cfg.autoPlan && cfg.autoClaimAch && state.postRunClaimPending) {
+        // Phase A (Step 1): Auto-Claim Achievements (ALWAYS Step 1 for Complete Build, and post-run when Auto-Claim is on)
+        if (cfg.autoPlan && state.postRunClaimPending && (cfg.autoPlan === 'build' || cfg.autoClaimAch)) {
+          if (state.runPreRunClaimAchievements) {
+            if (state.preRunUpgradeBusy) return;
+            state.preRunUpgradeBusy = true;
+            state.runPreRunClaimAchievements(() => {
+              state.postRunClaimPending = false;
+              state.preRunUpgradeBusy = false;
+              state.preRunDustChecked = false;
+              state.autoPlanRecomputed = false;
+              state.autoStartAt = performance.now();
+            });
+            return;
+          }
+          // Fallback if planner runner unavailable
           if (isAchScreenOpen()) {
             const claims = findClaimableAchButtons();
             if (claims.length) {
@@ -1122,6 +1135,7 @@
               try { state.refreshPlannerCache?.(); } catch {}
               state.postRunClaimPending = false;
               state.postRunPhase = null;
+              state.preRunDustChecked = false;
               state.autoPlanRecomputed = false;
               if (clickMenuBack('Auto-Run: finished claiming, back to menu')) state.autoStartAt = now;
             }
@@ -1143,7 +1157,7 @@
           }
         }
 
-        // Phase B: Post-run Optional Lab Auto-Upgrader (Complete Build uses the dedicated multi-tab pre-run Lab upgrade pass below)
+        // Phase B: Post-run Optional Lab Auto-Upgrader (Complete Build uses the dedicated Stardust-gated Build + Lab passes below)
         if (cfg.autoPlan && cfg.autoPlan !== 'build' && cfg.autoLab && !state.postRunClaimPending && state.postRunLabPending) {
           if (isLabScreenOpen()) {
             if (now - (state.postRunEnteredAt || 0) < 600) return;
@@ -1161,21 +1175,45 @@
           if (state.postRunPhase === 'lab' && now - (state.postRunEnteredAt || 0) > 4000) {
             state.postRunLabPending = false; state.postRunPhase = null;
           } else if (document.querySelector('button.mm-item.play')) {
-            const labBtn = [...document.querySelectorAll('button')].find((b) => isVis(b) && /\blab\b|laboratory|laboratorio|实验室|upgrades?/i.test((b.innerText || '').trim()));
-            if (labBtn) {
-              labBtn.click();
-              state.postRunPhase = 'lab';
-              state.postRunEnteredAt = now;
-              state.postRunLabBuys = 0;
-              state.autoStartAt = now;
-              log('Auto-Run: opening Lab for upgrades');
-              return;
+            const chkLab = state.evalStardustForUpgrades?.();
+            if (chkLab && !chkLab.canUpgradeLab) {
+              state.postRunLabPending = false;
+              log(`✨ Auto-Run: Stardust ${chkLab.dust.toLocaleString()} < Lab min (${chkLab.minLabCost.toLocaleString()}) — skipping Lab`);
+            } else {
+              const labBtn = [...document.querySelectorAll('button')].find((b) => isVis(b) && /\blab\b|laboratory|laboratorio|实验室|upgrades?/i.test((b.innerText || '').trim()));
+              if (labBtn) {
+                labBtn.click();
+                state.postRunPhase = 'lab';
+                state.postRunEnteredAt = now;
+                state.postRunLabBuys = 0;
+                state.autoStartAt = now;
+                log('Auto-Run: opening Lab for upgrades');
+                return;
+              }
+              state.postRunLabPending = false;
             }
-            state.postRunLabPending = false;
           }
         }
 
-        // Phase C (Complete Build Pre-Run Step 1): Open Builds -> upgrade affordable planned items in the target build
+        // Phase C (Complete Build Step 2): Read Main Screen Stardust after Auto-Claim -> skip Build/Lab upgrades if Stardust is too low!
+        if (cfg.autoPlan === 'build' && !state.postRunClaimPending && !state.preRunDustChecked && (state.preRunBuildUpgradePending || state.preRunLabUpgradePending)) {
+          if (state.preRunUpgradeBusy) return;
+          state.preRunDustChecked = true;
+          const chk = state.evalStardustForUpgrades?.();
+          if (chk) {
+            if (chk.skipAll) {
+              state.preRunBuildUpgradePending = false;
+              state.preRunLabUpgradePending = false;
+              log(`✨ Complete Build: ${chk.reason} — skipping Build & Lab upgrades, jumping to match`);
+            } else {
+              if (!chk.canUpgradeBuild) state.preRunBuildUpgradePending = false;
+              if (!chk.canUpgradeLab) state.preRunLabUpgradePending = false;
+              log(`✨ Complete Build: ${chk.reason}`);
+            }
+          }
+        }
+
+        // Phase D (Complete Build Step 3): Open Builds -> upgrade affordable planned items in the target build
         if (cfg.autoPlan === 'build' && !state.postRunClaimPending && state.preRunBuildUpgradePending && state.runPreRunBuildUpgrades) {
           if (state.preRunUpgradeBusy) return;
           state.preRunUpgradeBusy = true;
@@ -1183,12 +1221,18 @@
             state.preRunBuildUpgradePending = false;
             state.preRunUpgradeBusy = false;
             state.autoPlanRecomputed = false;
+            // Re-check remaining Stardust on Main Menu before deciding whether Lab is still affordable
+            const afterChk = state.evalStardustForUpgrades?.();
+            if (afterChk && !afterChk.canUpgradeLab) {
+              state.preRunLabUpgradePending = false;
+              log(`✨ Remaining Stardust ${afterChk.dust.toLocaleString()} < Lab min (${afterChk.minLabCost.toLocaleString()}) — skipping Lab, jumping to match`);
+            }
             state.autoStartAt = performance.now();
           });
           return;
         }
 
-        // Phase D (Complete Build Pre-Run Step 2): Open Lab -> cycle all Lab tabs & buy affordable build-related upgrades
+        // Phase E (Complete Build Step 4): Open Lab -> cycle all Lab tabs & buy affordable build-related upgrades
         if (cfg.autoPlan === 'build' && !state.postRunClaimPending && !state.preRunBuildUpgradePending && state.preRunLabUpgradePending && state.runPreRunLabBuildUpgrades) {
           if (state.preRunUpgradeBusy) return;
           state.preRunUpgradeBusy = true;
@@ -1487,8 +1531,9 @@
           state.autoPickedStarter = null;
           state.autoPickedPlan = null;
           state.autoPickedMap = null;
-          state.postRunClaimPending = !!(cfg.autoPlan && cfg.autoClaimAch);
+          state.postRunClaimPending = !!(cfg.autoPlan && (cfg.autoPlan === 'build' || cfg.autoClaimAch));
           state.postRunLabPending = !!(cfg.autoPlan && cfg.autoPlan !== 'build' && cfg.autoLab);
+          state.preRunDustChecked = false;
           state.preRunBuildUpgradePending = (cfg.autoPlan === 'build');
           state.preRunLabUpgradePending = (cfg.autoPlan === 'build');
           state.preRunUpgradeBusy = false;

@@ -2245,6 +2245,124 @@
     };
     state.buyNextLab = buyNextLab;
 
+    // Pre-run Step 1: Open Achievements from any screen, switch to "To claim" / "All", click "Claim All" & every claimable reward, harvest, then return to Main Menu!
+    const runPreRunClaimAchievements = (onDone = null) => {
+      if (scanning) { if (typeof onDone === 'function') onDone(false, 0); return; }
+      const myId = ++scanRunId;
+      scanning = 'claim';
+      scanStage = 'Claim Achievements';
+      render();
+      const alive = () => scanning === 'claim' && myId === scanRunId && el.style.display !== 'none';
+      let claimedCount = 0;
+      const MAX_CLAIMS = 40;
+      const finish = (ok) => {
+        if (myId === scanRunId) { scanning = null; scanStage = ''; }
+        try { harvestAchSaveAndBundle(cache); harvestAchDOM(cache); } catch {}
+        saveLeagueCache(cache);
+        render();
+        if (claimedCount > 0) log(`⭐ Auto-Claim: claimed ${claimedCount} achievement reward(s)`);
+        else if (ok) log('⭐ Auto-Claim: no claimable achievements');
+        navigateToMainMenu(() => el.style.display !== 'none', () => {
+          // Small settle delay on Main Menu so the live Stardust HUD reflects newly claimed Stardust
+          setTimeout(() => {
+            readCurrentStardust();
+            render();
+            if (typeof onDone === 'function') onDone(ok, claimedCount);
+          }, 260);
+        });
+      };
+
+      const claimVisibleLoop = (scope, cb) => {
+        if (!alive() || claimedCount >= MAX_CLAIMS) { cb(); return; }
+        const btns = findClaimableAchButtons(scope || findAchContainer() || document);
+        if (btns.length) {
+          const btn = btns[0];
+          const lbl = (btn.innerText || '').replace(/\s+/g, ' ').trim();
+          try { btn.scrollIntoView({ block: 'nearest' }); btn.click(); } catch {}
+          claimedCount++;
+          log(`⭐ Auto-Claim: clicked "${lbl}"`);
+          setTimeout(() => claimVisibleLoop(scope, cb), 270);
+          return;
+        }
+        cb();
+      };
+
+      const scanAndClaim = (root, allowScroll, cb) => {
+        if (!alive() || claimedCount >= MAX_CLAIMS) { cb(); return; }
+        claimVisibleLoop(root, () => {
+          if (!alive() || !allowScroll || claimedCount >= MAX_CLAIMS) { cb(); return; }
+          const scroller = findAchScroller(root);
+          if (!scroller) { cb(); return; }
+          const origTop = scroller.scrollTop;
+          const maxTop = scroller.scrollHeight - scroller.clientHeight;
+          if (maxTop <= 10) { cb(); return; }
+          let pos = 0, hops = 0;
+          const stepH = Math.max(140, Math.floor(scroller.clientHeight * 0.8));
+          const tick = () => {
+            if (!alive() || !scroller.isConnected || claimedCount >= MAX_CLAIMS) {
+              try { scroller.scrollTop = origTop; } catch {}
+              cb(); return;
+            }
+            scroller.scrollTop = pos;
+            setTimeout(() => {
+              if (!alive()) { cb(); return; }
+              claimVisibleLoop(root, () => {
+                if (!alive() || !scroller.isConnected || claimedCount >= MAX_CLAIMS) {
+                  try { scroller.scrollTop = origTop; } catch {}
+                  cb(); return;
+                }
+                const curMax = scroller.scrollHeight - scroller.clientHeight;
+                if (pos >= curMax - 4 || hops >= 14) {
+                  try { scroller.scrollTop = origTop; } catch {}
+                  cb(); return;
+                }
+                pos = Math.min(curMax, pos + stepH);
+                hops++;
+                tick();
+              });
+            }, 90);
+          };
+          tick();
+        });
+      };
+
+      ensureOnScreen('ach', alive, () => {
+        if (!alive()) { finish(false); return; }
+        const root = findAchContainer();
+        if (!root) { finish(false); return; }
+        // 1) First click any immediately visible Claim / Claim All button
+        claimVisibleLoop(root, () => {
+          if (!alive()) { finish(false); return; }
+          const liveRoot = findAchContainer() || root;
+          // 2) Prefer switching to "To claim" / "Ready" tab so any claimable rewards are right at the top
+          const toClaimTab = findAchToClaimTabDOM(liveRoot);
+          if (toClaimTab && !isElemActive(toClaimTab)) {
+            try { toClaimTab.click(); } catch {}
+            setTimeout(() => {
+              if (!alive()) { finish(false); return; }
+              scanAndClaim(findAchContainer() || liveRoot, true, () => finish(true));
+            }, 240);
+            return;
+          }
+          // 3) Otherwise check "All" tab (if not already active) and scroll-claim
+          const tabs = findAchTabsDOM(liveRoot);
+          const allTab = tabs.find((t) => /^(all|todos|todas|全部|所有)(\s*[\(\[]?\d+[\)\]]?)?$/i.test((t.innerText || '').trim()));
+          if (allTab && !isElemActive(allTab)) {
+            try { allTab.click(); } catch {}
+            setTimeout(() => {
+              if (!alive()) { finish(false); return; }
+              scanAndClaim(findAchContainer() || liveRoot, true, () => finish(true));
+            }, 240);
+            return;
+          }
+          scanAndClaim(liveRoot, true, () => finish(true));
+        });
+      }, () => finish(false));
+    };
+    state.runPreRunClaimAchievements = runPreRunClaimAchievements;
+    state.evalStardustForUpgrades = () => evalStardustForUpgrades(cache);
+    state.readCurrentStardust = readCurrentStardust;
+
     // Pre-run Complete Build Step A: open Builds, enter the target Pokémon's build plan, upgrade/unlock any affordable locked build items, and refresh cache!
     const runPreRunBuildUpgrades = (onDone = null) => {
       const res = resolveTargetBuild(cache);
@@ -2781,13 +2899,14 @@
       state.preRunWantedBusy = false;
       state.preRunBuildUpgradePending = false;
       state.preRunLabUpgradePending = false;
+      state.preRunDustChecked = false;
       state.preRunUpgradeBusy = false;
       state.wantedVerifiedKey = '';
       state.preRunPickBusy = false;
       stuckTracker.sig = '';
       stuckTracker.streak = 0;
       stuckTracker.skippedSigs.clear();
-      if (scanning === 'all' || scanning === 'pick_mon' || scanning === 'wanted' || scanning === 'build_upgrade' || scanning === 'lab_upgrade') { scanning = null; state.scanningAll = false; scanStage = ''; scanRunId++; }
+      if (scanning === 'all' || scanning === 'pick_mon' || scanning === 'wanted' || scanning === 'claim' || scanning === 'build_upgrade' || scanning === 'lab_upgrade') { scanning = null; state.scanningAll = false; scanStage = ''; scanRunId++; }
       if (state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; }
       applyLeagueTune(null, syncBot);
       save(); if (typeof syncBot === 'function') syncBot();
@@ -2803,6 +2922,8 @@
       state.autoPickedPlan = null;
       state.autoPickedMap = null;
       state.wantedVerifiedKey = '';
+      state.postRunClaimPending = (mode === 'build');
+      state.preRunDustChecked = false;
       state.preRunBuildUpgradePending = (mode === 'build');
       state.preRunLabUpgradePending = (mode === 'build');
       state.preRunUpgradeBusy = false;
@@ -4372,21 +4493,25 @@
         clrBtn.className = 'lbtn sm' + (armed ? ' stop' : '');
       }
       const achTotalCnt = Object.keys(cache.achs || {}).length;
+      const liveDust = state.run ? (state.lastKnownStardust?.amount ?? -1) : readCurrentStardust();
+      const dustTag = liveDust >= 0 ? ` · ✨ ${liveDust.toLocaleString()} Dust` : '';
       L('pbl-note').textContent = scanning === 'all'
         ? `Scanning all screens: ${scanStage}${liveScanInfo ? ` (${liveScanInfo.done}/${liveScanInfo.total}${liveScanInfo.lastName ? ` · ${liveScanInfo.lastName}` : ''})` : ''}…`
         : scanning === 'league'
           ? `Scanning League${liveScanInfo ? ` ${liveScanInfo.done}/${liveScanInfo.total}${liveScanInfo.lastName ? ` · ${liveScanInfo.lastName}` : ''}` : ''}…`
           : scanning === 'ach'
             ? 'Auto-scanning Achievements (All)…'
-            : scanning === 'builds'
-              ? `Auto-scanning Builds${scanStage ? `: ${scanStage}` : ''}…`
-              : scanning === 'lab'
-                ? 'Auto-scanning Lab upgrades…'
-                : scanning === 'wanted'
-                  ? `Marking ${scanStage}…`
-                  : scanning === 'build_upgrade' || scanning === 'lab_upgrade'
-                    ? `${scanStage || 'Upgrading Build & Lab'}…`
-                    : `Loaded: ${data.allMons.length} Mons · ${achTotalCnt} Ach · ${allBuilds.length} Plans · ${allLab.length} Lab`;
+            : scanning === 'claim'
+              ? 'Auto-claiming Achievements…'
+              : scanning === 'builds'
+                ? `Auto-scanning Builds${scanStage ? `: ${scanStage}` : ''}…`
+                : scanning === 'lab'
+                  ? 'Auto-scanning Lab upgrades…'
+                  : scanning === 'wanted'
+                    ? `Marking ${scanStage}…`
+                    : scanning === 'build_upgrade' || scanning === 'lab_upgrade'
+                      ? `${scanStage || 'Upgrading Build & Lab'}…`
+                      : `Loaded: ${data.allMons.length} Mons · ${achTotalCnt} Ach · ${allBuilds.length} Plans · ${allLab.length} Lab${dustTag}`;
     };
 
     // Instant auto-scan whenever Achievements or Lab opens (debounced MutationObserver, menu-only; League & Builds are manual-scan only to prevent false positives)

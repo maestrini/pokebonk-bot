@@ -459,4 +459,48 @@ test('Generalized corridors work for distant NPCs (Meowth Shop) and distant Prio
   bot.stop();
 });
 
+test('Main screen Stardust detection skips upgrades when Dust is too low and enables them when sufficient', () => {
+  const { win } = createMockBrowser();
+  const makeHudEl = (cls, txt, rect = { left: 900, top: 24, right: 1020, bottom: 56, width: 120, height: 32 }) => ({
+    tagName: 'DIV',
+    className: cls,
+    innerText: txt,
+    children: [],
+    offsetParent: {},
+    isConnected: true,
+    closest: () => null,
+    getAttribute: () => '',
+    querySelector: () => null,
+    getBoundingClientRect: () => rect,
+  });
+  let hudNodes = [
+    makeHudEl('mm-progress', '74/213'),
+    makeHudEl('mm-stardust-pill', '✦ 25'),
+  ];
+  win.document.querySelectorAll = (sel) => {
+    if (/stardust|dust|currency/i.test(sel)) return hudNodes.filter((n) => /dust/i.test(n.className));
+    if (/header|hud|mm-|span/i.test(sel)) return hudNodes;
+    return [];
+  };
+
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  assert.equal(bot.state.readCurrentStardust(), 25, 'should detect 25 Stardust from main screen HUD');
+  const lowChk = bot.state.evalStardustForUpgrades();
+  assert.equal(lowChk.skipAll, true, '25 Stardust (< 50 floor) should skip both Build and Lab upgrades');
+  assert.equal(lowChk.canUpgradeBuild, false);
+  assert.equal(lowChk.canUpgradeLab, false);
+
+  // Simulate post-claim balance jump to 1,250 Stardust on Main Screen
+  hudNodes = [makeHudEl('mm-stardust-pill', '1,250 Stardust')];
+  assert.equal(bot.state.readCurrentStardust(), 1250, 'should detect updated 1,250 Stardust balance');
+  const okChk = bot.state.evalStardustForUpgrades();
+  assert.equal(okChk.skipAll, false, '1,250 Stardust should allow pre-run Build & Lab upgrades');
+  assert.equal(okChk.canUpgradeBuild, true);
+  assert.equal(okChk.canUpgradeLab, true);
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
