@@ -3573,7 +3573,7 @@
   function isBuildScreenOpen() { return !!findBuildContainer(); }
 
   // Detect the Pokémon selector inside (or adjacent to) the "Builds" subscreen (dropdown or clickable Pokémon list/grid/strip)
-  function findBuildMonPickerDOM(root = null, cache = null) {
+  function findBuildMonPickerDOM(root = null, cache = null, pinnedContainer = null) {
     const scope = root || findBuildContainer();
     if (!scope) return null;
     const known = new Map();
@@ -3631,6 +3631,39 @@
       return /\block|unowned|missing|disabled/.test(cls) || el.disabled || txt.includes('🔒');
     };
 
+    const wbFilterEl = findWithBuildFilterDOM(document);
+    const isFilterChild = (ch) => {
+      if (!ch) return true;
+      if (wbFilterEl && (ch === wbFilterEl || ch.contains(wbFilterEl))) return true;
+      if (ch.querySelector?.('input[type="text"], input[type="search"]')) return true;
+      const ct = (ch.innerText || '').replace(/\s+/g, ' ').trim();
+      if (!ch.querySelector?.('img, canvas') && /^(?:all|with\s*a?\s*build|without\s*a?\s*build|my\s*builds?|rental|rentals?|filter|sort|no\s*builds?.*|empty|none)(\s*[\(\[]?\d+[\)\]]?)?$/i.test(ct)) return true;
+      return false;
+    };
+
+    // Fast path: if we already pinned the exact Pokémon list container BEFORE clicking "With a build",
+    // read its live Pokémon card children directly so a 0- or 1-card filtered list can NEVER drift to a menu/filter bar!
+    if (pinnedContainer && pinnedContainer.isConnected && pinnedContainer.offsetParent) {
+      const ordered = [];
+      const seenK = new Set();
+      [...pinnedContainer.children].forEach((ch, idx) => {
+        if (!ch.offsetParent || ch.closest('#pb-bot, #pb-league') || isForbiddenBuildCard(ch) || isFilterChild(ch)) return;
+        const r = ch.getBoundingClientRect();
+        if (r.width < 32 || r.height < 24) return;
+        const info = extractMon(ch);
+        const hasSprite = !!ch.querySelector?.('img, canvas');
+        // Skip empty-state banners ("No Pokémon with a build yet") that have neither a known Pokémon nor a sprite
+        if (!info?.knownHit && !hasSprite) return;
+        const rawFallback = cleanTok((ch.querySelector?.('h2, h3, h4, b, strong, [class*="name"], [class*="title"]')?.innerText || ch.getAttribute?.('title') || ch.querySelector?.('img')?.alt || (ch.innerText || '').split(/\n/)[0] || '').trim());
+        const name = info?.name || rawFallback || `Build #${idx + 1}`;
+        let key = info?.key || normId(name) || `slot_${idx}`;
+        if (seenK.has(key)) key = `${key}_${idx}`;
+        seenK.add(key);
+        ordered.push({ el: ch, key, name, knownHit: !!info?.knownHit, active: isElemActive(ch), locked: isLockedMon(ch) });
+      });
+      return { kind: 'buttons', el: pinnedContainer, container: pinnedContainer, scroller: findAchScroller(scope) || findAchScroller(pinnedContainer), items: ordered, activeItem: ordered.find((x) => x.active) || null };
+    }
+
     const searchIn = (searchRoot, requireKnownOnly) => {
       const listScroller = findAchScroller(searchRoot);
       // 1) Check <select> dropdowns for a Pokémon picker
@@ -3664,7 +3697,7 @@
           if (!info) return;
           if (requireKnownOnly && !info.knownHit) return;
           const inScroller = !!(listScroller && (listScroller === el.parentElement || listScroller.contains(el)));
-          const hasSprite = !!el.querySelector('img, canvas, svg');
+          const hasSprite = !!el.querySelector('img, canvas');
           const cls = `${el.className || ''} ${el.parentElement?.className || ''}`.toLowerCase();
           const isSlotBar = /\b(move-slot|item-slot|relic-slot|vit-slot|chip|tag|badge)\b/.test(cls);
           if (isSlotBar && !info.knownHit) return;
@@ -3676,34 +3709,51 @@
         });
       } catch {}
 
-      let best = null, bestScore = 0;
+      let bestMulti = null, bestMultiScore = 0, bestMultiKnown = 0;
+      let bestSingle = null, bestSingleScore = 0, bestSingleKnown = 0;
+      const MENU_BAR_CLS_RE = /\b(nav|tab|tabs|menu|filter|filters|toolbar|header|hdr|actions|controls|pills|sort|types)\b/;
       for (const [parent, items] of byParent.entries()) {
-        if (items.length < 2) continue;
-        // Never treat a bar containing mode/nav/My Builds/Rental buttons as the Pokémon list
+        if (items.length < 1) continue;
+        const cls = String(parent.className || '').toLowerCase();
+        if (MENU_BAR_CLS_RE.test(cls)) continue;
+        // Never treat a top-level mode/nav bar as the Pokémon list (do NOT reject a list just because a filter sibling says "With a build")
         const sibs = [...parent.children].filter((c) => c.offsetParent);
         if (sibs.some((c) => /training|grounds|my\s*builds?|rental|rentals?|community|classic|ranked|achievements?|the\s*league/i.test((c.innerText || '').trim()))) continue;
         const uniq = [];
         const seenK = new Set();
-        for (const it of items) { if (!seenK.has(it.key)) { seenK.add(it.key); uniq.push(it); } }
-        if (uniq.length < 2) continue;
+        for (const it of items) {
+          if (isFilterChild(it.el)) continue;
+          if (!seenK.has(it.key)) { seenK.add(it.key); uniq.push(it); }
+        }
+        if (uniq.length < 1) continue;
         const knownHits = uniq.filter((x) => x.knownHit).length;
         const spriteHits = uniq.filter((x) => x.hasSprite).length;
+        // If we already know the Pokémon roster, NEVER pick a menu/filter bar with 0 Pokémon matches!
+        if (known.size >= 10 && knownHits === 0) continue;
         const inScr = uniq.some((x) => x.inScroller);
-        // Check consistent card sizing (real grid/list of Pokémon cards)
         const avgH = uniq.reduce((s, x) => s + x.h, 0) / uniq.length;
-        const consistent = uniq.filter((x) => Math.abs(x.h - avgH) <= Math.max(24, avgH * 0.35)).length >= Math.ceil(uniq.length * 0.7);
-        const cls = String(parent.className || '').toLowerCase();
-        if (requireKnownOnly && knownHits < 3) continue;
-        if (knownHits < 2 && !(spriteHits >= 2 && (inScr || consistent)) && !(inScr && consistent && uniq.length >= 3)) continue;
+        const consistent = uniq.length === 1 || uniq.filter((x) => Math.abs(x.h - avgH) <= Math.max(24, avgH * 0.35)).length >= Math.ceil(uniq.length * 0.7);
         const sc = knownHits * 20 + spriteHits * 5 + uniq.length * 2 + (inScr ? 45 : 0) + (consistent ? 25 : 0) + (/mon|poke|species|starter|partner|roster|char|grid|list|build/.test(cls) ? 15 : 0);
-        if (sc > bestScore) { bestScore = sc; best = { kind: 'buttons', el: parent, container: parent, scroller: listScroller, items: uniq, activeItem: uniq.find((x) => x.active) || null }; }
+        if (uniq.length >= 2) {
+          if (requireKnownOnly && knownHits < 3) continue;
+          if (knownHits < 2 && !(spriteHits >= 2 && (inScr || consistent)) && !(inScr && consistent && uniq.length >= 3)) continue;
+          if (sc > bestMultiScore) { bestMultiScore = sc; bestMultiKnown = knownHits; bestMulti = { kind: 'buttons', el: parent, container: parent, scroller: listScroller, items: uniq, activeItem: uniq.find((x) => x.active) || null }; }
+        } else if (!requireKnownOnly) {
+          // Single-card fallback when "With a build" leaves exactly 1 Pokémon (never match a grid wrapper with 2+ sprites or a filter button)
+          const onlyEl = uniq[0].el;
+          if (!isFilterChild(onlyEl) && onlyEl.querySelectorAll('img, canvas').length <= 1 && (knownHits >= 1 || (spriteHits >= 1 && (inScr || /mon|poke|grid|list|build/.test(cls)))) && sc > bestSingleScore) {
+            bestSingleScore = sc; bestSingleKnown = knownHits;
+            bestSingle = { kind: 'buttons', el: parent, container: parent, scroller: listScroller, items: uniq, activeItem: uniq.find((x) => x.active) || null };
+          }
+        }
       }
-      // Rebuild winning container's items strictly in DOM order starting from child index 0 so the 0th element is never dropped
+      const best = (bestSingle && bestSingleKnown > 0 && bestMultiKnown === 0) ? bestSingle : (bestMulti || bestSingle);
+      // Rebuild winning container's items strictly in DOM order starting from child index 0 (skipping any filter-bar child)
       if (best && best.container) {
         const ordered = [];
         const seenK = new Set();
         [...best.container.children].forEach((ch, idx) => {
-          if (!ch.offsetParent || ch.closest('#pb-bot, #pb-league') || isForbiddenBuildCard(ch)) return;
+          if (!ch.offsetParent || ch.closest('#pb-bot, #pb-league') || isForbiddenBuildCard(ch) || isFilterChild(ch)) return;
           const r = ch.getBoundingClientRect();
           if (r.width < 32 || r.height < 24) return;
           const info = extractMon(ch);
@@ -3714,10 +3764,8 @@
           seenK.add(key);
           ordered.push({ el: ch, key, name, knownHit: !!info?.knownHit, active: isElemActive(ch), locked: isLockedMon(ch) });
         });
-        if (ordered.length >= 2) {
-          best.items = ordered;
-          best.activeItem = ordered.find((x) => x.active) || null;
-        }
+        best.items = ordered;
+        best.activeItem = ordered.find((x) => x.active) || null;
       }
       return best;
     };
@@ -3833,7 +3881,7 @@
     for (const [parent, rawGroup] of byParent.entries()) {
       // CRITICAL: If ANY sibling button in this bar is a forbidden mode/action button or top-level My Builds/Rental switcher, reject the ENTIRE bar!
       const allSibs = [...parent.children].filter((c) => c.offsetParent);
-      if (allSibs.some((c) => /training|grounds|rental|rentals?|my\s*builds?|community|popular|featured|browse|classic|ranked|co-?op|duel|play|start|launch|achievements?|the\s*league/i.test((c.innerText || '').trim()))) continue;
+      if (allSibs.some((c) => /training|grounds|rental|rentals?|my\s*builds?|with\s*a?\s*build|without\s*a?\s*build|community|popular|featured|browse|classic|ranked|co-?op|duel|play|start|launch|achievements?|the\s*league/i.test((c.innerText || '').trim()))) continue;
 
       const items = [];
       for (const el of rawGroup) {
@@ -3868,6 +3916,17 @@
         if (!b.offsetParent || b.disabled || b.closest('#pb-bot, #pb-league')) return false;
         const t = stripSym((b.innerText || '').split(/\n/)[0] || '');
         return /^(?:my\s*builds?|mis\s*builds?|我的构筑)(\s*[\(\[]?\d+[\)\]]?)?$/i.test(t);
+      }) || null;
+    } catch { return null; }
+  }
+
+  function findWithBuildFilterDOM(scope = document) {
+    try {
+      const stripSym = (s) => String(s || '').replace(/[^\p{L}\p{N}\s\(\)\[\]-]/gu, ' ').replace(/\s+/g, ' ').trim();
+      return [...(scope || document).querySelectorAll('button, [role="tab"], [role="button"], label')].find((b) => {
+        if (!b.offsetParent || b.disabled || b.closest('#pb-bot, #pb-league') || b.children.length > 3) return false;
+        const t = stripSym((b.innerText || '').replace(/\n/g, ' '));
+        return /^(?:with\s*a\s*build|with\s*build)(\s*[\(\[]?\d+[\)\]]?)?$/i.test(t);
       }) || null;
     } catch { return null; }
   }
@@ -4275,7 +4334,7 @@
           if (newPopup && !beforePopups.has(newPopup) && newPopup.isConnected && newPopup.offsetParent) return newPopup;
           return findVisibleBuildPopups().find((p) => !beforePopups.has(p)) || null;
         };
-        const pickerGone = () => hadPicker && !(findBuildMonPickerDOM(findBuildContainer() || document, cache)?.items?.length >= 2);
+        const pickerGone = () => hadPicker && !(findBuildMonPickerDOM(findBuildContainer() || document, cache)?.items?.length >= 1);
         const stillOpen = () => !!getNewPop() || pickerGone();
         const atMenu = () => !!document.querySelector('button.mm-item.play')?.offsetParent;
         if (!stillOpen() || atMenu()) { cb(); return; }
@@ -4358,14 +4417,14 @@
       const openScanAndCloseMon = (picker, mon, shouldCloseAfter, cb) => {
         if (!alive()) { cb(); return; }
         const beforePopups = new Set(findVisibleBuildPopups());
-        const hadPicker = (picker?.items?.length || 0) >= 2;
+        const hadPicker = (picker?.items?.length || 0) >= 1;
         if (!selectOption(picker, mon)) { cb(); return; }
         // Poll up to ~750ms for the build popup (or sub-view) to appear
         let tries = 8;
         const waitPopup = () => {
           if (!alive()) { cb(); return; }
           const newPop = findVisibleBuildPopups().find((p) => !beforePopups.has(p));
-          const listHid = hadPicker && !(findBuildMonPickerDOM(findBuildContainer() || document, cache)?.items?.length >= 2);
+          const listHid = hadPicker && !(findBuildMonPickerDOM(findBuildContainer() || document, cache)?.items?.length >= 1);
           if (newPop || listHid || tries <= 0) {
             const viewRoot = newPop || findOpenedMonBuildView(mon.name, cache) || findBuildContainer();
             const isPopup = !!newPop || listHid;
@@ -4385,23 +4444,40 @@
         setTimeout(waitPopup, 140);
       };
 
+      let pinnedMonContainer = null;
+
       const runInside = () => {
         if (!alive()) { onDone(false); return; }
         const root = findBuildContainer();
+        const ensureWithBuild = (next) => {
+          if (!alive()) return;
+          // Pin the exact Pokémon list container BEFORE clicking "With a build" (while all Pokémon are visible),
+          // so even if "With a build" shrinks the list to 0 or 1 Pokémon, we keep targeting the real Pokémon list — never a menu/filter bar!
+          const prePk = findBuildMonPickerDOM(findBuildContainer() || document, cache);
+          if (prePk?.container && prePk.items?.length >= 2) pinnedMonContainer = prePk.container;
+          const wb = findWithBuildFilterDOM(findBuildContainer() || document) || findWithBuildFilterDOM(document);
+          const wbActive = wb && (isElemActive(wb) || wb.getAttribute?.('aria-checked') === 'true' || wb.checked === true || !!wb.querySelector?.('input[type="checkbox"]:checked'));
+          if (wb && !wbActive) {
+            try { wb.click(); } catch {}
+            setTimeout(() => { if (alive()) next(); }, 300);
+            return;
+          }
+          next();
+        };
         // Always stay on "My Builds" (never switch to Rental); if currently on Rental, click "My Builds" once first
         const myTab = findMyBuildsTabDOM(root || document) || findMyBuildsTabDOM(document);
         if (myTab && !isElemActive(myTab)) {
           try { myTab.click(); } catch {}
-          setTimeout(() => { if (alive()) runOnMyBuilds(); }, 280);
+          setTimeout(() => { if (alive()) ensureWithBuild(runOnMyBuilds); }, 280);
           return;
         }
-        runOnMyBuilds();
+        ensureWithBuild(runOnMyBuilds);
       };
 
       const runOnMyBuilds = () => {
         if (!alive()) { onDone(false); return; }
         const root = findBuildContainer();
-        const getLivePicker = () => findBuildMonPickerDOM(findBuildContainer() || document, cache);
+        const getLivePicker = () => findBuildMonPickerDOM(findBuildContainer() || document, cache, pinnedMonContainer);
 
         // Mode 1: Scan ONLY the active Pokémon
         if (activeOnly) {
@@ -4444,11 +4520,10 @@
         // Mode 2: Scan ALL Pokémon in "My Builds" (open each element/Pokémon -> scan popup -> Esc/Close -> next, scrolling list for more)
         const initialPicker = getLivePicker();
         if (!initialPicker || !initialPicker.items.length) {
-          const curMon = detectActiveBuildMon(root || document, cache, initialPicker);
-          scanPopupOrView(root || findOpenedMonBuildView(curMon.name, cache), curMon.name, curMon.key, false, () => {
-            saveLeagueCache(cache); render();
-            onDone(Object.keys(cache.builds || {}).length > 0);
-          });
+          // 0 Pokémon left under "With a build" — stop cleanly without clicking any outer filter buttons!
+          log('Builds: 0 Pokémon with a build found');
+          saveLeagueCache(cache); render();
+          onDone(false);
           return;
         }
         const listScroller = initialPicker.scroller || findAchScroller(root || initialPicker.container);
@@ -4485,12 +4560,15 @@
             // If the list is scrollable, scroll down to reveal any offscreen/virtualized Pokémon cards before finishing
             const scr = livePicker.scroller || listScroller;
             if (scr && scr.isConnected && scrollAdvances < 25) {
+              const prevTop = scr.scrollTop;
               const maxTop = scr.scrollHeight - scr.clientHeight;
-              if (scr.scrollTop < maxTop - 8) {
+              if (prevTop < maxTop - 8) {
                 scrollAdvances++;
-                scr.scrollTop = Math.min(maxTop, scr.scrollTop + Math.max(120, Math.floor(scr.clientHeight * 0.75)));
-                setTimeout(stepNextMon, 160);
-                return;
+                scr.scrollTop = Math.min(maxTop, prevTop + Math.max(120, Math.floor(scr.clientHeight * 0.75)));
+                if (scr.scrollTop > prevTop + 2) {
+                  setTimeout(stepNextMon, 160);
+                  return;
+                }
               }
             }
             finishAllMons();
