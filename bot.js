@@ -2174,6 +2174,8 @@
       .trim();
   }
 
+  const STARTS_CAP_RE = /^\p{Lu}/u;
+
   function dedupeBuildItems(items) {
     if (!Array.isArray(items)) return [];
     const byName = new Map();
@@ -2182,7 +2184,7 @@
     for (const raw of items) {
       if (!raw) continue;
       const nm = cleanBuildItemName(raw.name || raw.key || '');
-      if (!nm || nm.length < 2 || COPYING_SKIP_RE.test(nm)) continue;
+      if (!nm || nm.length < 2 || !STARTS_CAP_RE.test(nm) || COPYING_SKIP_RE.test(nm)) continue;
       const nk = normId(nm);
       const rk = normId(raw.key || nm);
       if (!nk && !rk) continue;
@@ -4117,7 +4119,7 @@
       const headNm = (el.querySelector('h3, h4, b, strong, [class*="name"], [class*="title"]')?.innerText || '').replace(/[✓✔🔒✨★☆⭐]/g, '').trim();
       let nm = (headNm && !BADGE_LINE_RE.test(headNm) ? headNm : '') || lines[0] || (attrRaw ? resolveItemDisplayName(attrRaw, cache) : '');
       nm = String(nm || '').replace(/[✓✔🔒✨★☆⭐]/g, '').trim();
-      if (!nm || nm.length < 2 || nm.length > 38 || LEAGUE_UI_SKIP.test(nm) || BUILD_CLICK_DENY_RE.test(nm) || /^\d+$/.test(nm) || GENERIC_BLD_RE.test(nm)) return null;
+      if (!nm || nm.length < 2 || nm.length > 38 || !STARTS_CAP_RE.test(nm) || LEAGUE_UI_SKIP.test(nm) || BUILD_CLICK_DENY_RE.test(nm) || /^\d+$/.test(nm) || GENERIC_BLD_RE.test(nm)) return null;
       const k = normId(el.dataset?.id || el.dataset?.item || el.dataset?.move || nm);
       if (!k || k === buildNameNorm || (partnerKey && k === partnerKey)) return null;
       const displayName = window.__pbItemNames?.[k] || cache.lab?.[k]?.name || nm;
@@ -4790,7 +4792,7 @@
           const names = [];
           const pushNm = (raw) => {
             const cn = cleanBuildItemName(raw);
-            if (cn && cn.length >= 2 && cn.length <= 52 && !WARN_PHRASE_RE.test(cn) && !names.some((x) => x.toLowerCase() === cn.toLowerCase())) names.push(cn);
+            if (cn && cn.length >= 2 && cn.length <= 52 && STARTS_CAP_RE.test(cn) && !WARN_PHRASE_RE.test(cn) && !names.some((x) => x.toLowerCase() === cn.toLowerCase())) names.push(cn);
           };
           const low = line.toLowerCase();
           if (leadTxt && leadTxt.length >= 2 && leadTxt.length <= 52 && !WARN_PHRASE_RE.test(leadTxt) && low.startsWith(leadTxt.toLowerCase())) {
@@ -4924,15 +4926,15 @@
           const isArchived = /\barchived\b/i.test(txt) && !inPlanOnly;
           if (isArchived) return;
           if (!inPlanOnly && !isRowPlanned(row, txt)) return;
-          const lines = txt.split(/\n/).map((l) => cleanBuildItemName(l)).filter((l) => l && l.length >= 2 && !BADGE_RE.test(l) && !LEAGUE_UI_SKIP.test(l) && !COPYING_SKIP_RE.test(l));
+          const lines = txt.split(/\n/).map((l) => cleanBuildItemName(l)).filter((l) => l && l.length >= 2 && STARTS_CAP_RE.test(l) && !BADGE_RE.test(l) && !LEAGUE_UI_SKIP.test(l) && !COPYING_SKIP_RE.test(l));
           let nm = '';
           const headEl = row.querySelector('h3, h4, b, strong, [class*="name"], [class*="title"]');
           if (headEl) {
             const cand = cleanBuildItemName(headEl.innerText || '');
-            if (cand && cand.length >= 2 && cand.length <= 72 && !BADGE_RE.test(cand) && !LEAGUE_UI_SKIP.test(cand) && !COPYING_SKIP_RE.test(cand)) nm = cand;
+            if (cand && cand.length >= 2 && cand.length <= 72 && STARTS_CAP_RE.test(cand) && !BADGE_RE.test(cand) && !LEAGUE_UI_SKIP.test(cand) && !COPYING_SKIP_RE.test(cand)) nm = cand;
           }
           if (!nm) nm = lines[0] || '';
-          if (!nm || nm.length < 2 || nm.length > 72 || BADGE_RE.test(nm) || LEAGUE_UI_SKIP.test(nm) || COPYING_SKIP_RE.test(nm)) return;
+          if (!nm || nm.length < 2 || nm.length > 72 || !STARTS_CAP_RE.test(nm) || BADGE_RE.test(nm) || LEAGUE_UI_SKIP.test(nm) || COPYING_SKIP_RE.test(nm)) return;
           // Key strictly by normalized display name so list rows & warning-banner items never create duplicate entries!
           const k = normId(nm);
           if (!k || k.length < 2) return;
