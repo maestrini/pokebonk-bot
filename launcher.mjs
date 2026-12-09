@@ -1,6 +1,6 @@
-// PokéBonk bot launcher: starts the game with a remote debugging port and injects bot.js and the control panel.
+// PokéBonk bot launcher: starts the game with a remote debugging port and injects the assembled src/ bot and control panel.
 // Usage: node launcher.mjs ["path/to/PokeBonk.exe"] (auto-detects if omitted and saves to game-path.txt)
-// Does not modify game files: uses conditional breakpoints that always return false at game function entry points to call bot.js and obtain the run and input objects.
+// Does not modify game files: uses conditional breakpoints that always return false at game function entry points to call the bot and obtain the run and input objects.
 import { spawn, execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, readdirSync, watch } from 'node:fs';
 import { Script } from 'node:vm';
@@ -322,7 +322,7 @@ async function main() {
     reloading = true;
     try {
       const nextBot = assembleBot(here);
-      new Script(nextBot, { filename: 'bot.js' }); // Syntax-check before touching the running game
+      new Script(nextBot, { filename: 'pokebonk-bot.js' }); // Syntax-check before touching the running game
       const nextBoot = 'window.__pbLauncherBeat=Date.now();\n' + nextBot;
       if (docScriptId) {
         await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: docScriptId }).catch(() => {});
