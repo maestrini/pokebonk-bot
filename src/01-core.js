@@ -21,6 +21,8 @@
     goldReserve: true,    // Hold gold for unvisited Meowth Shop / Caged Pokémon before spending on paid Poké Balls
     smartMagnet: true,    // Hold ground Magnets until XP orb count is high, post-boss, or pre-exit sweep
     smartReroll: true,    // Spend spare rerolls/banishes for matched Build Plans & urgent Lv 8 fusions
+    autoPivotChallenge: true, // Auto-pivot mid-run to next unmet challenge as soon as current focused challenge is met
+    adaptiveTempo: true,  // Live Run Tempo: dynamically adapts Boss Seals, Rift affixes, risky altars, kiting & sustain to run strength
     jumpMode: 'always',   // always = jump continuously | stuck = jump only when stuck
     autoUlt: true,        // Auto-cast Ultimate (R): hold until enough enemies are nearby
     autoForm: true,       // Auto-cast Mega Evolution / Forma Máxima (F) when charged
@@ -165,6 +167,11 @@
     subTarget: '',             // Current secondary goal label (shown alongside primary target in panel)
     subPos: null,              // World coordinates { x, z } of active secondary goal (for Live Mini-Radar)
     primaryPos: null,          // World coordinates { x, z } of overarching primary goal (for Live Mini-Radar)
+    runTempo: { tier: 'steady', score: 0, fleeAt: [] }, // Live run strength/tempo score (snowballing | steady | struggling)
+    stageMemory: { stage: -1, berries: [], magnets: [], route: [] }, // Shared per-stage spatial memory & multi-hop pre-exit route
+    activeGoldTarget: 0,       // Live unmet Gold challenge threshold (auto-released once met)
+    autoPivotedIds: new Set(), // Challenges already auto-pivoted this run
+    historyWeakRun: false,     // True if Run History shows repeated early deaths (<3m) on this (Pokémon, Map)
     modalEl: null,             // Modal element currently being handled
     modalSeen: 0,              // Timestamp when this modal was first seen
     modalStep: 0,              // Handling step: 0 = untouched / 1 = selected once / 2 = closing

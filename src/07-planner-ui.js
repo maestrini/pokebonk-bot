@@ -2462,6 +2462,10 @@
           log(`Auto-Run (Build): Play ${state.autoPlanTarget.partner || 'Current'} → ${state.autoPlanTarget.title}`);
         }
       }
+      // Run History Early-Death Backoff: flag cautious tempo when recent runs on this (Pokémon, Map) died early (<3 min)
+      const apT = state.autoPlanTarget;
+      state.historyWeakRun = !!(apT && ld.histStats?.isWeakPair?.(apT.partner, apT.map));
+      if (state.historyWeakRun) log(`🛡 Early-death backoff active for ${apT.partner || 'run'} — starting with cautious Boss Seals & Rift affixes`);
       render();
     };
     state.recomputeAutoPlan = recomputeAutoPlan;

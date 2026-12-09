@@ -317,4 +317,68 @@ test('Portal stays Goal #1 when open and Portal Camp keeps a softened tight leas
   bot.stop();
 });
 
+test('Closed-loop Run Tempo, Challenge Gold Floor, and Multi-Hop Pre-Exit Route Chaining work together', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  // 1) Multi-Hop Pre-Exit Route: Portal at (60, 0), Magnet at (12, 0), Bill at (35, 0) -> shortest order Magnet -> Bill -> Portal!
+  bot.cfg.stayAtPortal = false;
+  bot.cfg.fuseUrgency = 'linear';
+  bot.cfg.billRushMode = 'allMaxed';
+  const runMulti = {
+    state: 'play', stage: 1, stageCleared: true, stageTime: 480, time: 480, gold: 400,
+    terrain: { walkLim: 90 },
+    player: {
+      pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 28, grounded: true, species: 'Charmander',
+      moveSlots: 2,
+      moves: [
+        { def: { id: 'ember', name: 'Ember', arch: 'proj' }, level: 8 },
+        { def: { id: 'firespin', name: 'Fire Spin', arch: 'vortex' }, level: 8 },
+      ],
+    },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: {
+      list: [
+        { kind: 'portal', x: 60, z: 0, used: false },
+        { kind: 'bill', x: 35, z: 0, used: false },
+      ],
+      chestCost: () => 50, cageCost: () => 60,
+    },
+    pickups: { n: 1, alive: [1], kind: [3], x: [12], z: [0] }, // saved magnet at (12, 0)
+  };
+  bot.frame(runMulti, input);
+  assert.equal(bot.state.target, 'portal', 'Portal stays Goal #1 during multi-hop pre-exit chain');
+  assert.equal(bot.state.stageMemory.route.length, 3, 'stageMemory.route should chain Magnet -> Bill -> Portal');
+  assert.equal(bot.state.stageMemory.route[0].x, 12, 'first hop should be nearer Magnet');
+  assert.equal(bot.state.stageMemory.route[1].x, 35, 'second hop should be Bill');
+  assert.equal(bot.state.stageMemory.route[2].x, 60, 'final hop should be Portal');
+
+  // 2) Struggling Run Tempo (early-death history + low HP) skips risky cursed altar & Challenge Gold Floor protects target gold
+  bot.state.historyWeakRun = true;
+  const runStruggle = {
+    state: 'play', stage: 2, stageCleared: false, stageTime: 220, time: 220, gold: 520,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 0, z: 0 }, hp: 40, maxHp: 100, level: 6, grounded: true, species: 'Charmander', moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: {
+      list: [
+        { kind: 'cursed', x: 10, z: 0, used: false },
+        { kind: 'chest', x: 8, z: 0, used: false }, // costs 50 -> 520 - 50 = 470 < 500 goldFloor -> must skip!
+      ],
+      chestCost: () => 50, cageCost: () => 60,
+    },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.frame(runStruggle, input);                  // Initialize runStruggle first (new run resets transient flags)
+  bot.state.activeGoldTarget = 500;               // HUD live loop sets active unmet Gold challenge threshold
+  bot.frame(runStruggle, input);
+  assert.equal(bot.state.runTempo.tier, 'struggling', 'low HP + weak history + low level should classify tempo as struggling');
+  assert.notEqual(bot.state.target, 'cursed', 'struggling tempo must skip risky cursed altars');
+  assert.notEqual(bot.state.target, 'chest', 'Challenge Gold Floor must prevent dropping below 500g');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

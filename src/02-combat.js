@@ -133,13 +133,93 @@
     return { slots, moves, standalone, ready, under8, fused, maxAttacks, allMaxed, rushBillNow, fuseActive, curveMode, rushMode, canFuseNow, needsLeveling, billOnMap, billCooling, billUsedHere, billCdMs, urgency, timerUrgency, timeLeft, topPairSlots };
   }
   const isPurple = (o) => o && ((o.kind === 'altar' && (o.data?.tier === 2 || o.data?.tier === 3)) || o.kind === 'greed'); // Purple (Epic/Gengar) and Golden altars
-  const purpleOk = (run) => !!cfg.usePurpleAltars && !isFinal(run); // Golden & purple altars: controlled by usePurpleAltars toggle
+  const purpleOk = (run) => !!cfg.usePurpleAltars && !isFinal(run) && !(cfg.adaptiveTempo && state.runTempo?.tier === 'struggling'); // Golden & purple altars (skipped automatically when struggling)
+  function countMissingBuildShopItems(run) {     // How many scanned Build Plan items are still missing from player's inventory
+    const names = state.activeBuildItemNames;
+    if (!cfg.usePlan || !state.activeBuildObj || !names?.size) return -1; // -1 = no active matched build
+    const held = new Set();
+    try {
+      const itMap = run?.player?.items;
+      if (itMap && typeof itMap.forEach === 'function') {
+        itMap.forEach((v, k) => { if (v > 0) held.add(String(k || '').toLowerCase().replace(/[^a-z0-9]/g, '')); });
+      }
+    } catch {}
+    let miss = 0;
+    for (const nm of names) {
+      if (nm.length < 3) continue;
+      let has = held.has(nm);
+      if (!has) { for (const h of held) if (h.length >= 4 && (h.includes(nm) || nm.includes(h))) { has = true; break; } }
+      if (!has) miss++;
+    }
+    return miss;
+  }
+  function updateStageMemory(run) {              // Shared per-stage POI memory (untouched Berries, Magnets, Bill, Shop, Portal)
+    const st = run?.stage ?? -1;
+    if (!state.stageMemory || state.stageMemory.stage !== st) {
+      state.stageMemory = { stage: st, berries: [], magnets: [], bill: null, meowth: null, portal: null, route: [] };
+    }
+    const mem = state.stageMemory;
+    const iaL = run?.interactables?.list || [];
+    const berries = [];
+    const magnets = [];
+    let bill = null, meowth = null, portal = null;
+    for (const o of iaL) {
+      if (!o || (o.used && o.kind !== 'portal')) continue;
+      if (o.kind === 'berry') berries.push({ x: o.x, z: o.z });
+      else if (o.kind === 'magnet' && !state.visited.get(o)) magnets.push({ x: o.x, z: o.z, label: 'Pre-exit Magnemite' });
+      else if (o.kind === 'bill') bill = { x: o.x, z: o.z };
+      else if (o.kind === 'meowth' && !state.visited.get(o)) meowth = { x: o.x, z: o.z };
+      else if (o.kind === 'portal') portal = { x: o.x, z: o.z };
+    }
+    const pkM = run?.pickups;
+    if (cfg.getLoot && pkM) {
+      for (let i = 0; i < pkM.n; i++) {
+        if (pkM.alive[i] && PICKUP_KINDS[pkM.kind[i]] === 'magnet') magnets.push({ x: pkM.x[i], z: pkM.z[i], label: 'Pre-exit Magnet' });
+      }
+    }
+    mem.berries = berries;
+    mem.magnets = magnets;
+    mem.bill = bill;
+    mem.meowth = meowth;
+    mem.portal = portal;
+    mem.route = [];
+    return mem;
+  }
+  function updateRunTempo(run, hp, fp, fleeingNow) { // Rolling Live Run Tempo: snowballing | steady | struggling
+    const now = performance.now();
+    if (!state.runTempo) state.runTempo = { tier: 'steady', score: 0, fleeAt: [] };
+    const rt = state.runTempo;
+    if (fleeingNow && (!rt.lastFleeMark || now - rt.lastFleeMark > 4000)) {
+      rt.lastFleeMark = now;
+      rt.fleeAt.push(now);
+    }
+    rt.fleeAt = (rt.fleeAt || []).filter((t) => now - t < 60000);
+    if (cfg.adaptiveTempo === false) { rt.tier = 'steady'; rt.score = 0; return rt; }
+    let sc = state.historyWeakRun ? -20 : 0;     // Early-death Run History backoff starts cautious
+    if (hp >= 0.85) sc += 18;
+    else if (hp < 0.45) sc -= 28;
+    else if (hp < 0.65) sc -= 10;
+    sc -= rt.fleeAt.length * 14;                 // Repeated fleeing in last 60s -> struggling
+    const mins = Math.max(0.5, (run.time || run.stageTime || 0) / 60);
+    const lv = run.player?.level || 1;
+    const expectedLv = 4 + mins * 3.2;
+    if (lv >= expectedLv + 4) sc += 15;
+    else if (mins >= 2 && lv < expectedLv - 4) sc -= 14;
+    if (fp?.fused?.length) sc += Math.min(24, fp.fused.length * 12);
+    if (run.stage >= 2 && !(fp?.fused?.length)) sc -= 10;
+    sc = Math.max(-100, Math.min(100, Math.round(sc)));
+    rt.score = sc;
+    rt.tier = sc <= -25 ? 'struggling' : sc >= 25 ? 'snowballing' : 'steady';
+    return rt;
+  }
   function objectWeight(run, o) {                // Weight for map interactables (0 = ignore)
     if (!o || (o.used && o.kind !== 'portal')) return 0;      // Skip already-used objects (except portals)
     const seen = state.visited.get(o);                        // Cooldown for interacted objects: NPCs once per stage; Bill dynamic retry cd; portals 1.5s (0.5s when escaping); others 4s
     const billCd = o.kind === 'bill' ? (getFusionPlan(run).billCdMs || 10000) : 0;
     if (seen && performance.now() - seen < (o.kind === 'bill' ? billCd : NPC_KINDS.has(o.kind) ? Infinity : o.kind === 'portal' ? (state.portalEscape ? 500 : 1500) : 4000)) return 0; // Chests retry after 4s (1.7s open cooldown); portals retry fast when escaping (requires 2 presses if unopened Great Balls are nearby)
     const ia = run.interactables, gold = run.gold || 0, hp = run.player.hp / run.player.maxHp;
+    const struggling = !!(cfg.adaptiveTempo && state.runTempo?.tier === 'struggling');
+    const goldFloor = state.activeGoldTarget > 0 ? state.activeGoldTarget : 0;
     if (o.kind === 'bonk' || o.data?.lead) return cfg.getMeta ? 16 : 0;         // Meta resources: Bonk tokens, quest leads
     switch (o.kind) {
       case 'freechest': return cfg.openFree ? 15 : 0;                           // Free Great Ball
@@ -148,13 +228,17 @@
         if (cfg.goalMode === 'gold') return 0;                                  // Gold Hoarder goal: never spend gold
         let cost = Infinity; try { cost = ia.chestCost(); } catch {}
         if (!cfg.openPaid || !(gold >= cost)) return 0;
-        // Smart Gold Reserve: hold gold for unvisited Meowth Shop / Caged Pokémon before spending on paid Poké Balls (releases after shop visited / boss cleared / last 60s)
+        if (goldFloor > 0 && gold - cost < goldFloor) return 0;                 // Challenge Gold Floor: protect exact gold needed for active challenge
+        // Challenge- & Build-Aware Gold Reserve: scales with missing Build Plan shop items (releases once build items complete or shop visited)
         if (cfg.goldReserve && !run.stageCleared && (run.stageTime || 0) < 540) {
           const list0 = ia?.list || [];
           const hasShop = cfg.useNpc && list0.some((x) => x.kind === 'meowth' && !x.used && !state.visited.get(x));
           const hasCage = cfg.freeCage && list0.some((x) => x.kind === 'cage' && !x.used && !state.visited.get(x));
+          const missPlan = countMissingBuildShopItems(run);
           let reserve = 0;
-          if (hasShop) reserve += Math.max(Math.round(cost * 1.5), 140);
+          if (hasShop && missPlan !== 0) {
+            reserve += missPlan > 0 ? Math.max(Math.round(cost * 2), 180) : Math.max(Math.round(cost * 1.5), 140);
+          }
           if (hasCage) {
             let cageC = 0; try { cageC = ia.cageCost() || 0; } catch {}
             reserve += cageC > 0 ? cageC : cost;
@@ -166,6 +250,7 @@
       case 'cage': {                                                            // Caged Pokémon: pay to free
         if (cfg.goalMode === 'gold') return 0;
         let cost = Infinity; try { cost = ia.cageCost(); } catch {}
+        if (goldFloor > 0 && gold - cost < goldFloor) return 0;
         return cfg.freeCage && gold >= cost ? 16 : 0;                           // Free caged Pokémon: slightly above paid Poké Balls
       }
       case 'magnet': {                                                          // Magnemite: pulls all XP on the map (held if smartMagnet wants more XP first)
@@ -179,29 +264,34 @@
         }
         return 14;
       }
-      case 'berry': return cfg.useMisc && (hp < 0.7 || (cfg.goalMode === 'heal' && hp < 0.96)) ? (cfg.goalMode === 'heal' ? 16 : 4 + (1 - hp) * 6) : 0; // Berry: restores 50% HP (always prioritized in Heal goal)
-      case 'rock': return cfg.useMisc ? (cfg.goalMode === 'gold' ? 18 : 14) : 0; // Rock: break for coins
+      case 'berry': return cfg.useMisc && (hp < 0.7 || (cfg.goalMode === 'heal' && hp < 0.96) || (struggling && hp < 0.85)) ? (cfg.goalMode === 'heal' ? 16 : 4 + (1 - hp) * 8) : 0;
+      case 'rock': return cfg.useMisc ? (cfg.goalMode === 'gold' || goldFloor > 0 ? 18 : 14) : 0; // Rock: boosted when chasing gold target
       case 'snorlax': return cfg.useMisc ? 15 : 0;                              // Snorlax
-      case 'altar': return cfg.useMisc && !o.data?.sealed && (!isPurple(o) || purpleOk(run)) && !((state.altarBan.get(o) || 0) > performance.now()) ? 15 : 0; // Blessing altar: stand inside circle to charge
-      case 'challenge': return cfg.useMisc && hp > 0.5 && (run.player.level || 0) >= 30 ? 15 : 0; // Challenge altar: lv 30+ and sufficient HP (rewards Great Ball)
-      case 'cursed': case 'cursedchest': return cfg.risky && hp > 0.5 ? 15 : 0; // Cursed altar / cursed ball
-      case 'greed': return cfg.usePurpleAltars && hp > 0.55 ? 14 : 0;          // Purple Gengar altar (high risk/reward)
-      case 'rhydon': return cfg.risky && hp > 0.6 ? 14 : 0;                     // Rhydon
+      case 'altar': return cfg.useMisc && !o.data?.sealed && (!isPurple(o) || purpleOk(run)) && !((state.altarBan.get(o) || 0) > performance.now()) ? 15 : 0;
+      case 'challenge': return cfg.useMisc && !struggling && hp > 0.5 && (run.player.level || 0) >= 30 ? 15 : 0;
+      case 'cursed': case 'cursedchest': return cfg.risky && !struggling && hp > 0.5 ? 15 : 0; // Skipped automatically when struggling
+      case 'greed': return cfg.usePurpleAltars && !struggling && hp > 0.55 ? 14 : 0;
+      case 'rhydon': return cfg.risky && !struggling && hp > 0.6 ? 14 : 0;
       case 'boss': case 'shrine':                                               // Summon boss
         return cfg.bossAt3 && !run.bossSpawned && bossTime(run) ? 9 : 0;
       case 'portal':                                                            // Portal: always top priority once open (ignored while camping until HP <= portalLeaveHp%)
         return cfg.portal && (!cfg.stayAtPortal || state.portalEscape) ? ((run.stageTime || 0) >= 565 ? 50 : 28) : 0;
       case 'ditto': return cfg.useNpc && run.player.items?.size ? 14 : 0;       // Ditto: duplicate an item (only if holding items)
-      case 'meowth': return cfg.useNpc && cfg.goalMode !== 'gold' ? 14 : 0;     // Meowth shop: buy affordable items (skipped in Gold Hoarder mode)
-      case 'dojo': return cfg.useNpc && (run.player.level || 0) >= 30 ? 15 : 0; // Dojo challenge: lv 30+ only
+      case 'meowth': {                                                          // Meowth shop: boosted when matched Build Plan still needs items!
+        if (!cfg.useNpc || cfg.goalMode === 'gold') return 0;
+        if (goldFloor > 0 && gold <= goldFloor) return 0;
+        const missPlan = countMissingBuildShopItems(run);
+        return missPlan > 0 ? 20 : 14;
+      }
+      case 'dojo': return cfg.useNpc && !struggling && (run.player.level || 0) >= 30 ? 15 : 0;
       case 'bill': {
         if (!cfg.useNpc || !fuseReady(run)) return 0;
         const fp = getFusionPlan(run);
         return 25 + Math.round(fp.urgency * 45) + (fp.rushBillNow ? 30 : 0);
       }
       case 'porygon': case 'nest': return cfg.useNpc ? 14 : 0;                  // Porygon, Nest: pick best option
-      case 'slots': return cfg.useNpc && cfg.slotsMode !== 'off' && cfg.goalMode !== 'gold' ? 6 : 0; // Slot machine: controlled by slotsMode
-      case 'fossil': return cfg.useNpc && hp > 0.6 ? 15 : 0;                    // Fossil (Aerodactyl): pick 2nd option; costs max HP so require high HP
+      case 'slots': return cfg.useNpc && cfg.slotsMode !== 'off' && cfg.goalMode !== 'gold' && !(goldFloor > 0 && gold <= goldFloor) ? 6 : 0;
+      case 'fossil': return cfg.useNpc && !struggling && hp > 0.6 ? 15 : 0;     // Fossil: skipped when struggling
       case 'hypno': return cfg.useNpc ? 6 : 0;                                  // Hypno: open and click "Done" without forgetting moves
       default: return 0;                         // Ignore tower/expedition-only objects
     }
@@ -275,6 +365,7 @@
     const en = run.enemies;                      // Enemy pool: parallel typed arrays (x[i], z[i], alive[i]...)
     if (!p || !en) return null;                  // Wait until loaded
     const expSpan = updateExplored(run, p);
+    const stageMem = updateStageMemory(run);
     const cap = run.capture;                     // Capture flow: fight/roaming (weaken first) -> weakened (ready to throw ball)
     const capIdx = cap?.state === 'weakened' ? cap.index : -1;                       // Already weakened, ready to throw ball
     let capFight = cap && (cap.state === 'fight' || cap.state === 'roaming') ? cap.index : -1; // Needs to be weakened first
@@ -358,10 +449,13 @@
       }
       return cnt ? sum / cnt : 6;
     })();
+    const fpEarly = getFusionPlan(run);
+    const tempo = updateRunTempo(run, hp, fpEarly, false);
+    const tempoKeepAdj = tempo.tier === 'struggling' ? 2.0 : (tempo.tier === 'snowballing' && hp > 0.78 ? -0.8 : 0);
     const bossKeepDist = cfg.safeDash === false ? 11
-      : (hp < 0.45 ? 14 : hp > 0.8 ? Math.max(8.5, Math.min(11.5, moveRangeHint + 2.5)) : 11);
+      : Math.max(8, (hp < 0.45 ? 14 : hp > 0.8 ? Math.max(8.5, Math.min(11.5, moveRangeHint + 2.5)) : 11) + tempoKeepAdj);
     const combatKeepDist = cfg.safeDash === false ? (hurt ? cfg.fightDist + 3 : cfg.fightDist)
-      : (hurt ? Math.max(cfg.fightDist + 3, 7) : hp > 0.82 ? Math.max(3.5, Math.min(cfg.fightDist, moveRangeHint * 0.78)) : cfg.fightDist);
+      : Math.max(3.5, (hurt ? Math.max(cfg.fightDist + 3, 7) : hp > 0.82 ? Math.max(3.5, Math.min(cfg.fightDist, moveRangeHint * 0.78)) : cfg.fightDist) + tempoKeepAdj);
     // Count ground XP orbs once per frame for Smart Magnet hold/release timing
     const pkCount = run.pickups;
     let xpOnGround = 0;
@@ -581,6 +675,7 @@
     const effFleeAt = state.portalCamp ? Math.min(fleeAt, cfg.portalLeaveHp) : fleeAt; // While camping at portal, let portalLeaveHp exit before fleeing away
     if (cfg.flee && hp < effFleeAt / 100 && nearD < 15) {
       info.fleeing = true;
+      updateRunTempo(run, hp, fpEarly, true);
       if (state.altar) banAltar(state.altar.o, 'low HP, fleeing');  // Abandon altar charge if fleeing
       // 1) Safe heal pickup (heal orb / berry with no nearby enemies) within 25m -> go grab it
       let hx = 0, hz = 0, hd = Infinity;
@@ -591,9 +686,14 @@
       let fx, fz;
       if (hd < Infinity) { fx = (hx - p.x) / hd; fz = (hz - p.z) / hd; state.target = 'Low HP: seeking heal'; }
       else {
-        // 2) No safe heal -> evaluate 16 directions for fewest enemies & edge avoidance, softly biased toward a safe secondary target or overarching anchor
+        // 2) No close heal -> evaluate 16 directions, softly guided toward known untouched Berry (Stage Memory), safe secondary target, or Portal
+        let memBerry = null, mbD = 75;
+        for (const b of stageMem.berries || []) {
+          const d = Math.hypot(b.x - p.x, b.z - p.z);
+          if (d >= 20 && d < mbD && crowd(b.x, b.z) === 0) { mbD = d; memBerry = { x: b.x, z: b.z, d, label: 'Known Berry' }; }
+        }
         const fleeSec = findSecondaryTarget({ mode: 'flee', maxDist: 30, maxCrowd: 0 });
-        const fleeGuide = fleeSec || (portalObj && Math.hypot(portalObj.x - p.x, portalObj.z - p.z) > 10 ? { x: portalObj.x, z: portalObj.z, label: 'portal' } : null);
+        const fleeGuide = memBerry || fleeSec || (portalObj && Math.hypot(portalObj.x - p.x, portalObj.z - p.z) > 10 ? { x: portalObj.x, z: portalObj.z, label: 'portal' } : null);
         let fgx = 0, fgz = 0;
         if (fleeGuide) {
           const gd = Math.hypot(fleeGuide.x - p.x, fleeGuide.z - p.z) || 1;
@@ -884,11 +984,33 @@
     }
     // Priority 2: Fuse moves at Bill's Machine (or explore map to find Bill when ready at max attacks / urgent).
     // Strictly yields to active Bosses, Boss Summon window, and Catching Pokémon! When Portal is Goal #1, Bill runs as Secondary Goal so Portal stays Goal #1.
-    const bossWindowNow = !!(cfg.bossAt3 && bossTime(run) && !run.bossSpawned);
+    const bossWindowNow = !!(cfg.bossAt3 && bossTime(run) && !run.bossSpawned && !run.stageCleared);
     const portalGoal1 = !!(forced?.isPortalPrimary && portalObj);
     if (billObj && bossIdx < 0 && !bossWindowNow) {
-      if (portalGoal1) forced = { x: billObj.x, z: billObj.z, label: 'portal', subLabel: `bill (fuse ${Math.round(fp.urgency * 100)}%)`, subRaw: { x: billObj.x, z: billObj.z }, isSecondary: true, isPortalPrimary: true };
-      else forced = { x: billObj.x, z: billObj.z, label: `bill (fuse ${Math.round(fp.urgency * 100)}%)` };
+      if (portalGoal1) {
+        // Multi-Hop Pre-Exit Route Chaining: if a saved Magnet is ALSO nearby (<=55m), pick shortest order (Magnet -> Bill -> Portal vs Bill -> Magnet -> Portal)!
+        let bestMag = null, bestMagD = 55;
+        if (cfg.smartMagnet && (run.stageTime || 0) < 572) {
+          for (const mg of stageMem.magnets || []) {
+            const d = Math.hypot(mg.x - p.x, mg.z - p.z);
+            if (d < bestMagD) { bestMagD = d; bestMag = mg; }
+          }
+        }
+        const billPt = { x: billObj.x, z: billObj.z, label: `bill (fuse ${Math.round(fp.urgency * 100)}%)` };
+        if (bestMag) {
+          const dMagFirst = Math.hypot(bestMag.x - p.x, bestMag.z - p.z) + Math.hypot(billPt.x - bestMag.x, billPt.z - bestMag.z) + Math.hypot(portalObj.x - billPt.x, portalObj.z - billPt.z);
+          const dBillFirst = Math.hypot(billPt.x - p.x, billPt.z - p.z) + Math.hypot(bestMag.x - billPt.x, bestMag.z - billPt.z) + Math.hypot(portalObj.x - bestMag.x, portalObj.z - bestMag.z);
+          const firstHop = dMagFirst < dBillFirst ? bestMag : billPt;
+          const secondHop = dMagFirst < dBillFirst ? billPt : bestMag;
+          stageMem.route = [firstHop, secondHop, { x: portalObj.x, z: portalObj.z, label: 'portal' }];
+          forced = { x: firstHop.x, z: firstHop.z, label: 'portal', subLabel: firstHop.label, subRaw: { x: firstHop.x, z: firstHop.z }, isSecondary: true, isPortalPrimary: true };
+        } else {
+          stageMem.route = [billPt, { x: portalObj.x, z: portalObj.z, label: 'portal' }];
+          forced = { x: billObj.x, z: billObj.z, label: 'portal', subLabel: billPt.label, subRaw: { x: billObj.x, z: billObj.z }, isSecondary: true, isPortalPrimary: true };
+        }
+      } else {
+        forced = { x: billObj.x, z: billObj.z, label: `bill (fuse ${Math.round(fp.urgency * 100)}%)` };
+      }
     } else if (wantExploreForBill && bossIdx < 0 && !bossWindowNow && !capturing) {
       let exBest = nextSector;
       if (!exBest && state.exploredCells) { state.exploredCells.clear(); exBest = findNextSector(); }
@@ -1057,6 +1179,10 @@
         state.exploredAllStage = -1;
         state.exploredCells = new Set();
         state.exploredSeen = new Set();
+        state.runTempo = { tier: 'steady', score: 0, fleeAt: [] };
+        state.stageMemory = { stage: -1, berries: [], magnets: [], route: [] };
+        state.activeGoldTarget = 0;
+        state.autoPivotedIds = new Set();
         state.runStarterSpecies = String(run.player?.starter || run.player?.baseSpecies || run.player?.species || run.player?.name || run.player?.id || '');
         state.lastGuideSpecies = '';
         try { state.syncActiveBuildItems?.(state.runStarterSpecies, true); } catch {}

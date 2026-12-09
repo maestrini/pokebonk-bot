@@ -6,8 +6,8 @@
     ['Interactables', [['useMisc', 'Magnemite / Berries / Rocks / Altars'], ['risky', 'Cursed Altar / Ball / Rhydon (risky)'], ['usePurpleAltars', 'Purple / Golden / Gengar altars'],
       ['useNpc', 'Shop / Ditto / Dojo / Bill etc.'], ['shopMultiBuy', 'Shop: buy multiple items'], ['fuseBeforeLeave', 'Fuse moves before leaving zone'], ['allowMissingNoSoftlock', 'Allow MissingNo. fusion if softlocked'], ['rifts', 'Rift automation (open & enter)'], ['saveIncense3', 'Save 3 incense for Fused Rifts'], ['bossAt3', 'Auto-summon stage boss'], ['portal', 'Enter portal when ready'], ['stayAtPortal', 'Stay at portal until low HP'], ['enterOvertime', 'Enter Overtime after Sanctuary']]],
     ['Combat', [['fight', 'Fight to level up (approach & orbit)'], ['autoUlt', 'Auto Ultimate (R) on crowds'], ['autoForm', 'Auto Mega / Max Form (F)'], ['ultDive', 'Dive into crowd for Ult, then retreat'], ['clearMob', 'Clear large crowds (orbit edge)'], ['hunt', 'Hunt: capture / shiny / treasure / elite / boss']]],
-    ['Survival', [['flee', 'Flee + seek heal at low HP']]],
-    ['Choices', [['autoPick', 'Auto-pick level-up cards', 'F9'], ['usePlan', 'Prioritize Build Plan cards/items'], ['inRunCriteriaDraft', 'Boost cards for active challenge criteria'], ['allowCurse', 'Allow Difficulty / Curse cards'], ['autoReroll', 'Reroll if all 3 cards are junk'], ['smartReroll', 'Smart reroll/banish (Plan & Fusion)'], ['autoBanish', 'Banish recurring junk cards'], ['autoItem', 'Auto-pick Poké Ball items'], ['autoBless', 'Auto-pick blessings'], ['autoModal', 'Auto-handle other modals']]],
+    ['Survival', [['flee', 'Flee + seek heal at low HP'], ['adaptiveTempo', 'Adaptive Run Tempo (seals/rifts/risk)']]],
+    ['Choices', [['autoPick', 'Auto-pick level-up cards', 'F9'], ['usePlan', 'Prioritize Build Plan cards/items'], ['inRunCriteriaDraft', 'Boost cards for active challenge criteria'], ['autoPivotChallenge', 'Auto-pivot when challenge met'], ['allowCurse', 'Allow Difficulty / Curse cards'], ['autoReroll', 'Reroll if all 3 cards are junk'], ['smartReroll', 'Smart reroll/banish (Plan & Fusion)'], ['autoBanish', 'Banish recurring junk cards'], ['autoItem', 'Auto-pick Poké Ball items'], ['autoBless', 'Auto-pick blessings'], ['autoModal', 'Auto-handle other modals']]],
     ['Farming', [['autoRestart', 'Auto-start next run', 'F10'], ['autoDifficulty', 'Auto-select highest difficulty'], ['watchdog', 'Watchdog: auto-restart if stuck'], ['restartOnCatch', 'Auto-restart after catching Pokémon']]],
   ];
   const KIND_EN = { candy: 'Rare Candy', chestkey: 'Chest Key', coin: 'Coin', xp: 'XP', heal: 'Heal', magnet: 'Magnet', bomb: 'Bomb', repel: 'Repel',
@@ -676,6 +676,36 @@
           };
 
           const focusedId = tgt?.focusedId || allItems[0]?.id || '';
+          // Closed-loop Challenge Gold Floor & Mid-Run Auto-Pivot:
+          //   1) Extract any unmet Gold threshold so Gold Reserve & Meowth Shop protect exact challenge gold until met!
+          //   2) Once the focused challenge flips to met:true mid-run, auto-pivot focus/drafting/pacing to the next unmet challenge!
+          if (inRun && run) {
+            let needGoldFloor = 0;
+            for (const it of allItems) {
+              const rx = `${it.reqText || ''} ${it.name || ''}`;
+              const gmM = /(\d[\d,]*)\s*(?:gold|coins?|₽)/i.exec(rx);
+              if (gmM && /gold|coin|hold|have|collect/i.test(rx) && !/spend/i.test(rx)) {
+                const needG = +gmM[1].replace(/,/g, '');
+                if (needG > 0 && Math.floor(run.gold || 0) < needG) needGoldFloor = Math.max(needGoldFloor, needG);
+              }
+            }
+            state.activeGoldTarget = needGoldFloor;
+            if (cfg.autoPivotChallenge !== false && state.focusInRunChallenge && allItems.length > 1) {
+              const focItem = allItems.find((x) => x.id === focusedId) || allItems[0];
+              const focLm = focItem ? liveMetric(focItem) : null;
+              if (focItem && focLm?.met && !state.autoPivotedIds?.has(focItem.id)) {
+                if (!state.autoPivotedIds) state.autoPivotedIds = new Set();
+                state.autoPivotedIds.add(focItem.id);
+                const nextUnmet = allItems.find((x) => x.id !== focItem.id && !state.autoPivotedIds.has(x.id) && !liveMetric(x)?.met);
+                if (nextUnmet) {
+                  log(`🎯 Auto-pivoted mid-run: ${focItem.name} met → focusing ${nextUnmet.name}`);
+                  state.focusInRunChallenge(nextUnmet, allItems);
+                }
+              }
+            }
+          } else {
+            state.activeGoldTarget = 0;
+          }
           const showAll = !!state.goalHudExpanded;
           const visibleItems = showAll ? filteredItems : filteredItems.slice(0, 3);
           const hiddenCount = Math.max(0, filteredItems.length - visibleItems.length);
@@ -917,7 +947,9 @@
           radarBox.classList.toggle('full', expFull);
           radarBox.title = `Visited ${expSeen} of ${expTotal} map sectors in Stage ${run.stage || 1}`;
           const rPctEl = $('pb-radar-pct');
-          if (rPctEl) rPctEl.textContent = `${expPct ?? 0}% (${expSeen}/${expTotal})`;
+          const tTier = cfg.adaptiveTempo !== false ? (state.runTempo?.tier || 'steady') : 'steady';
+          const tBadge = tTier === 'snowballing' ? '🔥 ' : tTier === 'struggling' ? '🛡 ' : '';
+          if (rPctEl) rPctEl.textContent = `${tBadge}${expPct ?? 0}% (${expSeen}/${expTotal})`;
           const rBarEl = $('pb-radar-bar');
           if (rBarEl) rBarEl.style.width = `${expPct ?? 0}%`;
           const rArr = $('pb-radar-arr');
@@ -979,11 +1011,25 @@
               if (run.capture && run.capture.index >= 0 && enR?.alive?.[run.capture.index]) {
                 dot(enR.x[run.capture.index], enR.z[run.capture.index], '#4ade80', 4.2, true);
               }
-              // Plot primary & secondary target paths
+              // Plot multi-hop Stage Memory route (e.g. You -> Magnet -> Bill -> Portal) or primary + secondary paths
               const pp = run.player.pos;
               const px = toX(pp.x), py = toY(pp.z);
               const pGoal = state.primaryPos || state.curTarget;
-              if (state.subPos) {
+              const route = state.stageMemory?.stage === run.stage && state.stageMemory.route?.length >= 2 ? state.stageMemory.route : null;
+              if (route) {
+                let lx = px, ly = py;
+                route.forEach((wp, idx) => {
+                  const wx = toX(wp.x), wy = toY(wp.z);
+                  ctx.save();
+                  ctx.strokeStyle = idx === 0 ? '#fbbf24' : 'rgba(56,189,248,0.75)';
+                  ctx.lineWidth = idx === 0 ? 1.5 : 1.2;
+                  if (idx === 0) ctx.setLineDash([3, 2]);
+                  ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(wx, wy); ctx.stroke();
+                  ctx.restore();
+                  if (idx < route.length - 1) dot(wp.x, wp.z, idx === 0 ? '#fbbf24' : '#38bdf8', 3.0, true);
+                  lx = wx; ly = wy;
+                });
+              } else if (state.subPos) {
                 const sx = toX(state.subPos.x), sy = toY(state.subPos.z);
                 ctx.save(); ctx.setLineDash([3, 2]); ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 1.4;
                 ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(sx, sy); ctx.stroke(); ctx.restore();

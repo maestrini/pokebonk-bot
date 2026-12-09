@@ -162,6 +162,10 @@
       if ((tags.includes('boss') || tags.includes('kills') || tags.includes('damage') || tags.includes('rift')) && (st.some((x) => DMG.has(x)) || /damage|attack\s*speed|projectile|area|pierce|cooldown/i.test(txt))) g += 1800;
       if (tags.includes('items') && (st.includes('gold') || st.includes('luck') || /luck|gold|shop|discount|reroll/i.test(txt))) g += 1800;
     }
+    // 4) Live Run Tempo feedback: when struggling, boost sustain/survival cards automatically
+    if (cfg.adaptiveTempo && state.runTempo?.tier === 'struggling' && (st.some((x) => LIVE.has(x)) || /heal|regen|armor|shield|max\s*hp|lifesteal|vida|armadura/i.test(txt))) {
+      g += 900;
+    }
     return g;
   }
 
@@ -434,7 +438,8 @@
       if (now - state.modalSeen < 700) return;                     // Wait for DOM to settle
       const opts = [...rcCard.querySelectorAll('.rc-opt')];
       if (opts.length > 1) {
-        const mode = cfg.riftAffixMode || 'smart';
+        const strugglingTempo = !!(cfg.adaptiveTempo && state.runTempo?.tier === 'struggling');
+        const mode = strugglingTempo ? 'safe' : (cfg.riftAffixMode || 'smart');
         const hpNow = state.run?.player?.maxHp ? (state.run.player.hp / state.run.player.maxHp) : 1;
         const gm = cfg.goalMode || 'auto';
         const tgtTags = cfg.leagueTarget?.tags || [];
@@ -540,7 +545,8 @@
     const modalHeadTxt = (m.textContent || '').slice(0, 600);
     if (/挑战封印|唤醒|seal|sello|awaken|despertar/i.test(modalHeadTxt)) {
       const sbtns = [...m.querySelectorAll('button')].filter(visible);
-      const wantSeals = Math.max(0, Math.min(3, Number.isFinite(+cfg.bossSeals) ? Math.round(+cfg.bossSeals) : 3));
+      const baseSeals = Math.max(0, Math.min(3, Number.isFinite(+cfg.bossSeals) ? Math.round(+cfg.bossSeals) : 3));
+      const wantSeals = (cfg.adaptiveTempo && state.runTempo?.tier === 'struggling' && baseSeals > 1) ? 1 : baseSeals;
       const numbered = [];
       let anySealBtn = null, noSeal = null, laterSeal = null;
       for (const b of sbtns) {
@@ -809,7 +815,15 @@
         const buys = ses?.shopBuys || 0;
         const ready = buys === 0 ? age > 1200 : (now - (ses.lastBuyAt || 0) > 850);
         if (ready) {
-          const shopCards = [...m.querySelectorAll('.price.ok')].map((p) => p.closest('button.card, .card')).filter((c) => c && visible(c) && !isCardMaxed(c));
+          const goldFloor = state.activeGoldTarget > 0 ? state.activeGoldTarget : 0;
+          const curGold = Math.floor(state.run?.gold || 0);
+          const parseCardPrice = (c) => {
+            const pm = /(\d[\d,]*)/.exec((c.querySelector('.price')?.textContent || ''));
+            return pm ? +pm[1].replace(/,/g, '') : 0;
+          };
+          const shopCards = [...m.querySelectorAll('.price.ok')]
+            .map((p) => p.closest('button.card, .card'))
+            .filter((c) => c && visible(c) && !isCardMaxed(c) && !(goldFloor > 0 && curGold - parseCardPrice(c) < goldFloor));
           const scored = shopCards.map((c) => ({ c, s: domCardScore(c, cfg.usePlan) })).filter((x) => x.s > -500).sort((a, b) => b.s - a.s);
           if (scored.length && buys < maxBuys) {
             const pick = scored[0].c;

@@ -1436,8 +1436,53 @@
       return { mon: avail, key: ak, matched, allCompatible: allCompat, bestMap, bestDiff, sharedCriteria: bestShared, buildInfo, bonusDust, clusterScore: Math.max(0, bestClusterScore), totalScore, needsShiny };
     }).sort((a, b) => (b.totalScore - a.totalScore) || (b.matched.length - a.matched.length) || (a.mon.name || '').localeCompare(b.mon.name || ''));
 
+    // Empirical Run History telemetry (from pbBot.runHistory.v1): real Dust/hr, avg survival duration, & early-death backoff
+    const histStats = (() => {
+      const byMon = new Map();
+      const byPair = new Map();
+      try {
+        const arr = JSON.parse(localStorage.getItem(RUN_HIST_KEY) || '[]');
+        if (Array.isArray(arr)) {
+          for (const h of arr) {
+            const mk = normId(h?.species || '');
+            if (!mk) continue;
+            const dur = Math.max(0, +h.durSec || 0);
+            const dust = Math.max(0, +h.dust || 0);
+            const dph = dur >= 30 ? (dust / dur) * 3600 : 0;
+            if (!byMon.has(mk)) byMon.set(mk, { runs: 0, totalDur: 0, totalDph: 0, earlyDeaths: 0 });
+            const ms = byMon.get(mk);
+            ms.runs++; ms.totalDur += dur; ms.totalDph += dph;
+            if (dur > 0 && dur < 180) ms.earlyDeaths++;
+            const pk = `${mk}|${normId(h?.map || '')}`;
+            if (!byPair.has(pk)) byPair.set(pk, []);
+            byPair.get(pk).push(dur);
+          }
+        }
+      } catch {}
+      const monBonus = (k) => {
+        const ms = byMon.get(k);
+        if (!ms || !ms.runs) return 0;
+        const avgDur = ms.totalDur / ms.runs;
+        const avgDph = ms.totalDph / ms.runs;
+        const earlyRate = ms.earlyDeaths / ms.runs;
+        return Math.round(Math.min(18, avgDph / 200) + Math.min(10, avgDur / 90) - earlyRate * 18);
+      };
+      const isWeakPair = (monName, mapName) => {
+        const mk = normId(monName || ''), mapK = normId(mapName || '');
+        if (!mk) return false;
+        const list = (mapK && byPair.get(`${mk}|${mapK}`)) || byPair.get(`${mk}|`) || null;
+        if (list && list.length >= 2) {
+          const recent = list.slice(0, 3);
+          if (recent.filter((d) => d > 0 && d < 180).length >= 2) return true;
+        }
+        const ms = byMon.get(mk);
+        return !!(ms && ms.runs >= 3 && (ms.earlyDeaths / ms.runs) >= 0.65);
+      };
+      return { byMon, monBonus, isWeakPair };
+    })();
+
     // Merge / group recommendations that advance the exact same challenge set, map, & difficulty equally!
-    const recRank = new Map(recommendations.map((r, i) => [r.key, i]));
+    // Equal Pokémon within each group are ordered by real Run History Dust/hr + survival + Build completeness.
     const eqRecGroups = new Map();
     const mergedRecommendations = [];
     for (const rec of recommendations) {
@@ -1455,6 +1500,22 @@
         }
       }
     }
+    for (const grp of mergedRecommendations) {
+      if (grp.equalRecs.length > 1) {
+        grp.equalRecs.sort((a, b) => {
+          const ha = histStats.monBonus(a.key), hb = histStats.monBonus(b.key);
+          const ba = a.buildInfo?.complete ? 12 : (a.buildInfo ? Math.round((a.buildInfo.pct || 0) / 15) : 0);
+          const bb = b.buildInfo?.complete ? 12 : (b.buildInfo ? Math.round((b.buildInfo.pct || 0) / 15) : 0);
+          return ((b.totalScore + hb + bb) - (a.totalScore + ha + ba)) || (a.mon.name || '').localeCompare(b.mon.name || '');
+        });
+        const topR = grp.equalRecs[0];
+        grp.mon = topR.mon;
+        grp.key = topR.key;
+        grp.buildInfo = topR.buildInfo;
+        grp.equalMons = grp.equalRecs.map((r) => r.mon.name);
+      }
+    }
+    const recRank = new Map(recommendations.map((r, i) => [r.key, i]));
     for (const rec of recommendations) {
       const mSig = rec.matched.map((x) => x.ch.key).sort().join(',');
       const eqKey = `${normId(rec.bestMap || '')}|${rec.bestDiff || ''}|${rec.clusterScore}|${mSig}`;
@@ -1471,7 +1532,10 @@
         if (f.pts > bestPts) { bestPts = f.pts; tied = [avail]; }
         else if (f.pts > 0 && f.pts === bestPts) tied.push(avail);
       }
-      tied.sort((a, b) => (recRank.get(normId(a.id || a.name)) ?? 9999) - (recRank.get(normId(b.id || b.name)) ?? 9999));
+      tied.sort((a, b) => {
+        const ka = normId(a.id || a.name), kb = normId(b.id || b.name);
+        return (histStats.monBonus(kb) - histStats.monBonus(ka)) || ((recRank.get(ka) ?? 9999) - (recRank.get(kb) ?? 9999));
+      });
       ch.bestMons = tied;
       ch.bestMon = tied[0] || null;
     }
@@ -1526,7 +1590,7 @@
     for (const m of allMons) { for (const h of (m.habitats || [])) addKnownMap(h); }
     const knownMaps = [...mapByKey.values()].sort((a, b) => a.localeCompare(b));
 
-    return { allMons, owned, unlockedCount, shinyCount, entries, byKey, doable, eligible, missingShinies, blocked, recommendations, mergedRecommendations, monFit, cross, catchMaps, shinyMaps, knownMaps, forcedMap, cIdx };
+    return { allMons, owned, unlockedCount, shinyCount, entries, byKey, doable, eligible, missingShinies, blocked, recommendations, mergedRecommendations, histStats, monFit, cross, catchMaps, shinyMaps, knownMaps, forcedMap, cIdx };
   }
 
   // Recursive dynamic roadmap builder for ANY user target (Unlock <Mon>, Shiny <Mon>, All League, All Shinies, or Custom)
