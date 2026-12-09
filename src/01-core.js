@@ -78,6 +78,9 @@
     autoRestart: false,   // Auto-start next run after run ends
     autoDifficulty: true, // Legacy toggle synced with runDifficulty
     runDifficulty: 'highest', // Auto-Run / Auto-Start difficulty: highest | normal | hard | nightmare | current
+    runMapMode: 'auto',   // Auto-Run / Auto-Start map mode: auto | random | cycle | specific | keep
+    runMapName: '',       // Specific map name when runMapMode === 'specific'
+    runMapCycleIdx: 0,    // Round-robin map index for runMapMode === 'cycle'
     restartDelay: 5,      // Seconds to wait before auto-restarting
     maxRuns: 0,           // Max auto-runs (0 = unlimited)
     collapsed: false,     // Whether panel is collapsed

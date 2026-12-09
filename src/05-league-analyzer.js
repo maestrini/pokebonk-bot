@@ -1337,25 +1337,30 @@
       }
     }
 
-    // Build best SINGLE-RUN compatible cluster per unlocked Pokémon (never mixing conflicting maps/difficulties!)
+    // Build best SINGLE-RUN compatible cluster per unlocked Pokémon (respecting forced specific map when cfg.runMapMode === 'specific'!)
+    const forcedMap = (cfg.runMapMode === 'specific' && cfg.runMapName) ? String(cfg.runMapName).trim() : '';
+    const forcedMapK = forcedMap ? normId(forcedMap) : '';
     const recommendations = owned.map((avail) => {
       const allCompat = [];
       for (const ch of doable) {
+        const chMapK = normId(ch.p.reqMap || '');
+        if (forcedMapK && chMapK && chMapK !== forcedMapK) continue; // Skip challenges requiring a different map when user locked a specific map
         const fit = monFit(avail, ch);
         if (fit.pts > 0) {
-          const baseScore = fit.pts + ch.chainValue * 6 + (ch.mon.max > 0 ? Math.round((ch.mon.cur / ch.mon.max) * 15) : 0);
+          const mapBonus = (forcedMapK && chMapK === forcedMapK) ? 25 : 0;
+          const baseScore = fit.pts + mapBonus + ch.chainValue * 6 + (ch.mon.max > 0 ? Math.round((ch.mon.cur / ch.mon.max) * 15) : 0);
           allCompat.push({ ch, pts: baseScore, reasons: fit.reasons });
         }
       }
       allCompat.sort((a, b) => b.pts - a.pts);
 
       // Evaluate compatible single-run clusters seeded by each distinct (map, diff) constraint present in allCompat
-      const constraints = [{ map: '', diff: '' }];
-      const seenCon = new Set(['|']);
+      const constraints = forcedMap ? [{ map: forcedMap, diff: '' }] : [{ map: '', diff: '' }];
+      const seenCon = new Set([`${forcedMapK}|`]);
       for (const it of allCompat) {
-        const mk = normId(it.ch.p.reqMap || ''), dk = it.ch.p.reqDiff || '';
+        const mk = forcedMapK || normId(it.ch.p.reqMap || ''), dk = it.ch.p.reqDiff || '';
         const ck = `${mk}|${dk}`;
-        if (!seenCon.has(ck)) { seenCon.add(ck); constraints.push({ map: it.ch.p.reqMap || '', diff: dk }); }
+        if (!seenCon.has(ck)) { seenCon.add(ck); constraints.push({ map: forcedMap || it.ch.p.reqMap || '', diff: dk }); }
       }
       let bestCluster = [];
       let bestClusterScore = -1;
@@ -1450,7 +1455,13 @@
         catchMapGroups.get(hk).mons.push(ch);
       }
     }
-    const catchMaps = [...catchMapGroups.values()].sort((a, b) => (b.mons.length - a.mons.length) || a.map.localeCompare(b.map));
+    const catchMaps = [...catchMapGroups.values()].sort((a, b) => {
+      if (forcedMapK) {
+        const am = normId(a.map) === forcedMapK ? 1 : 0, bm = normId(b.map) === forcedMapK ? 1 : 0;
+        if (am !== bm) return bm - am;
+      }
+      return (b.mons.length - a.mons.length) || a.map.localeCompare(b.map);
+    });
 
     // Group Missing-Shiny Pokémon by Habitat Map ("WHERE ITS LINE LIVES") so All Shinies routes to highest-yield shiny maps!
     const shinyMapGroups = new Map();
@@ -1464,9 +1475,27 @@
         if (m.unlocked) grp.unlockedCount++;
       }
     }
-    const shinyMaps = [...shinyMapGroups.values()].sort((a, b) => (b.mons.length - a.mons.length) || (b.unlockedCount - a.unlockedCount) || a.map.localeCompare(b.map));
+    const shinyMaps = [...shinyMapGroups.values()].sort((a, b) => {
+      if (forcedMapK) {
+        const am = normId(a.map) === forcedMapK ? 1 : 0, bm = normId(b.map) === forcedMapK ? 1 : 0;
+        if (am !== bm) return bm - am;
+      }
+      return (b.mons.length - a.mons.length) || (b.unlockedCount - a.unlockedCount) || a.map.localeCompare(b.map);
+    });
 
-    return { allMons, owned, unlockedCount, shinyCount, entries, byKey, doable, eligible, missingShinies, blocked, recommendations, monFit, cross, catchMaps, shinyMaps, cIdx };
+    // Dynamically discovered map list (from League habitats, cache.meta.maps, and Classic pre-match DOM cards)
+    const mapByKey = new Map();
+    const addKnownMap = (nm) => {
+      const clean = String(nm || '').replace(/\s+/g, ' ').trim();
+      const k = normId(clean);
+      if (k && k.length >= 3 && !mapByKey.has(k)) mapByKey.set(k, clean);
+    };
+    for (const nm of (cache.meta?.maps || [])) addKnownMap(nm);
+    for (const nm of (state.discoveredMaps || [])) addKnownMap(nm);
+    for (const m of allMons) { for (const h of (m.habitats || [])) addKnownMap(h); }
+    const knownMaps = [...mapByKey.values()].sort((a, b) => a.localeCompare(b));
+
+    return { allMons, owned, unlockedCount, shinyCount, entries, byKey, doable, eligible, missingShinies, blocked, recommendations, monFit, cross, catchMaps, shinyMaps, knownMaps, forcedMap, cIdx };
   }
 
   // Recursive dynamic roadmap builder for ANY user target (Unlock <Mon>, Shiny <Mon>, All League, All Shinies, or Custom)

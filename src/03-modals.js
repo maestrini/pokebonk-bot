@@ -1042,16 +1042,59 @@
             log('Auto-start: Classic mode');
             return true;
           } },
-          // 3) Optional Map / Region selection if suggested by League / Dust planner
+          // 3) Map / Region selection: respects cfg.runMapMode (auto | random | cycle | specific | keep) + dynamically harvests unlocked map names
           { action: () => {
-            if (!plan?.map) return false;
-            const wantMap = normId(plan.map);
-            if (!wantMap) return false;
             const maps = [...document.querySelectorAll('.rg-card, .map-card, .biome-card, [class*="region"] [class*="card"]')].filter((m) => isVis(m) && !m.classList.contains('locked'));
-            const match = maps.find((m) => normId(m.innerText || m.dataset?.id || '').includes(wantMap));
-            if (!match || match.classList.contains('on') || match.classList.contains('active') || match.classList.contains('selected')) return false;
-            match.click();
-            log('Auto-Run: selected map ' + plan.map);
+            if (!maps.length) return false;
+            const getMapLabel = (m) => {
+              const h = m.querySelector('h1, h2, h3, h4, .name, .title, [class*="name" i], [class*="title" i]');
+              const raw = (h?.innerText || (m.innerText || '').split(/\n/)[0] || m.dataset?.name || m.dataset?.id || '').replace(/\s+/g, ' ').trim();
+              return raw.replace(/^(?:stage|zone|map)\s*\d+\s*[:·-]?\s*/i, '').trim();
+            };
+            const mapList = maps.map((el) => ({ el, name: getMapLabel(el), key: normId(getMapLabel(el) || el.dataset?.id || '') })).filter((x) => x.name && x.key);
+            if (mapList.length) {
+              const names = mapList.map((x) => x.name);
+              state.discoveredMaps = names;
+              try { state.registerDiscoveredMaps?.(names); } catch {}
+            }
+            const isMapActive = (el) => el.classList.contains('on') || el.classList.contains('active') || el.classList.contains('selected');
+            const activeMap = mapList.find((x) => isMapActive(x.el));
+            if (activeMap && !state.actualRunMap) state.actualRunMap = activeMap.name;
+            if (state.autoPickedMap) return false;
+            const mode = cfg.runMapMode || 'auto';
+            if (mode === 'keep') {
+              state.autoPickedMap = activeMap?.name || 'keep';
+              state.actualRunMap = activeMap?.name || '';
+              return false;
+            }
+            let chosen = null;
+            if (mode === 'specific' && cfg.runMapName) {
+              const wantK = normId(cfg.runMapName);
+              chosen = mapList.find((x) => x.key === wantK || x.key.includes(wantK) || wantK.includes(x.key)) || null;
+            } else if (mode === 'random' && mapList.length) {
+              const lastK = normId(state.lastPlayedMap || '');
+              const pool = (mapList.length >= 2 && lastK) ? mapList.filter((x) => x.key !== lastK) : mapList;
+              chosen = pool[Math.floor(Math.random() * pool.length)] || mapList[0];
+            } else if (mode === 'cycle' && mapList.length) {
+              const idx = Math.max(0, Math.floor(cfg.runMapCycleIdx || 0)) % mapList.length;
+              chosen = mapList[idx];
+              cfg.runMapCycleIdx = (idx + 1) % mapList.length;
+              save();
+            } else if (mode === 'auto' && plan?.map) {
+              const wantK = normId(plan.map);
+              chosen = mapList.find((x) => x.key === wantK || x.key.includes(wantK) || wantK.includes(x.key)) || null;
+            }
+            if (!chosen) {
+              state.autoPickedMap = activeMap?.name || 'default';
+              state.actualRunMap = activeMap?.name || '';
+              return false;
+            }
+            state.autoPickedMap = chosen.name;
+            state.actualRunMap = chosen.name;
+            state.lastPlayedMap = chosen.name;
+            if (isMapActive(chosen.el)) return false;
+            chosen.el.click();
+            log(`Auto-Run: selected map ${chosen.name} (${mode})`);
             return true;
           } },
           // 4) Difficulty selection: respects user-selected cfg.runDifficulty (highest | normal | hard | nightmare | current) and challenge-required plan.diff
@@ -1220,6 +1263,7 @@
           state.autoPlanRecomputed = false;
           state.autoPickedStarter = null;
           state.autoPickedPlan = null;
+          state.autoPickedMap = null;
           state.postRunClaimPending = !!(cfg.autoPlan && cfg.autoClaimAch);
           state.postRunLabPending = !!(cfg.autoPlan && cfg.autoLab);
           state.postRunLabBuys = 0;

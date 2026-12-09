@@ -285,6 +285,8 @@
     const mutedSet = new Set(Array.isArray(cfg.mutedAchs) ? cfg.mutedAchs : []);
     const skipOneRun = !!cfg.dustSkipOneRun;
     const strat = cfg.dustStrategy || 'value';
+    const forcedMap = (cfg.runMapMode === 'specific' && cfg.runMapName) ? String(cfg.runMapName).trim() : '';
+    const forcedMapK = forcedMap ? normId(forcedMap) : '';
 
     const achCIdx = leagueData?.cIdx || buildChallengeIndex(leagueData?.allMons || []);
     const items = all.map((a) => {
@@ -296,7 +298,9 @@
       const status = a.claimed ? 'claimed' : (a.claimable || (a.done && !a.claimed)) ? 'claimable' : missingPartners.length ? 'blocked' : 'doable';
       const muted = mutedSet.has(key);
       const baseDust = a.dust || 100;
-      const valueScore = Math.round(baseDust * (1 + pct * 1.6) * (status === 'blocked' ? 0.15 : 1) + (p.oneRun ? 0 : 15));
+      const achMapK = normId(p.reqMap || '');
+      const mapAdj = forcedMapK ? (achMapK === forcedMapK ? 260 : (achMapK ? -900 : 0)) : 0;
+      const valueScore = Math.round(baseDust * (1 + pct * 1.6) * (status === 'blocked' ? 0.15 : 1) + (p.oneRun ? 0 : 15) + mapAdj);
       let bestMon = null, bestPts = 0;
       for (const avail of (leagueData?.owned || [])) {
         const f = leagueData.monFit(avail, { p, mon: fakeMon });
@@ -308,7 +312,7 @@
     const claimable = items.filter((x) => x.status === 'claimable').sort((a, b) => (b.ach.dust || 0) - (a.ach.dust || 0));
     const mutedItems = items.filter((x) => x.muted && x.status !== 'claimed').sort((a, b) => (b.ach.dust || 0) - (a.ach.dust || 0));
     const incomplete = items.filter((x) => !x.muted && (x.status === 'doable' || x.status === 'blocked'));
-    const rawDoable = items.filter((x) => !x.muted && x.status === 'doable' && !(skipOneRun && x.p.oneRun));
+    const rawDoable = items.filter((x) => !x.muted && x.status === 'doable' && !(skipOneRun && x.p.oneRun) && !(forcedMapK && x.p.reqMap && normId(x.p.reqMap) !== forcedMapK));
 
     const byValue = [...rawDoable].sort((a, b) => (b.valueScore - a.valueScore) || ((b.ach.dust || 0) - (a.ach.dust || 0)));
     const byDust = [...rawDoable].sort((a, b) => ((b.ach.dust || 0) - (a.ach.dust || 0)) || (b.pct - a.pct));
@@ -323,12 +327,12 @@
         if (f.pts > 0) allCompat.push({ it, pts: f.pts + it.valueScore });
       }
       allCompat.sort((a, b) => b.pts - a.pts);
-      const cons = [{ map: '', diff: '' }];
-      const seenC = new Set(['|']);
+      const cons = forcedMap ? [{ map: forcedMap, diff: '' }] : [{ map: '', diff: '' }];
+      const seenC = new Set([`${forcedMapK}|`]);
       for (const x of allCompat) {
-        const mk = normId(x.it.p.reqMap || ''), dk = x.it.p.reqDiff || '';
+        const mk = forcedMapK || normId(x.it.p.reqMap || ''), dk = x.it.p.reqDiff || '';
         const ck = `${mk}|${dk}`;
-        if (!seenC.has(ck)) { seenC.add(ck); cons.push({ map: x.it.p.reqMap || '', diff: dk }); }
+        if (!seenC.has(ck)) { seenC.add(ck); cons.push({ map: forcedMap || x.it.p.reqMap || '', diff: dk }); }
       }
       let bestPool = allCompat, bestDust = 0, bestVal = -1, bestMap = '', bestDiff = '', bestShared = [];
       for (const con of cons) {

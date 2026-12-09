@@ -78,6 +78,9 @@
     autoRestart: false,   // Auto-start next run after run ends
     autoDifficulty: true, // Legacy toggle synced with runDifficulty
     runDifficulty: 'highest', // Auto-Run / Auto-Start difficulty: highest | normal | hard | nightmare | current
+    runMapMode: 'auto',   // Auto-Run / Auto-Start map mode: auto | random | cycle | specific | keep
+    runMapName: '',       // Specific map name when runMapMode === 'specific'
+    runMapCycleIdx: 0,    // Round-robin map index for runMapMode === 'cycle'
     restartDelay: 5,      // Seconds to wait before auto-restarting
     maxRuns: 0,           // Max auto-runs (0 = unlimited)
     collapsed: false,     // Whether panel is collapsed
@@ -822,6 +825,8 @@
         state.portalEscape = false;
         state.autoPlanRecomputed = false;
         state.autoPickedStarter = null;
+        state.autoPickedPlan = null;
+        state.autoPickedMap = null;
         state.postRunClaimPending = false;
         state.postRunLabPending = false;
         state.postRunPhase = null;
@@ -2102,16 +2107,59 @@
             log('Auto-start: Classic mode');
             return true;
           } },
-          // 3) Optional Map / Region selection if suggested by League / Dust planner
+          // 3) Map / Region selection: respects cfg.runMapMode (auto | random | cycle | specific | keep) + dynamically harvests unlocked map names
           { action: () => {
-            if (!plan?.map) return false;
-            const wantMap = normId(plan.map);
-            if (!wantMap) return false;
             const maps = [...document.querySelectorAll('.rg-card, .map-card, .biome-card, [class*="region"] [class*="card"]')].filter((m) => isVis(m) && !m.classList.contains('locked'));
-            const match = maps.find((m) => normId(m.innerText || m.dataset?.id || '').includes(wantMap));
-            if (!match || match.classList.contains('on') || match.classList.contains('active') || match.classList.contains('selected')) return false;
-            match.click();
-            log('Auto-Run: selected map ' + plan.map);
+            if (!maps.length) return false;
+            const getMapLabel = (m) => {
+              const h = m.querySelector('h1, h2, h3, h4, .name, .title, [class*="name" i], [class*="title" i]');
+              const raw = (h?.innerText || (m.innerText || '').split(/\n/)[0] || m.dataset?.name || m.dataset?.id || '').replace(/\s+/g, ' ').trim();
+              return raw.replace(/^(?:stage|zone|map)\s*\d+\s*[:·-]?\s*/i, '').trim();
+            };
+            const mapList = maps.map((el) => ({ el, name: getMapLabel(el), key: normId(getMapLabel(el) || el.dataset?.id || '') })).filter((x) => x.name && x.key);
+            if (mapList.length) {
+              const names = mapList.map((x) => x.name);
+              state.discoveredMaps = names;
+              try { state.registerDiscoveredMaps?.(names); } catch {}
+            }
+            const isMapActive = (el) => el.classList.contains('on') || el.classList.contains('active') || el.classList.contains('selected');
+            const activeMap = mapList.find((x) => isMapActive(x.el));
+            if (activeMap && !state.actualRunMap) state.actualRunMap = activeMap.name;
+            if (state.autoPickedMap) return false;
+            const mode = cfg.runMapMode || 'auto';
+            if (mode === 'keep') {
+              state.autoPickedMap = activeMap?.name || 'keep';
+              state.actualRunMap = activeMap?.name || '';
+              return false;
+            }
+            let chosen = null;
+            if (mode === 'specific' && cfg.runMapName) {
+              const wantK = normId(cfg.runMapName);
+              chosen = mapList.find((x) => x.key === wantK || x.key.includes(wantK) || wantK.includes(x.key)) || null;
+            } else if (mode === 'random' && mapList.length) {
+              const lastK = normId(state.lastPlayedMap || '');
+              const pool = (mapList.length >= 2 && lastK) ? mapList.filter((x) => x.key !== lastK) : mapList;
+              chosen = pool[Math.floor(Math.random() * pool.length)] || mapList[0];
+            } else if (mode === 'cycle' && mapList.length) {
+              const idx = Math.max(0, Math.floor(cfg.runMapCycleIdx || 0)) % mapList.length;
+              chosen = mapList[idx];
+              cfg.runMapCycleIdx = (idx + 1) % mapList.length;
+              save();
+            } else if (mode === 'auto' && plan?.map) {
+              const wantK = normId(plan.map);
+              chosen = mapList.find((x) => x.key === wantK || x.key.includes(wantK) || wantK.includes(x.key)) || null;
+            }
+            if (!chosen) {
+              state.autoPickedMap = activeMap?.name || 'default';
+              state.actualRunMap = activeMap?.name || '';
+              return false;
+            }
+            state.autoPickedMap = chosen.name;
+            state.actualRunMap = chosen.name;
+            state.lastPlayedMap = chosen.name;
+            if (isMapActive(chosen.el)) return false;
+            chosen.el.click();
+            log(`Auto-Run: selected map ${chosen.name} (${mode})`);
             return true;
           } },
           // 4) Difficulty selection: respects user-selected cfg.runDifficulty (highest | normal | hard | nightmare | current) and challenge-required plan.diff
@@ -2280,6 +2328,7 @@
           state.autoPlanRecomputed = false;
           state.autoPickedStarter = null;
           state.autoPickedPlan = null;
+          state.autoPickedMap = null;
           state.postRunClaimPending = !!(cfg.autoPlan && cfg.autoClaimAch);
           state.postRunLabPending = !!(cfg.autoPlan && cfg.autoLab);
           state.postRunLabBuys = 0;
@@ -2482,6 +2531,10 @@
             <option value="highest">Highest (Auto)</option><option value="normal">Normal</option>
             <option value="hard">Hard</option><option value="nightmare">Nightmare</option>
             <option value="current">Keep current</option></select></label>
+          <label class="row">Run map <select id="pb-rmap">
+            <option value="auto">Auto (Optimal)</option><option value="random">Random</option>
+            <option value="cycle">Cycle all</option><option value="specific">Specific (Planner)</option>
+            <option value="keep">Keep current</option></select></label>
           <label class="row">Next run delay (sec) <input type="number" id="pb-delay" min="0" max="60"></label>
           <label class="row">Max runs (0 = unlimited) <input type="number" id="pb-max" min="0" max="999"></label>
         </div></div>
@@ -2567,7 +2620,7 @@
       chips[def.key] = c;
       $('pb-prio').appendChild(c);
     }
-    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo'), rdiffSel = $('pb-rdiff');
+    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo'), rdiffSel = $('pb-rdiff'), rmapSel = $('pb-rmap');
     jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
     seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); save(); sync(); }; // Update boss seal count
     bmin.onchange = () => { cfg.bossAtMin = Math.max(1, Math.min(10, Math.round(+bmin.value))); save(); sync(); };   // Update boss summon time
@@ -2582,6 +2635,16 @@
       save(); sync();
       try { document.querySelectorAll('#pbl-rdiff .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.d === cfg.runDifficulty)); } catch {}
     };
+    rmapSel.onchange = () => {
+      cfg.runMapMode = rmapSel.value;
+      state.autoPickedMap = null;
+      save(); sync();
+      try {
+        document.querySelectorAll('#pbl-rmap .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.m === cfg.runMapMode));
+        const ml = document.getElementById('pbl-rmap-list');
+        if (ml) ml.classList.toggle('show', cfg.runMapMode === 'specific');
+      } catch {}
+    };
     const ult = $('pb-ult');
     ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // Ult enemy threshold
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
@@ -2593,7 +2656,7 @@
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
-      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); ult.value = cfg.ultMin;
+      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';
@@ -2709,7 +2772,9 @@
           const goalLabel = ap?.goalLabel || tgt?.goalLabel || snap?.goalLabel || tgt?.name || ap?.title || 'Active Goal';
           const goalPct = ap?.goalPct ?? tgt?.goalPct ?? snap?.goalPct ?? null;
           const partner = ap?.partner || tgt?.partner || snap?.partner || '';
-          const map = ap?.map || tgt?.map || snap?.map || '';
+          const mapMode = cfg.runMapMode || 'auto';
+          const map = state.actualRunMap || (mapMode === 'specific' ? cfg.runMapName : '') || ap?.map || tgt?.map || snap?.map || '';
+          const mapSuffix = mapMode === 'random' ? ' (Rand)' : mapMode === 'cycle' ? ' (Cycle)' : mapMode === 'specific' ? ' (Pick)' : '';
           const diff = ap?.diff || tgt?.diff || snap?.diff || (cfg.runDifficulty && cfg.runDifficulty !== 'current' ? cfg.runDifficulty : '');
           const planNm = ap?.buildPlanName || '';
           const wanted = ap?.wantedMon || tgt?.wantedMon || '';
@@ -2722,7 +2787,8 @@
           if (partner && !/any.*partner/i.test(partner)) {
             chips.push(`<span class="gh-chip ${partMatch ? 'ok' : (inRun && curSpK ? 'warn' : '')}">${partMatch ? '✓ ' : ''}Play: ${escH(partner)}</span>`);
           }
-          if (map) chips.push(`<span class="gh-chip">🗺 ${escH(map)}</span>`);
+          if (map) chips.push(`<span class="gh-chip">🗺 ${escH(map)}${escH(mapSuffix)}</span>`);
+          else if (mapMode === 'random' || mapMode === 'cycle') chips.push(`<span class="gh-chip">🗺 ${mapMode === 'random' ? 'Random Map' : 'Cycle Maps'}</span>`);
           if (diff) chips.push(`<span class="gh-chip">⚔ ${escH(diff === 'highest' ? 'Highest' : diff)}</span>`);
           if (planNm) chips.push(`<span class="gh-chip">🔧 ${escH(planNm)}</span>`);
           if (wanted) chips.push(`<span class="gh-chip">🏷 ${escH(wanted)}</span>`);
@@ -4416,25 +4482,30 @@
       }
     }
 
-    // Build best SINGLE-RUN compatible cluster per unlocked Pokémon (never mixing conflicting maps/difficulties!)
+    // Build best SINGLE-RUN compatible cluster per unlocked Pokémon (respecting forced specific map when cfg.runMapMode === 'specific'!)
+    const forcedMap = (cfg.runMapMode === 'specific' && cfg.runMapName) ? String(cfg.runMapName).trim() : '';
+    const forcedMapK = forcedMap ? normId(forcedMap) : '';
     const recommendations = owned.map((avail) => {
       const allCompat = [];
       for (const ch of doable) {
+        const chMapK = normId(ch.p.reqMap || '');
+        if (forcedMapK && chMapK && chMapK !== forcedMapK) continue; // Skip challenges requiring a different map when user locked a specific map
         const fit = monFit(avail, ch);
         if (fit.pts > 0) {
-          const baseScore = fit.pts + ch.chainValue * 6 + (ch.mon.max > 0 ? Math.round((ch.mon.cur / ch.mon.max) * 15) : 0);
+          const mapBonus = (forcedMapK && chMapK === forcedMapK) ? 25 : 0;
+          const baseScore = fit.pts + mapBonus + ch.chainValue * 6 + (ch.mon.max > 0 ? Math.round((ch.mon.cur / ch.mon.max) * 15) : 0);
           allCompat.push({ ch, pts: baseScore, reasons: fit.reasons });
         }
       }
       allCompat.sort((a, b) => b.pts - a.pts);
 
       // Evaluate compatible single-run clusters seeded by each distinct (map, diff) constraint present in allCompat
-      const constraints = [{ map: '', diff: '' }];
-      const seenCon = new Set(['|']);
+      const constraints = forcedMap ? [{ map: forcedMap, diff: '' }] : [{ map: '', diff: '' }];
+      const seenCon = new Set([`${forcedMapK}|`]);
       for (const it of allCompat) {
-        const mk = normId(it.ch.p.reqMap || ''), dk = it.ch.p.reqDiff || '';
+        const mk = forcedMapK || normId(it.ch.p.reqMap || ''), dk = it.ch.p.reqDiff || '';
         const ck = `${mk}|${dk}`;
-        if (!seenCon.has(ck)) { seenCon.add(ck); constraints.push({ map: it.ch.p.reqMap || '', diff: dk }); }
+        if (!seenCon.has(ck)) { seenCon.add(ck); constraints.push({ map: forcedMap || it.ch.p.reqMap || '', diff: dk }); }
       }
       let bestCluster = [];
       let bestClusterScore = -1;
@@ -4529,7 +4600,13 @@
         catchMapGroups.get(hk).mons.push(ch);
       }
     }
-    const catchMaps = [...catchMapGroups.values()].sort((a, b) => (b.mons.length - a.mons.length) || a.map.localeCompare(b.map));
+    const catchMaps = [...catchMapGroups.values()].sort((a, b) => {
+      if (forcedMapK) {
+        const am = normId(a.map) === forcedMapK ? 1 : 0, bm = normId(b.map) === forcedMapK ? 1 : 0;
+        if (am !== bm) return bm - am;
+      }
+      return (b.mons.length - a.mons.length) || a.map.localeCompare(b.map);
+    });
 
     // Group Missing-Shiny Pokémon by Habitat Map ("WHERE ITS LINE LIVES") so All Shinies routes to highest-yield shiny maps!
     const shinyMapGroups = new Map();
@@ -4543,9 +4620,27 @@
         if (m.unlocked) grp.unlockedCount++;
       }
     }
-    const shinyMaps = [...shinyMapGroups.values()].sort((a, b) => (b.mons.length - a.mons.length) || (b.unlockedCount - a.unlockedCount) || a.map.localeCompare(b.map));
+    const shinyMaps = [...shinyMapGroups.values()].sort((a, b) => {
+      if (forcedMapK) {
+        const am = normId(a.map) === forcedMapK ? 1 : 0, bm = normId(b.map) === forcedMapK ? 1 : 0;
+        if (am !== bm) return bm - am;
+      }
+      return (b.mons.length - a.mons.length) || (b.unlockedCount - a.unlockedCount) || a.map.localeCompare(b.map);
+    });
 
-    return { allMons, owned, unlockedCount, shinyCount, entries, byKey, doable, eligible, missingShinies, blocked, recommendations, monFit, cross, catchMaps, shinyMaps, cIdx };
+    // Dynamically discovered map list (from League habitats, cache.meta.maps, and Classic pre-match DOM cards)
+    const mapByKey = new Map();
+    const addKnownMap = (nm) => {
+      const clean = String(nm || '').replace(/\s+/g, ' ').trim();
+      const k = normId(clean);
+      if (k && k.length >= 3 && !mapByKey.has(k)) mapByKey.set(k, clean);
+    };
+    for (const nm of (cache.meta?.maps || [])) addKnownMap(nm);
+    for (const nm of (state.discoveredMaps || [])) addKnownMap(nm);
+    for (const m of allMons) { for (const h of (m.habitats || [])) addKnownMap(h); }
+    const knownMaps = [...mapByKey.values()].sort((a, b) => a.localeCompare(b));
+
+    return { allMons, owned, unlockedCount, shinyCount, entries, byKey, doable, eligible, missingShinies, blocked, recommendations, monFit, cross, catchMaps, shinyMaps, knownMaps, forcedMap, cIdx };
   }
 
   // Recursive dynamic roadmap builder for ANY user target (Unlock <Mon>, Shiny <Mon>, All League, All Shinies, or Custom)
@@ -5208,6 +5303,8 @@
     const mutedSet = new Set(Array.isArray(cfg.mutedAchs) ? cfg.mutedAchs : []);
     const skipOneRun = !!cfg.dustSkipOneRun;
     const strat = cfg.dustStrategy || 'value';
+    const forcedMap = (cfg.runMapMode === 'specific' && cfg.runMapName) ? String(cfg.runMapName).trim() : '';
+    const forcedMapK = forcedMap ? normId(forcedMap) : '';
 
     const achCIdx = leagueData?.cIdx || buildChallengeIndex(leagueData?.allMons || []);
     const items = all.map((a) => {
@@ -5219,7 +5316,9 @@
       const status = a.claimed ? 'claimed' : (a.claimable || (a.done && !a.claimed)) ? 'claimable' : missingPartners.length ? 'blocked' : 'doable';
       const muted = mutedSet.has(key);
       const baseDust = a.dust || 100;
-      const valueScore = Math.round(baseDust * (1 + pct * 1.6) * (status === 'blocked' ? 0.15 : 1) + (p.oneRun ? 0 : 15));
+      const achMapK = normId(p.reqMap || '');
+      const mapAdj = forcedMapK ? (achMapK === forcedMapK ? 260 : (achMapK ? -900 : 0)) : 0;
+      const valueScore = Math.round(baseDust * (1 + pct * 1.6) * (status === 'blocked' ? 0.15 : 1) + (p.oneRun ? 0 : 15) + mapAdj);
       let bestMon = null, bestPts = 0;
       for (const avail of (leagueData?.owned || [])) {
         const f = leagueData.monFit(avail, { p, mon: fakeMon });
@@ -5231,7 +5330,7 @@
     const claimable = items.filter((x) => x.status === 'claimable').sort((a, b) => (b.ach.dust || 0) - (a.ach.dust || 0));
     const mutedItems = items.filter((x) => x.muted && x.status !== 'claimed').sort((a, b) => (b.ach.dust || 0) - (a.ach.dust || 0));
     const incomplete = items.filter((x) => !x.muted && (x.status === 'doable' || x.status === 'blocked'));
-    const rawDoable = items.filter((x) => !x.muted && x.status === 'doable' && !(skipOneRun && x.p.oneRun));
+    const rawDoable = items.filter((x) => !x.muted && x.status === 'doable' && !(skipOneRun && x.p.oneRun) && !(forcedMapK && x.p.reqMap && normId(x.p.reqMap) !== forcedMapK));
 
     const byValue = [...rawDoable].sort((a, b) => (b.valueScore - a.valueScore) || ((b.ach.dust || 0) - (a.ach.dust || 0)));
     const byDust = [...rawDoable].sort((a, b) => ((b.ach.dust || 0) - (a.ach.dust || 0)) || (b.pct - a.pct));
@@ -5246,12 +5345,12 @@
         if (f.pts > 0) allCompat.push({ it, pts: f.pts + it.valueScore });
       }
       allCompat.sort((a, b) => b.pts - a.pts);
-      const cons = [{ map: '', diff: '' }];
-      const seenC = new Set(['|']);
+      const cons = forcedMap ? [{ map: forcedMap, diff: '' }] : [{ map: '', diff: '' }];
+      const seenC = new Set([`${forcedMapK}|`]);
       for (const x of allCompat) {
-        const mk = normId(x.it.p.reqMap || ''), dk = x.it.p.reqDiff || '';
+        const mk = forcedMapK || normId(x.it.p.reqMap || ''), dk = x.it.p.reqDiff || '';
         const ck = `${mk}|${dk}`;
-        if (!seenC.has(ck)) { seenC.add(ck); cons.push({ map: x.it.p.reqMap || '', diff: dk }); }
+        if (!seenC.has(ck)) { seenC.add(ck); cons.push({ map: forcedMap || x.it.p.reqMap || '', diff: dk }); }
       }
       let bestPool = allCompat, bestDust = 0, bestVal = -1, bestMap = '', bestDiff = '', bestShared = [];
       for (const con of cons) {
@@ -7088,6 +7187,12 @@
         #pb-league .ldiff-btn.on[data-d="hard"]{background:#c27803;box-shadow:0 1px 4px rgba(194,120,3,.35)}
         #pb-league .ldiff-btn.on[data-d="nightmare"]{background:#a8324c;box-shadow:0 1px 4px rgba(168,50,76,.35)}
         #pb-league .ldiff-btn.on[data-d="current"]{background:#4a5268;box-shadow:none}
+        #pb-league .ldiff-btn.on[data-m="random"]{background:#7c4dff;box-shadow:0 1px 4px rgba(124,77,255,.35)}
+        #pb-league .ldiff-btn.on[data-m="cycle"]{background:#0d9488;box-shadow:0 1px 4px rgba(13,148,136,.35)}
+        #pb-league .ldiff-btn.on[data-m="specific"]{background:#2a8a52;box-shadow:0 1px 4px rgba(42,138,82,.35)}
+        #pb-league .ldiff-btn.on[data-m="keep"]{background:#4a5268;box-shadow:none}
+        #pb-league .lmap-pick{display:none;flex-wrap:wrap;gap:3px;padding:4px 5px;border-radius:6px;background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.07)}
+        #pb-league .lmap-pick.show{display:flex}
       </style>
       <div class="lhd"><b>🏆 Planner</b><span class="lbadge" id="pbl-badge">Menu Only</span><button type="button" class="lbtn sm stop" id="pbl-hd-stop" style="display:none" title="Stop Auto-Run">⏹ Stop</button><button id="pbl-tog" title="Expand / Collapse (F1)">▸</button></div>
       <div class="lbody">
@@ -7106,6 +7211,17 @@
             <button type="button" class="ldiff-btn" data-d="current" title="Leave difficulty unchanged">Keep</button>
           </div>
         </div>
+        <div class="ldiff-bar" title="Map selected when Auto-Run starts Classic matches (Specific also filters League/Dust recommendations to that map)">
+          <span class="ldiff-lbl">Run Map</span>
+          <div class="ldiff-seg" id="pbl-rmap">
+            <button type="button" class="ldiff-btn" data-m="auto" title="Auto-pick optimal map from active League/Catch/Shiny/Dust challenge">Auto</button>
+            <button type="button" class="ldiff-btn" data-m="random" title="Pick a random unlocked map each run">Random</button>
+            <button type="button" class="ldiff-btn" data-m="cycle" title="Cycle through unlocked maps in order each run">Cycle</button>
+            <button type="button" class="ldiff-btn" data-m="specific" title="Pick a specific map (and tailor League/Dust recommendations to it)">Pick</button>
+            <button type="button" class="ldiff-btn" data-m="keep" title="Keep current map selection unchanged">Keep</button>
+          </div>
+        </div>
+        <div class="lmap-pick" id="pbl-rmap-list"></div>
         <div class="ltabs" id="pbl-tabs">
           <button type="button" class="ltab" data-tab="league">🏆 League</button>
           <button type="button" class="ltab" data-tab="dust">⭐ Dust</button>
@@ -9009,6 +9125,19 @@
       syncBuildsWithProgress(cache);
       saveLeagueCache(cache);
     };
+    state.registerDiscoveredMaps = (names) => {
+      if (!Array.isArray(names) || !names.length) return;
+      if (!cache.meta) cache.meta = { runs: 0, maps: [], diffs: [], played: [] };
+      if (!Array.isArray(cache.meta.maps)) cache.meta.maps = [];
+      const have = new Set(cache.meta.maps.map((m) => normId(m)));
+      let added = false;
+      for (const n of names) {
+        const clean = String(n || '').replace(/\s+/g, ' ').trim();
+        const k = normId(clean);
+        if (k && k.length >= 3 && !have.has(k)) { have.add(k); cache.meta.maps.push(clean); added = true; }
+      }
+      if (added) { cache.__rev = (cache.__rev || 0) + 1; saveLeagueCache(cache); if (cfg.leagueOpen) render(); }
+    };
 
     const placeLeague = () => {
       if (cfg.leagueX != null && cfg.leagueY != null) {
@@ -9320,6 +9449,7 @@
       state.autoPlanRecomputed = false;
       state.autoPickedStarter = null;
       state.autoPickedPlan = null;
+      state.autoPickedMap = null;
       state.postRunClaimPending = false;
       state.postRunLabPending = false;
       state.postRunPhase = null;
@@ -9343,6 +9473,7 @@
       cfg.autoPlan = mode;
       state.autoPickedStarter = null;
       state.autoPickedPlan = null;
+      state.autoPickedMap = null;
       state.autoStartAt = 0;
       // Only auto-scan all screens if Auto-Run is missing the scanned data it needs
       const needScan = (mode === 'league' && Object.keys(cache.mons || {}).length < 5)
@@ -9372,7 +9503,7 @@
     let memoLeagueKey = '', memoLeagueData = null;
     let memoAchKey = '', memoAchData = null;
     const getLeagueData = () => {
-      const k = `${cache.__rev || 0}|${cfg.leagueDustCombo ? 1 : 0}|${cfg.dustSkipOneRun ? 1 : 0}|${(cfg.mutedAchs || []).join(',')}`;
+      const k = `${cache.__rev || 0}|${cfg.leagueDustCombo ? 1 : 0}|${cfg.dustSkipOneRun ? 1 : 0}|${cfg.runMapMode || 'auto'}:${cfg.runMapName || ''}|${(cfg.mutedAchs || []).join(',')}`;
       if (memoLeagueData && memoLeagueKey === k) return memoLeagueData;
       memoLeagueKey = k;
       memoLeagueData = analyzeLeague(cache);
@@ -9387,11 +9518,13 @@
       return memoAchData;
     };
 
-    // Cached full-roster snapshot for the in-game Challenge Visualization HUD (returns ALL applicable challenges for the current run's Pokémon + allows live mid-run focus switching!)
+    // Cached full-roster snapshot for the in-game Challenge Visualization HUD (returns ALL applicable challenges for the current run's Pokémon + active map + allows live mid-run focus switching!)
     let snapSig = '', snapVal = null;
     state.getRunChallengeSnapshot = (speciesName = '') => {
       const spKey = normId(speciesName || state.runStarterSpecies || '');
-      const sig = `${cache.__rev || 0}|${spKey}|${cfg.autoPlan || ''}|${cfg.leagueGoal?.kind || ''}:${cfg.leagueGoal?.key || ''}|${cfg.leagueTarget?.name || ''}|${cfg.leagueTarget?.focusedId || ''}`;
+      const activeMap = state.actualRunMap || (cfg.runMapMode === 'specific' ? (cfg.runMapName || '') : '');
+      const activeMapK = normId(activeMap);
+      const sig = `${cache.__rev || 0}|${spKey}|${activeMapK}|${cfg.runMapMode || 'auto'}|${cfg.autoPlan || ''}|${cfg.leagueGoal?.kind || ''}:${cfg.leagueGoal?.key || ''}|${cfg.leagueTarget?.name || ''}|${cfg.leagueTarget?.focusedId || ''}`;
       if (snapVal && snapSig === sig) return snapVal;
       snapSig = sig;
       const ld = getLeagueData();
@@ -9409,9 +9542,10 @@
       };
       // 1) Primary tuned/Auto-Run targets first
       for (const t of (cfg.leagueTarget?.targets || [])) pushT(t);
-      // 2) ALL League challenges compatible with the currently played Pokémon in this run!
+      // 2) ALL League challenges compatible with the currently played Pokémon (and active map if known!)
       if (spRec) {
-        for (const m of spRec.matched.slice(0, 15)) {
+        const monMatches = spRec.matched.filter((m) => !activeMapK || !m.ch.p.reqMap || normId(m.ch.p.reqMap) === activeMapK);
+        for (const m of monMatches.slice(0, 15)) {
           pushT({
             id: `league:${m.ch.key}`,
             kind: 'league',
@@ -9426,13 +9560,14 @@
           });
         }
       }
-      // 3) ALL compatible Stardust Achievements applicable to the currently played Pokémon!
+      // 3) ALL compatible Stardust Achievements applicable to the currently played Pokémon & active map!
       if (spKey && Object.keys(cache.achs || {}).length) {
         const ad = getAchData(ld);
         const playMonObj = ld.owned.find((m) => normId(m.name || m.id) === spKey) || null;
         if (playMonObj) {
           for (const a of ad.doable) {
             if (mergedTargets.length >= 22) break;
+            if (activeMapK && a.p.reqMap && normId(a.p.reqMap) !== activeMapK) continue;
             const fit = ld.monFit(playMonObj, { p: a.p, mon: { id: a.ach.id, name: a.ach.name, reqText: a.ach.desc } });
             if (!fit.ok) continue;
             pushT({
@@ -9451,13 +9586,21 @@
           }
         }
       }
-      // 4) Ready-to-catch Pokémon (if any)
-      for (const elM of ld.eligible.slice(0, 6)) {
+      // 4) Ready-to-catch Pokémon (prioritize ones whose habitat matches the current run's map!)
+      const eligibleSorted = [...ld.eligible].sort((a, b) => {
+        if (!activeMapK) return 0;
+        const am = (a.mon.habitats || []).some((h) => normId(h) === activeMapK) ? 1 : 0;
+        const bm = (b.mon.habitats || []).some((h) => normId(h) === activeMapK) ? 1 : 0;
+        return bm - am;
+      });
+      for (const elM of eligibleSorted.slice(0, 6)) {
+        const onThisMap = activeMapK && (elM.mon.habitats || []).some((h) => normId(h) === activeMapK);
+        if (activeMapK && elM.mon.habitats?.length && !onThisMap) continue;
         pushT({
           id: `catch:${elM.key}`,
           kind: 'catch',
           name: elM.mon.name,
-          reqText: elM.mon.habitats?.length ? `Ready to catch · ${elM.mon.habitats.slice(0, 3).join(', ')}` : 'Ready to catch in solo run',
+          reqText: onThisMap ? `Ready to catch here (${activeMap})!` : (elM.mon.habitats?.length ? `Ready to catch · ${elM.mon.habitats.slice(0, 3).join(', ')}` : 'Ready to catch in solo run'),
           cur: 1, max: 1, tags: ['catch'], types: elM.mon.types || [], goalMode: 'catch',
         });
       }
@@ -9470,7 +9613,7 @@
         goalLabel: cfg.leagueTarget?.goalLabel || rm.title || cfg.leagueGoal?.label || 'The League',
         goalPct: cfg.leagueTarget?.goalPct ?? (rm.pct ?? 0),
         partner: cfg.leagueTarget?.partner || spRec?.mon.name || rm.next?.playMon || '',
-        map: cfg.leagueTarget?.map || spRec?.bestMap || rm.next?.tunePayload?.map || '',
+        map: activeMap || cfg.leagueTarget?.map || spRec?.bestMap || rm.next?.tunePayload?.map || '',
         diff: cfg.leagueTarget?.diff || spRec?.bestDiff || rm.next?.tunePayload?.diff || '',
         targets: mergedTargets,
         totalStacked: mergedTargets.length,
@@ -10683,6 +10826,31 @@
       }
       const curDiff = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current');
       el.querySelectorAll('#pbl-rdiff .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.d === curDiff));
+      const curMapMode = cfg.runMapMode || 'auto';
+      el.querySelectorAll('#pbl-rmap .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.m === curMapMode));
+      const mapPickEl = L('pbl-rmap-list');
+      if (mapPickEl) {
+        mapPickEl.classList.toggle('show', curMapMode === 'specific');
+        if (curMapMode === 'specific') {
+          const maps = data.knownMaps || [];
+          if (!maps.length) {
+            mapPickEl.innerHTML = `<span class="lsub">Scan League or open Classic to discover maps automatically.</span>`;
+          } else {
+            const curMapK = normId(cfg.runMapName || '');
+            mapPickEl.innerHTML = maps.map((m) => `<button type="button" class="lpill${normId(m) === curMapK ? ' on' : ''}" data-mname="${escHtml(m)}">🗺 ${escHtml(m)}</button>`).join('');
+            mapPickEl.querySelectorAll('.lpill').forEach((mb) => {
+              mb.onclick = () => {
+                cfg.runMapName = mb.dataset.mname || '';
+                state.autoPickedMap = null;
+                save();
+                if (cfg.autoPlan) recomputeAutoPlan();
+                else render();
+                log(`Auto-Run map: ${cfg.runMapName}`);
+              };
+            });
+          }
+        }
+      }
       const clrBtn = L('pbl-clear');
       if (clrBtn) {
         const armed = Date.now() < clearArmUntil;
@@ -10744,6 +10912,21 @@
         if (typeof syncBot === 'function') syncBot();
         render();
         log(`Auto-Run difficulty: ${b.textContent}`);
+      };
+    });
+    el.querySelectorAll('#pbl-rmap .ldiff-btn').forEach((b) => {
+      b.onclick = () => {
+        cfg.runMapMode = b.dataset.m;
+        state.autoPickedMap = null;
+        if (cfg.runMapMode === 'specific' && !cfg.runMapName) {
+          const km = getLeagueData().knownMaps || [];
+          if (km.length) cfg.runMapName = km[0];
+        }
+        save();
+        if (typeof syncBot === 'function') syncBot();
+        if (cfg.autoPlan) recomputeAutoPlan();
+        else render();
+        log(`Auto-Run map mode: ${b.textContent}${cfg.runMapMode === 'specific' && cfg.runMapName ? ` (${cfg.runMapName})` : ''}`);
       };
     });
     L('pbl-clear').onclick = () => {
@@ -10816,7 +10999,7 @@
             preRunMeta = {
               ts: Date.now(),
               partner: state.run?.player?.species || state.autoPlanTarget?.partner || cfg.leagueTarget?.partner || '',
-              map: state.autoPlanTarget?.map || cfg.leagueTarget?.map || '',
+              map: state.actualRunMap || (cfg.runMapMode === 'specific' ? cfg.runMapName : '') || state.autoPlanTarget?.map || cfg.leagueTarget?.map || '',
               diff: state.autoPlanTarget?.diff || '',
               mode: cfg.autoPlan || cfg.goalMode || 'manual',
               title: state.autoPlanTarget?.title || cfg.leagueTarget?.name || '',

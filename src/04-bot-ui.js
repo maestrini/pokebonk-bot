@@ -190,6 +190,10 @@
             <option value="highest">Highest (Auto)</option><option value="normal">Normal</option>
             <option value="hard">Hard</option><option value="nightmare">Nightmare</option>
             <option value="current">Keep current</option></select></label>
+          <label class="row">Run map <select id="pb-rmap">
+            <option value="auto">Auto (Optimal)</option><option value="random">Random</option>
+            <option value="cycle">Cycle all</option><option value="specific">Specific (Planner)</option>
+            <option value="keep">Keep current</option></select></label>
           <label class="row">Next run delay (sec) <input type="number" id="pb-delay" min="0" max="60"></label>
           <label class="row">Max runs (0 = unlimited) <input type="number" id="pb-max" min="0" max="999"></label>
         </div></div>
@@ -275,7 +279,7 @@
       chips[def.key] = c;
       $('pb-prio').appendChild(c);
     }
-    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo'), rdiffSel = $('pb-rdiff');
+    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo'), rdiffSel = $('pb-rdiff'), rmapSel = $('pb-rmap');
     jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
     seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); save(); sync(); }; // Update boss seal count
     bmin.onchange = () => { cfg.bossAtMin = Math.max(1, Math.min(10, Math.round(+bmin.value))); save(); sync(); };   // Update boss summon time
@@ -290,6 +294,16 @@
       save(); sync();
       try { document.querySelectorAll('#pbl-rdiff .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.d === cfg.runDifficulty)); } catch {}
     };
+    rmapSel.onchange = () => {
+      cfg.runMapMode = rmapSel.value;
+      state.autoPickedMap = null;
+      save(); sync();
+      try {
+        document.querySelectorAll('#pbl-rmap .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.m === cfg.runMapMode));
+        const ml = document.getElementById('pbl-rmap-list');
+        if (ml) ml.classList.toggle('show', cfg.runMapMode === 'specific');
+      } catch {}
+    };
     const ult = $('pb-ult');
     ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // Ult enemy threshold
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
@@ -301,7 +315,7 @@
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
-      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); ult.value = cfg.ultMin;
+      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';
@@ -417,7 +431,9 @@
           const goalLabel = ap?.goalLabel || tgt?.goalLabel || snap?.goalLabel || tgt?.name || ap?.title || 'Active Goal';
           const goalPct = ap?.goalPct ?? tgt?.goalPct ?? snap?.goalPct ?? null;
           const partner = ap?.partner || tgt?.partner || snap?.partner || '';
-          const map = ap?.map || tgt?.map || snap?.map || '';
+          const mapMode = cfg.runMapMode || 'auto';
+          const map = state.actualRunMap || (mapMode === 'specific' ? cfg.runMapName : '') || ap?.map || tgt?.map || snap?.map || '';
+          const mapSuffix = mapMode === 'random' ? ' (Rand)' : mapMode === 'cycle' ? ' (Cycle)' : mapMode === 'specific' ? ' (Pick)' : '';
           const diff = ap?.diff || tgt?.diff || snap?.diff || (cfg.runDifficulty && cfg.runDifficulty !== 'current' ? cfg.runDifficulty : '');
           const planNm = ap?.buildPlanName || '';
           const wanted = ap?.wantedMon || tgt?.wantedMon || '';
@@ -430,7 +446,8 @@
           if (partner && !/any.*partner/i.test(partner)) {
             chips.push(`<span class="gh-chip ${partMatch ? 'ok' : (inRun && curSpK ? 'warn' : '')}">${partMatch ? '✓ ' : ''}Play: ${escH(partner)}</span>`);
           }
-          if (map) chips.push(`<span class="gh-chip">🗺 ${escH(map)}</span>`);
+          if (map) chips.push(`<span class="gh-chip">🗺 ${escH(map)}${escH(mapSuffix)}</span>`);
+          else if (mapMode === 'random' || mapMode === 'cycle') chips.push(`<span class="gh-chip">🗺 ${mapMode === 'random' ? 'Random Map' : 'Cycle Maps'}</span>`);
           if (diff) chips.push(`<span class="gh-chip">⚔ ${escH(diff === 'highest' ? 'Highest' : diff)}</span>`);
           if (planNm) chips.push(`<span class="gh-chip">🔧 ${escH(planNm)}</span>`);
           if (wanted) chips.push(`<span class="gh-chip">🏷 ${escH(wanted)}</span>`);

@@ -625,6 +625,8 @@
         state.portalEscape = false;
         state.autoPlanRecomputed = false;
         state.autoPickedStarter = null;
+        state.autoPickedPlan = null;
+        state.autoPickedMap = null;
         state.postRunClaimPending = false;
         state.postRunLabPending = false;
         state.postRunPhase = null;
