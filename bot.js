@@ -4993,7 +4993,7 @@
           const liveTab = findPopupCategoryTabsDOM(popup).find((t) => t.kind === wantKind);
           if (!liveTab?.el?.isConnected) { stepCat(); return; }
           if (liveTab.count) counts[liveTab.kind] = liveTab.count;
-          setStatus(`Scanning ${monName || 'build'} · ${wantKind}…`, '#f59e0b');
+          if (onProgress) try { onProgress(`Scanning ${monName || 'build'} · ${wantKind}…`); } catch {}
           try { liveTab.el.click(); } catch {}
           setTimeout(() => {
             const refreshedTab = findPopupCategoryTabsDOM(popup).find((t) => t.kind === wantKind) || liveTab;
