@@ -88,6 +88,7 @@
     runPickMode: 'auto',  // Auto-Run Pokémon pick mode when multiple equal challenge Pokémon exist: auto | random | cycle | specific | keep
     runPickMon: '',       // Specific Pokémon name when runPickMode === 'specific'
     runPickCycleIdx: 0,   // Round-robin index for runPickMode === 'cycle'
+    runOptsOpen: true,    // Whether the collapsible Run section in Planner is expanded
     restartDelay: 5,      // Seconds to wait before auto-restarting
     maxRuns: 0,           // Max auto-runs (0 = unlimited)
     collapsed: false,     // Whether panel is collapsed

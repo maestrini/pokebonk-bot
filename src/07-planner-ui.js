@@ -126,8 +126,17 @@
         #pb-league .ltl-ph{font-size:8.5px;font-weight:700;letter-spacing:.4px;padding:1px 4px;border-radius:4px;background:rgba(255,255,255,.09);color:#9fb0d8;text-transform:uppercase}
         #pb-league .ltl-item.now .ltl-ph{background:rgba(47,129,247,.25);color:#b7d7ff}
         #pb-league .ltl-item.done .ltl-ph{background:rgba(46,160,67,.25);color:#98f2a7}
-        #pb-league .ldiff-bar{display:flex;align-items:center;gap:6px;padding:3px 4px;border-radius:7px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07)}
-        #pb-league .ldiff-lbl{font-size:9.5px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:#8f96b0;padding-left:3px;flex:0 0 50px}
+        #pb-league .lrun-sec{flex:0 0 auto;border-radius:7px;background:rgba(255,255,255,.035);border:1px solid rgba(110,168,255,.22);overflow:visible}
+        #pb-league .lrun-hd{display:flex;align-items:center;gap:6px;padding:5px 7px;cursor:pointer;background:rgba(66,120,255,.1);border-radius:6px 6px 0 0;user-select:none}
+        #pb-league .lrun-sec.closed .lrun-hd{border-radius:6px}
+        #pb-league .lrun-hd:hover{background:rgba(66,120,255,.18)}
+        #pb-league .lrun-hd b{font-size:10.5px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:#dce8ff;flex:0 0 auto}
+        #pb-league .lrun-sum{flex:1;min-width:0;font-size:10px;color:#a8b8dc;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-league .lrun-hd i{font-style:normal;font-size:11px;color:#c9d6f5;flex:0 0 auto}
+        #pb-league .lrun-body{display:flex;flex-direction:column;gap:4px;padding:5px 4px 4px}
+        #pb-league .lrun-sec.closed .lrun-body{display:none}
+        #pb-league .ldiff-bar{display:flex;align-items:center;gap:6px;padding:2px 3px;border-radius:6px;background:rgba(255,255,255,.02);border:1px solid rgba(255,255,255,.05)}
+        #pb-league .ldiff-lbl{font-size:9.5px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:#8f96b0;padding-left:3px;flex:0 0 32px}
         #pb-league .ldiff-seg{display:flex;flex:1;gap:2px;background:rgba(0,0,0,.22);padding:2px;border-radius:6px}
         #pb-league .ldiff-btn{flex:1;border:0;border-radius:4px;padding:3px 2px;background:transparent;color:#9aa1b8;font:600 10px/1.15 system-ui;cursor:pointer;transition:all .12s;text-align:center}
         #pb-league .ldiff-btn:hover{color:#e8eaf2;background:rgba(255,255,255,.06)}
@@ -155,38 +164,43 @@
           <button type="button" class="lbtn pri" id="pbl-scan" title="Auto-cycle League -> Dust (Achievements) -> Builds -> Lab and return to menu">🔍 Scan All Screens</button>
           <button type="button" class="lbtn sm" id="pbl-clear" title="Click twice to clear cached scan data">↺</button>
         </div>
-        <div class="ldiff-bar" title="Difficulty selected when Auto-Run starts Classic matches">
-          <span class="ldiff-lbl">Run Diff</span>
-          <div class="ldiff-seg" id="pbl-rdiff">
-            <button type="button" class="ldiff-btn" data-d="highest" title="Auto-select highest unlocked difficulty">Auto</button>
-            <button type="button" class="ldiff-btn" data-d="normal" title="Always select Normal">Normal</button>
-            <button type="button" class="ldiff-btn" data-d="hard" title="Always select Hard">Hard</button>
-            <button type="button" class="ldiff-btn" data-d="nightmare" title="Always select Nightmare">Nightmare</button>
-            <button type="button" class="ldiff-btn" data-d="current" title="Leave difficulty unchanged">Keep</button>
+        <div class="lrun-sec" id="pbl-run-sec">
+          <div class="lrun-hd" id="pbl-run-hd" title="Expand / collapse Run selectors (Diff, Map, Pick)"><b>⚙ Run</b><span class="lrun-sum" id="pbl-run-sum"></span><i id="pbl-run-arr">▾</i></div>
+          <div class="lrun-body">
+            <div class="ldiff-bar" title="Difficulty selected when Auto-Run starts Classic matches">
+              <span class="ldiff-lbl">Diff</span>
+              <div class="ldiff-seg" id="pbl-rdiff">
+                <button type="button" class="ldiff-btn" data-d="highest" title="Auto-select highest unlocked difficulty">Auto</button>
+                <button type="button" class="ldiff-btn" data-d="normal" title="Always select Normal">Normal</button>
+                <button type="button" class="ldiff-btn" data-d="hard" title="Always select Hard">Hard</button>
+                <button type="button" class="ldiff-btn" data-d="nightmare" title="Always select Nightmare">Nightmare</button>
+                <button type="button" class="ldiff-btn" data-d="current" title="Leave difficulty unchanged">Keep</button>
+              </div>
+            </div>
+            <div class="ldiff-bar" title="Map selected when Auto-Run starts Classic matches (Pick also filters League/Dust recommendations to that map)">
+              <span class="ldiff-lbl">Map</span>
+              <div class="ldiff-seg" id="pbl-rmap">
+                <button type="button" class="ldiff-btn" data-m="auto" title="Auto-pick optimal map from active League/Catch/Shiny/Dust challenge">Auto</button>
+                <button type="button" class="ldiff-btn" data-m="random" title="Pick a random unlocked map each run">Random</button>
+                <button type="button" class="ldiff-btn" data-m="cycle" title="Cycle through unlocked maps in order each run">Cycle</button>
+                <button type="button" class="ldiff-btn" data-m="specific" title="Pick a specific map (and tailor League/Dust recommendations to it)">Pick</button>
+                <button type="button" class="ldiff-btn" data-m="keep" title="Keep current map selection unchanged">Keep</button>
+              </div>
+            </div>
+            <div class="lmap-pick" id="pbl-rmap-list"></div>
+            <div class="ldiff-bar" title="Which Pokémon to select when a challenge can be handled equally by multiple suggested Pokémon">
+              <span class="ldiff-lbl">Pick</span>
+              <div class="ldiff-seg" id="pbl-rpick">
+                <button type="button" class="ldiff-btn" data-p="auto" title="Auto-pick the #1 suggested challenge Pokémon">Auto</button>
+                <button type="button" class="ldiff-btn" data-p="random" title="Randomly pick from equally capable suggested challenge Pokémon each run">Random</button>
+                <button type="button" class="ldiff-btn" data-p="cycle" title="Cycle through equally capable suggested challenge Pokémon in order each run">Cycle</button>
+                <button type="button" class="ldiff-btn" data-p="specific" title="Pick a specific Pokémon from the suggested equal challenge Pokémon">Pick</button>
+                <button type="button" class="ldiff-btn" data-p="keep" title="Keep your currently selected Pokémon unchanged">Keep</button>
+              </div>
+            </div>
+            <div class="lmap-pick" id="pbl-rpick-list"></div>
           </div>
         </div>
-        <div class="ldiff-bar" title="Map selected when Auto-Run starts Classic matches (Pick also filters League/Dust recommendations to that map)">
-          <span class="ldiff-lbl">Run Map</span>
-          <div class="ldiff-seg" id="pbl-rmap">
-            <button type="button" class="ldiff-btn" data-m="auto" title="Auto-pick optimal map from active League/Catch/Shiny/Dust challenge">Auto</button>
-            <button type="button" class="ldiff-btn" data-m="random" title="Pick a random unlocked map each run">Random</button>
-            <button type="button" class="ldiff-btn" data-m="cycle" title="Cycle through unlocked maps in order each run">Cycle</button>
-            <button type="button" class="ldiff-btn" data-m="specific" title="Pick a specific map (and tailor League/Dust recommendations to it)">Pick</button>
-            <button type="button" class="ldiff-btn" data-m="keep" title="Keep current map selection unchanged">Keep</button>
-          </div>
-        </div>
-        <div class="lmap-pick" id="pbl-rmap-list"></div>
-        <div class="ldiff-bar" title="Which Pokémon to select when a challenge can be handled equally by multiple suggested Pokémon">
-          <span class="ldiff-lbl">Run Pick</span>
-          <div class="ldiff-seg" id="pbl-rpick">
-            <button type="button" class="ldiff-btn" data-p="auto" title="Auto-pick the #1 suggested challenge Pokémon">Auto</button>
-            <button type="button" class="ldiff-btn" data-p="random" title="Randomly pick from equally capable suggested challenge Pokémon each run">Random</button>
-            <button type="button" class="ldiff-btn" data-p="cycle" title="Cycle through equally capable suggested challenge Pokémon in order each run">Cycle</button>
-            <button type="button" class="ldiff-btn" data-p="specific" title="Pick a specific Pokémon from the suggested equal challenge Pokémon">Pick</button>
-            <button type="button" class="ldiff-btn" data-p="keep" title="Keep your currently selected Pokémon unchanged">Keep</button>
-          </div>
-        </div>
-        <div class="lmap-pick" id="pbl-rpick-list"></div>
         <div class="ltabs" id="pbl-tabs">
           <button type="button" class="ltab" data-tab="league">🏆 League</button>
           <button type="button" class="ltab" data-tab="dust">⭐ Dust</button>
@@ -3946,6 +3960,21 @@
       const curDiff = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current');
       el.querySelectorAll('#pbl-rdiff .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.d === curDiff));
       const curMapMode = cfg.runMapMode || 'auto';
+      const curPickMode = cfg.runPickMode || 'auto';
+      const runSecEl = L('pbl-run-sec');
+      if (runSecEl) {
+        const runOpen = cfg.runOptsOpen !== false;
+        runSecEl.classList.toggle('closed', !runOpen);
+        const arrEl = L('pbl-run-arr');
+        if (arrEl) arrEl.textContent = runOpen ? '▾' : '▸';
+        const sumEl = L('pbl-run-sum');
+        if (sumEl) {
+          const dLbl = { highest: 'Auto', normal: 'Normal', hard: 'Hard', nightmare: 'Nightmare', current: 'Keep' }[curDiff] || 'Auto';
+          const mLbl = curMapMode === 'specific' && cfg.runMapName ? cfg.runMapName : ({ auto: 'Auto', random: 'Random', cycle: 'Cycle', specific: 'Pick', keep: 'Keep' }[curMapMode] || 'Auto');
+          const pLbl = curPickMode === 'specific' && cfg.runPickMon ? cfg.runPickMon : ({ auto: 'Auto', random: 'Random', cycle: 'Cycle', specific: 'Pick', keep: 'Keep' }[curPickMode] || 'Auto');
+          sumEl.textContent = `${dLbl} · ${mLbl} · ${pLbl}`;
+        }
+      }
       el.querySelectorAll('#pbl-rmap .ldiff-btn').forEach((b) => {
         b.classList.toggle('on', b.dataset.m === curMapMode);
         if (b.dataset.m === 'specific') {
@@ -3979,7 +4008,6 @@
           }
         }
       }
-      const curPickMode = cfg.runPickMode || 'auto';
       el.querySelectorAll('#pbl-rpick .ldiff-btn').forEach((b) => {
         b.classList.toggle('on', b.dataset.p === curPickMode);
         if (b.dataset.p === 'specific') {
@@ -4081,6 +4109,7 @@
     L('pbl-hd-stop').onclick = (ev) => { ev.stopPropagation(); stopAutoPlan(); };
     el.querySelectorAll('.ltab').forEach((b) => { b.onclick = () => { cfg.leagueTab = b.dataset.tab; save(); render(); }; });
     L('pbl-scan').onclick = () => runScanAllScreens();
+    L('pbl-run-hd').onclick = () => { cfg.runOptsOpen = !(cfg.runOptsOpen !== false); save(); render(); };
     el.querySelectorAll('#pbl-rdiff .ldiff-btn').forEach((b) => {
       b.onclick = () => {
         cfg.runDifficulty = b.dataset.d;

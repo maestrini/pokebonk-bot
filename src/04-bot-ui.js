@@ -154,6 +154,20 @@
         <div class="sec" data-sec="Priority Stats"><h4><span>Priority Stats (Cards / Items / Shop)</span><i>▾</i></h4><div class="sec-b">
           <div class="chips" id="pb-prio"></div>
         </div></div>
+        <div class="sec" data-sec="Run"><h4><span>Run</span><i>▾</i></h4><div class="sec-b">
+          <label class="row">Difficulty <select id="pb-rdiff">
+            <option value="highest">Auto (Highest)</option><option value="normal">Normal</option>
+            <option value="hard">Hard</option><option value="nightmare">Nightmare</option>
+            <option value="current">Keep current</option></select></label>
+          <label class="row">Map <select id="pb-rmap">
+            <option value="auto">Auto (Optimal)</option><option value="random">Random</option>
+            <option value="cycle">Cycle</option><option value="specific">Pick (Specific)</option>
+            <option value="keep">Keep current</option></select></label>
+          <label class="row">Pick <select id="pb-rpick">
+            <option value="auto">Auto (Top #1)</option><option value="random">Random (Equal)</option>
+            <option value="cycle">Cycle (Equal)</option><option value="specific">Pick (Specific)</option>
+            <option value="keep">Keep current</option></select></label>
+        </div></div>
         <div class="sec" data-sec="Strategy"><h4><span>Strategy</span><i>▾</i></h4><div class="sec-b">
           <label class="row">Ult: min enemies within 10m <input type="number" id="pb-ult" min="1" max="60"></label>
           <label class="row">Clear mob: min within 15m <input type="number" id="pb-clr" min="5" max="200"></label>
@@ -201,18 +215,6 @@
           <label class="row">Card preference <select id="pb-pref">
             <option value="farm">Farm (Rarity + XP/Gold)</option><option value="rarity">Rarity only</option>
             <option value="moves">Moves first</option><option value="stats">Stats first</option></select></label>
-          <label class="row">Run difficulty <select id="pb-rdiff">
-            <option value="highest">Auto (Highest)</option><option value="normal">Normal</option>
-            <option value="hard">Hard</option><option value="nightmare">Nightmare</option>
-            <option value="current">Keep current</option></select></label>
-          <label class="row">Run map <select id="pb-rmap">
-            <option value="auto">Auto (Optimal)</option><option value="random">Random</option>
-            <option value="cycle">Cycle</option><option value="specific">Pick (Specific)</option>
-            <option value="keep">Keep current</option></select></label>
-          <label class="row">Run pick <select id="pb-rpick">
-            <option value="auto">Auto (Top #1)</option><option value="random">Random (Equal)</option>
-            <option value="cycle">Cycle (Equal)</option><option value="specific">Pick (Specific)</option>
-            <option value="keep">Keep current</option></select></label>
           <label class="row">Next run delay (sec) <input type="number" id="pb-delay" min="0" max="60"></label>
           <label class="row">Max runs (0 = unlimited) <input type="number" id="pb-max" min="0" max="999"></label>
         </div></div>
