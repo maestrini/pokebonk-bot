@@ -566,9 +566,49 @@
     if (!baseK || baseK.length < 1 || baseK.length > 72) return false;
     const k = pKey && !baseK.includes('::') ? `${pKey}::${baseK}` : baseK;
     const existed = !!cache.builds[k];
+    if (patch.stateOnly && !existed) return false;
     const prev = cache.builds[k] || { id: k, name: patch.name || titleCase(baseK.split('::').pop() || baseK), partner: patch.partner || (pKey ? titleCase(pKey) : ''), partnerKey: pKey, partnerIcon: '', startingAttack: '', warnings: [], counts: {}, selected: false, items: [] };
     const next = { ...prev, id: k, warnings: Array.isArray(prev.warnings) ? [...prev.warnings] : [], counts: { ...(prev.counts || {}) }, items: Array.isArray(prev.items) ? prev.items.map((x) => ({ ...x })) : [] };
     let diff = !existed;
+    // State-only update mode (used after pre-run upgrades / progress checks):
+    // NEVER add, remove, rename, or replace any items in the scanned build — ONLY update owned/locked/cost/warnReason state on existing items!
+    if (patch.stateOnly) {
+      const obsByKey = new Map();
+      for (const raw of (Array.isArray(patch.items) ? patch.items : [])) {
+        if (!raw) continue;
+        const ik = normId(raw.key || raw.name || '');
+        if (ik) obsByKey.set(ik, raw);
+      }
+      const unlockedKeys = new Set();
+      for (const it of next.items) {
+        const ik = normId(it.key || it.name || '');
+        const obs = ik ? obsByKey.get(ik) : null;
+        if (!obs) continue;
+        const newOwned = !!obs.owned;
+        const newLocked = !!obs.locked;
+        const newCost = (obs.cost > 0) ? obs.cost : (it.cost || 0);
+        const newWarn = newLocked ? (obs.warnReason || it.warnReason || '') : '';
+        if (it.owned !== newOwned || it.locked !== newLocked || it.cost !== newCost || (it.warnReason || '') !== newWarn) {
+          it.owned = newOwned;
+          it.locked = newLocked;
+          it.cost = newCost;
+          it.warnReason = newWarn;
+          diff = true;
+        }
+        if (it.owned && !it.locked && ik) unlockedKeys.add(ik);
+      }
+      if (unlockedKeys.size && next.warnings.length) {
+        const filteredW = next.warnings.filter((w) => {
+          const wl = normId(w);
+          for (const uk of unlockedKeys) { if (uk.length >= 4 && wl.includes(uk)) return false; }
+          return true;
+        });
+        if (filteredW.length !== next.warnings.length) { next.warnings = filteredW; diff = true; }
+      }
+      if (diff) { cache.builds[k] = next; cache.__rev = (cache.__rev || 0) + 1; }
+      return diff;
+    }
+    if (patch.domScanned === true && !next.domScanned) { next.domScanned = true; diff = true; }
     if (patch.name && (!prev.name || patch.name.length > prev.name.length)) { if (next.name !== patch.name) { next.name = patch.name; diff = true; } }
     if (patch.partner && next.partner !== patch.partner) { next.partner = patch.partner; diff = true; }
     if (pKey && next.partnerKey !== pKey) { next.partnerKey = pKey; diff = true; }
@@ -951,17 +991,20 @@
           updated++;
           continue;
         }
-        // 2) Resolved because matching Lab upgrade is now owned/maxed?
-        if (it.key && [...ownedLabKeys].some((lk) => lk === it.key || (lk.length >= 4 && it.key.length >= 4 && (lk.includes(it.key) || it.key.includes(lk))))) {
+        // 2) Resolved because matching Lab upgrade is now owned/maxed? (Non-move/fusion items only, exact key match so unrelated Lab upgrades never corrupt build state!)
+        if (it.key && it.kind !== 'move' && it.kind !== 'fusion' && ownedLabKeys.has(it.key)) {
           it.owned = true; it.locked = false; it.warnReason = '';
           updated++;
         }
       }
-      if (Array.isArray(b.warnings) && b.warnings.length && ownedKeys.size) {
+      if (Array.isArray(b.warnings) && b.warnings.length && (ownedKeys.size || ownedLabKeys.size)) {
         const before = b.warnings.length;
         b.warnings = b.warnings.filter((w) => {
           const tm = /(?:taught\s+by|from|requires|needs)\s+([A-Z][A-Za-z0-9'. -]{1,22}?)(?:,|\s+who\b|\s+isn'?t\b|\s+not\b|\.|$)/i.exec(w);
-          return !(tm && ownedKeys.has(normId(tm[1])));
+          if (tm && ownedKeys.has(normId(tm[1]))) return false;
+          const lm = /^([A-Z][A-Za-z0-9' -]{1,36}?)\s+(?:is\s+locked|locked)\b/i.exec(String(w || '').trim());
+          if (lm && ownedLabKeys.has(normId(lm[1]))) return false;
+          return true;
         });
         if (b.warnings.length !== before) updated++;
       }
@@ -1134,6 +1177,10 @@
       if (!nm || nm.length > 48 || BUILD_CLICK_DENY_RE.test(nm)) return;
       if (!items.length && !planObj.name && !planObj.title) return;
       const pid = String(planObj.id || nm);
+      // NEVER mutate or add items to already DOM-scanned builds from save-file heuristics!
+      const slugK = pKey ? `${pKey}::${planKeySlug(pid)}` : planKeySlug(pid);
+      if (cache.builds?.[slugK]?.domScanned || (cache.builds?.[slugK]?.items?.length > 0)) return;
+      if (pKey && Object.values(cache.builds || {}).some((eb) => (eb.partnerKey || normId(eb.partner || '')) === pKey && eb.domScanned)) return;
       const selHint = pKey && selectedByMon.has(pKey) ? selectedByMon.get(pKey) : null;
       const sel = forceSelected != null
         ? forceSelected

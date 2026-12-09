@@ -251,12 +251,12 @@
       const UPGRADE_DENY_RE = /remove|delete|archive|unequip|rename|duplicate|copy|rent|share|new|reset|refund|clear|close|back|cancel|ready|plan|star|fav/i;
       const findSafeUpgradeBtn = (scope, minLeft = 0) => {
         if (!scope || !scope.isConnected) return null;
-        return [...scope.querySelectorAll('button, [role="button"]')].find((b) => {
+        return [...scope.querySelectorAll('button')].find((b) => {
           if (!b.offsetParent || b.disabled || b.closest('#pb-bot, #pb-league')) return false;
           const r = b.getBoundingClientRect();
-          if (r.width < 28 || r.height < 18 || (minLeft > 0 && r.left < minLeft)) return false;
+          if (r.width < 28 || r.width > 260 || r.height < 18 || r.height > 56 || (minLeft > 0 && r.left < minLeft)) return false;
           const txt = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
-          if (!txt || txt.length > 48 || UPGRADE_DENY_RE.test(txt)) return false;
+          if (!txt || txt.length > 44 || UPGRADE_DENY_RE.test(txt)) return false;
           if (!UPGRADE_ALLOW_RE.test(txt)) return false;
           const cls = String(b.className || '').toLowerCase();
           if (/\bdisabled\b|\boff\b|\bcant\b|\bno-dust\b|\bno-gold\b/.test(cls)) return false;
@@ -830,9 +830,7 @@
             if (!alive() || !popup.isConnected) { donePlan(); return; }
             const runUpgradePass = (doneUp) => {
               if (!upgradeLocked || !alive() || !popup.isConnected || kind === 'fusion' || buildUpgradeClicks >= MAX_BUILD_UPGRADES) { doneUp(); return; }
-              const pRect = popup.getBoundingClientRect();
-              const rightPaneMinLeft = pRect.left + pRect.width * 0.48;
-              // First check if a safe Unlock/Buy/Upgrade button is already visible in the right detail pane or on any visible row
+              // Strictly click ONLY explicit Unlock/Buy/Upgrade/Level Up <button> controls — NEVER click item rows/cards (which toggle items in/out of the user's build plan!)
               const tryDirect = () => {
                 if (!alive() || !popup.isConnected || buildUpgradeClicks >= MAX_BUILD_UPGRADES) { doneUp(); return; }
                 const directBtn = findSafeUpgradeBtn(popup, 0);
@@ -844,55 +842,7 @@
                   setTimeout(tryDirect, 260);
                   return;
                 }
-                // Inspect planned rows in the left list (below category tabs): prioritize locked/upgradable rows first, then check remaining planned items for right-pane Unlock/Buy/Upgrade buttons
-                const rowMinTop = Math.max(catBottom + 10, filterBottom ? filterBottom + 4 : 0);
-                const rawRows = [...popup.querySelectorAll('div, li, button')].filter((row) => {
-                  if (!row.offsetParent || row.closest('#pb-bot, #pb-league')) return false;
-                  const r = row.getBoundingClientRect();
-                  if (r.top < rowMinTop || r.left > rightPaneMinLeft || r.width < 110 || r.height < 28 || r.height > 120) return false;
-                  const txt = (row.innerText || '').trim();
-                  if (!txt || txt.length > 300 || /\barchived\b/i.test(txt)) return false;
-                  const hasIcon = !!row.querySelector('img, canvas');
-                  const cls = String(row.className || '').toLowerCase();
-                  const looksLocked = txt.includes('🔒') || /\blocked\b|\bnot\s+unlocked\b|\bupgrade\b/i.test(txt) || /\block/.test(cls) || !!row.querySelector('[class*="lock" i], img[src*="lock" i]');
-                  return looksLocked || (inPlanOnly && hasIcon);
-                });
-                // Deduplicate nested ancestors (keep innermost matching row per item) and sort locked/upgradable first
-                const candidateRows = rawRows.filter((row) => !rawRows.some((other) => other !== row && row.contains(other))).sort((a, b) => {
-                  const scoreRow = (el) => {
-                    const t = (el.innerText || '').trim();
-                    const c = String(el.className || '').toLowerCase();
-                    return (t.includes('🔒') || /\blocked\b|\bnot\s+unlocked\b|\bupgrade\b/i.test(t) || /\block/.test(c) || !!el.querySelector('[class*="lock" i], img[src*="lock" i]')) ? 1 : 0;
-                  };
-                  return scoreRow(b) - scoreRow(a);
-                }).slice(0, 14);
-                let ri = 0;
-                const stepRow = () => {
-                  if (!alive() || !popup.isConnected || ri >= candidateRows.length || buildUpgradeClicks >= MAX_BUILD_UPGRADES) { doneUp(); return; }
-                  const row = candidateRows[ri++];
-                  if (!row.isConnected) { stepRow(); return; }
-                  // Click the safe text/title area of the row (never a star/remove/archive button inside it)
-                  const safeHit = row.querySelector('h3, h4, b, strong, [class*="name"], [class*="title"]') || row;
-                  if (safeHit.closest?.('button') && UPGRADE_DENY_RE.test(safeHit.closest('button').innerText || '')) { stepRow(); return; }
-                  try { safeHit.scrollIntoView({ block: 'nearest' }); safeHit.click(); } catch {}
-                  let sameRowClicks = 0;
-                  const clickDetailUpgrades = () => {
-                    if (!alive() || !popup.isConnected || buildUpgradeClicks >= MAX_BUILD_UPGRADES || sameRowClicks >= 5) { setTimeout(stepRow, 90); return; }
-                    const detailBtn = findSafeUpgradeBtn(popup, rightPaneMinLeft);
-                    if (detailBtn) {
-                      const lbl = (detailBtn.innerText || '').replace(/\s+/g, ' ').trim();
-                      try { detailBtn.click(); } catch {}
-                      buildUpgradeClicks++;
-                      sameRowClicks++;
-                      log(`🔧 Build upgrade (${kind}): ${lbl}`);
-                      setTimeout(clickDetailUpgrades, 280);
-                    } else {
-                      setTimeout(stepRow, 80);
-                    }
-                  };
-                  setTimeout(clickDetailUpgrades, 150);
-                };
-                stepRow();
+                doneUp();
               };
               tryDirect();
             };
@@ -911,15 +861,18 @@
                 scroller.scrollTop = pos;
                 setTimeout(() => {
                   if (!alive()) { donePlan(); return; }
-                  harvestPopupCategoryListDOM(popup, catBottom, filterBottom, kind, inPlanOnly, warns, collectedMap);
-                  const maxTop = scroller.scrollHeight - scroller.clientHeight;
-                  if (pos >= maxTop - 2 || hops >= 80) {
-                    try { scroller.scrollTop = origTop; } catch {}
-                    nextTab(); return;
-                  }
-                  pos = Math.min(maxTop, pos + stepH);
-                  hops++;
-                  tickS();
+                  runUpgradePass(() => {
+                    if (!alive()) { donePlan(); return; }
+                    harvestPopupCategoryListDOM(popup, catBottom, filterBottom, kind, inPlanOnly, warns, collectedMap);
+                    const maxTop = scroller.scrollHeight - scroller.clientHeight;
+                    if (pos >= maxTop - 2 || hops >= 80) {
+                      try { scroller.scrollTop = origTop; } catch {}
+                      nextTab(); return;
+                    }
+                    pos = Math.min(maxTop, pos + stepH);
+                    hops++;
+                    tickS();
+                  });
                 }, 55);
               };
               tickS();
@@ -981,11 +934,13 @@
               partnerKey: monKey,
               startingAttack,
               warnings: allWarnEntries.map((w) => w.text),
-              replaceWarnings: true,
+              replaceWarnings: !upgradeLocked,
               counts,
               selected: isSelectedPlan,
               items: [...collectedMap.values()],
-              replaceItems: collectedMap.size > 0,
+              replaceItems: !upgradeLocked && collectedMap.size > 0,
+              stateOnly: !!upgradeLocked,
+              domScanned: !upgradeLocked,
             });
             // Restore original category tab cleanly (re-query live DOM)
             const restoreTab = findPopupCategoryTabsDOM(popup).find((t) => t.kind === origCatKind);
@@ -1013,7 +968,6 @@
 
       const scanPopupOrView = (viewRoot, monName, monKey, inPopup, doneMon) => {
         if (!alive() || !viewRoot) { doneMon(); return; }
-        harvestBuildsFromSave(cache);
         const exactMonName = readPopupPokemonName(viewRoot, monName) || monName;
         const exactMonKey = normId(exactMonName || monKey);
 
@@ -1087,7 +1041,8 @@
           return;
         }
 
-        // Generic fallback for any other layout
+        // Generic fallback for any other layout (skip structural harvesting during pre-run upgradeLocked pass so scanned items are never altered)
+        if (upgradeLocked) { doneMon(); return; }
         const monPicker = inPopup ? null : findBuildMonPickerDOM(viewRoot, cache);
         const planCtrl = findBuildPlanControlsDOM(viewRoot, monPicker);
         const origPlan = planCtrl.activeItem;
@@ -1884,7 +1839,6 @@
       const m = mode === 'active' ? 'active' : 'all';
       if (scanning === 'builds') { scanning = null; buildsScanMode = null; scanStage = ''; scanRunId++; saveLeagueCache(cache); render(); return; }
       if (scanning) return;
-      const saveHits = harvestBuildsFromSave(cache);
       const myId = ++scanRunId;
       scanning = 'builds';
       buildsScanMode = m;
@@ -1893,6 +1847,7 @@
       const alive = () => scanning === 'builds' && myId === scanRunId && el.style.display !== 'none';
       const failBuilds = () => {
         if (myId !== scanRunId) return;
+        const saveHits = Object.keys(cache.builds || {}).length === 0 ? harvestBuildsFromSave(cache) : 0;
         scanning = null; buildsScanMode = null; scanStage = '';
         saveLeagueCache(cache);
         render();
@@ -1906,7 +1861,6 @@
           onProgress: (lbl) => { scanStage = lbl; render(); },
           onDone: () => {
             if (myId !== scanRunId) return;
-            harvestBuildsFromSave(cache);
             scanning = null; buildsScanMode = null; scanStage = '';
             saveLeagueCache(cache);
             render();
@@ -2377,7 +2331,6 @@
       const alive = () => scanning === 'build_upgrade' && myId === scanRunId && el.style.display !== 'none';
       const finish = (ok) => {
         if (myId === scanRunId) { scanning = null; scanStage = ''; }
-        harvestBuildsFromSave(cache);
         syncBuildsWithProgress(cache);
         saveLeagueCache(cache);
         render();

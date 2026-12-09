@@ -503,4 +503,58 @@ test('Main screen Stardust detection skips upgrades when Dust is too low and ena
   bot.stop();
 });
 
+test('Scanned builds preserve exact item lists while background progress updates only item states', () => {
+  const initialCache = {
+    updatedAt: Date.now(),
+    mons: {
+      charmander: { id: 'charmander', name: 'Charmander', unlocked: true },
+      slugma: { id: 'slugma', name: 'Slugma', unlocked: false },
+    },
+    achs: {},
+    lab: {
+      metronome: { id: 'metronome', name: 'Metronome', level: 1, maxLevel: 1, maxed: true, cost: 300 },
+      stormboost: { id: 'stormboost', name: 'Storm Boost', level: 2, maxLevel: 5, maxed: false, cost: 200 },
+    },
+    builds: {
+      'charmander::mainplan': {
+        id: 'charmander::mainplan',
+        name: 'Main Plan',
+        partner: 'Charmander',
+        partnerKey: 'charmander',
+        selected: true,
+        domScanned: true,
+        warnings: ['Magma Storm taught by Slugma, who isn\'t in your League yet.', 'Metronome is locked: it won\'t show up in Poké Balls.'],
+        items: [
+          { key: 'fireblast', name: 'Fire Blast', kind: 'move', owned: true, locked: false, cost: 0 },
+          { key: 'magmastorm', name: 'Magma Storm', kind: 'move', owned: false, locked: true, cost: 0, warnReason: 'Magma Storm taught by Slugma, who isn\'t in your League yet.' },
+          { key: 'metronome', name: 'Metronome', kind: 'item', owned: false, locked: true, cost: 300, warnReason: 'Metronome is locked: it won\'t show up in Poké Balls.' },
+        ],
+      },
+    },
+    meta: { runs: 1, maps: [], diffs: [], played: ['charmander'] },
+  };
+  // Also inject a game save blob with spurious moves/items to ensure background hooks never alter scanned builds
+  const { win } = createMockBrowser({
+    'pbBot.leagueCache.v2': JSON.stringify(initialCache),
+    'gameSave': JSON.stringify({
+      builds: {
+        charmander: { name: 'Main Plan', moves: ['JunkMove', 'ExtraMove'], items: ['SpuriousItem'] },
+      },
+    }),
+  });
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.state.refreshPlannerCache?.();
+  const saved = JSON.parse(win.localStorage.getItem('pbBot.leagueCache.v2'));
+  const planKeys = Object.keys(saved.builds || {});
+  assert.deepEqual(planKeys, ['charmander::mainplan'], 'must not add phantom plans from gameSave');
+  const items = saved.builds['charmander::mainplan'].items;
+  assert.deepEqual(items.map((i) => i.name), ['Fire Blast', 'Magma Storm', 'Metronome'], 'scanned build item list must remain strictly unchanged');
+  assert.equal(items.find((i) => i.name === 'Metronome').owned, true, 'owned Lab item should flip to owned state');
+  assert.equal(items.find((i) => i.name === 'Metronome').locked, false, 'owned Lab item should flip to unlocked state');
+  assert.equal(items.find((i) => i.name === 'Magma Storm').locked, true, 'locked move must NOT be unlocked by unrelated Lab upgrade');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
