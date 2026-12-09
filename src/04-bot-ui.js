@@ -253,6 +253,22 @@
           <label class="row">Next run delay (sec) <input type="number" id="pb-delay" min="0" max="60"></label>
           <label class="row">Max runs (0 = unlimited) <input type="number" id="pb-max" min="0" max="999"></label>
         </div></div>
+        <div class="sec" data-sec="Notifications"><h4><span>Notifications</span><i>▾</i></h4><div class="sec-b">
+          <div class="row" id="pb-ntog-row"><span>Show decision picks</span><i class="sw" id="pb-ntog"></i></div>
+          <label class="row">Duration (sec) <input type="number" id="pb-ndur" min="1" max="20"></label>
+          <label class="row">Max visible <input type="number" id="pb-nmax" min="1" max="12"></label>
+          <label class="row">Stack direction <select id="pb-nstack">
+            <option value="down">Down (↓)</option><option value="up">Up (↑)</option>
+            <option value="right">Right (→)</option><option value="left">Left (←)</option></select></label>
+          <label class="row">Anchor / corner <select id="pb-nanc">
+            <option value="top-left">Top-Left</option><option value="top-center">Top-Center</option>
+            <option value="top-right">Top-Right</option><option value="bottom-left">Bottom-Left</option>
+            <option value="bottom-center">Bottom-Center</option><option value="bottom-right">Bottom-Right</option></select></label>
+          <div class="bk-row">
+            <div class="pbtn" id="pb-nprev" title="Show a sample notification and movable drag frame">🔔 Preview / Move</div>
+            <div class="pbtn" id="pb-nrst" title="Snap notifications back to the selected anchor">↺ Reset Pos</div>
+          </div>
+        </div></div>
         <div class="sec" data-sec="Stats"><h4><span>Stats</span><i>▾</i></h4><div class="sec-b"><div class="stats" id="pb-stats"></div></div></div>
         <div class="sec" data-sec="Log"><h4><span>Log</span><i>▾</i></h4><div class="sec-b"><div class="log" id="pb-log"></div></div></div>
         <div class="sec" style="color:#8f96b0;font-size:11px">F1 Planner · F2 Bot · WASD/Arrows override anytime · Auto-pauses in Ranked/Co-op/Duel</div>
@@ -390,6 +406,222 @@
     };
     const ult = $('pb-ult');
     ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // Ult enemy threshold
+    const nTogRow = $('pb-ntog-row'), nTogSw = $('pb-ntog'), nDurIn = $('pb-ndur'), nMaxIn = $('pb-nmax'), nStackSel = $('pb-nstack'), nAncSel = $('pb-nanc'), nPrevBtn = $('pb-nprev'), nRstBtn = $('pb-nrst');
+
+    // ==================== Movable Decision Notifications Overlay (picks & choices only, with game icons) ====================
+    function extractGameIcon(el) {
+      if (!el || typeof el.querySelectorAll !== 'function') return '';
+      try {
+        // 1) Prefer real game <img> icons (skip tiny badge/check icons when a larger sprite/item icon exists)
+        const imgs = [...el.querySelectorAll('img')].filter((im) => im.currentSrc || im.src);
+        if (imgs.length) {
+          imgs.sort((a, b) => {
+            const sa = (a.naturalWidth || a.width || 0) * (a.naturalHeight || a.height || 0);
+            const sb = (b.naturalWidth || b.width || 0) * (b.naturalHeight || b.height || 0);
+            const badA = /lock|check|star|badge|warn|fav/i.test(`${a.className || ''} ${a.src || ''}`) ? 1 : 0;
+            const badB = /lock|check|star|badge|warn|fav/i.test(`${b.className || ''} ${b.src || ''}`) ? 1 : 0;
+            return (badA - badB) || (sb - sa);
+          });
+          const bestSrc = imgs[0].currentSrc || imgs[0].src || '';
+          if (bestSrc) return bestSrc;
+        }
+        // 2) Fallback: PokéBonk renders some Pokémon/move/item sprites on <canvas>
+        const cvs = [...el.querySelectorAll('canvas')].find((c) => (c.width || 0) >= 8 && (c.height || 0) >= 8);
+        if (cvs && typeof cvs.toDataURL === 'function') {
+          const url = cvs.toDataURL('image/png');
+          if (url && url.startsWith('data:image/')) return url;
+        }
+        // 3) Fallback: CSS background-image url(...) on element or icon child
+        const bgNodes = [el, ...el.querySelectorAll('[class*="ico" i], [class*="icon" i], [class*="spr" i], [class*="img" i], [class*="art" i]')];
+        for (const n of bgNodes) {
+          const bg = (typeof getComputedStyle === 'function' ? getComputedStyle(n)?.backgroundImage : '') || n.style?.backgroundImage || '';
+          const m = /url\(["']?([^"')]+)["']?\)/i.exec(bg);
+          if (m && m[1]) return m[1];
+        }
+      } catch {}
+      return '';
+    }
+    state.extractGameIcon = extractGameIcon;
+
+    let notifStyle = document.getElementById('pb-notifs-style');
+    if (!notifStyle) {
+      notifStyle = document.createElement('style');
+      notifStyle.id = 'pb-notifs-style';
+      notifStyle.textContent = `
+        #pb-notifs{position:fixed;z-index:2147483646;display:flex;gap:6px;pointer-events:none;user-select:none;max-width:calc(100vw - 24px);box-sizing:border-box;padding:0;border-radius:10px;transition:border-color .15s,background .15s}
+        #pb-notifs.editing{pointer-events:auto;cursor:move;padding:6px;background:rgba(20,28,44,.72);border:1.5px dashed rgba(114,166,255,.78);box-shadow:0 8px 26px rgba(0,0,0,.45)}
+        #pb-notifs .pbn-handle{display:none;align-items:center;justify-content:space-between;gap:8px;padding:2px 6px;border-radius:6px;background:rgba(47,129,247,.25);color:#dceaff;font:700 10.5px/1.3 system-ui,"Segoe UI",sans-serif;letter-spacing:.2px;cursor:move;pointer-events:auto;white-space:nowrap}
+        #pb-notifs.editing .pbn-handle{display:flex}
+        #pb-notifs .pbn-list{display:flex;gap:6px;pointer-events:none}
+        #pb-notifs[data-stack="down"] .pbn-list{flex-direction:column;align-items:stretch}
+        #pb-notifs[data-stack="up"] .pbn-list{flex-direction:column-reverse;align-items:stretch}
+        #pb-notifs[data-stack="right"] .pbn-list{flex-direction:row;flex-wrap:nowrap;align-items:flex-start}
+        #pb-notifs[data-stack="left"] .pbn-list{flex-direction:row-reverse;flex-wrap:nowrap;align-items:flex-start}
+        #pb-notifs[data-stack="down"],#pb-notifs[data-stack="right"]{flex-direction:column}
+        #pb-notifs[data-stack="up"],#pb-notifs[data-stack="left"]{flex-direction:column-reverse}
+        #pb-notifs .pbn-item{pointer-events:auto;cursor:grab;display:flex;align-items:center;gap:8px;width:248px;padding:6px 9px;border-radius:9px;
+          background:rgba(16,19,30,.93);color:#eef1fb;border:1px solid rgba(255,255,255,.11);border-left:3px solid #5aa9ff;
+          box-shadow:0 6px 20px rgba(0,0,0,.48);font:12px/1.3 system-ui,"Segoe UI",sans-serif;position:relative;overflow:hidden;
+          animation:pbnIn .18s ease-out}
+        #pb-notifs[data-stack="right"] .pbn-item,#pb-notifs[data-stack="left"] .pbn-item{width:210px}
+        #pb-notifs .pbn-item.out{opacity:0;transform:scale(.95);transition:opacity .2s ease,transform .2s ease}
+        #pb-notifs .pbn-ico{width:30px;height:30px;flex:0 0 30px;border-radius:7px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.1);
+          display:flex;align-items:center;justify-content:center;font-size:16px;overflow:hidden}
+        #pb-notifs .pbn-ico img{width:26px;height:26px;object-fit:contain;image-rendering:pixelated;display:block}
+        #pb-notifs .pbn-txt{flex:1;min-width:0}
+        #pb-notifs .pbn-top{display:flex;align-items:center;gap:5px}
+        #pb-notifs .pbn-cat{flex:0 0 auto;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.35px;padding:1px 4px;border-radius:4px;background:rgba(255,255,255,.1);color:#cfe0ff}
+        #pb-notifs .pbn-ttl{flex:1;min-width:0;font-weight:700;font-size:12px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-notifs .pbn-sub{margin-top:2px;font-size:10.5px;color:#a8b4cf;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-notifs .pbn-bar{position:absolute;left:0;right:0;bottom:0;height:2px;background:rgba(255,255,255,.08)}
+        #pb-notifs .pbn-bar i{display:block;height:100%;width:100%;transform-origin:left center;background:#5aa9ff;animation:pbnDrain linear forwards}
+        @keyframes pbnIn{from{opacity:0;transform:translateY(-4px) scale(.97)}to{opacity:1;transform:none}}
+        @keyframes pbnDrain{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+      `;
+      document.documentElement.appendChild(notifStyle);
+    }
+
+    let notifWrap = document.getElementById('pb-notifs');
+    if (!notifWrap) {
+      notifWrap = document.createElement('div');
+      notifWrap.id = 'pb-notifs';
+      notifWrap.innerHTML = `<div class="pbn-handle"><span>⋮⋮ Decision Alerts (drag to move)</span><span style="opacity:.75;font-weight:600">Done ✕</span></div><div class="pbn-list"></div>`;
+      document.documentElement.appendChild(notifWrap);
+    }
+    const notifListEl = notifWrap.querySelector('.pbn-list');
+    const notifHandle = notifWrap.querySelector('.pbn-handle');
+    const activeNotifs = [];
+    let notifEditTimer = 0;
+
+    const placeNotifs = () => {
+      if (!notifWrap || !notifWrap.isConnected) return;
+      const stack = ['down', 'up', 'right', 'left'].includes(cfg.notifStack) ? cfg.notifStack : 'down';
+      notifWrap.dataset.stack = stack;
+      notifWrap.style.left = ''; notifWrap.style.right = ''; notifWrap.style.top = ''; notifWrap.style.bottom = ''; notifWrap.style.transform = '';
+      if (cfg.notifX != null && cfg.notifY != null) {
+        const x = Math.max(8, Math.min((typeof innerWidth === 'number' ? innerWidth : 1280) - 120, cfg.notifX));
+        const y = Math.max(8, Math.min((typeof innerHeight === 'number' ? innerHeight : 720) - 48, cfg.notifY));
+        notifWrap.style.left = x + 'px';
+        notifWrap.style.top = y + 'px';
+        return;
+      }
+      const anc = cfg.notifAnchor || 'top-center';
+      const pad = '14px';
+      if (anc.startsWith('top')) notifWrap.style.top = pad;
+      else notifWrap.style.bottom = pad;
+      if (anc.endsWith('left')) notifWrap.style.left = pad;
+      else if (anc.endsWith('right')) notifWrap.style.right = pad;
+      else { notifWrap.style.left = '50%'; notifWrap.style.transform = 'translateX(-50%)'; }
+    };
+    state.placeNotifs = placeNotifs;
+
+    // Make the entire #pb-notifs overlay draggable as a whole (from either the edit handle or any notification card)
+    let notifDragged = false;
+    notifWrap.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      if (e.target.closest?.('.pbn-handle') && e.target.textContent?.includes('Done')) {
+        notifWrap.classList.remove('editing');
+        if (notifEditTimer) { clearTimeout(notifEditTimer); notifEditTimer = 0; }
+        return;
+      }
+      const r = notifWrap.getBoundingClientRect();
+      const ox = e.clientX - r.left, oy = e.clientY - r.top;
+      notifDragged = false;
+      const mv = (ev) => {
+        if (!(ev.buttons & 1)) { end(); return; }
+        if (Math.hypot(ev.clientX - ox - r.left, ev.clientY - oy - r.top) > 4) notifDragged = true;
+        if (!notifDragged) return;
+        cfg.notifX = Math.max(8, Math.min((typeof innerWidth === 'number' ? innerWidth : 1280) - 120, Math.round(ev.clientX - ox)));
+        cfg.notifY = Math.max(8, Math.min((typeof innerHeight === 'number' ? innerHeight : 720) - 48, Math.round(ev.clientY - oy)));
+        placeNotifs();
+      };
+      const end = () => {
+        removeEventListener('pointermove', mv);
+        removeEventListener('pointerup', end);
+        removeEventListener('pointercancel', end);
+        if (notifDragged) save();
+      };
+      addEventListener('pointermove', mv);
+      addEventListener('pointerup', end);
+      addEventListener('pointercancel', end);
+    });
+
+    const escN = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const dismissNotif = (entry) => {
+      if (!entry || entry.removed) return;
+      entry.removed = true;
+      if (entry.timer) { clearTimeout(entry.timer); entry.timer = 0; }
+      const idx = activeNotifs.indexOf(entry);
+      if (idx >= 0) activeNotifs.splice(idx, 1);
+      try {
+        entry.el.classList.add('out');
+        setTimeout(() => { try { entry.el.remove(); } catch {} }, 210);
+      } catch {}
+    };
+
+    const notifyDecision = (opts) => {
+      if (!opts || (!cfg.notifEnabled && !opts.force)) return null;
+      if (!notifListEl || !notifWrap.isConnected) return null;
+      const maxN = Math.max(1, Math.min(12, Math.floor(+cfg.notifMax || 5)));
+      const durSec = Math.max(1, Math.min(20, +cfg.notifDuration || 4));
+      const accent = opts.accent || '#5aa9ff';
+      const iconSrc = opts.icon || (opts.el ? extractGameIcon(opts.el) : '');
+      const cat = String(opts.cat || 'Pick').slice(0, 18);
+      const title = String(opts.title || 'Decision').slice(0, 42);
+      const sub = String(opts.sub || '').slice(0, 64);
+      const fb = opts.fallback || '✨';
+
+      const card = document.createElement('div');
+      card.className = 'pbn-item';
+      card.style.borderLeftColor = accent;
+      const icoHtml = iconSrc
+        ? `<img src="${escN(iconSrc)}" alt="">`
+        : `<span>${escN(fb)}</span>`;
+      card.innerHTML =
+        `<div class="pbn-ico">${icoHtml}</div>` +
+        `<div class="pbn-txt">` +
+          `<div class="pbn-top"><span class="pbn-cat">${escN(cat)}</span><span class="pbn-ttl">${escN(title)}</span></div>` +
+          (sub ? `<div class="pbn-sub">${escN(sub)}</div>` : '') +
+        `</div>` +
+        `<div class="pbn-bar"><i style="background:${escN(accent)};animation-duration:${durSec}s"></i></div>`;
+
+      const entry = { el: card, cat, title, sub, icon: iconSrc, removed: false, timer: 0 };
+      card.addEventListener('click', () => { if (!notifDragged) dismissNotif(entry); });
+      // Insert newest at the start of .pbn-list so CSS data-stack (down/up/right/left) flows cleanly in the user's chosen direction
+      if (notifListEl.firstChild && typeof notifListEl.insertBefore === 'function') notifListEl.insertBefore(card, notifListEl.firstChild);
+      else notifListEl.appendChild(card);
+      activeNotifs.push(entry);
+      while (activeNotifs.length > maxN) dismissNotif(activeNotifs[0]);
+      entry.timer = setTimeout(() => dismissNotif(entry), durSec * 1000);
+      placeNotifs();
+      return entry;
+    };
+    state.notifyDecision = notifyDecision;
+    state.activeNotifs = activeNotifs;
+
+    if (nTogRow) nTogRow.onclick = () => { cfg.notifEnabled = !cfg.notifEnabled; save(); sync(); };
+    if (nDurIn) nDurIn.onchange = () => { const v = Math.floor(+nDurIn.value); cfg.notifDuration = Number.isFinite(v) ? Math.max(1, Math.min(20, v)) : 4; save(); sync(); };
+    if (nMaxIn) nMaxIn.onchange = () => {
+      const v = Math.floor(+nMaxIn.value);
+      cfg.notifMax = Number.isFinite(v) ? Math.max(1, Math.min(12, v)) : 5;
+      while (activeNotifs.length > cfg.notifMax) dismissNotif(activeNotifs[0]);
+      save(); sync();
+    };
+    if (nStackSel) nStackSel.onchange = () => { cfg.notifStack = nStackSel.value; save(); placeNotifs(); sync(); };
+    if (nAncSel) nAncSel.onchange = () => { cfg.notifAnchor = nAncSel.value; cfg.notifX = null; cfg.notifY = null; save(); placeNotifs(); sync(); };
+    if (nPrevBtn) nPrevBtn.onclick = () => {
+      const nowEditing = !notifWrap.classList.contains('editing');
+      notifWrap.classList.toggle('editing', nowEditing);
+      if (notifEditTimer) { clearTimeout(notifEditTimer); notifEditTimer = 0; }
+      if (nowEditing) {
+        notifyDecision({ force: true, cat: 'Level-Up', title: 'Fire Blast', sub: 'Build Plan · Rarity ★4', fallback: '🔥', accent: '#ff944d' });
+        notifyDecision({ force: true, cat: 'Shop', title: 'Loaded Dice', sub: 'Bought · Priority Stat', fallback: '🎲', accent: '#4ea1ff' });
+        notifEditTimer = setTimeout(() => { notifWrap.classList.remove('editing'); notifEditTimer = 0; }, 12000);
+      }
+      placeNotifs();
+    };
+    if (nRstBtn) nRstBtn.onclick = () => { cfg.notifX = null; cfg.notifY = null; save(); placeNotifs(); };
+    placeNotifs();
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
     const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), plhpIn = num('pb-plhp', 'portalLeaveHp', 5, 95, 40), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
       kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2);
@@ -401,6 +633,12 @@
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
       pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); adjSel.value = String(cfg.autoAdjustStreak ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; raffixSel.value = cfg.riftAffixMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
+      if (nTogSw) nTogSw.classList.toggle('y', !!cfg.notifEnabled);
+      if (nDurIn) nDurIn.value = cfg.notifDuration ?? 4;
+      if (nMaxIn) nMaxIn.value = cfg.notifMax ?? 5;
+      if (nStackSel) nStackSel.value = cfg.notifStack || 'down';
+      if (nAncSel) nAncSel.value = cfg.notifAnchor || 'top-center';
+      placeNotifs();
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';
       const liveOn = cfg.liveDetailsOpen !== false;
@@ -478,6 +716,7 @@
       }
       const top = el.getBoundingClientRect().top;  // Scroll inside panel if taller than viewport
       el.style.maxHeight = Math.max(120, innerHeight - top - 8) + 'px'; el.style.overflowY = 'auto';
+      placeNotifs();
     };
     place();
     state.onResize = place;

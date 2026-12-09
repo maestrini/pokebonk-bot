@@ -616,4 +616,57 @@ test('Fail & Win diagnosis adjusts Difficulty/Boss Seals strictly after N consec
   bot.stop();
 });
 
+test('Movable decision notifications extract game icons, enforce max count, stack direction & anchor', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  // 1) Game icon extraction prefers real sprite/item <img> over badge <img>, and supports <canvas> snapshots
+  const mockCard = {
+    querySelectorAll: (sel) => {
+      if (sel === 'img') return [
+        { className: 'fav-badge', src: 'assets/star_badge.png', width: 14, height: 14 },
+        { className: 'move-icon', src: 'assets/moves/fire_blast.png', width: 48, height: 48 },
+      ];
+      return [];
+    },
+  };
+  assert.equal(bot.state.extractGameIcon(mockCard), 'assets/moves/fire_blast.png', 'should extract main move/item game icon');
+
+  const mockCanvasCard = {
+    querySelectorAll: (sel) => {
+      if (sel === 'canvas') return [{ width: 32, height: 32, toDataURL: () => 'data:image/png;base64,AAA' }];
+      return [];
+    },
+  };
+  assert.equal(bot.state.extractGameIcon(mockCanvasCard), 'data:image/png;base64,AAA', 'should snapshot <canvas> game icons');
+
+  // 2) Enforces max visible notifications and respects stack direction & anchor/custom position
+  bot.cfg.notifEnabled = true;
+  bot.cfg.notifMax = 2;
+  bot.cfg.notifDuration = 5;
+  bot.cfg.notifStack = 'up';
+  bot.cfg.notifAnchor = 'bottom-left';
+  bot.cfg.notifX = null;
+  bot.cfg.notifY = null;
+  bot.state.notifyDecision({ cat: 'Level-Up', title: 'Fire Blast', sub: 'Build Plan', el: mockCard });
+  bot.state.notifyDecision({ cat: 'Shop', title: 'Loaded Dice', sub: 'Bought #1' });
+  bot.state.notifyDecision({ cat: 'Ditto', title: 'Metronome', sub: 'Copy mode: smart' });
+  assert.equal(bot.state.activeNotifs.length, 2, 'must enforce cfg.notifMax limit');
+  assert.equal(bot.state.activeNotifs[0].title, 'Loaded Dice', 'oldest notification should be pruned');
+  assert.equal(bot.state.activeNotifs[1].title, 'Metronome', 'newest notification should be retained');
+
+  const wrap = win.document.getElementById('pb-notifs');
+  assert.equal(wrap.dataset.stack, 'up', 'should apply selected stack direction');
+  assert.equal(wrap.style.bottom, '14px', 'bottom-left anchor should pin bottom');
+  assert.equal(wrap.style.left, '14px', 'bottom-left anchor should pin left');
+
+  // 3) Respects disabled toggle
+  bot.cfg.notifEnabled = false;
+  const skipped = bot.state.notifyDecision({ cat: 'Item', title: 'Calcium', sub: 'Should skip' });
+  assert.equal(skipped, null, 'disabled notifications must not emit alerts');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

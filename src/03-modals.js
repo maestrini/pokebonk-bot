@@ -272,6 +272,8 @@
               if (bi >= 0) banishWhy = 'unwanted curse';
             }
             if (cfg.autoBanish && bi >= 0 && (run.banishes || 0) > cfg.keepBanish) {
+              const bTitle = (domCards[bi]?.querySelector?.('.bd h3, h3')?.textContent || offers[bi]?.name || `Card #${bi + 1}`).trim().slice(0, 34);
+              state.notifyDecision?.({ cat: 'Banish', title: bTitle, sub: banishWhy, el: domCards[bi], fallback: '🗑', accent: '#f85149' });
               log(`Banished card #${bi + 1} (${banishWhy})`);
               setTimeout(() => cb(offers[bi], 'banish'), 150);   // Game deals a new set and invokes levelUp again
               return;
@@ -279,6 +281,7 @@
             // Reroll: (1) all 3 cards are junk, OR (2) smart reroll for urgent Lv 8 fusion / missing Build Plan cards (capped at 2 per level-up)
             if (cfg.autoReroll && (run.rerolls || 0) > cfg.keepReroll) {
               if (offers.every((o, i) => isJunk(o, stats?.[i], run, domCards[i]))) {
+                state.notifyDecision?.({ cat: 'Reroll', title: 'Rerolled Offers', sub: 'All 3 cards were junk', fallback: '🔄', accent: '#3aa0ff' });
                 log('All 3 cards are junk, rerolling');
                 setTimeout(() => cb(null, 'reroll'), 150);
                 return;
@@ -294,6 +297,7 @@
                   });
                   if (fp.needsLeveling && fp.timerUrgency >= 0.65 && !hasFuseUp) {
                     state.smartRerollCnt = (state.smartRerollCnt || 0) + 1;
+                    state.notifyDecision?.({ cat: 'Reroll', title: `Smart Reroll #${state.smartRerollCnt}`, sub: `Hunting Lv 8 fusion (${Math.round(fp.timerUrgency * 100)}% urgency)`, fallback: '🔄', accent: '#f0883e' });
                     log(`Smart reroll #${state.smartRerollCnt}: hunting Lv 8 fusion upgrade (${Math.round(fp.timerUrgency * 100)}% urgency)`);
                     setTimeout(() => cb(null, 'reroll'), 150);
                     return;
@@ -306,6 +310,7 @@
                     const hasEpicPlus = offers.some((o) => (o.rarity ?? 0) >= 3);
                     if (missingPlanMoves > 0 && !fp.maxAttacks && !hasEpicPlus) {
                       state.smartRerollCnt = (state.smartRerollCnt || 0) + 1;
+                      state.notifyDecision?.({ cat: 'Reroll', title: `Smart Reroll #${state.smartRerollCnt}`, sub: `Fishing for Build Plan (${missingPlanMoves} left)`, fallback: '🔄', accent: '#52e074' });
                       log(`Smart reroll #${state.smartRerollCnt}: fishing for Build Plan card (${missingPlanMoves} moves missing)`);
                       setTimeout(() => cb(null, 'reroll'), 150);
                       return;
@@ -322,6 +327,14 @@
             else if (isFav(run, o, domCards[i])) bonus = 10000;        // Tier 2: Favorite move
             return score(o, stats?.[i], domCards[i], run) + bonus;     // Tier 3+: Priority Stat > Build Synergy > Quality
           });
+          const bestCard = domCards[best];
+          const bestOffer = offers[best];
+          const isPlanPick = inPlan(run, bestOffer, bestCard) || (cfg.usePlan && matchesScannedBuildPlan(bestCard));
+          const isFavPick = isFav(run, bestOffer, bestCard);
+          const isPrioPick = prioStatMatch([stats?.[best]]);
+          const pickTitle = (bestCard?.querySelector?.('.bd h3, h3')?.textContent || bestOffer?.name || bestOffer?.kind || `Card #${best + 1}`).trim().slice(0, 34);
+          const pickWhy = [isPlanPick ? 'Build Plan' : isFavPick ? 'Favorite' : isPrioPick ? 'Priority Stat' : null, bestOffer?.rarity ? `★${bestOffer.rarity}` : null, stats?.[best] || null].filter(Boolean).join(' · ');
+          state.notifyDecision?.({ cat: 'Level-Up', title: pickTitle, sub: pickWhy || `Card #${best + 1}`, el: bestCard, fallback: '🃏', accent: isPlanPick ? '#52e074' : isFavPick ? '#ffd23f' : '#5aa9ff' });
           log(`Level-up pick #${best + 1}: ` + offers.map((o, i) => `${o.kind}${o.rarity ? '★' + o.rarity : ''}${stats?.[i] ? '/' + stats[i] : ''}${inPlan(run, o, domCards[i]) ? '[Plan]' : isFav(run, o, domCards[i]) ? '[Fav]' : prioStatMatch([stats?.[i]]) ? '[Prio]' : ''}`).join(' '));
           setTimeout(() => clickCard('.cards .card.offer', best), 150);
         } catch {}
@@ -390,13 +403,22 @@
           return planBonus + (d?.rarity ?? 0) * 100 + tier(d?.stats, false, descTxt, null, run);
         });
         log(`Picked item #${best + 1}`);
-        setTimeout(() => clickCard('.cards button.card, .cards .card:not(.offer)', best), 400);
+        setTimeout(() => {
+          const domIt = document.querySelectorAll('.cards button.card, .cards .card:not(.offer)')[best];
+          const itNm = (domIt?.querySelector?.('.bd h3, h3')?.textContent || info[best]?.name || items[best] || `Item #${best + 1}`).trim().slice(0, 34);
+          const inP = itemInPlan(run, items[best]) || (cfg.usePlan && matchesScannedBuildPlan(domIt));
+          const itSub = [inP ? 'Build Plan' : null, info[best]?.rarity ? `★${info[best].rarity}` : null].filter(Boolean).join(' · ') || 'Poké Ball choice';
+          state.notifyDecision?.({ cat: 'Item', title: itNm, sub: itSub, el: domIt, fallback: '🎒', accent: inP ? '#52e074' : '#56d364' });
+          clickCard('.cards button.card, .cards .card:not(.offer)', best);
+        }, 400);
       } else {
         // Fallback if item metadata hook missed: pick highest score directly from DOM
         setTimeout(() => {
           const cards = [...document.querySelectorAll('.modal .cards button.card, .modal .cards .card:not(.offer)')].filter((b) => !b.disabled && !isCardMaxed(b));
           if (!cards.length) return;
           const best = pickBest(cards, (el) => domCardScore(el, cfg.usePlan));
+          const itNm = (cards[best].querySelector('.bd h3, h3')?.textContent || `Item #${best + 1}`).trim().slice(0, 34);
+          state.notifyDecision?.({ cat: 'Item', title: itNm, sub: 'Poké Ball choice', el: cards[best], fallback: '🎒', accent: '#56d364' });
           cards[best].click();
           log(`Picked item #${best + 1} (DOM fallback)`);
         }, 500);
@@ -415,7 +437,13 @@
         return (o?.rarity ?? 0) * 100 + tier(mods, true, txt, null, run);
       });
       log(`Picked blessing #${best + 1}`);
-      setTimeout(() => clickCard('.cards button.card', best), 400);
+      setTimeout(() => {
+        const bCard = document.querySelectorAll('.cards button.card')[best];
+        const bNm = (bCard?.querySelector?.('.bd h3, h3')?.textContent || opts[best]?.name || opts[best]?.title || `Blessing #${best + 1}`).trim().slice(0, 34);
+        const bSub = opts[best]?.rarity ? `Rarity ★${opts[best].rarity}` : 'Altar blessing';
+        state.notifyDecision?.({ cat: 'Blessing', title: bNm, sub: bSub, el: bCard, fallback: '✨', accent: '#c297ff' });
+        clickCard('.cards button.card', best);
+      }, 400);
     } catch {}
   }
 
@@ -466,6 +494,8 @@
           if (sc > bestScore) { bestScore = sc; bestOpt = o; bestStars = o.querySelectorAll('.rc-star.on').length; }
         }
         if (bestOpt && !bestOpt.classList.contains('on')) {
+          const rNm = (bestOpt.querySelector('h3, h4, b, strong, .rc-name, .name')?.textContent || (bestOpt.textContent || '').trim().split(/\n/)[0] || `${bestStars}★ Affix`).trim().slice(0, 34);
+          state.notifyDecision?.({ cat: 'Rift Affix', title: rNm, sub: `${bestStars}★ · ${mode}`, el: bestOpt, fallback: '🌀', accent: '#a371f7' });
           bestOpt.click();
           state.modalSeen = now - 300; // Brief settle before clicking .rc-go
           log(`Rift card: selected ${bestStars}★ affix (${mode})`);
@@ -500,6 +530,8 @@
         let worst = swaps[0], wt = rlTier(worst);
         for (let i = 1; i < swaps.length; i++) { const tt = rlTier(swaps[i]); if (tt < wt) { worst = swaps[i]; wt = tt; } }
         state.relicActAt = now;
+        const wNm = (worst.querySelector('.rl-name, h3, .name')?.textContent || (worst.textContent || '').trim().split(/\n/)[0] || 'Relic').trim().slice(0, 34);
+        state.notifyDecision?.({ cat: 'Relic Swap', title: `Replaced ${wNm}`, sub: `Lowest tier (r${wt})`, el: worst, fallback: '💎', accent: '#f0883e' });
         worst.click();
         log(`Rift relic slots full: replacing lowest (r${wt})`);
         return;
@@ -509,6 +541,8 @@
         let best = rcards[0], bt = rlTier(best);
         for (let i = 1; i < rcards.length; i++) { const tt = rlTier(rcards[i]); if (tt > bt) { best = rcards[i]; bt = tt; } }
         state.relicActAt = now;
+        const rNm = (best.querySelector('.rl-name, h3, .name')?.textContent || (best.textContent || '').trim().split(/\n/)[0] || 'Relic').trim().slice(0, 34);
+        state.notifyDecision?.({ cat: 'Relic', title: rNm, sub: bt >= 10 ? `Build Plan · r${bt - 10}` : `Highest rarity (r${bt})`, el: best, fallback: '💎', accent: '#bc8cff' });
         best.click();
         log(`Rift relic: picked highest rarity (r${bt})`);
         return;
@@ -532,6 +566,8 @@
           if (offersDom.length) {
             const best = pickBest(offersDom, (el) => domCardScore(el, cfg.usePlan));
             state.modalSeen = now;
+            const dNm = (offersDom[best].querySelector('.bd h3, h3')?.textContent || `Card #${best + 1}`).trim().slice(0, 34);
+            state.notifyDecision?.({ cat: 'Level-Up', title: dNm, sub: 'DOM fallback pick', el: offersDom[best], fallback: '🃏', accent: '#5aa9ff' });
             offersDom[best].click();
             log(`Level-up pick #${best + 1} (DOM fallback)`);
           }
@@ -579,11 +615,17 @@
           if (numbered.length >= 2) {
             if (wantSeals === 0) {
               const p0 = noSeal || numbered.find((x) => x.n === 0)?.btn || laterSeal;
-              if (p0) { p0.click(); log('Seal Challenge: awakening with 0 seals'); }
+              if (p0) {
+                state.notifyDecision?.({ cat: 'Boss Seals', title: 'Awaken · 0 Seals', sub: 'Boss Challenge', el: m, fallback: '🔥', accent: '#ff7b72' });
+                p0.click(); log('Seal Challenge: awakening with 0 seals');
+              }
               return;
             }
             const ex = numbered.find((x) => x.n === wantSeals) || numbered.filter((x) => x.n <= wantSeals).sort((a, b) => b.n - a.n)[0] || numbered[0];
-            if (ex?.btn) { ex.btn.click(); log(`Seal Challenge: awakening with ${ex.n} seal(s)`); }
+            if (ex?.btn) {
+              state.notifyDecision?.({ cat: 'Boss Seals', title: `Awaken · ${ex.n} Seal${ex.n === 1 ? '' : 's'}`, sub: 'Boss Challenge', el: m, fallback: '🔥', accent: '#ff7b72' });
+              ex.btn.click(); log(`Seal Challenge: awakening with ${ex.n} seal(s)`);
+            }
             return;
           }
           // Modern UI: each seal is a separate toggleable card/button/checkbox inside the modal; select wantSeals individually before clicking Awaken!
@@ -647,6 +689,7 @@
           // Desired seal count reached (or no more toggleable seals) -> click Awaken!
           const pick = awakenBtn || laterSeal;
           if (pick) {
+            if (pick !== laterSeal) state.notifyDecision?.({ cat: 'Boss Seals', title: `Awaken · ${curCount} Seal${curCount === 1 ? '' : 's'}`, sub: 'Boss Challenge', el: m, fallback: '🔥', accent: '#ff7b72' });
             pick.click();
             log(pick === laterSeal ? 'Seal Challenge: skipped' : `Seal Challenge: awakening with ${curCount} seal(s)`);
           }
@@ -658,7 +701,16 @@
     // Single item drop (from free Poké Ball / Great Ball): "Take" (big green button) vs "Sell" -> always take, never sell
     const take = !isSlots && !m.querySelector('.cards') && m.querySelector('.actions button.btn.green.big');
     if (take) {
-      if (cfg.autoItem && state.modalEl !== m) { state.modalEl = m; setTimeout(() => { if (take.isConnected) { take.click(); log('Picked up item'); } }, 400); }
+      if (cfg.autoItem && state.modalEl !== m) {
+        state.modalEl = m;
+        setTimeout(() => {
+          if (take.isConnected) {
+            const tNm = (m.querySelector('h2, h3, .bd h3, .name, b')?.textContent || 'Item Drop').trim().slice(0, 34);
+            state.notifyDecision?.({ cat: 'Item', title: tNm, sub: 'Took Poké Ball drop', el: m, fallback: '🎒', accent: '#56d364' });
+            take.click(); log('Picked up item');
+          }
+        }, 400);
+      }
       return;
     }
     if (!cfg.autoModal) return;
@@ -730,6 +782,8 @@
                 if (!m.isConnected) return;
                 const go = m.querySelector('.bm-go');
                 if (go && !go.disabled) {
+                  const detEl = m.querySelector('.bm-detail') || fallbackRow.r;
+                  state.notifyDecision?.({ cat: 'Fusion', title: 'MissingNo.', sub: 'Softlock break (freeing slot)', el: detEl, fallback: '🧬', accent: '#f0883e' });
                   go.click();
                   log('Fusion Machine: fusing MissingNo. (softlock break — freeing move slot)');
                   setTimeout(() => {
@@ -772,8 +826,12 @@
             if (isMissingNo()) { sawMissingNo = true; tryRow(k + 1); return; }
             const go = m.querySelector('.bm-go');
             if (go && !go.disabled) {
+              const detEl = m.querySelector('.bm-detail');
+              const fNm = (detEl?.querySelector?.('h2, h3, .name, b, strong')?.textContent || rows[k].r.textContent || 'Fused Move').replace(/\s+/g, ' ').trim().slice(0, 34);
+              const isPl = rows[k].s > 0 || isPlannedDetail();
+              state.notifyDecision?.({ cat: 'Fusion', title: fNm, sub: isPl ? 'Build Plan Fusion' : "Bill's Fusion Machine", el: detEl || rows[k].r, fallback: '🧬', accent: isPl ? '#52e074' : '#f0883e' });
               go.click();
-              log(rows[k].s > 0 || isPlannedDetail() ? 'Fused planned moves' : 'Fused moves');
+              log(isPl ? 'Fused planned moves' : 'Fused moves');
               setTimeout(() => {
                 const fusedOk = !m.isConnected || (state.run && moveSig(state.run) !== startSig);
                 if (fusedOk) markFused();
@@ -830,10 +888,11 @@
             const pickScore = scored[0].s;
             if (ses) { ses.shopBuys = buys + 1; ses.lastBuyAt = now; }
             state.modalSeen = now;               // Reset exit timer while actively buying
+            const nm = (pick.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 26);
+            const tag = pickScore >= 14000 ? 'Build Plan' : pickScore >= 3000 ? 'Goal Synergy' : 'Best Value';
+            state.notifyDecision?.({ cat: 'Shop', title: nm || `Item #${buys + 1}`, sub: `Bought #${buys + 1} · ${tag}`, el: pick, fallback: '🏪', accent: pickScore >= 14000 ? '#52e074' : '#ffd23f' });
             pick.click();
-            const nm = (pick.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 18);
-            const tag = pickScore >= 14000 ? ' [Plan]' : pickScore >= 3000 ? ' [Goal]' : '';
-            log(`Shop: bought #${buys + 1}${nm ? ' ' + nm : ''}${tag}`);
+            log(`Shop: bought #${buys + 1}${nm ? ' ' + nm : ''}${pickScore >= 14000 ? ' [Plan]' : pickScore >= 3000 ? ' [Goal]' : ''}`);
             return;
           }
           // Nothing else worth buying (or reached buy cap) -> move to close phase
@@ -862,14 +921,15 @@
         if (cfg.slotsMode === 'max' && maxBtn && !maxBtn.disabled && maxBtn.style.display !== 'none') {
           if (!maxBtn.classList.contains('armed')) {
             maxBtn.click();                                   // Step 1: arm confirmation
-            setTimeout(() => { if (maxBtn.isConnected) { maxBtn.click(); log('Slots: Máximo all-in confirmed'); } }, 700);
+            setTimeout(() => { if (maxBtn.isConnected) { state.notifyDecision?.({ cat: 'Slots', title: 'All-In Spin', sub: 'Casino Rocket (Máximo)', el: m, fallback: '🎰', accent: '#ffa657' }); maxBtn.click(); log('Slots: Máximo all-in confirmed'); } }, 700);
           } else {
+            state.notifyDecision?.({ cat: 'Slots', title: 'All-In Spin', sub: 'Casino Rocket (Máximo)', el: m, fallback: '🎰', accent: '#ffa657' });
             maxBtn.click(); log('Slots: Máximo confirmed (already armed)');
           }
           return;
         }
-        if ((cfg.slotsMode === 'x10' || cfg.slotsMode === 'max') && x10Btn && !x10Btn.disabled) { x10Btn.click(); log('Slots: xN multi-spin'); return; }
-        if (spin && !spin.disabled) { spin.click(); log('Slots: single spin'); }
+        if ((cfg.slotsMode === 'x10' || cfg.slotsMode === 'max') && x10Btn && !x10Btn.disabled) { state.notifyDecision?.({ cat: 'Slots', title: 'x10 Multi-Spin', sub: 'Casino Rocket', el: m, fallback: '🎰', accent: '#ffa657' }); x10Btn.click(); log('Slots: xN multi-spin'); return; }
+        if (spin && !spin.disabled) { state.notifyDecision?.({ cat: 'Slots', title: 'Single Spin', sub: 'Casino Rocket', el: m, fallback: '🎰', accent: '#ffa657' }); spin.click(); log('Slots: single spin'); }
         return;
       }
       const cards = [...m.querySelectorAll('.cards button.card, .cards .card:not(.offer)')].filter((c) => visible(c) && !isCardMaxed(c) && !c.classList.contains('locked'));
@@ -895,8 +955,9 @@
         };
         const sorted = cards.map((c) => ({ c, s: allyRank(c) })).sort((a, b) => a.s - b.s);
         if (sorted[0].s < 10000) {
+          const nm = (sorted[0].c.textContent || '').trim().split(/\n/)[0].slice(0, 24);
+          state.notifyDecision?.({ cat: 'Ally Swap', title: `Replaced ${nm || 'Ally'}`, sub: 'Making room for Shiny Alpha', el: sorted[0].c, fallback: '✨', accent: '#ffd23f' });
           sorted[0].c.click();
-          const nm = (sorted[0].c.textContent || '').trim().split(/\n/)[0].slice(0, 20);
           log(`Replace Ally: swapped weakest (${nm || 'ally'}) for Shiny Alpha`);
         } else {
           log('Replace Ally: all allies already Shiny — skipping replacement');
@@ -960,8 +1021,9 @@
         };
         const bestD = cards[pickBest(cards, dittoScore)];
         if (bestD) {
+          const nm = (bestD.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 26);
+          state.notifyDecision?.({ cat: 'Ditto', title: nm || 'Copied Item', sub: `Copy mode: ${dMode}`, el: bestD, fallback: '🔮', accent: '#d2a8ff' });
           bestD.click();
-          const nm = (bestD.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 22);
           log(`Ditto (${dMode}): copied ${nm || 'best item'}`);
         }
         return;
@@ -983,8 +1045,9 @@
           if (hpNow < 0.65 && (c0Risk !== c1Risk)) pickIdx = c0Risk ? 1 : 0;
           else pickIdx = pickBest(cards, (c) => domCardScore(c, cfg.usePlan));
         }
+        const nm = (cards[pickIdx].querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 26);
+        state.notifyDecision?.({ cat: 'Fossil', title: nm || `Option #${pickIdx + 1}`, sub: `Aerodactyl (${fMode})`, el: cards[pickIdx], fallback: '🦴', accent: '#e3b341' });
         cards[pickIdx].click();
-        const nm = (cards[pickIdx].querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 20);
         log(`Fossil (${fMode}): picked #${pickIdx + 1}${nm ? ' ' + nm : ''}`);
         return;
       }
@@ -1004,8 +1067,9 @@
         };
         const bestDj = cards[pickBest(cards, dojoScore)];
         if (bestDj) {
+          const nm = (bestDj.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 26);
+          state.notifyDecision?.({ cat: cn(ses?.kind || 'Choice'), title: nm || 'Best Option', sub: `Mode: ${djMode}`, el: bestDj, fallback: '⚡', accent: '#79c0ff' });
           bestDj.click();
-          const nm = (bestDj.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 20);
           log(`${cn(ses?.kind || 'modal')} (${djMode}): picked ${nm || 'best option'}`);
         }
         return;
@@ -1015,8 +1079,16 @@
       const bestGeneric = cards.length ? cards[pickBest(cards, (c) => domCardScore(c, cfg.usePlan))] : null;
       const card = isSanctuaryChoice ? pathCards[sanctPick] : bestGeneric;
       if (card) {
+        const nm = (card.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 26);
+        state.notifyDecision?.({
+          cat: isSanctuaryChoice ? 'Sanctuary' : 'Choice',
+          title: isSanctuaryChoice ? (cfg.enterOvertime ? 'Enter Overtime' : (sanctPick === 0 ? 'Sanctuary / Legendary' : 'Leave Sanctuary')) : (nm || 'Best Option'),
+          sub: isSanctuaryChoice ? `Option #${sanctPick + 1}` : 'Modal pick',
+          el: card,
+          fallback: isSanctuaryChoice ? '🏛' : '✨',
+          accent: '#79c0ff',
+        });
         card.click();
-        const nm = (card.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 18);
         log(isSanctuaryChoice ? `Sanctuary: picked card #${sanctPick + 1} (${cfg.enterOvertime ? 'Overtime' : 'Leave'})` : `Modal: picked ${nm || 'best option'}`);
       }
       return;
@@ -1667,6 +1739,7 @@
       save();
       try { state.syncBotUI?.(); } catch {}
       try { document.querySelectorAll('#pbl-rdiff .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.d === cfg.runDifficulty)); } catch {}
+      state.notifyDecision?.({ cat: 'Auto-Tune', title: action.replace(/^[📉📈]\s*/, ''), sub: causeLabel, fallback: outcome === 'win' ? '📈' : '📉', accent: outcome === 'win' ? '#52e074' : '#f2a516' });
     }
     log(action);
     return { outcome, cause, causeLabel, adjusted, action };

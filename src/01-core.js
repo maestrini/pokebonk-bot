@@ -132,6 +132,12 @@
     targetBuildPlan: '',  // Selected Plan key within that Pokémon ('' = Use Pokémon's in-game Selected Plan)
     x: null, y: null,     // Saved panel position after dragging
     leagueX: null, leagueY: null, // Saved position of the separate League Planner dropdown
+    notifEnabled: true,   // Show movable decision notifications for picks & choices (not movement goals)
+    notifDuration: 4,     // Seconds each decision notification stays visible (1..20)
+    notifMax: 5,          // Max simultaneous decision notifications shown (1..12)
+    notifStack: 'down',   // Stack direction: down | up | right | left
+    notifAnchor: 'top-center', // Anchor / orientation: top-left | top-center | top-right | bottom-left | bottom-center | bottom-right
+    notifX: null, notifY: null, // Custom dragged position for the movable notification stack (null = use notifAnchor)
   };
   let cfg = { ...defaults };                     // Active config initialized from defaults
   try {
