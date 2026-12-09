@@ -4434,7 +4434,7 @@
         #pb-league .btile.dust .bst{color:#e9d5ff}
         #pb-league .btile.warn .bst{color:#ffd98e}
         #pb-league .bscroll{max-height:270px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;padding-right:2px}
-        #pb-league .bwarn{background:rgba(214,69,69,.14);border:1px solid rgba(214,69,69,.42);border-radius:6px;padding:4px 6px;font-size:10px;color:#ffc4c4;line-height:1.35}
+        #pb-league .bwarn{background:rgba(214,69,69,.14);border:1px solid rgba(214,69,69,.42);border-radius:6px;padding:4px 6px;font-size:10px;color:#ffc4c4;line-height:1.35;max-height:96px;overflow-y:auto}
       </style>
       <div class="lhd"><b>🏆 League & Dust</b><span class="lbadge" id="pbl-badge">Menu Only</span><button type="button" class="lbtn sm stop" id="pbl-hd-stop" style="display:none" title="Stop Auto-Run">⏹ Stop</button><button id="pbl-tog" title="Expand / Collapse">▸</button></div>
       <div class="lbody">
@@ -4778,42 +4778,59 @@
         return btnTabs.length >= 3 ? btnTabs : collectRows('div, span', true);
       };
 
-      // Row 6: Read red warning banner below the 5 category tabs (e.g. "Magma Storm Taught by Slugma, who isn't in your League yet.")
-      // Returns structured entries: { text, itemName, kind } so every category's missing/locked warnings are captured accurately!
-      const readPopupWarningsDOM = (popup, catBottom, kind = '') => {
+      // Row 6: Read ALL lines from the red warning banner strictly between the 5 category tabs (catBottom) and the sub-filter bar (filterTop)
+      // Returns structured entries: { text, itemNames[], kind } so every category's missing/locked warnings (even 10+ items!) are captured completely!
+      const readPopupWarningsDOM = (popup, catBottom, filterTop = 0, kind = '') => {
         const out = [];
         const seen = new Set();
         if (!popup) return out;
-        const WARN_PHRASE_RE = /isn'?t\s+in\s+your\s+league|not\s+in\s+your\s+league|not\s+unlocked|not\s+owned|locked|taught\s+by|buy\s+in\s+lab|requires|missing|unavailable|haven'?t\s+unlocked|need\s+to\s+unlock/i;
+        const WARN_PHRASE_RE = /isn'?t\s+in\s+your\s+league|not\s+in\s+your\s+league|not\s+unlocked|not\s+owned|locked|taught\s+by|buy\s+in\s+(?:the\s+)?lab|unlock\s+in\s+(?:the\s+)?lab|available\s+in\s+(?:the\s+)?lab|requires|missing|unavailable|haven'?t\s+unlocked|need(?:s)?\s+to\s+unlock|from\s+(?:the\s+)?lab|achievement/i;
+        const maxBottom = filterTop > catBottom + 10 ? filterTop + 4 : catBottom + 440;
+        const extractWarnNames = (line, leadTxt) => {
+          const names = [];
+          const pushNm = (raw) => {
+            const cn = cleanBuildItemName(raw);
+            if (cn && cn.length >= 2 && cn.length <= 52 && !WARN_PHRASE_RE.test(cn) && !names.some((x) => x.toLowerCase() === cn.toLowerCase())) names.push(cn);
+          };
+          const low = line.toLowerCase();
+          if (leadTxt && leadTxt.length >= 2 && leadTxt.length <= 52 && !WARN_PHRASE_RE.test(leadTxt) && low.startsWith(leadTxt.toLowerCase())) {
+            pushNm(leadTxt);
+          }
+          // Handle colon-separated list ("Not unlocked yet: Focus Sash, Choice Specs, Life Orb")
+          const colonM = /:\s*(.+)$/.exec(line);
+          if (colonM && colonM[1].length >= 2) {
+            colonM[1].replace(/\.$/, '').split(/,|•|·|\band\b/i).forEach((part) => pushNm(part));
+          }
+          // Handle leading "<Name> <reason>" or "<Name 1>, <Name 2> <reason>"
+          const wm = /^(.{2,160}?)\s+(?:taught\s+by|isn'?t\s+in|aren'?t\s+in|not\s+in|not\s+unlocked|not\s+owned|is\s+locked|are\s+locked|locked|requires|needs|missing|buy\s+in|unlock\s+in|available\s+in|from\s+the\s+lab|unavailable|—|:|-)/i.exec(line);
+          if (wm) {
+            const head = wm[1].trim();
+            if (head.includes(',')) head.split(/,|\band\b/i).forEach((part) => pushNm(part));
+            else if (head.length <= 52) pushNm(head);
+          }
+          return names;
+        };
         try {
           popup.querySelectorAll('div, p, li').forEach((el) => {
             if (!el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
             const r = el.getBoundingClientRect();
-            if (r.top < catBottom - 4 || r.top > catBottom + 240 || r.height > 180 || r.width < 160) return;
+            if (r.top < catBottom - 4 || r.top > maxBottom - 4 || r.height > 420 || r.width < 150) return;
             const st = getComputedStyle(el);
             const bc = `${st.borderColor || ''} ${st.backgroundColor || ''}`;
             const isRedBox = /rgba?\(\s*(?:1[2-9]\d|2\d\d),\s*(?:[0-9]|[1-8]\d),\s*(?:[0-9]|[1-8]\d)/.test(bc) || /warn|err|alert|missing|danger/i.test(String(el.className || ''));
             const txt = (el.innerText || '').trim();
-            if (!txt || txt.length < 8 || txt.length > 800) return;
+            if (!txt || txt.length < 6 || txt.length > 5000) return;
             if (!isRedBox && !WARN_PHRASE_RE.test(txt)) return;
-            // Only skip an outer wrapper if a BLOCK child (div/p/li) already holds warning text — NEVER skip a line div just because it contains an inline <span>/<b>!
-            if ([...el.children].some((c) => c.offsetParent && /^(DIV|P|LI|UL|OL)$/.test(c.tagName) && WARN_PHRASE_RE.test(c.innerText || ''))) return;
+            // Skip outer wrapper ONLY if a block child (div/p/li/ul/ol) already holds warning text — NEVER skip line rows with inline <b>/<span>!
+            if ([...el.children].some((c) => c.offsetParent && /^(DIV|P|LI|UL|OL)$/.test(c.tagName) && (WARN_PHRASE_RE.test(c.innerText || '') || (isRedBox && (c.innerText || '').trim().length >= 8)))) return;
             const rawLines = txt.split(/\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => l.length >= 6);
-            // If this element represents a single warning line, check for a bold/leading name span (e.g. <b>Magma Storm</b> Taught by...)
             const leadNameEl = rawLines.length === 1 ? el.querySelector('b, strong, [class*="name"], [class*="title"], span:first-child') : null;
             const leadTxt = leadNameEl ? cleanBuildItemName(leadNameEl.innerText || '') : '';
             for (const line of rawLines) {
               const low = line.toLowerCase();
               if (seen.has(low)) continue;
               seen.add(low);
-              let itemName = '';
-              if (leadTxt && leadTxt.length >= 2 && leadTxt.length <= 48 && !WARN_PHRASE_RE.test(leadTxt) && low.startsWith(leadTxt.toLowerCase())) {
-                itemName = leadTxt;
-              } else {
-                const wm = /^(.{2,44}?)\s+(?:taught\s+by|isn'?t\s+in|not\s+in|not\s+unlocked|not\s+owned|locked|requires|needs|missing|buy\s+in|unavailable|—|:|-)/i.exec(line);
-                if (wm) itemName = cleanBuildItemName(wm[1]);
-              }
-              out.push({ text: line, itemName, kind });
+              out.push({ text: line, itemNames: extractWarnNames(line, rawLines.length === 1 ? leadTxt : ''), kind });
             }
           });
         } catch {}
@@ -4860,8 +4877,8 @@
         const scope = listScroller || popup;
         const warnObjs = (warnings || []).map((w) => {
           const raw = typeof w === 'string' ? w : (w.text || '');
-          const iNm = typeof w === 'object' ? (w.itemName || '') : '';
-          return { raw, low: raw.toLowerCase(), itemLow: iNm.toLowerCase(), itemKey: normId(iNm) };
+          const nms = Array.isArray(w?.itemNames) ? w.itemNames : (w?.itemName ? [w.itemName] : []);
+          return { raw, low: raw.toLowerCase(), itemKeys: nms.map((x) => normId(x)).filter(Boolean) };
         });
         const BADGE_RE = /^(?:for\s*your\s*fusion|archived|its\s*kit|its\s*line|physical|special|locked|owned|common|uncommon|rare|epic|legendary|mythic|kit|all|in\s*your\s*plan|order|form|by\s*level|by\s*name|fusion|fusions|move|moves|vitamin|vitamins|item|items|relic|relics|copying\s*(?:allowed|disabled|off|on|not\s*allowed)?|allow\s*copy(?:ing)?)$/i;
         const isWarmGold = (cssColor) => {
@@ -4922,14 +4939,27 @@
           const icon = row.querySelector('img')?.src || '';
           const forFusion = /for\s*your\s*fusion/i.test(txt);
           const nmLow = nm.toLowerCase();
-          const warnHit = warnObjs.find((w) => (w.itemKey && w.itemKey === k) || w.low.startsWith(nmLow) || (nmLow.length >= 4 && w.low.includes(nmLow)));
+          const nmEsc = nmLow.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const nmWordRe = nmLow.length >= 3 ? new RegExp(`(?:^|[^a-z0-9])${nmEsc}(?:$|[^a-z0-9])`, 'i') : null;
+          const warnHit = warnObjs.find((w) => w.itemKeys.includes(k) || w.low.startsWith(nmLow) || (nmWordRe && nmWordRe.test(w.low)));
           const labIt = cache.lab?.[k] || (row.dataset?.id ? cache.lab?.[normId(row.dataset.id)] : null);
-          const hasRedBadge = [...row.querySelectorAll('span, div, svg')].some((c) => {
-            if (!c.offsetParent || c.children.length > 1) return false;
+          const isArchivedTxt = /\barchived\b/i.test(txt);
+          const hasLockedText = txt.includes('🔒') || /\blocked\b|\bnot\s+unlocked\b|\bunowned\b|\bisn'?t\s+in\s+your\s+league\b|\bnot\s+in\s+your\s+league\b|\bbuy\s+in\s+(?:the\s+)?lab\b|\bunlock\s+in\s+(?:the\s+)?lab\b|\bnot\s+in\s+(?:your\s+)?lab\b|\bmissing\b|\bunavailable\b|\bneed(?:s)?\s+to\s+unlock\b/i.test(txt);
+          const hasLockClassOrAttr = /\block|unowned|missing|unavailable/.test(String(row.className || '').toLowerCase())
+            || !!row.querySelector('[class*="lock" i], [class*="unowned" i], [class*="missing" i], [aria-label*="lock" i], [title*="lock" i], img[src*="lock" i], img[alt*="lock" i]');
+          const hasRedBadge = [...row.querySelectorAll('span, div, svg, button')].some((c) => {
+            if (!c.offsetParent || c.children.length > 2) return false;
             const ct = (c.innerText || '').trim();
-            return (ct === '!' || /not\s+in\s+your\s+league|isn'?t\s+in\s+your\s+league|locked|not\s+unlocked/i.test(ct)) && isWarnRed(getComputedStyle(c).backgroundColor || getComputedStyle(c).color);
+            const cst = getComputedStyle(c);
+            const redStyled = isWarnRed(cst.backgroundColor) || isWarnRed(cst.color) || isWarnRed(cst.borderColor);
+            if (!redStyled) return false;
+            return ct === '!' || ct === '⚠' || /\blocked\b|\bnot\s+unlocked\b|\bleague\b|\blab\b|\bmissing\b|\bunavailable\b/i.test(ct);
           });
-          const isLocked = !!warnHit || hasRedBadge || txt.includes('🔒') || /\block|unowned|missing/.test(String(row.className || '').toLowerCase()) || (labIt && !labIt.maxed && labIt.level === 0);
+          const rowSt = getComputedStyle(row);
+          const imgEl = row.querySelector('img');
+          const imgSt = imgEl ? getComputedStyle(imgEl) : null;
+          const isDimmedLocked = !isArchivedTxt && (parseFloat(rowSt.opacity) < 0.72 || /grayscale/i.test(rowSt.filter || '') || (imgSt && (parseFloat(imgSt.opacity) < 0.68 || /grayscale/i.test(imgSt.filter || ''))));
+          const isLocked = !!warnHit || hasLockedText || hasLockClassOrAttr || hasRedBadge || isDimmedLocked || (labIt && !labIt.maxed && labIt.level === 0);
           const cm = /(\d[\d,]*)\s*(?:stardust|dust|polvo|星尘|✦)/i.exec(txt);
           const cost = (cm ? +cm[1].replace(/,/g, '') : 0) || labIt?.cost || 0;
           const ex = collectedMap.get(k);
@@ -4995,8 +5025,10 @@
 
         const scrollAndHarvestTab = (kind, catBottom, nextTab) => {
           if (!alive() || !popup.isConnected) { donePlan(); return; }
-          // 1) Read any red warning banner lines for this category (with exact category kind + extracted item name!)
-          const warns = readPopupWarningsDOM(popup, catBottom, kind);
+          const inPlanBtn = findInYourPlanFilterDOM(popup, catBottom);
+          const inPlanRect = inPlanBtn ? inPlanBtn.getBoundingClientRect() : null;
+          // 1) Read ALL red warning banner lines strictly between the category tabs (catBottom) and the sub-filter bar (inPlanRect.top)
+          const warns = readPopupWarningsDOM(popup, catBottom, inPlanRect ? inPlanRect.top : 0, kind);
           warns.forEach((w) => {
             const lw = w.text.toLowerCase();
             if (!allWarnEntries.some((x) => x.text.toLowerCase() === lw)) allWarnEntries.push(w);
@@ -5032,9 +5064,8 @@
             tickS();
           };
 
-          const inPlanBtn = findInYourPlanFilterDOM(popup, catBottom);
           if (inPlanBtn) {
-            const filterBottom = inPlanBtn.getBoundingClientRect().bottom;
+            const filterBottom = inPlanRect.bottom;
             // "In your plan" is a radio filter pill next to "All" / "Archived" — ALWAYS click it so we never miss it on Vitamins/Fusions/Items/Relics!
             try { inPlanBtn.click(); } catch {}
             setTimeout(() => runListScroll(true, filterBottom), 180);
@@ -5045,22 +5076,39 @@
 
         const stepCat = () => {
           if (!alive() || !popup.isConnected || ci >= targetKinds.length) {
-            // Register / mark locked any warned-about items across ALL 5 categories (using each warning's exact category kind, deduped!)
+            // Pass A: Match EVERY warning line against EVERY collected item by word-boundary match so multi-item error lines lock ALL mentioned items!
             for (const w of allWarnEntries) {
-              const cleanNm = cleanBuildItemName(w.itemName || '');
-              const wk = normId(cleanNm);
-              if (!wk || wk.length < 2) continue;
-              const existing = collectedMap.get(wk) || [...collectedMap.values()].find((it) => {
-                const ik = normId(it.name);
-                return ik === wk || (ik.length >= 4 && wk.length >= 4 && (ik.startsWith(wk) || wk.startsWith(ik)));
-              });
-              if (existing) {
-                existing.locked = true;
-                existing.owned = false;
-                if (!existing.warnReason) existing.warnReason = w.text;
-              } else {
-                const wKind = w.kind || (/taught by/i.test(w.text) ? 'move' : 'item');
-                collectedMap.set(wk, { key: wk, name: cleanNm, kind: wKind, icon: '', owned: false, locked: true, cost: cache.lab?.[wk]?.cost || 0, forFusion: false, warnReason: w.text });
+              const wLow = w.text.toLowerCase();
+              for (const it of collectedMap.values()) {
+                if (w.kind && it.kind && w.kind !== it.kind) continue;
+                const iLow = it.name.toLowerCase();
+                if (iLow.length < 3) continue;
+                const esc = iLow.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                if (new RegExp(`(?:^|[^a-z0-9])${esc}(?:$|[^a-z0-9])`, 'i').test(wLow)) {
+                  it.locked = true;
+                  it.owned = false;
+                  if (!it.warnReason) it.warnReason = w.text;
+                }
+              }
+            }
+            // Pass B: Register any warned-about missing items that did NOT appear in the list (deduped against collectedMap!)
+            for (const w of allWarnEntries) {
+              for (const rawNm of (w.itemNames || [])) {
+                const cleanNm = cleanBuildItemName(rawNm);
+                const wk = normId(cleanNm);
+                if (!wk || wk.length < 2) continue;
+                const existing = collectedMap.get(wk) || [...collectedMap.values()].find((it) => {
+                  const ik = normId(it.name);
+                  return ik === wk || (ik.length >= 4 && wk.length >= 4 && (ik.startsWith(wk) || wk.startsWith(ik)));
+                });
+                if (existing) {
+                  existing.locked = true;
+                  existing.owned = false;
+                  if (!existing.warnReason) existing.warnReason = w.text;
+                } else {
+                  const wKind = w.kind || (/taught by/i.test(w.text) ? 'move' : 'item');
+                  collectedMap.set(wk, { key: wk, name: cleanNm, kind: wKind, icon: '', owned: false, locked: true, cost: cache.lab?.[wk]?.cost || 0, forFusion: false, warnReason: w.text });
+                }
               }
             }
             const finalName = planName || 'Selected Plan';
@@ -6401,10 +6449,10 @@
               render();
             };
 
-            // Show any red League / unlock warnings captured from the build plan banner (e.g. "Magma Storm Taught by Slugma, who isn't in your League yet.")
+            // Show ALL red League / unlock warnings captured from the build plan banner (scrollable if many)
             if (Array.isArray(activeBuild.warnings) && activeBuild.warnings.length) {
               const wBox = document.createElement('div'); wBox.className = 'bwarn';
-              wBox.innerHTML = activeBuild.warnings.slice(0, 6).map((w) => `⚠ ${escHtml(w)}`).join('<br>');
+              wBox.innerHTML = activeBuild.warnings.map((w) => `⚠ ${escHtml(w)}`).join('<br>');
               sheet.appendChild(wBox);
             }
 
