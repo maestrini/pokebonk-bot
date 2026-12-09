@@ -126,6 +126,16 @@
         #pb-league .ltl-ph{font-size:8.5px;font-weight:700;letter-spacing:.4px;padding:1px 4px;border-radius:4px;background:rgba(255,255,255,.09);color:#9fb0d8;text-transform:uppercase}
         #pb-league .ltl-item.now .ltl-ph{background:rgba(47,129,247,.25);color:#b7d7ff}
         #pb-league .ltl-item.done .ltl-ph{background:rgba(46,160,67,.25);color:#98f2a7}
+        #pb-league .ldiff-bar{display:flex;align-items:center;gap:6px;padding:3px 4px;border-radius:7px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07)}
+        #pb-league .ldiff-lbl{font-size:9.5px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:#8f96b0;padding-left:3px;flex:0 0 auto}
+        #pb-league .ldiff-seg{display:flex;flex:1;gap:2px;background:rgba(0,0,0,.22);padding:2px;border-radius:6px}
+        #pb-league .ldiff-btn{flex:1;border:0;border-radius:4px;padding:3px 2px;background:transparent;color:#9aa1b8;font:600 10px/1.15 system-ui;cursor:pointer;transition:all .12s;text-align:center}
+        #pb-league .ldiff-btn:hover{color:#e8eaf2;background:rgba(255,255,255,.06)}
+        #pb-league .ldiff-btn.on{color:#fff;background:#2f81f7;box-shadow:0 1px 4px rgba(47,129,247,.35)}
+        #pb-league .ldiff-btn.on[data-d="normal"]{background:#2a8a52;box-shadow:0 1px 4px rgba(42,138,82,.35)}
+        #pb-league .ldiff-btn.on[data-d="hard"]{background:#c27803;box-shadow:0 1px 4px rgba(194,120,3,.35)}
+        #pb-league .ldiff-btn.on[data-d="nightmare"]{background:#a8324c;box-shadow:0 1px 4px rgba(168,50,76,.35)}
+        #pb-league .ldiff-btn.on[data-d="current"]{background:#4a5268;box-shadow:none}
       </style>
       <div class="lhd"><b>🏆 Planner</b><span class="lbadge" id="pbl-badge">Menu Only</span><button type="button" class="lbtn sm stop" id="pbl-hd-stop" style="display:none" title="Stop Auto-Run">⏹ Stop</button><button id="pbl-tog" title="Expand / Collapse (F1)">▸</button></div>
       <div class="lbody">
@@ -133,6 +143,16 @@
         <div class="lbar">
           <button type="button" class="lbtn pri" id="pbl-scan" title="Auto-cycle League -> Dust (Achievements) -> Builds -> Lab and return to menu">🔍 Scan All Screens</button>
           <button type="button" class="lbtn sm" id="pbl-clear" title="Click twice to clear cached scan data">↺</button>
+        </div>
+        <div class="ldiff-bar" title="Difficulty selected when Auto-Run starts Classic matches">
+          <span class="ldiff-lbl">Run Diff</span>
+          <div class="ldiff-seg" id="pbl-rdiff">
+            <button type="button" class="ldiff-btn" data-d="highest" title="Auto-select highest unlocked difficulty">Auto</button>
+            <button type="button" class="ldiff-btn" data-d="normal" title="Always select Normal">Normal</button>
+            <button type="button" class="ldiff-btn" data-d="hard" title="Always select Hard">Hard</button>
+            <button type="button" class="ldiff-btn" data-d="nightmare" title="Always select Nightmare">Nightmare</button>
+            <button type="button" class="ldiff-btn" data-d="current" title="Leave difficulty unchanged">Keep</button>
+          </div>
         </div>
         <div class="ltabs" id="pbl-tabs">
           <button type="button" class="ltab" data-tab="league">🏆 League</button>
@@ -3565,6 +3585,8 @@
         scanBtn.textContent = scanning === 'all' ? `⏹ Stop (${scanStage || 'Scan'})` : '🔍 Scan All Screens';
         scanBtn.className = 'lbtn ' + (scanning === 'all' ? 'stop' : 'pri');
       }
+      const curDiff = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current');
+      el.querySelectorAll('#pbl-rdiff .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.d === curDiff));
       const clrBtn = L('pbl-clear');
       if (clrBtn) {
         const armed = Date.now() < clearArmUntil;
@@ -3618,6 +3640,16 @@
     L('pbl-hd-stop').onclick = (ev) => { ev.stopPropagation(); stopAutoPlan(); };
     el.querySelectorAll('.ltab').forEach((b) => { b.onclick = () => { cfg.leagueTab = b.dataset.tab; save(); render(); }; });
     L('pbl-scan').onclick = () => runScanAllScreens();
+    el.querySelectorAll('#pbl-rdiff .ldiff-btn').forEach((b) => {
+      b.onclick = () => {
+        cfg.runDifficulty = b.dataset.d;
+        cfg.autoDifficulty = b.dataset.d === 'highest';
+        save();
+        if (typeof syncBot === 'function') syncBot();
+        render();
+        log(`Auto-Run difficulty: ${b.textContent}`);
+      };
+    });
     L('pbl-clear').onclick = () => {
       if (Date.now() > clearArmUntil) {
         clearArmUntil = Date.now() + 3000;

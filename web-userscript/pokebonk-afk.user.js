@@ -1117,53 +1117,79 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         const pick = [...document.querySelectorAll(".modal button")].find((b) => /拾取|Pick up|Recoger/i.test(b.textContent) && b.className.includes("green"));
         if (pick) { pick.click(); pbToastOnce('pickup', 6000, '🎁 Item modal: auto-picked up', '#7ec8ff'); }
       }
-      // d) Seal challenge modal (before awakening boss): select configured seal count (settings.bossSeals: 0-3, default 3).
+      // d) Seal challenge modal (before awakening boss): individually select seals up to settings.bossSeals (0-3), then click Awaken!
       var sealTxt = '';
       try { sealTxt = (mEl.textContent || '').slice(0, 600); } catch (e) {}
       if (/挑战封印|唤醒|seal|sello|awaken|despertar/i.test(sealTxt)) {
-        var sbtns = [].slice.call(mEl.querySelectorAll('button'));
+        var sbtns = [].slice.call(mEl.querySelectorAll('button')).filter(function (b) { return !b.disabled && b.style.opacity !== '0.45'; });
         var wantSeals = Math.max(0, Math.min(3, isFinite(+settings.bossSeals) ? Math.round(+settings.bossSeals) : 3));
         var numbered = [], anySealBtn = null, noSealBtn = null, laterSeal = null;
         for (var si = 0; si < sbtns.length; si++) {
-          if (sbtns[si].disabled) continue;
           var st = (sbtns[si].textContent || '').trim();
           var sm = /带着\s*(\d+)\s*个封印唤醒|despertar con\s*(\d+)\s*sellos?|awaken with\s*(\d+)\s*seals?/i.exec(st);
           if (sm) {
             numbered.push({ n: +(sm[1] || sm[2] || sm[3] || 0), btn: sbtns[si] });
           } else if (/带着.*封印唤醒|despertar con.*sello|awaken with.*seal/i.test(st)) {
             anySealBtn = sbtns[si];
-          } else if (/不加封印唤醒|despertar sin sellos?|awaken without seals?/i.test(st)) {
+          } else if (/不加封印唤醒|despertar sin sellos?|awaken without seals?|^(?:awaken|despertar|唤醒)$/i.test(st)) {
             noSealBtn = sbtns[si];
           } else if (/以后再说|más tarde|later|esc$/i.test(st)) {
             laterSeal = sbtns[si];
           }
         }
-        if (wantSeals === 0) {
-          var zeroBtn = noSealBtn || (numbered.find(function (x) { return x.n === 0; }) || {}).btn;
-          if (zeroBtn) {
-            pbToastOnce('seal', 8000, '⚔ Seal Challenge: awakening with 0 seals', '#ff9f43');
-            try { zeroBtn.click(); } catch (e) {}
-            return;
+        var actionList = numbered.map(function (x) { return x.btn; }).concat([anySealBtn, noSealBtn, laterSeal]).filter(Boolean);
+        var awakenBtn = (numbered.length === 1 ? numbered[0].btn : null) || anySealBtn || noSealBtn || (numbered[0] && numbered[0].btn) || null;
+        if (numbered.length >= 2) {
+          if (wantSeals === 0) {
+            var zeroBtn = noSealBtn || (numbered.find(function (x) { return x.n === 0; }) || {}).btn;
+            if (zeroBtn) { pbToastOnce('seal', 8000, '⚔ Seal Challenge: awakening with 0 seals', '#ff9f43'); try { zeroBtn.click(); } catch (e) {} return; }
+          } else {
+            var chosen = numbered.find(function (x) { return x.n === wantSeals; }) || numbered.filter(function (x) { return x.n <= wantSeals; }).sort(function (a, b) { return b.n - a.n; })[0] || numbered[0];
+            if (chosen && chosen.btn) { pbToastOnce('seal', 8000, '⚔ Seal Challenge: awakening with ' + chosen.n + ' seal(s)', '#ff9f43'); try { chosen.btn.click(); } catch (e) {} return; }
           }
-        } else {
-          var exact = numbered.find(function (x) { return x.n === wantSeals; });
-          var under = numbered.filter(function (x) { return x.n <= wantSeals; }).sort(function (a, b) { return b.n - a.n; })[0];
-          if (!exact && !under && numbered.length === 1 && numbered[0].n > wantSeals) {
-            var activeToggle = mEl.querySelector('input[type=checkbox]:checked') ||
-              [].slice.call(mEl.querySelectorAll('[class*=seal].on, [class*=seal].active, [class*=seal][aria-pressed="true"]')).find(function (el) { return sbtns.indexOf(el) === -1; });
-            if (activeToggle) {
-              try { activeToggle.click(); } catch (e) {}
+        } else if (awakenBtn) {
+          if (window.__pbSealModal !== mEl) { window.__pbSealModal = mEl; window.__pbSealClicks = 0; window.__pbSealClicked = new WeakSet(); }
+          var isActTxt = function (el) { return /awaken|despertar|唤醒|later|más tarde|以后再说|cancel|close|esc$/i.test((el.textContent || '').trim()); };
+          var cbs = [].slice.call(mEl.querySelectorAll('input[type="checkbox"]')).filter(function (el) { return el.offsetParent !== null && !el.disabled && !el.closest('.actions'); });
+          var rawSeals = cbs.length ? cbs : [].slice.call(mEl.querySelectorAll('.cards button, .cards .card, [class*="seal" i] button, [class*="seal" i] .card, button, .card, [role="checkbox"], [role="button"], label')).filter(function (el) {
+            if (!el.offsetParent || el.disabled || el.style.opacity === '0.45' || el.classList.contains('locked') || el.closest('.actions') || actionList.indexOf(el) !== -1 || isActTxt(el)) return false;
+            var r = el.getBoundingClientRect();
+            return r.width >= 28 && r.height >= 18 && r.height <= 260 && (el.textContent || '').trim().length >= 2;
+          });
+          var sealItems = rawSeals.filter(function (el) { return !rawSeals.some(function (o) { return o !== el && el.contains(o); }); });
+          var isSealOn = function (el) {
+            if (!el) return false;
+            if (el.checked === true) return true;
+            var icb = el.querySelector && el.querySelector('input[type="checkbox"]');
+            if (icb && icb.checked) return true;
+            if (el.getAttribute && (el.getAttribute('aria-pressed') === 'true' || el.getAttribute('aria-checked') === 'true')) return true;
+            if (/\b(?:on|active|selected|sel|checked|enabled|picked|chosen)\b/i.test(String(el.className || ''))) return true;
+            return !!(el.querySelector && el.querySelector('.on, .active, .selected, .checked, [aria-checked="true"], [aria-pressed="true"]'));
+          };
+          var curCount = numbered.length === 1 ? numbered[0].n : (noSealBtn && !anySealBtn ? 0 : sealItems.filter(isSealOn).length);
+          var targetSeals = sealItems.length ? Math.min(wantSeals, sealItems.length) : wantSeals;
+          if (curCount < targetSeals && sealItems.length && (window.__pbSealClicks || 0) < 6) {
+            var nextOff = sealItems.find(function (el) { return !isSealOn(el) && !window.__pbSealClicked.has(el); }) || sealItems.find(function (el) { return !isSealOn(el); });
+            if (nextOff) {
+              window.__pbSealClicks = (window.__pbSealClicks || 0) + 1;
+              window.__pbSealClicked.add(nextOff);
+              try { nextOff.click(); } catch (e) {}
               return;
             }
           }
-          var chosen = exact || under || numbered.sort(function (a, b) { return a.n - b.n; })[0];
-          var sealBtn = (chosen && chosen.btn) || anySealBtn || noSealBtn;
-          if (sealBtn) {
-            var sealLabel = chosen ? (chosen.n + ' seal(s)') : anySealBtn ? 'all seals' : 'no seals';
-            pbToastOnce('seal', 8000, '⚔ Seal Challenge: awakening with ' + sealLabel, '#ff9f43');
-            try { sealBtn.click(); } catch (e) {}
-            return;
+          if (curCount > targetSeals && sealItems.length && (window.__pbSealClicks || 0) < 6) {
+            var onSeals = sealItems.filter(function (el) { return isSealOn(el) || window.__pbSealClicked.has(el); });
+            var nextOn = onSeals[onSeals.length - 1];
+            if (nextOn) {
+              window.__pbSealClicks = (window.__pbSealClicks || 0) + 1;
+              window.__pbSealClicked.delete(nextOn);
+              try { nextOn.click(); } catch (e) {}
+              return;
+            }
           }
+          pbToastOnce('seal', 8000, '⚔ Seal Challenge: awakening with ' + curCount + ' seal(s)', '#ff9f43');
+          try { awakenBtn.click(); } catch (e) {}
+          return;
         }
         if (laterSeal && /挑战封印|seal|sello/i.test(sealTxt)) {
           pbToastOnce('sealSkip', 5000, '⚔ Seal Challenge: no matching seals, skipping', '#8d99ae');

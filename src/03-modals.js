@@ -470,7 +470,7 @@
     }
     if (m.querySelector('.pz-end')) return;      // Pause menu: never touch
     const visible = (b) => !b.disabled && b.style.opacity !== '0.45';  // Skip disabled/greyed-out buttons (unaffordable/maxed)
-    // Seal Challenge modal (before boss awakening): select configured seal count (cfg.bossSeals: 0-3, default 3).
+    // Seal Challenge modal (before boss awakening): individually toggle seals on/off to reach cfg.bossSeals (0-3), then click Awaken!
     const modalHeadTxt = (m.textContent || '').slice(0, 600);
     if (/挑战封印|唤醒|seal|sello|awaken|despertar/i.test(modalHeadTxt)) {
       const sbtns = [...m.querySelectorAll('button')].filter(visible);
@@ -484,35 +484,99 @@
           numbered.push({ n: +(sm[1] || sm[2] || sm[3] || 0), btn: b });
         } else if (/带着.*封印唤醒|despertar con.*sello|awaken with.*seal/i.test(st)) {
           anySealBtn = b;
-        } else if (/不加封印唤醒|despertar sin sellos?|awaken without seals?/i.test(st)) {
+        } else if (/不加封印唤醒|despertar sin sellos?|awaken without seals?|^(?:awaken|despertar|唤醒)$/i.test(st)) {
           noSeal = b;
         } else if (/以后再说|más tarde|later|esc$/i.test(st)) {
           laterSeal = b;
         }
       }
-      if (numbered.length || anySealBtn || noSeal || laterSeal) {
-        if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }
-        if (now - state.modalSeen > 600) {
+      const actionBtns = new Set([...numbered.map((x) => x.btn), anySealBtn, noSeal, laterSeal].filter(Boolean));
+      const awakenBtn = (numbered.length === 1 ? numbered[0].btn : null) || anySealBtn || noSeal || numbered[0]?.btn || null;
+      if (awakenBtn || laterSeal) {
+        if (state.modalEl !== m) {
+          state.modalEl = m;
           state.modalSeen = now;
-          if (wantSeals === 0) {
-            const pick = noSeal || numbered.find((x) => x.n === 0)?.btn || laterSeal;
-            if (pick) { pick.click(); log(pick === laterSeal ? 'Seal Challenge: skipped' : 'Seal Challenge: awakening with 0 seals'); }
+          state.sealClicks = 0;
+          state.sealClickedSet = new WeakSet();
+          return;
+        }
+        const waitMs = (state.sealClicks || 0) > 0 ? 320 : 550;
+        if (now - state.modalSeen > waitMs) {
+          state.modalSeen = now;
+          // If the modal has multiple distinct pre-numbered Awaken buttons (legacy UI), pick the exact match directly
+          if (numbered.length >= 2) {
+            if (wantSeals === 0) {
+              const p0 = noSeal || numbered.find((x) => x.n === 0)?.btn || laterSeal;
+              if (p0) { p0.click(); log('Seal Challenge: awakening with 0 seals'); }
+              return;
+            }
+            const ex = numbered.find((x) => x.n === wantSeals) || numbered.filter((x) => x.n <= wantSeals).sort((a, b) => b.n - a.n)[0] || numbered[0];
+            if (ex?.btn) { ex.btn.click(); log(`Seal Challenge: awakening with ${ex.n} seal(s)`); }
             return;
           }
-          // Prefer exact match, else highest available <= wantSeals
-          const exact = numbered.find((x) => x.n === wantSeals);
-          const under = numbered.filter((x) => x.n <= wantSeals).sort((a, b) => b.n - a.n)[0];
-          // If modal uses a single dynamic "Awaken with N seals" button + toggleable seal items and N > wantSeals, toggle one off first
-          if (!exact && !under && numbered.length === 1 && numbered[0].n > wantSeals) {
-            const activeToggle = m.querySelector('input[type=checkbox]:checked') ||
-              [...m.querySelectorAll('[class*=seal].on, [class*=seal].active, [class*=seal][aria-pressed="true"]')].find((el) => !sbtns.includes(el));
-            if (activeToggle) { activeToggle.click(); log(`Seal Challenge: adjusting seals (${numbered[0].n} -> ${wantSeals})`); return; }
+          // Modern UI: each seal is a separate toggleable card/button/checkbox inside the modal; select wantSeals individually before clicking Awaken!
+          const isActionText = (el) => /awaken|despertar|唤醒|later|más tarde|以后再说|cancel|close|esc$/i.test((el.textContent || '').trim());
+          const rawCands = (() => {
+            const cbs = [...m.querySelectorAll('input[type="checkbox"]')].filter((el) => el.offsetParent !== null && !el.disabled && !el.closest('.actions'));
+            if (cbs.length) return cbs;
+            const inCards = [...m.querySelectorAll('.cards button, .cards .card, [class*="seal" i] button, [class*="seal" i] .card')]
+              .filter((el) => el.offsetParent !== null && visible(el) && !el.classList.contains('locked') && !el.closest('.actions') && !actionBtns.has(el) && !isActionText(el));
+            if (inCards.length) return inCards;
+            return [...m.querySelectorAll('button, .card, [role="checkbox"], [role="button"], label, [class*="seal" i]')]
+              .filter((el) => {
+                if (!el.offsetParent || !visible(el) || el.classList.contains('locked') || el.closest('.actions') || actionBtns.has(el) || isActionText(el)) return false;
+                const r = el.getBoundingClientRect();
+                if (r.width < 28 || r.height < 18 || r.height > 260) return false;
+                return (el.textContent || '').trim().length >= 2;
+              });
+          })();
+          // Keep leaf toggle elements (drop outer wrappers that contain another candidate)
+          const sealItems = rawCands.filter((el) => !rawCands.some((other) => other !== el && el.contains(other)));
+          const isSealOn = (el) => {
+            if (!el) return false;
+            if (el.checked === true || el.querySelector?.('input[type="checkbox"]')?.checked === true) return true;
+            if (el.getAttribute?.('aria-pressed') === 'true' || el.getAttribute?.('aria-checked') === 'true') return true;
+            const cls = String(el.className || '');
+            if (/\b(?:on|active|selected|sel|checked|enabled|picked|chosen)\b/i.test(cls)) return true;
+            if (el.querySelector?.('.on, .active, .selected, .checked, [aria-checked="true"], [aria-pressed="true"]')) return true;
+            return false;
+          };
+          // Current selected count: prefer authoritative count from the Awaken button text ("Awaken with N seals" / "Awaken without seals")
+          let curCount = null;
+          if (numbered.length === 1) curCount = numbered[0].n;
+          else if (noSeal && !anySealBtn) curCount = 0;
+          const domOnCount = sealItems.filter(isSealOn).length;
+          if (curCount === null) curCount = domOnCount;
+          const targetSeals = sealItems.length ? Math.min(wantSeals, sealItems.length) : wantSeals;
+          const clicks = state.sealClicks || 0;
+          if (curCount < targetSeals && sealItems.length && clicks < 6) {
+            const nextOff = sealItems.find((el) => !isSealOn(el) && !state.sealClickedSet?.has(el))
+              || sealItems.find((el) => !isSealOn(el))
+              || sealItems.find((el) => !state.sealClickedSet?.has(el));
+            if (nextOff) {
+              state.sealClicks = clicks + 1;
+              state.sealClickedSet?.add(nextOff);
+              nextOff.click();
+              log(`Seal Challenge: selecting seal (${curCount + 1}/${targetSeals})`);
+              return;
+            }
           }
-          const chosen = exact || under || numbered.sort((a, b) => a.n - b.n)[0];
-          const pick = chosen?.btn || anySealBtn || noSeal || laterSeal;
+          if (curCount > targetSeals && sealItems.length && clicks < 6) {
+            const onList = sealItems.filter((el) => isSealOn(el) || state.sealClickedSet?.has(el));
+            const nextOn = onList[onList.length - 1];
+            if (nextOn) {
+              state.sealClicks = clicks + 1;
+              state.sealClickedSet?.delete(nextOn);
+              nextOn.click();
+              log(`Seal Challenge: deselecting seal (${curCount - 1}/${targetSeals})`);
+              return;
+            }
+          }
+          // Desired seal count reached (or no more toggleable seals) -> click Awaken!
+          const pick = awakenBtn || laterSeal;
           if (pick) {
             pick.click();
-            log(chosen ? `Seal Challenge: awakening with ${chosen.n} seal(s)` : anySealBtn ? 'Seal Challenge: awakening with seals' : noSeal ? 'Seal Challenge: awakening with 0 seals' : 'Seal Challenge: skipped');
+            log(pick === laterSeal ? 'Seal Challenge: skipped' : `Seal Challenge: awakening with ${curCount} seal(s)`);
           }
         }
         return;
@@ -990,17 +1054,33 @@
             log('Auto-Run: selected map ' + plan.map);
             return true;
           } },
-          // 4) Difficulty selection: match suggested difficulty if specified, else highest unlocked when autoDifficulty is on
+          // 4) Difficulty selection: respects user-selected cfg.runDifficulty (highest | normal | hard | nightmare | current) and challenge-required plan.diff
           { action: () => {
             const tiers = [...document.querySelectorAll('.rg-tier')].filter(isVis);
             if (!tiers.length) return false;
+            const rd = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current');
+            const findTier = (want) => {
+              const w = String(want || '').toLowerCase();
+              const idxMap = { normal: 0, hard: 1, nightmare: 2 };
+              const reMap = { normal: /normal|普通/i, hard: /hard|dif[íi]cil|困难/i, nightmare: /nightmare|pesadilla|噩梦/i };
+              const re = reMap[w] || (w ? new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null);
+              let idx = re ? tiers.findIndex((t) => !t.classList.contains('locked') && re.test(t.textContent || '')) : -1;
+              if (idx < 0 && w in idxMap) {
+                const wantIdx = Math.min(idxMap[w], tiers.length - 1);
+                for (let k = wantIdx; k >= 0; k--) { if (!tiers[k].classList.contains('locked')) { idx = k; break; } }
+              }
+              return idx;
+            };
             let pick = -1;
-            if (plan?.diff) {
-              const dRe = new RegExp(plan.diff, 'i');
-              pick = tiers.findIndex((t) => !t.classList.contains('locked') && dRe.test(t.textContent || ''));
-            }
-            if (pick < 0 && cfg.autoDifficulty) {
-              for (let k = 0; k < tiers.length; k++) if (!tiers[k].classList.contains('locked')) pick = k;
+            if (rd === 'normal' || rd === 'hard' || rd === 'nightmare') {
+              // User explicitly set a target difficulty for Auto-Run
+              pick = findTier(rd);
+            } else {
+              // 'highest' or 'current': honor challenge-required difficulty first if any
+              if (plan?.diff) pick = findTier(plan.diff);
+              if (pick < 0 && rd === 'highest') {
+                for (let k = 0; k < tiers.length; k++) if (!tiers[k].classList.contains('locked')) pick = k;
+              }
             }
             if (pick < 0 || tiers[pick].classList.contains('on')) return false;
             const lbl = (tiers[pick].textContent || '').trim().split(/\s+/)[0] || ('Tier ' + pick);

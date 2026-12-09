@@ -75,7 +75,8 @@
     portalLeaveHp: 40,    // HP % threshold to stop camping and immediately enter the portal
     enterOvertime: false, // Enter Overtime after Sanctuary boss instead of leaving/ending the run
     autoRestart: false,   // Auto-start next run after run ends
-    autoDifficulty: true, // Auto-select highest unlocked difficulty (Normal/Hard/Nightmare) on main menu auto-start
+    autoDifficulty: true, // Legacy toggle synced with runDifficulty
+    runDifficulty: 'highest', // Auto-Run / Auto-Start difficulty: highest | normal | hard | nightmare | current
     restartDelay: 5,      // Seconds to wait before auto-restarting
     maxRuns: 0,           // Max auto-runs (0 = unlimited)
     collapsed: false,     // Whether panel is collapsed
@@ -109,7 +110,11 @@
     leagueX: null, leagueY: null, // Saved position of the separate League Planner dropdown
   };
   let cfg = { ...defaults };                     // Active config initialized from defaults
-  try { Object.assign(cfg, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch {} // Load saved settings over defaults
+  try {
+    const savedCfg = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    Object.assign(cfg, savedCfg);
+    if (!savedCfg.runDifficulty && savedCfg.autoDifficulty === false) cfg.runDifficulty = 'current';
+  } catch {} // Load saved settings over defaults
   cfg.autoPlan = null;                           // Must be explicitly reactivated on startup (never auto-launches or auto-scans on launch)
   cfg.autoRestart = false;                       // Must be explicitly reactivated on startup
   if (cfg.xpW === 4 && !cfg.xpWSet) cfg.xpW = 2;
