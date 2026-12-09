@@ -1235,12 +1235,20 @@
     return hits;
   }
 
-  function pickBestLabUpgrade(cache, root = null) {
+  function pickBestLabUpgrade(cache, root = null, opts = null) {
     const scope = root || findLabContainer();
     if (!scope) return null;
-    const mode = cfg.labMode || 'build_roi';
+    const forceBuildOnly = !!opts?.forceBuildOnly;
+    const prioritizeBuild = !!opts?.prioritizeBuild;
+    const mode = forceBuildOnly ? 'build_only' : (cfg.labMode || 'build_roi');
     const tgtBuild = resolveTargetBuild(cache).build;
     const missingBuildKeys = new Set((tgtBuild?.items || []).filter((it) => !it.owned || it.locked).map((it) => normId(it.key || it.name)));
+    const ownedBuildKeys = new Set((tgtBuild?.items || []).filter((it) => it.owned && !it.locked).map((it) => normId(it.key || it.name)));
+    // Also match warning text keywords (e.g. "Metronome is locked") in case a locked item wasn't in items[] yet
+    for (const w of (tgtBuild?.warnings || [])) {
+      const m = /^([A-Z][A-Za-z0-9' -]{1,36}?)\s+(?:is\s+locked|locked|missing|needs?|requires?)/i.exec(String(w || '').trim());
+      if (m) { const wk = normId(m[1]); if (wk.length >= 3) missingBuildKeys.add(wk); }
+    }
     const cards = findLabCardsDOM(scope).map(parseLabCard).filter((c) => c && c.affordable && !c.maxed);
     if (!cards.length) return null;
 
@@ -1252,20 +1260,35 @@
       return 1300;
     };
 
+    const matchesKeySet = (keySet, ck, descNorm) => {
+      if (!keySet.size) return false;
+      for (const bk of keySet) {
+        if (bk.length < 3) continue;
+        if (ck === bk || ck.includes(bk) || bk.includes(ck)) return true;
+        if (bk.length >= 5 && descNorm && descNorm.includes(bk)) return true;
+      }
+      return false;
+    };
+
     let best = null, bestScore = -Infinity;
     for (const c of cards) {
       const ck = normId(c.id || c.name);
-      const isBuildItem = missingBuildKeys.size > 0 && ([...missingBuildKeys].some((bk) => ck === bk || ck.includes(bk) || bk.includes(ck)));
+      const descNorm = normId(c.desc || '');
+      const isMissingBuildItem = matchesKeySet(missingBuildKeys, ck, descNorm);
+      const isOwnedBuildItem = !isMissingBuildItem && matchesKeySet(ownedBuildKeys, ck, descNorm);
+      const isBuildItem = isMissingBuildItem || isOwnedBuildItem;
       if (mode === 'build_only' && !isBuildItem) continue;
       let sc = 0;
-      if (isBuildItem && (mode === 'build_only' || mode === 'build_roi')) {
+      if (isMissingBuildItem && (mode === 'build_only' || mode === 'build_roi' || prioritizeBuild)) {
+        sc = 200000 - (c.cost || 0);
+      } else if (isOwnedBuildItem && (mode === 'build_only' || mode === 'build_roi' || prioritizeBuild)) {
         sc = 100000 - (c.cost || 0);
       } else if (mode === 'cheapest') {
         sc = 50000 - (c.cost || 999999);
       } else {
         sc = roiBase(c) / Math.max(50, c.cost || 100) * 100;
       }
-      if (sc > bestScore) { bestScore = sc; best = { ...c, isBuildItem }; }
+      if (sc > bestScore) { bestScore = sc; best = { ...c, isBuildItem, isMissingBuildItem }; }
     }
     return best;
   }

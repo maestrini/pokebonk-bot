@@ -1143,8 +1143,8 @@
           }
         }
 
-        // Phase B: Post-run Optional Lab Auto-Upgrader (Complete Build / Best ROI / Cheapest)
-        if (cfg.autoPlan && cfg.autoLab && !state.postRunClaimPending && state.postRunLabPending) {
+        // Phase B: Post-run Optional Lab Auto-Upgrader (Complete Build uses the dedicated multi-tab pre-run Lab upgrade pass below)
+        if (cfg.autoPlan && cfg.autoPlan !== 'build' && cfg.autoLab && !state.postRunClaimPending && state.postRunLabPending) {
           if (isLabScreenOpen()) {
             if (now - (state.postRunEnteredAt || 0) < 600) return;
             const bought = (state.postRunLabBuys || 0) < 5 && state.buyNextLab?.();
@@ -1175,9 +1175,36 @@
           }
         }
 
+        // Phase C (Complete Build Pre-Run Step 1): Open Builds -> upgrade affordable planned items in the target build
+        if (cfg.autoPlan === 'build' && !state.postRunClaimPending && state.preRunBuildUpgradePending && state.runPreRunBuildUpgrades) {
+          if (state.preRunUpgradeBusy) return;
+          state.preRunUpgradeBusy = true;
+          state.runPreRunBuildUpgrades(() => {
+            state.preRunBuildUpgradePending = false;
+            state.preRunUpgradeBusy = false;
+            state.autoPlanRecomputed = false;
+            state.autoStartAt = performance.now();
+          });
+          return;
+        }
+
+        // Phase D (Complete Build Pre-Run Step 2): Open Lab -> cycle all Lab tabs & buy affordable build-related upgrades
+        if (cfg.autoPlan === 'build' && !state.postRunClaimPending && !state.preRunBuildUpgradePending && state.preRunLabUpgradePending && state.runPreRunLabBuildUpgrades) {
+          if (state.preRunUpgradeBusy) return;
+          state.preRunUpgradeBusy = true;
+          state.runPreRunLabBuildUpgrades(() => {
+            state.preRunLabUpgradePending = false;
+            state.preRunUpgradeBusy = false;
+            state.autoPlanRecomputed = false;
+            state.autoStartAt = performance.now();
+          });
+          return;
+        }
+
         if (cfg.autoPlan && !state.autoPlanRecomputed && state.recomputeAutoPlan) {
           state.autoPlanRecomputed = true;
           try { state.recomputeAutoPlan(); } catch {}
+          if (!cfg.autoPlan && !cfg.autoRestart) return;
         }
         const plan = cfg.autoPlan ? state.autoPlanTarget : null;
         const keepPick = (cfg.runPickMode || 'auto') === 'keep' && !plan?.forceSelectStarter;
@@ -1461,7 +1488,10 @@
           state.autoPickedPlan = null;
           state.autoPickedMap = null;
           state.postRunClaimPending = !!(cfg.autoPlan && cfg.autoClaimAch);
-          state.postRunLabPending = !!(cfg.autoPlan && cfg.autoLab);
+          state.postRunLabPending = !!(cfg.autoPlan && cfg.autoPlan !== 'build' && cfg.autoLab);
+          state.preRunBuildUpgradePending = (cfg.autoPlan === 'build');
+          state.preRunLabUpgradePending = (cfg.autoPlan === 'build');
+          state.preRunUpgradeBusy = false;
           state.postRunLabBuys = 0;
           state.postRunPhase = null;
           btn.click();
