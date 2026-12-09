@@ -3062,13 +3062,25 @@
     if (!baseK || baseK.length < 2 || baseK.length > 72) return false;
     const k = pKey && !baseK.includes('::') ? `${pKey}::${baseK}` : baseK;
     const existed = !!cache.builds[k];
-    const prev = cache.builds[k] || { id: k, name: patch.name || titleCase(baseK.split('::').pop() || baseK), partner: patch.partner || (pKey ? titleCase(pKey) : ''), partnerKey: pKey, partnerIcon: '', selected: false, items: [] };
-    const next = { ...prev, id: k, items: Array.isArray(prev.items) ? prev.items.map((x) => ({ ...x })) : [] };
+    const prev = cache.builds[k] || { id: k, name: patch.name || titleCase(baseK.split('::').pop() || baseK), partner: patch.partner || (pKey ? titleCase(pKey) : ''), partnerKey: pKey, partnerIcon: '', startingAttack: '', warnings: [], counts: {}, selected: false, items: [] };
+    const next = { ...prev, id: k, warnings: Array.isArray(prev.warnings) ? [...prev.warnings] : [], counts: { ...(prev.counts || {}) }, items: Array.isArray(prev.items) ? prev.items.map((x) => ({ ...x })) : [] };
     let diff = !existed;
     if (patch.name && (!prev.name || patch.name.length > prev.name.length)) { if (next.name !== patch.name) { next.name = patch.name; diff = true; } }
     if (patch.partner && next.partner !== patch.partner) { next.partner = patch.partner; diff = true; }
     if (pKey && next.partnerKey !== pKey) { next.partnerKey = pKey; diff = true; }
     if (patch.partnerIcon && next.partnerIcon !== patch.partnerIcon) { next.partnerIcon = patch.partnerIcon; diff = true; }
+    if (patch.startingAttack && next.startingAttack !== patch.startingAttack) { next.startingAttack = patch.startingAttack; diff = true; }
+    if (Array.isArray(patch.warnings) && patch.warnings.length) {
+      const mergedW = [...new Set([...(patch.replaceWarnings ? [] : next.warnings), ...patch.warnings.map((w) => String(w || '').trim()).filter(Boolean)])];
+      if (JSON.stringify(mergedW) !== JSON.stringify(next.warnings)) { next.warnings = mergedW; diff = true; }
+    } else if (patch.replaceWarnings && next.warnings.length) {
+      next.warnings = []; diff = true;
+    }
+    if (patch.counts && typeof patch.counts === 'object') {
+      for (const [ck, cv] of Object.entries(patch.counts)) {
+        if (cv && next.counts[ck] !== cv) { next.counts[ck] = cv; diff = true; }
+      }
+    }
     if (patch.selected === true) {
       if (!next.selected) { next.selected = true; diff = true; }
       if (next.partnerKey) {
@@ -3081,14 +3093,14 @@
     } else if (patch.selected === false && !existed) {
       next.selected = false;
     }
-    if (Array.isArray(patch.items) && patch.items.length) {
-      const byK = new Map(next.items.map((x) => [x.key, x]));
+    if (Array.isArray(patch.items) && (patch.items.length || patch.replaceItems)) {
+      const byK = new Map(patch.replaceItems ? [] : next.items.map((x) => [x.key, x]));
       for (const it of patch.items) {
         const ik = normId(it.key || it.name);
         if (!ik || ik.length < 2) continue;
         const ex = byK.get(ik);
         if (!ex) {
-          byK.set(ik, { key: ik, name: it.name || titleCase(ik), kind: it.kind || 'item', icon: it.icon || '', owned: !!it.owned, locked: !!it.locked, cost: it.cost || 0 });
+          byK.set(ik, { key: ik, name: it.name || titleCase(ik), kind: it.kind || 'item', icon: it.icon || '', owned: !!it.owned, locked: !!it.locked, cost: it.cost || 0, forFusion: !!it.forFusion, warnReason: it.warnReason || '' });
           diff = true;
         } else {
           if (it.owned != null && ex.owned !== !!it.owned) { ex.owned = !!it.owned; diff = true; }
@@ -3096,9 +3108,12 @@
           if (it.cost > 0 && ex.cost !== it.cost) { ex.cost = it.cost; diff = true; }
           if (it.kind && it.kind !== 'item' && ex.kind !== it.kind) { ex.kind = it.kind; diff = true; }
           if (it.icon && !ex.icon) { ex.icon = it.icon; diff = true; }
+          if (it.forFusion && !ex.forFusion) { ex.forFusion = true; diff = true; }
+          if (it.warnReason && ex.warnReason !== it.warnReason) { ex.warnReason = it.warnReason; diff = true; }
         }
       }
       next.items = [...byK.values()];
+      if (patch.replaceItems) diff = true;
     }
     if (diff) cache.builds[k] = next;
     return diff;
@@ -4338,6 +4353,8 @@
         #pb-league .btile.ok .bst{color:#86efac}
         #pb-league .btile.dust .bst{color:#e9d5ff}
         #pb-league .btile.warn .bst{color:#ffd98e}
+        #pb-league .bscroll{max-height:270px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;padding-right:2px}
+        #pb-league .bwarn{background:rgba(214,69,69,.14);border:1px solid rgba(214,69,69,.42);border-radius:6px;padding:4px 6px;font-size:10px;color:#ffc4c4;line-height:1.35}
       </style>
       <div class="lhd"><b>🏆 League & Dust</b><span class="lbadge" id="pbl-badge">Menu Only</span><button type="button" class="lbtn sm stop" id="pbl-hd-stop" style="display:none" title="Stop Auto-Run">⏹ Stop</button><button id="pbl-tog" title="Expand / Collapse">▸</button></div>
       <div class="lbody">
@@ -4371,6 +4388,7 @@
     let dustQuery = '';
     let buildQuery = '';
     let buildFilter = 'all';                     // all | missing | ready
+    let buildSheetCat = 'all';                   // all | move | vitamin | fusion | item | relic | missing
     let pickerKind = cfg.leagueGoal?.kind || 'all_league';
 
     // Shared Builds subscreen scanner: stays on "My Builds", opens each Pokémon's build popup, scans its plans/items, closes the popup (Esc / Close), and moves to the next Pokémon.
@@ -4403,7 +4421,7 @@
           const aria = (b.getAttribute('aria-label') || '').trim();
           const cls = String(b.className || '').toLowerCase();
           if (/main\s*menu|home|play|start|training|delete|reset/i.test(t)) return false;
-          return /^([←‹<]\s*)?(close|back|done|ok|volver|cerrar|返回|关闭|完成|✕|×|✖|←)$/i.test(t) || /^(close|back|dismiss)$/i.test(aria) || /\bclose\b|\bback\b|\bdismiss\b/.test(cls);
+          return /^([✓✔←‹<]\s*)?(ready|close|back|done|ok|volver|cerrar|返回|关闭|完成|✕|×|✖|←)$/i.test(t) || /^(close|back|dismiss|ready)$/i.test(aria) || /\bclose\b|\bback\b|\bdismiss\b/.test(cls);
         });
         if (btn) { try { btn.click(); } catch {} return true; }
         return false;
@@ -4463,14 +4481,428 @@
         tick();
       };
 
+      // ---- Exact PokéBonk Build Plan Popup Helpers (matches "<Pokemon>'s build plan" layout 1-to-1, 100% non-destructive) ----
+      const readPopupPokemonName = (popup, fallbackName = '') => {
+        if (popup) {
+          try {
+            const pRect = popup.getBoundingClientRect();
+            for (const h of popup.querySelectorAll('h1, h2, h3, [class*="title"], [class*="head"], div, span')) {
+              if (!h.offsetParent || h.closest('#pb-bot, #pb-league') || h.children.length > 2) continue;
+              const r = h.getBoundingClientRect();
+              if (r.top > pRect.top + 90) continue;
+              const m = /^(.+?)(?:'s|’s)\s+build\s+plan$/i.exec((h.innerText || '').trim());
+              if (m && m[1].trim().length >= 2 && m[1].trim().length <= 32) return m[1].trim();
+            }
+          } catch {}
+        }
+        return fallbackName || '';
+      };
+
+      // Helper: detect whether a popup tab/pill is visually active (class/aria OR solid highlight background vs dark/transparent inactive siblings)
+      const isPillHighlighted = (el) => {
+        if (!el) return false;
+        if (isElemActive(el)) return true;
+        try {
+          const st = getComputedStyle(el);
+          const m = /rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/.exec(st.backgroundColor || '');
+          if (!m) return false;
+          const [r, g, b, a] = [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]];
+          if (a < 0.25) return false;
+          // Active pills in PokéBonk build popup are bright white/light-gray (sub-filters) or medium slate/blue (plan & category tabs)
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          return lum >= 58;
+        } catch { return false; }
+      };
+
+      // Row 2: Individual plan pills strictly between "Active plan" and "+ New"
+      const findPopupPlanRowDOM = (popup) => {
+        if (!popup) return { items: [], activeItem: null };
+        try {
+          const pRect = popup.getBoundingClientRect();
+          const strip = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+          const actLbl = [...popup.querySelectorAll('span, div, label, b, strong, h3, h4')].find((el) => {
+            if (!el.offsetParent || el.closest('#pb-bot, #pb-league') || el.children.length > 2) return false;
+            const r = el.getBoundingClientRect();
+            if (r.top > pRect.top + 180 || r.height > 48 || r.width > 240) return false;
+            return /^active\s*plan\b/i.test(strip(el.innerText));
+          });
+          if (!actLbl) return { items: [], activeItem: null };
+          const actR = actLbl.getBoundingClientRect();
+          const newBtn = [...popup.querySelectorAll('button, [role="button"], div, span')].find((b) => {
+            if (b === actLbl || !b.offsetParent || b.closest('#pb-bot, #pb-league') || b.children.length > 3) return false;
+            const br = b.getBoundingClientRect();
+            if (Math.abs(br.top - actR.top) > 40 || br.left < actR.right - 4 || br.height > 48) return false;
+            return /^(?:[+＋]\s*)?new(?:\s*plan)?$/i.test(strip(b.innerText));
+          });
+          if (!newBtn) return { items: [], activeItem: null };
+          const newR = newBtn.getBoundingClientRect();
+          const matchesRowBounds = (el) => {
+            if (!el.offsetParent || el.disabled || el.closest('#pb-bot, #pb-league')) return false;
+            if (el === actLbl || el === newBtn || el.contains(actLbl) || el.contains(newBtn) || actLbl.contains(el) || newBtn.contains(el)) return false;
+            if (el.querySelector('img, canvas')) return false;
+            const r = el.getBoundingClientRect();
+            if (r.width < 16 || r.width > 260 || r.height < 16 || r.height > 48) return false;
+            if (Math.abs(r.top - actR.top) > 36) return false;
+            if (r.left < actR.right - 8 || r.right > newR.left + 8) return false;
+            const t = strip(el.innerText);
+            if (!t || t.length > 44 || /^(?:active\s*plan|(?:[+＋]\s*)?new(?:\s*plan)?|add\s*notes|rename|duplicate|delete)$/i.test(t)) return false;
+            return true;
+          };
+          // Prefer real button/tab elements first so inner label+count <span>s inside a <button> are NEVER split into separate pills!
+          let pills = [...popup.querySelectorAll('button, [role="tab"], [role="button"]')].filter(matchesRowBounds);
+          if (!pills.length) {
+            const rawDivs = [...popup.querySelectorAll('div, span')].filter((el) => matchesRowBounds(el) && getComputedStyle(el).cursor === 'pointer');
+            // Keep outermost clickable pill wrappers (skip inner spans inside a pill, skip wide bar wrappers)
+            pills = rawDivs.filter((el) => !rawDivs.some((o) => o !== el && o.contains(el)));
+          } else {
+            pills = pills.filter((el) => !pills.some((o) => o !== el && o.contains(el)));
+          }
+          pills.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+          const items = pills.map((el) => {
+            const rawTxt = strip((el.innerText || '').replace(/\n/g, ' '));
+            // Strip trailing planned-count badge (e.g. "From 陆思雨 110" -> "From 陆思雨", "Plan 1 27" -> "Plan 1") while keeping "Plan 1" intact
+            const cleanName = rawTxt.replace(/\s+\d{1,3}$/, (m) => (/^(?:plan|slot|build|preset)\s+\d+$/i.test(rawTxt) || /^\d+$/.test(rawTxt) ? m : '')).trim() || rawTxt;
+            const active = isPillHighlighted(el);
+            return { el, name: cleanName, active };
+          });
+          return { items, activeItem: items.find((x) => x.active) || items[0] || null };
+        } catch { return { items: [], activeItem: null }; }
+      };
+
+      // Row 3: Read active "Starting attack" pill (read-only)
+      const readStartingAttackDOM = (popup) => {
+        if (!popup) return '';
+        try {
+          const lbl = [...popup.querySelectorAll('span, div, label')].find((el) => el.offsetParent && el.children.length <= 1 && /^starting\s*attack\b/i.test((el.innerText || '').trim()));
+          if (!lbl) return '';
+          const lr = lbl.getBoundingClientRect();
+          const pills = [...popup.querySelectorAll('button, [role="button"], div, span')].filter((el) => {
+            if (el === lbl || !el.offsetParent || el.closest('#pb-bot, #pb-league') || el.contains(lbl)) return false;
+            const r = el.getBoundingClientRect();
+            return Math.abs(r.top - lr.top) <= 24 && r.left >= lr.right - 4 && r.height >= 18 && r.height <= 44 && r.width >= 30 && r.width <= 220;
+          });
+          const act = pills.find((p) => isPillHighlighted(p));
+          return ((act || pills[0])?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 32);
+        } catch { return ''; }
+      };
+
+      // Row 5: The 5 clickable Category Tabs (Moves | Vitamins | Fusions | Items | Relics) — strictly the tab bar (height <= 48px), NEVER the summary boxes above!
+      const findPopupCategoryTabsDOM = (popup) => {
+        if (!popup) return [];
+        const CAT_MAP = [
+          [/^moves?\b/i, 'move'],
+          [/^vitamines?\b|^vitamins?\b/i, 'vitamin'],
+          [/^fusions?\b/i, 'fusion'],
+          [/^items?\b/i, 'item'],
+          [/^relics?\b/i, 'relic'],
+        ];
+        const collectRows = (selector, requirePointer) => {
+          const byRow = new Map();
+          try {
+            popup.querySelectorAll(selector).forEach((el) => {
+              if (!el.offsetParent || el.disabled || el.closest('#pb-bot, #pb-league')) return;
+              if (el.children.length > 5) return;
+              const r = el.getBoundingClientRect();
+              if (r.width < 36 || r.width > 210 || r.height < 18 || r.height > 48) return;
+              if (requirePointer && getComputedStyle(el).cursor !== 'pointer') return;
+              const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
+              if (!txt || txt.length > 32) return;
+              const matched = CAT_MAP.find(([re]) => re.test(txt));
+              if (!matched) return;
+              const rowKey = Math.round(r.top / 20);
+              const cntM = /(\d+(?:\s*\/\s*\d+)?)/.exec(txt);
+              if (!byRow.has(rowKey)) byRow.set(rowKey, []);
+              byRow.get(rowKey).push({ el, kind: matched[1], count: cntM ? cntM[1].replace(/\s+/g, '') : '', active: isPillHighlighted(el), rect: r });
+            });
+          } catch {}
+          // Pick the row with >= 3 distinct categories; if both Row 4 headers and Row 5 tabs ever matched, prefer the LOWER row (Row 5)
+          let best = [];
+          let bestTop = -1;
+          for (const grp of byRow.values()) {
+            const dedup = grp.filter((x) => !grp.some((o) => o !== x && o.el.contains(x.el)));
+            const uniqKinds = new Set(dedup.map((x) => x.kind));
+            const avgTop = dedup.reduce((s, x) => s + x.rect.top, 0) / Math.max(1, dedup.length);
+            if (uniqKinds.size >= 3 && (uniqKinds.size > new Set(best.map((x) => x.kind)).size || (uniqKinds.size === new Set(best.map((x) => x.kind)).size && avgTop > bestTop))) {
+              best = dedup; bestTop = avgTop;
+            }
+          }
+          return best.sort((a, b) => a.rect.left - b.rect.left);
+        };
+        const btnTabs = collectRows('button, [role="tab"], [role="button"]', false);
+        return btnTabs.length >= 3 ? btnTabs : collectRows('div, span', true);
+      };
+
+      // Row 6: Read red warning banner below the 5 category tabs (e.g. "Magma Storm Taught by Slugma, who isn't in your League yet.")
+      const readPopupWarningsDOM = (popup, catBottom) => {
+        const out = [];
+        if (!popup) return out;
+        try {
+          popup.querySelectorAll('div, p, li').forEach((el) => {
+            if (!el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
+            const r = el.getBoundingClientRect();
+            if (r.top < catBottom - 4 || r.top > catBottom + 220 || r.height > 150 || r.width < 180) return;
+            const st = getComputedStyle(el);
+            const bc = `${st.borderColor || ''} ${st.backgroundColor || ''}`;
+            const isRedBox = /rgba?\(\s*(?:1[3-9]\d|2\d\d),\s*(?:[0-9]|[1-8]\d),\s*(?:[0-9]|[1-8]\d)/.test(bc) || /warn|err|alert|missing|danger/i.test(String(el.className || ''));
+            const txt = (el.innerText || '').trim();
+            if (!txt || txt.length < 10 || txt.length > 600) return;
+            if (!isRedBox && !/isn'?t in your league|not in your league|not unlocked|locked|buy in lab|requires/i.test(txt)) return;
+            // Only collect leaf warning lines (skip outer wrappers that duplicate children)
+            if ([...el.children].some((c) => c.offsetParent && /isn'?t in your league|not unlocked|locked|taught by/i.test(c.innerText || '') && el.children.length > 1 && (el.innerText || '').length > (c.innerText || '').length + 20)) return;
+            for (const line of txt.split(/\n/).map((l) => l.trim()).filter((l) => l.length >= 8)) {
+              if (!out.includes(line)) out.push(line);
+            }
+          });
+        } catch {}
+        return out;
+      };
+
+      // Row 7: Locate the "In your plan" read-only filter pill below the 5 category tabs
+      const findInYourPlanFilterDOM = (popup, catBottom) => {
+        if (!popup) return null;
+        try {
+          const check = (b, reqPtr) => {
+            if (!b.offsetParent || b.disabled || b.closest('#pb-bot, #pb-league') || b.children.length > 4) return false;
+            const r = b.getBoundingClientRect();
+            if (r.top < catBottom - 4 || r.top > catBottom + 260 || r.height < 16 || r.height > 44 || r.width > 210) return false;
+            if (reqPtr && getComputedStyle(b).cursor !== 'pointer') return false;
+            return /^in\s*your\s*plan\b/i.test((b.innerText || '').replace(/\s+/g, ' ').trim());
+          };
+          return [...popup.querySelectorAll('button, [role="tab"], [role="button"]')].find((b) => check(b, false))
+            || [...popup.querySelectorAll('div, span')].find((b) => check(b, true))
+            || null;
+        } catch { return null; }
+      };
+
+      // Harvest rows from the scrollable list below the 5 category tabs (strictly READ-ONLY — never clicks any row or star!)
+      const harvestPopupCategoryListDOM = (popup, catBottom, kind, inPlanOnly, warnings, collectedMap) => {
+        if (!popup) return null;
+        const listTop = catBottom + 24;
+        // Find the scrollable list container below the category tabs (the left list column, not the right detail pane)
+        let listScroller = null;
+        let bestArea = 0;
+        try {
+          popup.querySelectorAll('div, ul, section').forEach((el) => {
+            if (!el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
+            const r = el.getBoundingClientRect();
+            if (r.top < listTop - 16 || r.width < 180 || r.height < 80) return;
+            const st = getComputedStyle(el);
+            if ((st.overflowY === 'auto' || st.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 8) {
+              const area = r.width * r.height;
+              if (area > bestArea) { bestArea = area; listScroller = el; }
+            }
+          });
+        } catch {}
+
+        const scope = listScroller || popup;
+        const warnLower = (warnings || []).map((w) => ({ raw: w, low: w.toLowerCase() }));
+        const BADGE_RE = /^(?:for\s*your\s*fusion|archived|its\s*kit|its\s*line|physical|special|locked|owned|common|uncommon|rare|epic|legendary|mythic|kit)$/i;
+        const parseRow = (row) => {
+          if (!row.offsetParent || row.closest('#pb-bot, #pb-league')) return;
+          const r = row.getBoundingClientRect();
+          if (r.top < listTop || r.width < 90 || r.height < 28 || r.height > 150) return;
+          const txt = (row.innerText || '').trim();
+          if (!txt || txt.length < 2 || txt.length > 360) return;
+          if (/^pick\s+a\s+/i.test(txt)) return;
+          const isArchived = /\barchived\b/i.test(txt) && !inPlanOnly;
+          if (isArchived) return;
+          // If "In your plan" filter wasn't active, only take planned rows (gold/highlighted border or active class)
+          if (!inPlanOnly) {
+            const st = getComputedStyle(row);
+            const cls = String(row.className || '').toLowerCase();
+            const goldBorder = /rgb\(\s*(?:1[8-9]\d|2\d\d),\s*(?:1[4-9]\d|2\d\d),\s*(?:[0-9]|[1-9]\d|1[0-2]\d)\)/.test(st.borderColor || '');
+            const isPlanned = goldBorder || /\bon\b|\bsel|\bactive\b|\bplanned\b|\bbp-on\b|\bin-plan\b/.test(cls) || /for\s*your\s*fusion/i.test(txt);
+            if (!isPlanned) return;
+          }
+          const lines = txt.split(/\n/).map((l) => l.replace(/[★☆⭐✓✔🔒]/g, '').trim()).filter(Boolean);
+          const headEl = row.querySelector('h3, h4, b, strong, [class*="name"], [class*="title"]');
+          let nm = (headEl?.innerText || lines[0] || '').replace(/[★☆⭐✓✔🔒]/g, '').trim();
+          nm = nm.replace(/\s*(?:for\s*your\s*fusion|archived)\s*/gi, ' ').replace(/\s+/g, ' ').trim();
+          if (!nm || nm.length < 2 || nm.length > 42 || BADGE_RE.test(nm) || LEAGUE_UI_SKIP.test(nm)) return;
+          const k = normId(row.dataset?.id || nm);
+          if (!k || k.length < 2) return;
+          const icon = row.querySelector('img')?.src || '';
+          const forFusion = /for\s*your\s*fusion/i.test(txt);
+          const warnHit = warnLower.find((w) => w.low.startsWith(nm.toLowerCase()) || w.low.includes(nm.toLowerCase()));
+          const labIt = cache.lab?.[k];
+          const isLocked = !!warnHit || txt.includes('🔒') || /\block|unowned|missing/.test(String(row.className || '').toLowerCase()) || (labIt && !labIt.maxed && labIt.level === 0);
+          const cm = /(\d[\d,]*)\s*(?:stardust|dust|polvo|星尘|✦)/i.exec(txt);
+          const cost = (cm ? +cm[1].replace(/,/g, '') : 0) || labIt?.cost || 0;
+          if (!collectedMap.has(k)) {
+            collectedMap.set(k, { key: k, name: nm, kind, icon, owned: !isLocked, locked: isLocked, cost, forFusion, warnReason: warnHit ? warnHit.raw : '' });
+          }
+        };
+
+        // Find the container holding the list rows below the tabs
+        let rowList = [];
+        try {
+          let bestKids = [];
+          const boxes = listScroller ? [listScroller, ...listScroller.querySelectorAll('div, ul')] : [...scope.querySelectorAll('div, ul')];
+          for (const box of boxes) {
+            if (!box.offsetParent || box.closest('#pb-bot, #pb-league')) continue;
+            const br = box.getBoundingClientRect();
+            if (br.top < listTop - 40) continue;
+            const kids = [...box.children].filter((c) => {
+              if (!c.offsetParent) return false;
+              const cr = c.getBoundingClientRect();
+              return cr.top >= listTop - 10 && cr.width >= 90 && cr.height >= 28 && cr.height <= 150 && (c.innerText || '').trim().length >= 2;
+            });
+            if (kids.length > bestKids.length) bestKids = kids;
+          }
+          rowList = bestKids;
+        } catch {}
+        rowList.forEach(parseRow);
+        return listScroller;
+      };
+
+      // Scan ALL 5 category tabs (Moves, Vitamins, Fusions, Items, Relics) for the currently active plan inside a Pokémon's build popup!
+      const scanActivePlanAllCategories = (popup, monName, monKey, planName, isSelectedPlan, donePlan) => {
+        if (!alive() || !popup || !popup.isConnected) { donePlan(); return; }
+        const catTabs = findPopupCategoryTabsDOM(popup);
+        if (catTabs.length < 3) {
+          // Fallback for any other layout
+          scrollHarvestBuild(popup, { partner: monName, partnerKey: monKey, planName, markSelected: isSelectedPlan, inPopup: true }, donePlan);
+          return;
+        }
+        const origCatTab = catTabs.find((t) => t.active) || catTabs[0];
+        const startingAttack = readStartingAttackDOM(popup);
+        const counts = {};
+        catTabs.forEach((t) => { if (t.count) counts[t.kind] = t.count; });
+        const collectedMap = new Map();
+        const allWarnings = [];
+        let ci = 0;
+
+        const scrollAndHarvestTab = (tabObj, nextTab) => {
+          if (!alive() || !popup.isConnected) { donePlan(); return; }
+          const catBottom = tabObj.el.getBoundingClientRect().bottom;
+          // 1) Read any red warning banner lines for this category (e.g. "Magma Storm Taught by Slugma, who isn't in your League yet.")
+          const warns = readPopupWarningsDOM(popup, catBottom);
+          warns.forEach((w) => { if (!allWarnings.includes(w)) allWarnings.push(w); });
+
+          // 2) Click "In your plan" filter pill (read-only filter!) if present so we read ONLY items in this plan
+          const runListScroll = (inPlanOnly) => {
+            if (!alive() || !popup.isConnected) { donePlan(); return; }
+            const scroller = harvestPopupCategoryListDOM(popup, catBottom, tabObj.kind, inPlanOnly, warns, collectedMap);
+            if (!scroller) { nextTab(); return; }
+            const origTop = scroller.scrollTop;
+            let pos = 0, hops = 0;
+            const stepH = Math.max(120, Math.floor(scroller.clientHeight * 0.78));
+            const tickS = () => {
+              if (!alive() || !scroller.isConnected) {
+                try { scroller.scrollTop = origTop; } catch {}
+                nextTab(); return;
+              }
+              scroller.scrollTop = pos;
+              setTimeout(() => {
+                if (!alive()) { donePlan(); return; }
+                harvestPopupCategoryListDOM(popup, catBottom, tabObj.kind, inPlanOnly, warns, collectedMap);
+                const maxTop = scroller.scrollHeight - scroller.clientHeight;
+                if (pos >= maxTop - 2 || hops >= 40) {
+                  try { scroller.scrollTop = origTop; } catch {}
+                  nextTab(); return;
+                }
+                pos = Math.min(maxTop, pos + stepH);
+                hops++;
+                tickS();
+              }, 55);
+            };
+            tickS();
+          };
+
+          const inPlanBtn = findInYourPlanFilterDOM(popup, catBottom);
+          if (inPlanBtn && !isPillHighlighted(inPlanBtn)) {
+            try { inPlanBtn.click(); } catch {}
+            setTimeout(() => runListScroll(true), 150);
+          } else {
+            runListScroll(!!inPlanBtn && isPillHighlighted(inPlanBtn));
+          }
+        };
+
+        const stepCat = () => {
+          if (!alive() || !popup.isConnected || ci >= catTabs.length) {
+            // Also register any warned-about items/moves that might not appear in the list (e.g. locked League moves)
+            for (const w of allWarnings) {
+              const wm = /^([A-Z][A-Za-z0-9' -]{1,28}?)\s+(?:Taught by|Locked|Requires|Not unlocked)/i.exec(w);
+              if (wm) {
+                const wk = normId(wm[1]);
+                if (wk && !collectedMap.has(wk)) {
+                  collectedMap.set(wk, { key: wk, name: wm[1].trim(), kind: /taught by/i.test(w) ? 'move' : 'item', icon: '', owned: false, locked: true, cost: cache.lab?.[wk]?.cost || 0, forFusion: false, warnReason: w });
+                }
+              }
+            }
+            const finalName = planName || 'Selected Plan';
+            upsertBuild(cache, {
+              id: finalName,
+              name: finalName,
+              partner: monName,
+              partnerKey: monKey,
+              startingAttack,
+              warnings: allWarnings,
+              replaceWarnings: true,
+              counts,
+              selected: isSelectedPlan,
+              items: [...collectedMap.values()],
+              replaceItems: collectedMap.size > 0,
+            });
+            // Restore original category tab cleanly
+            if (origCatTab?.el?.isConnected && !isPillHighlighted(origCatTab.el)) {
+              try { origCatTab.el.click(); } catch {}
+            }
+            setTimeout(donePlan, 90);
+            return;
+          }
+          const tabObj = catTabs[ci++];
+          if (tabObj.el.isConnected && !isPillHighlighted(tabObj.el)) {
+            try { tabObj.el.click(); } catch {}
+            setTimeout(() => scrollAndHarvestTab(tabObj, stepCat), 160);
+          } else {
+            scrollAndHarvestTab(tabObj, stepCat);
+          }
+        };
+        stepCat();
+      };
+
       const scanPopupOrView = (viewRoot, monName, monKey, inPopup, doneMon) => {
         if (!alive() || !viewRoot) { doneMon(); return; }
         harvestBuildsFromSave(cache);
+        const exactMonName = readPopupPokemonName(viewRoot, monName) || monName;
+        const exactMonKey = normId(exactMonName || monKey);
+
+        // If this is the exact PokéBonk build plan popup (has Moves/Vitamins/Fusions/Items/Relics tabs),
+        // switch ONLY plans between "Active plan" and "+ New" and scan all 5 category tabs cleanly (never clicking icons in summary boxes!)
+        const catTabs = findPopupCategoryTabsDOM(viewRoot);
+        if (catTabs.length >= 3) {
+          const planRow = findPopupPlanRowDOM(viewRoot);
+          const origPlan = planRow.activeItem;
+          // 1) Scan the active/selected plan FIRST (markSelected: true)
+          scanActivePlanAllCategories(viewRoot, exactMonName, exactMonKey, origPlan?.name || 'Selected Plan', true, () => {
+            if (!alive() || !viewRoot.isConnected) { doneMon(); return; }
+            const others = planRow.items.filter((p) => p !== origPlan);
+            if (!others.length) { doneMon(); return; }
+            let pi = 0;
+            const stepP = () => {
+              if (!alive() || !viewRoot.isConnected || pi >= others.length) {
+                if (origPlan?.el?.isConnected) { try { origPlan.el.click(); } catch {} }
+                setTimeout(doneMon, 120);
+                return;
+              }
+              const pl = others[pi++];
+              if (pl.el?.isConnected) { try { pl.el.click(); } catch {} }
+              setTimeout(() => {
+                if (!alive()) { doneMon(); return; }
+                scanActivePlanAllCategories(viewRoot, exactMonName, exactMonKey, pl.name, false, () => setTimeout(stepP, 80));
+              }, 200);
+            };
+            stepP();
+          });
+          return;
+        }
+
+        // Generic fallback for any other layout
         const monPicker = inPopup ? null : findBuildMonPickerDOM(viewRoot, cache);
         const planCtrl = findBuildPlanControlsDOM(viewRoot, monPicker);
         const origPlan = planCtrl.activeItem;
-        // 1) Harvest currently active/selected plan FIRST and mark it as this Pokémon's in-game selected plan
-        scrollHarvestBuild(viewRoot, { partner: monName, partnerKey: monKey, planName: origPlan?.name || '', markSelected: true, inPopup }, () => {
+        scrollHarvestBuild(viewRoot, { partner: exactMonName, partnerKey: exactMonKey, planName: origPlan?.name || '', markSelected: true, inPopup }, () => {
           if (!alive()) { doneMon(); return; }
           const others = planCtrl.items.filter((p) => p !== origPlan);
           if (!others.length) { doneMon(); return; }
@@ -4485,7 +4917,7 @@
             selectOption(planCtrl, pl);
             setTimeout(() => {
               if (!alive()) { doneMon(); return; }
-              scrollHarvestBuild(viewRoot.isConnected ? viewRoot : (findOpenedMonBuildView(monName, cache) || viewRoot), { partner: monName, partnerKey: monKey, planName: pl.name, markSelected: false, inPopup }, () => setTimeout(stepP, 70));
+              scrollHarvestBuild(viewRoot.isConnected ? viewRoot : (findOpenedMonBuildView(exactMonName, cache) || viewRoot), { partner: exactMonName, partnerKey: exactMonKey, planName: pl.name, markSelected: false, inPopup }, () => setTimeout(stepP, 70));
             }, 150);
           };
           stepP();
@@ -5556,10 +5988,10 @@
 
         const KIND_META = [
           ['move', '⚔️ Moves'],
-          ['fusion', '🔀 Fusions'],
           ['vitamin', '💊 Vitamins'],
-          ['relic', '🏺 Relics'],
+          ['fusion', '🔀 Fusions'],
           ['item', '🎒 Items'],
+          ['relic', '🏺 Relics'],
           ['fav', '⭐ Favorites'],
         ];
         const planStats = (b) => {
@@ -5691,7 +6123,7 @@
             sheet.innerHTML = `<div class="bsheet-hd">` +
               `${monIcon ? `<img class="bsheet-ico" src="${escHtml(monIcon)}" alt="">` : ''}` +
               `<div class="bsheet-ttl"><b>${escHtml(monNm)} · ${escHtml(activeBuild.name)}</b>` +
-              `<span>${activeBuild.selected ? '★ In-Game Selected Plan' : 'Saved Plan'}${resolved.usingSelected ? ' (Auto-Using Selected)' : ' (Locked Plan)'}</span></div>` +
+              `<span>${activeBuild.selected ? '★ Active Plan' : 'Saved Plan'}${activeBuild.startingAttack ? ` · 🔥 ${escHtml(activeBuild.startingAttack)}` : ''}${resolved.usingSelected ? '' : ' (Locked)'}</span></div>` +
               `${badgeHtml}<button type="button" class="lbtn sm ${tunedNow ? 'act' : 'pri'}" id="pbl-bld-tune">${tunedNow ? 'Tuned ✓' : '🎯 Tune'}</button></div>` +
               `${st.items.length ? `<div class="lprog"><i style="width:${st.pct}%"></i></div>` : ''}`;
 
@@ -5704,29 +6136,58 @@
               render();
             };
 
+            // Show any red League / unlock warnings captured from the build plan banner (e.g. "Magma Storm Taught by Slugma, who isn't in your League yet.")
+            if (Array.isArray(activeBuild.warnings) && activeBuild.warnings.length) {
+              const wBox = document.createElement('div'); wBox.className = 'bwarn';
+              wBox.innerHTML = activeBuild.warnings.slice(0, 6).map((w) => `⚠ ${escHtml(w)}`).join('<br>');
+              sheet.appendChild(wBox);
+            }
+
             if (st.items.length) {
-              // Render categorized 2-column item grids (Moves, Fusions, Vitamins, Relics, Items, Favorites)
+              // Category filter pills inside the Build Sheet (matches Moves | Vitamins | Fusions | Items | Relics + Missing)
+              const catBar = document.createElement('div'); catBar.className = 'lpills';
+              const addCatPill = (ck, clbl) => {
+                const b = document.createElement('button'); b.type = 'button'; b.className = 'lpill' + (buildSheetCat === ck ? ' on' : '');
+                b.textContent = clbl;
+                b.onclick = () => { buildSheetCat = ck; render(); };
+                catBar.appendChild(b);
+              };
+              addCatPill('all', `All ${st.items.length}`);
+              for (const [kKind, kLbl] of KIND_META) {
+                const cnt = (st.byKind[kKind] || []).length;
+                if (cnt) addCatPill(kKind, `${kLbl.split(' ')[0]} ${activeBuild.counts?.[kKind] || cnt}`);
+              }
+              if (st.missing.length) addCatPill('missing', `⚠ ${st.missing.length}`);
+              sheet.appendChild(catBar);
+
+              // Scrollable categorized 2-column item grids (handles 100+ planned items cleanly)
+              const scArea = document.createElement('div'); scArea.className = 'bscroll';
               for (const [kKind, kLabel] of KIND_META) {
-                const list = st.byKind[kKind];
+                if (buildSheetCat !== 'all' && buildSheetCat !== 'missing' && buildSheetCat !== kKind) continue;
+                let list = st.byKind[kKind];
                 if (!list || !list.length) continue;
+                if (buildSheetCat === 'missing') list = list.filter((x) => !x.owned || x.locked);
+                if (!list.length) continue;
                 const sec = document.createElement('div'); sec.className = 'bsec';
                 const ownCnt = list.filter((x) => x.owned && !x.locked).length;
-                sec.innerHTML = `<span>${kLabel} (${list.length})</span><span>${ownCnt}/${list.length} ✓</span>`;
-                sheet.appendChild(sec);
+                const cntTag = activeBuild.counts?.[kKind] ? `${activeBuild.counts[kKind]}` : `${list.length}`;
+                sec.innerHTML = `<span>${kLabel} (${cntTag})</span><span>${ownCnt}/${list.length} ✓</span>`;
+                scArea.appendChild(sec);
                 const grid = document.createElement('div'); grid.className = 'bgrid';
                 for (const it of list) {
                   const ok = it.owned && !it.locked;
                   const cost = cache.lab?.[it.key]?.cost || it.cost || 0;
                   const cls = ok ? 'ok' : (cost ? 'dust' : 'warn');
-                  const statusTxt = ok ? '✓' : (cost ? `🛒${cost}` : '🔒');
+                  const statusTxt = ok ? (it.forFusion ? '★✓' : '✓') : (cost ? `🛒${cost}` : '🔒');
                   const tile = document.createElement('div'); tile.className = `btile ${cls}`;
-                  tile.title = `${it.name}${ok ? ' (Unlocked)' : cost ? ` (Lab: ${cost} Dust)` : ' (Locked)'}`;
+                  tile.title = `${it.name}${it.forFusion ? ' [For your fusion]' : ''}${it.warnReason ? ` — ${it.warnReason}` : (ok ? ' (Unlocked)' : cost ? ` (Lab: ${cost} Dust)` : ' (Locked)')}`;
                   tile.innerHTML = `${it.icon ? `<img src="${escHtml(it.icon)}" alt="">` : ''}` +
                     `<span class="bnm">${escHtml(it.name)}</span><span class="bst">${statusTxt}</span>`;
                   grid.appendChild(tile);
                 }
-                sheet.appendChild(grid);
+                scArea.appendChild(grid);
               }
+              sheet.appendChild(scArea);
               // Missing items footer + 1-click Auto-Buy Missing in Lab
               if (st.missing.length) {
                 const foot = document.createElement('div'); foot.className = 'lbar'; foot.style.marginTop = '3px';
