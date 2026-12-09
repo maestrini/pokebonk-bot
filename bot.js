@@ -4442,7 +4442,7 @@
       <div class="lbody">
         <div class="lstats" id="pbl-stats"></div>
         <div class="lbar">
-          <button type="button" class="lbtn pri" id="pbl-scan" title="Auto-cycle Achievements, Lab, and The League (before Classic match) and return to menu">🔍 Scan All Screens</button>
+          <button type="button" class="lbtn pri" id="pbl-scan" title="Auto-cycle Achievements, Lab, The League (before Classic match), and Builds and return to menu">🔍 Scan All Screens</button>
           <button type="button" class="lbtn sm" id="pbl-clear" title="Clear scan cache & rescan live">↺</button>
         </div>
         <div class="ltabs" id="pbl-tabs">
@@ -5423,8 +5423,7 @@
       runInside();
     };
 
-    // Full automated multi-screen scanner: Achievements -> Lab -> The League (before Classic match) -> Main Menu
-    // (Builds are scanned separately via the dedicated Build tab buttons.)
+    // Full automated multi-screen scanner: Achievements -> Lab -> The League (before Classic match) -> Builds -> Main Menu
     // Runs ONLY on explicit user click or when Auto-Run is started without scanned data (never on startup).
     const runScanAllScreens = (onComplete = null) => {
       if (scanning === 'all') {
@@ -5440,7 +5439,6 @@
       scanStage = 'Init';
       harvestSaveAndBundle(cache);
       harvestAchSaveAndBundle(cache);
-      harvestBuildsFromSave(cache);
       render();
 
       const alive = () => scanning === 'all' && myId === scanRunId && el.style.display !== 'none';
@@ -5546,13 +5544,52 @@
         });
       };
 
+      // Stage 4: Builds ("My Builds" -> "With a build" -> scan every Pokémon's plans & 5 category tabs) -> Main Menu
+      const stageBuilds = () => {
+        if (!alive()) return;
+        scanStage = 'Builds'; render();
+        const runCoreBuilds = () => {
+          if (!alive()) return;
+          scanBuildsSubscreenCore({
+            activeOnly: false,
+            alive,
+            onProgress: (lbl) => { scanStage = lbl; render(); },
+            onDone: () => {
+              if (!alive()) return;
+              saveLeagueCache(cache); render();
+              toMainMenu(() => finishAll());
+            },
+          });
+        };
+        // If Builds is already open or directly reachable from the current screen, scan immediately
+        if (isBuildScreenOpen() || findBuildsSubscreenBtn(document)) {
+          runCoreBuilds();
+          return;
+        }
+        // Otherwise navigate back to Main Menu and open the Builds screen from there
+        toMainMenu(() => {
+          if (!alive()) return;
+          if (isBuildScreenOpen() || findBuildsSubscreenBtn(document)) {
+            runCoreBuilds();
+            return;
+          }
+          const bBtn = findMenuBtn(/\bbuilds?\b|build\s*plans?|build\s*planner|构筑|配装/i);
+          if (bBtn) {
+            try { bBtn.click(); } catch {}
+            setTimeout(() => { if (alive()) runCoreBuilds(); }, 550);
+            return;
+          }
+          finishAll();
+        });
+      };
+
       // Stage 3: The League (direct League menu OR via Play -> Classic pre-match screen — never clicks Start Run)
       const stageLeague = () => {
         if (!alive()) return;
         scanStage = 'League'; render();
         const afterLeague = () => {
           if (!alive()) return;
-          toMainMenu(() => finishAll());
+          stageBuilds();
         };
         const scanVisibleLeagueCards = () => {
           if (!alive()) return;
@@ -5596,7 +5633,7 @@
           }
           // 2) Otherwise navigate Play -> (pause & wait for Mode Hub) -> Classic Mode (pre-match League/starter roster, never starting the match)
           const playBtn = document.querySelector('button.mm-item.play');
-          if (!playBtn || !isVisBtn(playBtn)) { finishAll(); return; }
+          if (!playBtn || !isVisBtn(playBtn)) { afterLeague(); return; }
           try { playBtn.click(); } catch {}
           // Poll up to ~3.5s after clicking Play so the Mode Hub animation finishes before clicking Classic
           const waitForClassic = (tries = 14) => {
