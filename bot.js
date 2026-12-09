@@ -2164,6 +2164,7 @@
   const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   const COPYING_SKIP_RE = /^(?:copying\s*(?:allowed|disabled|off|on|not\s*allowed)?|allow\s*copy(?:ing)?)$/i;
+  const NON_MON_PARTNER_RE = /^(?:builds?|my\s*builds?|build\s*plans?|build\s*planner|rental|rentals?|rental\s*builds?|community|loadouts?|selected\s*plan|active\s*build\s*plan|active\s*plan|all|with\s*a?\s*build|without\s*a?\s*build|lab|laboratory|shop|league|the\s*league|achievements?|moves?|vitamins?|vitamines?|fusions?|items?|relics?|training\s*grounds?|none|empty|copying\s*(?:allowed|disabled|off|on|not\s*allowed)?|allow\s*copy(?:ing)?)$/i;
 
   function cleanBuildItemName(raw) {
     return String(raw || '')
@@ -2219,10 +2220,12 @@
   function loadLeagueCache() {
     let c = { updatedAt: 0, mons: {}, achs: {}, lab: {}, builds: {}, meta: { runs: 0, maps: [], diffs: [], played: [] } };
     try { const raw = JSON.parse(localStorage.getItem(LEAGUE_KEY) || '{}'); if (raw && typeof raw === 'object') c = { ...c, ...raw, mons: { ...(raw.mons || {}) }, achs: { ...(raw.achs || {}) }, lab: { ...(raw.lab || {}) }, builds: { ...(raw.builds || {}) }, meta: { ...c.meta, ...(raw.meta || {}) } }; } catch {}
-    // Prune any previously-cached "Copying allowed" entries & deduplicate items/warnings
+    // Prune any previously-cached "Copying allowed" or generic screen-title ("Builds · Selected Plan") entries & deduplicate items/warnings
     if (c.builds && typeof c.builds === 'object') {
       for (const [bk, b] of Object.entries(c.builds)) {
-        if (!b || COPYING_SKIP_RE.test(String(b.name || '').trim()) || COPYING_SKIP_RE.test(String(b.partner || '').trim())) {
+        const bNm = String(b?.name || '').trim();
+        const bPt = String(b?.partner || '').trim();
+        if (!b || COPYING_SKIP_RE.test(bNm) || COPYING_SKIP_RE.test(bPt) || NON_MON_PARTNER_RE.test(bPt) || (!bPt && /^(?:selected\s*plan|active\s*build\s*plan)$/i.test(bNm))) {
           delete c.builds[bk];
           continue;
         }
@@ -3128,8 +3131,12 @@
 
   function upsertBuild(cache, patch) {
     if (!cache.builds) cache.builds = {};
-    if (COPYING_SKIP_RE.test(String(patch.name || '').trim()) || COPYING_SKIP_RE.test(String(patch.partner || '').trim())) return false;
+    const pRawName = String(patch.partner || '').trim();
+    const bRawName = String(patch.name || '').trim();
+    if (COPYING_SKIP_RE.test(bRawName) || COPYING_SKIP_RE.test(pRawName) || NON_MON_PARTNER_RE.test(pRawName)) return false;
+    if (!pRawName && !patch.partnerKey && /^(?:selected\s*plan|active\s*build\s*plan)$/i.test(bRawName)) return false;
     const pKey = normId(patch.partnerKey || patch.partner || '');
+    if (pKey && NON_MON_PARTNER_RE.test(pKey)) return false;
     const rawId = String(patch.id || patch.name || '').trim();
     const baseK = rawId.includes('::') ? rawId.toLowerCase().replace(/[^a-z0-9:]/g, '') : normId(rawId);
     if (!baseK || baseK.length < 2 || baseK.length > 72) return false;
@@ -3894,7 +3901,7 @@
     const scope = root || findBuildContainer();
     if (!scope) return { key: '', name: '' };
     const pk = picker || findBuildMonPickerDOM(scope, cache);
-    if (pk?.activeItem?.key) return { key: pk.activeItem.key, name: pk.activeItem.name };
+    if (pk?.activeItem?.key && !NON_MON_PARTNER_RE.test(String(pk.activeItem.name || '').trim())) return { key: pk.activeItem.key, name: pk.activeItem.name };
     if (cache?.mons) {
       const known = new Map();
       const knownNames = [];
@@ -4030,6 +4037,12 @@
   }
 
   function harvestBuildsDOM(cache, opts = {}) {
+    // Passive calls on the Builds overview list page (no individual Pokémon build popup open) MUST NOT create bogus "Builds · Selected Plan" entries!
+    if (!opts.inPopup) {
+      const openPop = findVisibleBuildPopups().find((p) => /'s\s+build\s+plan|’s\s+build\s+plan|starting\s*attack|active\s*plan/i.test(p.innerText || ''));
+      if (!openPop) return 0;
+      opts = { ...opts, root: openPop, inPopup: true };
+    }
     const root = opts.root || findBuildContainer();
     if (!root) return 0;
     // Stay strictly on "My Builds" — never harvest Rental / Community builds into the player's own builds cache
@@ -4042,6 +4055,7 @@
       : detectActiveBuildMon(root, cache, monPicker);
     const partnerKey = activeMon.key;
     const partnerName = activeMon.name;
+    if (!partnerName || NON_MON_PARTNER_RE.test(partnerName) || NON_MON_PARTNER_RE.test(partnerKey)) return 0;
     const GENERIC_BLD_RE = /^(?:builds?|build\s*plans?|build\s*planner|my\s*builds?|rental|rentals?|rental\s*builds?|community|loadouts?|lab|upgrades?|shop|items?|moves?|relics?|vitamins?|fusions?|passives?|all|active\s*build\s*plan|training\s*grounds?|构筑|配装|方案)$/i;
     const BADGE_LINE_RE = /^(?:move|item|relic|vitamin|fusion|passive|held|slot\s*\d*|lv\.?\s*\d+|max|locked|owned|equipped|selected|active|common|uncommon|rare|epic|legendary|mythic|\d+\/\d+|\d+)$/i;
     const inferTileKind = (el, txt, src) => {
