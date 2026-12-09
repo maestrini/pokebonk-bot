@@ -4779,27 +4779,41 @@
       };
 
       // Row 6: Read red warning banner below the 5 category tabs (e.g. "Magma Storm Taught by Slugma, who isn't in your League yet.")
-      const readPopupWarningsDOM = (popup, catBottom) => {
+      // Returns structured entries: { text, itemName, kind } so every category's missing/locked warnings are captured accurately!
+      const readPopupWarningsDOM = (popup, catBottom, kind = '') => {
         const out = [];
         const seen = new Set();
         if (!popup) return out;
+        const WARN_PHRASE_RE = /isn'?t\s+in\s+your\s+league|not\s+in\s+your\s+league|not\s+unlocked|not\s+owned|locked|taught\s+by|buy\s+in\s+lab|requires|missing|unavailable|haven'?t\s+unlocked|need\s+to\s+unlock/i;
         try {
           popup.querySelectorAll('div, p, li').forEach((el) => {
             if (!el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
             const r = el.getBoundingClientRect();
-            if (r.top < catBottom - 4 || r.top > catBottom + 220 || r.height > 150 || r.width < 180) return;
+            if (r.top < catBottom - 4 || r.top > catBottom + 240 || r.height > 180 || r.width < 160) return;
             const st = getComputedStyle(el);
             const bc = `${st.borderColor || ''} ${st.backgroundColor || ''}`;
-            const isRedBox = /rgba?\(\s*(?:1[3-9]\d|2\d\d),\s*(?:[0-9]|[1-8]\d),\s*(?:[0-9]|[1-8]\d)/.test(bc) || /warn|err|alert|missing|danger/i.test(String(el.className || ''));
+            const isRedBox = /rgba?\(\s*(?:1[2-9]\d|2\d\d),\s*(?:[0-9]|[1-8]\d),\s*(?:[0-9]|[1-8]\d)/.test(bc) || /warn|err|alert|missing|danger/i.test(String(el.className || ''));
             const txt = (el.innerText || '').trim();
-            if (!txt || txt.length < 10 || txt.length > 600) return;
-            if (!isRedBox && !/isn'?t in your league|not in your league|not unlocked|locked|buy in lab|requires/i.test(txt)) return;
-            // Skip outer wrapper divs if a child element already holds the warning line(s)
-            if ([...el.children].some((c) => c.offsetParent && /isn'?t in your league|not in your league|not unlocked|locked|taught by|buy in lab/i.test(c.innerText || ''))) return;
-            for (const rawLine of txt.split(/\n/)) {
-              const line = rawLine.replace(/\s+/g, ' ').trim();
+            if (!txt || txt.length < 8 || txt.length > 800) return;
+            if (!isRedBox && !WARN_PHRASE_RE.test(txt)) return;
+            // Only skip an outer wrapper if a BLOCK child (div/p/li) already holds warning text — NEVER skip a line div just because it contains an inline <span>/<b>!
+            if ([...el.children].some((c) => c.offsetParent && /^(DIV|P|LI|UL|OL)$/.test(c.tagName) && WARN_PHRASE_RE.test(c.innerText || ''))) return;
+            const rawLines = txt.split(/\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => l.length >= 6);
+            // If this element represents a single warning line, check for a bold/leading name span (e.g. <b>Magma Storm</b> Taught by...)
+            const leadNameEl = rawLines.length === 1 ? el.querySelector('b, strong, [class*="name"], [class*="title"], span:first-child') : null;
+            const leadTxt = leadNameEl ? cleanBuildItemName(leadNameEl.innerText || '') : '';
+            for (const line of rawLines) {
               const low = line.toLowerCase();
-              if (line.length >= 8 && !seen.has(low)) { seen.add(low); out.push(line); }
+              if (seen.has(low)) continue;
+              seen.add(low);
+              let itemName = '';
+              if (leadTxt && leadTxt.length >= 2 && leadTxt.length <= 48 && !WARN_PHRASE_RE.test(leadTxt) && low.startsWith(leadTxt.toLowerCase())) {
+                itemName = leadTxt;
+              } else {
+                const wm = /^(.{2,44}?)\s+(?:taught\s+by|isn'?t\s+in|not\s+in|not\s+unlocked|not\s+owned|locked|requires|needs|missing|buy\s+in|unavailable|—|:|-)/i.exec(line);
+                if (wm) itemName = cleanBuildItemName(wm[1]);
+              }
+              out.push({ text: line, itemName, kind });
             }
           });
         } catch {}
@@ -4813,7 +4827,7 @@
           const check = (b, reqPtr) => {
             if (!b.offsetParent || b.disabled || b.closest('#pb-bot, #pb-league') || b.children.length > 4) return false;
             const r = b.getBoundingClientRect();
-            if (r.top < catBottom - 4 || r.top > catBottom + 260 || r.height < 16 || r.height > 44 || r.width > 210) return false;
+            if (r.top < catBottom - 4 || r.top > catBottom + 280 || r.height < 16 || r.height > 46 || r.width > 220) return false;
             if (reqPtr && getComputedStyle(b).cursor !== 'pointer') return false;
             return /^in\s*(?:your\s*)?plan\b/i.test((b.innerText || '').replace(/\s+/g, ' ').trim());
           };
@@ -4826,7 +4840,7 @@
       // Harvest rows/cards from the list below the 5 category tabs (strictly READ-ONLY — never clicks any row or star!)
       const harvestPopupCategoryListDOM = (popup, catBottom, filterBottom, kind, inPlanOnly, warnings, collectedMap) => {
         if (!popup) return null;
-        const listTop = Math.max(catBottom + 20, filterBottom > 0 ? filterBottom + 2 : catBottom + 20);
+        const listTop = Math.max(catBottom + 16, filterBottom > 0 ? filterBottom + 2 : catBottom + 16);
         // Find the scrollable list container below the category tabs & filter bar (the left list column, not the right detail pane)
         let listScroller = null;
         let bestArea = 0;
@@ -4834,7 +4848,7 @@
           popup.querySelectorAll('div, ul, section').forEach((el) => {
             if (!el.offsetParent || el.closest('#pb-bot, #pb-league')) return;
             const r = el.getBoundingClientRect();
-            if (r.top < listTop - 16 || r.width < 160 || r.height < 70) return;
+            if (r.top < listTop - 24 || r.width < 160 || r.height < 70) return;
             const st = getComputedStyle(el);
             if ((st.overflowY === 'auto' || st.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 8) {
               const area = r.width * r.height;
@@ -4844,27 +4858,38 @@
         } catch {}
 
         const scope = listScroller || popup;
-        const warnLower = (warnings || []).map((w) => ({ raw: w, low: w.toLowerCase() }));
-        const BADGE_RE = /^(?:for\s*your\s*fusion|archived|its\s*kit|its\s*line|physical|special|locked|owned|common|uncommon|rare|epic|legendary|mythic|kit|all|in\s*your\s*plan|order|form|by\s*level|by\s*name|copying\s*(?:allowed|disabled|off|on|not\s*allowed)?|allow\s*copy(?:ing)?)$/i;
+        const warnObjs = (warnings || []).map((w) => {
+          const raw = typeof w === 'string' ? w : (w.text || '');
+          const iNm = typeof w === 'object' ? (w.itemName || '') : '';
+          return { raw, low: raw.toLowerCase(), itemLow: iNm.toLowerCase(), itemKey: normId(iNm) };
+        });
+        const BADGE_RE = /^(?:for\s*your\s*fusion|archived|its\s*kit|its\s*line|physical|special|locked|owned|common|uncommon|rare|epic|legendary|mythic|kit|all|in\s*your\s*plan|order|form|by\s*level|by\s*name|fusion|fusions|move|moves|vitamin|vitamins|item|items|relic|relics|copying\s*(?:allowed|disabled|off|on|not\s*allowed)?|allow\s*copy(?:ing)?)$/i;
         const isWarmGold = (cssColor) => {
           const m = /rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/.exec(cssColor || '');
           if (!m) return false;
           const [r, g, b, a] = [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]];
-          return a >= 0.4 && r >= 175 && g >= 125 && b <= 125;
+          return a >= 0.35 && r >= 170 && g >= 115 && b <= 135;
+        };
+        const isWarnRed = (cssColor) => {
+          const m = /rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/.exec(cssColor || '');
+          if (!m) return false;
+          const [r, g, b, a] = [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]];
+          return a >= 0.35 && r >= 175 && g <= 95 && b <= 95;
         };
         const isRowPlanned = (row, txt) => {
           const st = getComputedStyle(row);
           const cls = String(row.className || '').toLowerCase();
-          if (isWarmGold(st.borderColor) || isWarmGold(st.outlineColor)) return true;
+          if (isWarmGold(st.borderColor) || isWarmGold(st.outlineColor) || isWarnRed(st.borderColor)) return true;
           if (/\bon\b|\bsel|\bactive\b|\bplanned\b|\bbp-on\b|\bin-plan\b|\bequipped\b|\bchosen\b/.test(cls)) return true;
           if (row.getAttribute('aria-selected') === 'true' || row.getAttribute('aria-pressed') === 'true') return true;
           if (/for\s*your\s*fusion|\bin\s*(?:your\s*)?plan\b|\bplanned\b/i.test(txt)) return true;
-          // Also check if an inner star/toggle button inside the row is highlighted gold/active
-          for (const b of row.querySelectorAll('button, [role="button"], svg, span')) {
+          // Also check if an inner star/toggle/badge element inside the row is highlighted gold, active, or warning-red
+          for (const b of row.querySelectorAll('button, [role="button"], svg, span, div')) {
             if (!b.offsetParent) continue;
             if (isElemActive(b)) return true;
             const bst = getComputedStyle(b);
-            if (isWarmGold(bst.backgroundColor) || isWarmGold(bst.fill)) return true;
+            if (isWarmGold(bst.backgroundColor) || isWarmGold(bst.fill) || isWarmGold(bst.borderColor)) return true;
+            if ((b.tagName === 'SVG' || b.tagName === 'BUTTON' || b.children.length === 0) && isWarmGold(bst.color)) return true;
           }
           return false;
         };
@@ -4872,25 +4897,39 @@
         const parseRow = (row) => {
           if (!row.offsetParent || row.closest('#pb-bot, #pb-league')) return;
           const r = row.getBoundingClientRect();
-          if (r.top < listTop - 4 || r.width < 70 || r.height < 28 || r.height > 240) return;
+          // Guard strictly below the category tabs (never Row 4 summary boxes above!), allow partial top visibility during scroll
+          if (r.top < catBottom - 4 || r.bottom < listTop + 6 || r.width < 64 || r.height < 26 || r.height > 340) return;
           const txt = (row.innerText || '').trim();
-          if (!txt || txt.length < 2 || txt.length > 420) return;
+          if (!txt || txt.length < 2 || txt.length > 520) return;
           if (/^pick\s+a\s+/i.test(txt)) return;
+          // Skip the red warning banner box itself if scope fell back to popup
+          if (/isn'?t\s+in\s+your\s+league|not\s+in\s+your\s+league/i.test(txt) && !row.querySelector('img, canvas')) return;
           const isArchived = /\barchived\b/i.test(txt) && !inPlanOnly;
           if (isArchived) return;
           if (!inPlanOnly && !isRowPlanned(row, txt)) return;
-          const lines = txt.split(/\n/).map((l) => l.replace(/[★☆⭐✓✔🔒]/g, '').trim()).filter(Boolean);
+          const lines = txt.split(/\n/).map((l) => cleanBuildItemName(l)).filter((l) => l && l.length >= 2 && !BADGE_RE.test(l) && !LEAGUE_UI_SKIP.test(l) && !COPYING_SKIP_RE.test(l));
+          let nm = '';
           const headEl = row.querySelector('h3, h4, b, strong, [class*="name"], [class*="title"]');
-          let nm = cleanBuildItemName(headEl?.innerText || lines[0] || '');
-          if (!nm || nm.length < 2 || nm.length > 42 || BADGE_RE.test(nm) || LEAGUE_UI_SKIP.test(nm) || COPYING_SKIP_RE.test(nm)) return;
+          if (headEl) {
+            const cand = cleanBuildItemName(headEl.innerText || '');
+            if (cand && cand.length >= 2 && cand.length <= 72 && !BADGE_RE.test(cand) && !LEAGUE_UI_SKIP.test(cand) && !COPYING_SKIP_RE.test(cand)) nm = cand;
+          }
+          if (!nm) nm = lines[0] || '';
+          if (!nm || nm.length < 2 || nm.length > 72 || BADGE_RE.test(nm) || LEAGUE_UI_SKIP.test(nm) || COPYING_SKIP_RE.test(nm)) return;
           // Key strictly by normalized display name so list rows & warning-banner items never create duplicate entries!
           const k = normId(nm);
           if (!k || k.length < 2) return;
           const icon = row.querySelector('img')?.src || '';
           const forFusion = /for\s*your\s*fusion/i.test(txt);
-          const warnHit = warnLower.find((w) => w.low.startsWith(nm.toLowerCase()) || w.low.includes(nm.toLowerCase()));
+          const nmLow = nm.toLowerCase();
+          const warnHit = warnObjs.find((w) => (w.itemKey && w.itemKey === k) || w.low.startsWith(nmLow) || (nmLow.length >= 4 && w.low.includes(nmLow)));
           const labIt = cache.lab?.[k] || (row.dataset?.id ? cache.lab?.[normId(row.dataset.id)] : null);
-          const isLocked = !!warnHit || txt.includes('🔒') || /\block|unowned|missing/.test(String(row.className || '').toLowerCase()) || (labIt && !labIt.maxed && labIt.level === 0);
+          const hasRedBadge = [...row.querySelectorAll('span, div, svg')].some((c) => {
+            if (!c.offsetParent || c.children.length > 1) return false;
+            const ct = (c.innerText || '').trim();
+            return (ct === '!' || /not\s+in\s+your\s+league|isn'?t\s+in\s+your\s+league|locked|not\s+unlocked/i.test(ct)) && isWarnRed(getComputedStyle(c).backgroundColor || getComputedStyle(c).color);
+          });
+          const isLocked = !!warnHit || hasRedBadge || txt.includes('🔒') || /\block|unowned|missing/.test(String(row.className || '').toLowerCase()) || (labIt && !labIt.maxed && labIt.level === 0);
           const cm = /(\d[\d,]*)\s*(?:stardust|dust|polvo|星尘|✦)/i.exec(txt);
           const cost = (cm ? +cm[1].replace(/,/g, '') : 0) || labIt?.cost || 0;
           const ex = collectedMap.get(k);
@@ -4898,15 +4937,16 @@
             collectedMap.set(k, { key: k, name: nm, kind, icon, owned: !isLocked, locked: isLocked, cost, forFusion, warnReason: warnHit ? warnHit.raw : '' });
           } else {
             if (icon && !ex.icon) ex.icon = icon;
+            if (kind && kind !== 'item' && ex.kind === 'item') ex.kind = kind;
             if (forFusion) ex.forFusion = true;
-            if (warnHit && !ex.warnReason) { ex.warnReason = warnHit.raw; ex.locked = true; ex.owned = false; }
+            if (warnHit || isLocked) { ex.locked = true; ex.owned = false; if (warnHit && !ex.warnReason) ex.warnReason = warnHit.raw; }
             if (cost > 0 && !ex.cost) ex.cost = cost;
           }
         };
 
         // Find the container holding the item rows/cards below the category tabs & filter bar.
-        // Prioritize containers whose children actually have item icons (<img>/<canvas>) so a 3–5 item tab
-        // (Vitamins, Fusions, Relics) NEVER loses to a 7-button filter bar!
+        // Do NOT reject containers based on br.top (when scrolled down, inner list br.top goes negative, and un-scrolled Fusions wrappers may start above listTop!);
+        // instead filter each child card strictly below listTop and weight icon-bearing rows heavily so 3-item tabs (Fusions/Relics) always beat text-only filter bars!
         let rowList = [];
         try {
           let bestKids = [];
@@ -4914,22 +4954,18 @@
           const boxes = listScroller ? [listScroller, ...listScroller.querySelectorAll('div, ul, ol, section')] : [...scope.querySelectorAll('div, ul, ol, section')];
           for (const box of boxes) {
             if (!box.offsetParent || box.closest('#pb-bot, #pb-league')) continue;
-            const br = box.getBoundingClientRect();
-            if (br.top < listTop - 40) continue;
             const kids = [...box.children].filter((c) => {
               if (!c.offsetParent) return false;
               const cr = c.getBoundingClientRect();
-              if (cr.top < listTop - 6 || cr.width < 70 || cr.height < 28 || cr.height > 240) return false;
+              if (cr.top < catBottom - 4 || cr.bottom < listTop + 6 || cr.width < 64 || cr.height < 26 || cr.height > 340) return false;
               const ct = (c.innerText || '').trim();
               if (ct.length < 2 || /^pick\s+a\s+/i.test(ct)) return false;
-              // Skip filter-bar pills/dropdowns (short text-only buttons/selects with no item icon)
               const hasIcon = !!c.querySelector('img, canvas');
               if (!hasIcon && (c.tagName === 'SELECT' || cr.height < 38 || BADGE_RE.test(ct.split(/\n/)[0].trim()))) return false;
               return true;
             });
             if (!kids.length) continue;
             const imgKids = kids.filter((c) => !!c.querySelector('img, canvas')).length;
-            // Weight icon-bearing item rows heavily so real item lists always beat text-only bars
             const score = imgKids * 20 + kids.length;
             if (score > bestScore) { bestScore = score; bestKids = kids; }
           }
@@ -4954,16 +4990,16 @@
         const counts = {};
         initTabs.forEach((t) => { if (t.count) counts[t.kind] = t.count; });
         const collectedMap = new Map();
-        const allWarnings = [];
+        const allWarnEntries = []; // { text, itemName, kind }
         let ci = 0;
 
         const scrollAndHarvestTab = (kind, catBottom, nextTab) => {
           if (!alive() || !popup.isConnected) { donePlan(); return; }
-          // 1) Read any red warning banner lines for this category (e.g. "Magma Storm Taught by Slugma, who isn't in your League yet.")
-          const warns = readPopupWarningsDOM(popup, catBottom);
+          // 1) Read any red warning banner lines for this category (with exact category kind + extracted item name!)
+          const warns = readPopupWarningsDOM(popup, catBottom, kind);
           warns.forEach((w) => {
-            const lw = w.toLowerCase();
-            if (!allWarnings.some((x) => x.toLowerCase() === lw)) allWarnings.push(w);
+            const lw = w.text.toLowerCase();
+            if (!allWarnEntries.some((x) => x.text.toLowerCase() === lw)) allWarnEntries.push(w);
           });
 
           // 2) Click "In your plan" read-only radio filter pill if present so we read ONLY items in this plan
@@ -5009,24 +5045,22 @@
 
         const stepCat = () => {
           if (!alive() || !popup.isConnected || ci >= targetKinds.length) {
-            // Also register any warned-about items/moves that did NOT appear in the list (deduping against collected items!)
-            for (const w of allWarnings) {
-              const wm = /^([A-Z][A-Za-z0-9' -]{1,28}?)\s+(?:Taught by|Locked|Requires|Not unlocked)/i.exec(w);
-              if (wm) {
-                const cleanNm = cleanBuildItemName(wm[1]);
-                const wk = normId(cleanNm);
-                if (!wk || wk.length < 2) continue;
-                const existing = collectedMap.get(wk) || [...collectedMap.values()].find((it) => {
-                  const ik = normId(it.name);
-                  return ik === wk || (ik.length >= 4 && wk.length >= 4 && (ik.startsWith(wk) || wk.startsWith(ik)));
-                });
-                if (existing) {
-                  existing.locked = true;
-                  existing.owned = false;
-                  if (!existing.warnReason) existing.warnReason = w;
-                } else {
-                  collectedMap.set(wk, { key: wk, name: cleanNm, kind: /taught by/i.test(w) ? 'move' : 'item', icon: '', owned: false, locked: true, cost: cache.lab?.[wk]?.cost || 0, forFusion: false, warnReason: w });
-                }
+            // Register / mark locked any warned-about items across ALL 5 categories (using each warning's exact category kind, deduped!)
+            for (const w of allWarnEntries) {
+              const cleanNm = cleanBuildItemName(w.itemName || '');
+              const wk = normId(cleanNm);
+              if (!wk || wk.length < 2) continue;
+              const existing = collectedMap.get(wk) || [...collectedMap.values()].find((it) => {
+                const ik = normId(it.name);
+                return ik === wk || (ik.length >= 4 && wk.length >= 4 && (ik.startsWith(wk) || wk.startsWith(ik)));
+              });
+              if (existing) {
+                existing.locked = true;
+                existing.owned = false;
+                if (!existing.warnReason) existing.warnReason = w.text;
+              } else {
+                const wKind = w.kind || (/taught by/i.test(w.text) ? 'move' : 'item');
+                collectedMap.set(wk, { key: wk, name: cleanNm, kind: wKind, icon: '', owned: false, locked: true, cost: cache.lab?.[wk]?.cost || 0, forFusion: false, warnReason: w.text });
               }
             }
             const finalName = planName || 'Selected Plan';
@@ -5036,7 +5070,7 @@
               partner: monName,
               partnerKey: monKey,
               startingAttack,
-              warnings: allWarnings,
+              warnings: allWarnEntries.map((w) => w.text),
               replaceWarnings: true,
               counts,
               selected: isSelectedPlan,
