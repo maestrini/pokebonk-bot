@@ -35,17 +35,15 @@
         #pb-bot .live-stats{display:none;margin:4px 10px 4px;padding:4px 6px;border-radius:6px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);font-size:10.5px;color:#cfd5ec;grid-template-columns:repeat(3,1fr);gap:2px 6px;text-align:center}
         #pb-bot .live-stats span{color:#8f96b0;display:block;font-size:9.5px}
         #pb-bot .live-stats b{color:#fff;font-weight:600}
-        #pb-bot .live-stats .ls-exp{grid-column:1 / -1;margin-top:3px;padding-top:3px;border-top:1px solid rgba(255,255,255,.07);text-align:left}
-        #pb-bot .live-stats .ls-exp-top{display:flex;align-items:center;justify-content:space-between;font-size:9.5px}
-        #pb-bot .live-stats .ls-exp-top span{display:inline}
-        #pb-bot .live-stats .ls-exp-top b{font-size:10px;color:#9ed4ff}
-        #pb-bot .live-stats .ls-exp.full .ls-exp-top b{color:#8ff0a4}
-        #pb-bot .live-stats .ls-ebar{height:3px;border-radius:2px;background:rgba(255,255,255,.1);margin-top:2px;overflow:hidden}
-        #pb-bot .live-stats .ls-ebar i{display:block;height:100%;background:linear-gradient(90deg,#4ea1ff,#7ce38b);transition:width .25s ease}
-        #pb-bot .live-stats .ls-exp.full .ls-ebar i{background:#46d369}
         #pb-bot .radar-box{display:none;margin:4px 10px 4px;padding:5px 7px;border-radius:6px;background:rgba(16,22,34,.55);border:1px solid rgba(110,168,255,.26);font-size:10.5px}
-        #pb-bot .radar-hd{display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-weight:700;color:#b8d4ff}
+        #pb-bot .radar-hd{display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:700;color:#b8d4ff}
+        #pb-bot .radar-hd > span:first-child{flex:1}
+        #pb-bot .radar-pct{font-size:10px;font-weight:700;color:#9ed4ff}
+        #pb-bot .radar-box.full .radar-pct{color:#8ff0a4}
         #pb-bot .radar-hd i{font-style:normal;font-size:10px;opacity:.8}
+        #pb-bot .radar-ebar{height:3px;border-radius:2px;background:rgba(255,255,255,.1);margin-top:4px;overflow:hidden}
+        #pb-bot .radar-ebar i{display:block;height:100%;background:linear-gradient(90deg,#4ea1ff,#7ce38b);transition:width .25s ease}
+        #pb-bot .radar-box.full .radar-ebar i{background:#46d369}
         #pb-bot .radar-box.closed .radar-body{display:none}
         #pb-bot .radar-body{display:flex;align-items:center;gap:8px;margin-top:5px}
         #pb-bot #pb-radar{width:118px;height:118px;border-radius:6px;background:#0d121e;border:1px solid rgba(255,255,255,.12);flex:0 0 auto}
@@ -148,7 +146,8 @@
       <div class="live-wrap" id="pb-live-wrap">
         <div class="live-stats" id="pb-live-stats"></div>
         <div class="radar-box" id="pb-radar-box">
-          <div class="radar-hd" id="pb-radar-tog"><span>🗺️ Live Radar</span><i id="pb-radar-arr">▾</i></div>
+          <div class="radar-hd" id="pb-radar-tog"><span>🗺️ Map Radar</span><span class="radar-pct" id="pb-radar-pct">0% (0/25)</span><i id="pb-radar-arr">▾</i></div>
+          <div class="radar-ebar"><i id="pb-radar-bar" style="width:0%"></i></div>
           <div class="radar-body">
             <canvas id="pb-radar" width="144" height="144"></canvas>
             <div class="radar-leg">
@@ -896,16 +895,12 @@
       if (liveStatsEl) {
         if (inRun && run) {
           const hpPct = run.player?.maxHp ? `${Math.round((run.player.hp / run.player.maxHp) * 100)}%` : '-';
-          const expFull = expPct >= 100;
           const lsHtml = `<div><span>Stage / Lv</span><b>S${run.stage || 1} · ${run.player?.level ?? '-'}</b></div>`
             + `<div><span>Zone Left</span><b>${left}</b></div>`
             + `<div><span>HP</span><b>${hpPct}</b></div>`
             + `<div><span>Time</span><b>${fmt(run.time || 0)}</b></div>`
             + `<div><span>Gold</span><b>${Math.floor(run.gold || 0)}</b></div>`
-            + `<div><span>Kills</span><b>${run.stats?.kills ?? 0}</b></div>`
-            + `<div class="ls-exp${expFull ? ' full' : ''}" title="Visited ${expSeen} of ${expTotal} map sectors in Stage ${run.stage || 1}">`
-            + `<div class="ls-exp-top"><span>🗺️ Map Explored</span><b>${expPct}% (${expSeen}/${expTotal})</b></div>`
-            + `<div class="ls-ebar"><i style="width:${expPct}%"></i></div></div>`;
+            + `<div><span>Kills</span><b>${run.stats?.kills ?? 0}</b></div>`;
           if (liveStatsEl.__lastHtml !== lsHtml) { liveStatsEl.__lastHtml = lsHtml; liveStatsEl.innerHTML = lsHtml; }
           liveStatsEl.style.display = 'grid';
         } else {
@@ -916,8 +911,15 @@
       if (radarBox) {
         if (inRun && run && run.player?.pos) {
           const rOpen = cfg.radarOpen !== false;
+          const expFull = (expPct || 0) >= 100;
           radarBox.style.display = 'block';
           radarBox.classList.toggle('closed', !rOpen);
+          radarBox.classList.toggle('full', expFull);
+          radarBox.title = `Visited ${expSeen} of ${expTotal} map sectors in Stage ${run.stage || 1}`;
+          const rPctEl = $('pb-radar-pct');
+          if (rPctEl) rPctEl.textContent = `${expPct ?? 0}% (${expSeen}/${expTotal})`;
+          const rBarEl = $('pb-radar-bar');
+          if (rBarEl) rBarEl.style.width = `${expPct ?? 0}%`;
           const rArr = $('pb-radar-arr');
           if (rArr) rArr.textContent = rOpen ? '▾' : '▸';
           if (rOpen) {
