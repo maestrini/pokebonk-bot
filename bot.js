@@ -2625,7 +2625,7 @@
         const r = el.getBoundingClientRect();
         if (r.width < 150 || r.height < 60 || r.width > innerWidth * 0.92) return;
         const t = (el.innerText || '').trim();
-        if (t.length >= 6 && t.length <= 2400) snap.set(el, t);
+        if (t.length >= 6 && t.length <= 4500) snap.set(el, t);
       });
     } catch {}
     return snap;
@@ -2647,7 +2647,7 @@
           const r = el.getBoundingClientRect();
           if (r.width < 150 || r.height < 60 || r.width > innerWidth * 0.85) return;
           const t = (el.innerText || '').trim();
-          if (t.length < 6 || t.length > 2200) return;
+          if (t.length < 6 || t.length > 4500) return;
           if (prevSnap.get(el) !== t) changed.push({ el, text: t, area: r.width * r.height, lines: t.split(/\n/).filter((l) => l.trim()).length });
         });
       } catch {}
@@ -2891,13 +2891,28 @@
       const cleanDetLines = detEl ? textWithoutNoise(detEl).split(/\n/).map((l) => l.trim()).filter(Boolean) : lines;
       const firstNonUi = !detIsMystery ? (cleanDetLines.map(cleanNameCand).find((l) => isValidMonName(l) && !isChallengeSentence(l) && STARTS_CAP_RE.test(l)) || '') : '';
       let head = headDom || clickedInfo?.name || firstNonUi;
-      const reqLines = lines.filter((l) => {
-        if (isAllCapsText(l)) return false;
+      const REQ_KW_RE = /unlock|challenge|req|complete|clear|heal|recover|deal|damage|gold|coin|capture|catch|fuse|evolve|level|survive|run|partner|member|defeat|kill|win|burn|poison|crit|freeze|paraly|seal|rift|hard|nightmare|reach|have|hold|item|relic|vitamin|equip|spend|collect|earn|open|chest|ball|wave|stage|zone|minute|second|\bsec\b|without|avoid|take|dodge|break|find|trigger|inflict|apply|use|play|single|solo|boss|elite|shiny|move|attack|ability|hp|armor|shield|speed|luck|xp|exp|dust|stardust|shop|altar|shrine|dojo|casino|slot|portal|sanctuary|biome|forest|desert|volcano|cave|snow|tundra|tower|endless|classic|desbloqu|desafío|解锁|挑战/i;
+      const SKIP_REQ_LINE_RE = /^(?:locked|unlocked|favorite|favorited|unfavorite|play|select|selected|close|back|build|builds|stats|moves|items|relics|shiny|shinies|common|uncommon|rare|epic|legendary|mythical|physical|special|mixed|starter|passive|in\s*your\s*league|not\s*in\s*your\s*league|ready\s*to\s*catch|\d[\d,]*\s*\/\s*\d[\d,]*|\d+%?)$/i;
+      const reqLines = [];
+      let prevWasReq = false;
+      for (let li = 0; li < lines.length; li++) {
+        const l = lines[li];
+        if (!l || isAllCapsText(l) || SKIP_REQ_LINE_RE.test(l)) { prevWasReq = false; continue; }
         const cl = cleanKeepQ(l);
-        if (!cl || MYSTERY_RE.test(cl) || (head && cleanNameCand(l) === head)) return false;
-        return /unlock|challenge|req|complete|clear|heal|recover|deal|damage|gold|coin|capture|catch|fuse|evolve|level|survive|run|partner|member|defeat|kill|win|burn|poison|crit|freeze|paraly|seal|rift|hard|nightmare|desbloqu|desafío|解锁|挑战/i.test(l);
-      });
-      const reqLine = reqLines.join(' · ') || (detIsMystery ? lines.slice(1, 4).filter((l) => l.length >= 6 && !isAllCapsText(l) && !MYSTERY_RE.test(cleanKeepQ(l))).join(' · ') : '');
+        if (!cl || MYSTERY_RE.test(cl) || (head && cleanNameCand(l) === head) || LEAGUE_UI_SKIP.test(cl) || CARD_BADGE_RE.test(cl)) { prevWasReq = false; continue; }
+        if (REQ_KW_RE.test(l)) {
+          reqLines.push(l);
+          prevWasReq = true;
+        } else if (prevWasReq && l.length >= 4 && !/^\d[\d,]*\s*\/\s*\d[\d,]*$/.test(l) && (/^[a-z(\[]/.test(l) || l.split(/\s+/).length >= 3)) {
+          // Join wrapped continuation line onto the previous condition sentence so multi-line descriptions never get cut off!
+          reqLines[reqLines.length - 1] = `${reqLines[reqLines.length - 1]} ${l}`;
+        } else {
+          prevWasReq = false;
+        }
+      }
+      const reqLine = reqLines.join(' · ') || (detIsMystery
+        ? lines.slice(1).filter((l) => l.length >= 6 && !isAllCapsText(l) && !SKIP_REQ_LINE_RE.test(l) && !MYSTERY_RE.test(cleanKeepQ(l)) && !LEAGUE_UI_SKIP.test(cleanKeepQ(l)) && !CARD_BADGE_RE.test(cleanKeepQ(l))).join(' · ')
+        : '');
       const pm = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)/.exec(det);
       const cur = pm ? +pm[1].replace(/,/g, '') : clickedInfo?.cur;
       const max = pm ? +pm[2].replace(/,/g, '') : clickedInfo?.max;
@@ -2976,7 +2991,7 @@
           max,
           shiny: isShinyDet || undefined,
         };
-        if (reqLine) patch.reqText = reqLine.slice(0, 240);
+        if (reqLine) patch.reqText = reqLine.slice(0, 1500);
         if (upsertMon(cache, patch)) hits++;
         if (scannedKeys && finalKey) scannedKeys.add(finalKey);
         if (scanStats) scanStats.lastName = head;
@@ -5703,7 +5718,7 @@
         #pb-league .ltag.warn{background:rgba(245,166,35,.22);color:#ffd98e}
         #pb-league .ltag.blk{background:rgba(214,69,69,.24);color:#ffb3b3}
         #pb-league .ltag.dust{background:rgba(192,132,252,.22);color:#e9d5ff;border:1px solid rgba(192,132,252,.35);font-weight:600}
-        #pb-league .lsub{font-size:11px;color:#a9b3cf;line-height:1.35}
+        #pb-league .lsub{font-size:11px;color:#a9b3cf;line-height:1.35;white-space:normal;overflow-wrap:anywhere;word-break:break-word}
         #pb-league .lhint{font-size:10.5px;color:#8b96b5;background:rgba(255,255,255,.03);border:1px dashed rgba(255,255,255,.12);border-radius:6px;padding:5px 7px}
         #pb-league .bmon-strip{display:flex;flex-wrap:wrap;gap:4px}
         #pb-league .bmon-chip{padding:2px 7px;border-radius:12px;border:1px solid #3c4663;background:#202638;color:#c2cbe6;font-size:10.5px;cursor:pointer;gap:4px}
@@ -5755,10 +5770,11 @@
         #pb-league .ltl-item.later .ltl-dot{background:#1b2033;border-color:#5b678a}
         #pb-league .ltl-card{background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.08);border-radius:6px;padding:5px 7px;display:flex;flex-direction:column;gap:3px}
         #pb-league .ltl-item.now .ltl-card{border-color:rgba(92,166,255,.32);background:rgba(47,129,247,.07)}
-        #pb-league .lcrit{display:flex;flex-direction:column;gap:2px;margin-top:3px;padding-top:3px;border-top:1px solid rgba(255,255,255,.07)}
-        #pb-league .lcrit-row{display:flex;align-items:flex-start;gap:4px;font-size:10px;color:#c9d6f2;line-height:1.3}
+        #pb-league .lcrit{display:flex;flex-direction:column;gap:3px;margin-top:3px;padding-top:3px;border-top:1px solid rgba(255,255,255,.07)}
+        #pb-league .lcrit-row{display:flex;align-items:flex-start;gap:4px;font-size:10px;color:#c9d6f2;line-height:1.35;min-width:0}
+        #pb-league .lcrit-row > span:last-child{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;word-break:break-word}
         #pb-league .lcrit-num{flex:0 0 auto;font-size:9px;font-weight:700;padding:0 4px;border-radius:6px;background:rgba(110,168,255,.18);color:#a9cbff;margin-top:1px}
-        #pb-league .lsyn{font-size:10px;color:#9ed4b8;line-height:1.3;margin-top:2px}
+        #pb-league .lsyn{font-size:10px;color:#9ed4b8;line-height:1.35;margin-top:2px;white-space:normal;overflow-wrap:anywhere;word-break:break-word}
         #pb-league .ltl-item.done .ltl-card{opacity:.72}
         #pb-league .ltl-ph{font-size:8.5px;font-weight:700;letter-spacing:.4px;padding:1px 4px;border-radius:4px;background:rgba(255,255,255,.09);color:#9fb0d8;text-transform:uppercase}
         #pb-league .ltl-item.now .ltl-ph{background:rgba(47,129,247,.25);color:#b7d7ff}
@@ -7742,9 +7758,9 @@
         const lbl = cfg.autoPlan === 'stardust' ? 'Stardust Auto-Run' : cfg.autoPlan === 'build' ? 'Complete Build Auto-Run' : 'League Auto-Run';
         const sub = state.scanningAll ? `Scanning ${scanStage || 'screens'} before launching Classic match…` : (ap ? `Next: ${ap.partner || 'Current'}${ap.map ? ` · ${ap.map}` : ''}${ap.diff ? ` (${ap.diff})` : ''} → ${ap.title}` : 'Entering Classic match…');
         const stkBadge = (cfg.autoRotateStuck && stuckTracker.streak > 0) ? ` <span class="ltag warn" title="Consecutive runs without measurable progress (rotates at 3)">0-prog ${stuckTracker.streak}/3</span>` : '';
-        tgtHtml += `<div class="ltgt" style="background:rgba(90,55,150,.22);border-color:rgba(155,114,242,.55)"><div><b>🔄 ${lbl} (Classic)</b>${stkBadge}<br>${escHtml(sub.slice(0, 105))}</div><button type="button" class="lbtn sm stop" id="pbl-stop-ap">⏹ Stop</button></div>`;
+        tgtHtml += `<div class="ltgt" style="background:rgba(90,55,150,.22);border-color:rgba(155,114,242,.55)"><div><b>🔄 ${lbl} (Classic)</b>${stkBadge}<br>${escHtml(sub)}</div><button type="button" class="lbtn sm stop" id="pbl-stop-ap">⏹ Stop</button></div>`;
       } else if (cfg.leagueTarget) {
-        tgtHtml += `<div class="ltgt"><div><b>Tuned: ${escHtml(cfg.leagueTarget.name)}</b><br>${escHtml((cfg.leagueTarget.partner ? `Play ${cfg.leagueTarget.partner} · ` : '') + (cfg.leagueTarget.reqText || cfg.leagueTarget.goalMode)).slice(0, 95)}</div><button type="button" class="lbtn sm" id="pbl-clr-tgt">Clear</button></div>`;
+        tgtHtml += `<div class="ltgt"><div><b>Tuned: ${escHtml(cfg.leagueTarget.name)}</b><br>${escHtml((cfg.leagueTarget.partner ? `Play ${cfg.leagueTarget.partner} · ` : '') + (cfg.leagueTarget.reqText || cfg.leagueTarget.goalMode))}</div><button type="button" class="lbtn sm" id="pbl-clr-tgt">Clear</button></div>`;
       }
       if (state.lastRunSummary?.text) {
         const rs = state.lastRunSummary;
@@ -7786,14 +7802,14 @@
               ...(c.oneRun ? ['One-Run'] : []),
               ...(c.tags || []).filter((t) => !['clear', 'damage', 'kills'].includes(t)).map(titleCase),
             ];
-            html += `<div class="lcrit-row"><span class="lcrit-num">${crits.length > 1 ? ci + 1 : '•'}</span><span>${escHtml(c.text)}${cTags.length ? ` <span style="color:#89b4ff">[${escHtml(cTags.slice(0, 4).join(', '))}]</span>` : ''}</span></div>`;
+            html += `<div class="lcrit-row"><span class="lcrit-num">${crits.length > 1 ? ci + 1 : '•'}</span><span>${escHtml(c.text)}${cTags.length ? ` <span style="color:#89b4ff">[${escHtml(cTags.join(', '))}]</span>` : ''}</span></div>`;
           });
           if (ch.synergies?.length) {
-            const synTxt = ch.synergies.slice(0, 4).map((s) => `${s.name} (${s.shared.slice(0, 2).join(', ')})`).join(' · ');
+            const synTxt = ch.synergies.slice(0, 8).map((s) => `${s.name} (${s.shared.slice(0, 3).join(', ')})`).join(' · ');
             html += `<div class="lsyn">🔗 Cross-matches (${ch.synergies.length}): ${escHtml(synTxt)}</div>`;
           }
           if (ch.buildNeed) {
-            html += `<div class="lsub" style="color:#ffd98e">🔧 Build teacher for: ${escHtml(ch.buildNeed.usedBy.join(', '))}${ch.buildNeed.items.length ? ` (${escHtml(ch.buildNeed.items.slice(0, 3).join(', '))})` : ''}</div>`;
+            html += `<div class="lsub" style="color:#ffd98e">🔧 Build teacher for: ${escHtml(ch.buildNeed.usedBy.join(', '))}${ch.buildNeed.items.length ? ` (${escHtml(ch.buildNeed.items.join(', '))})` : ''}</div>`;
           }
           if (extra.blockers?.length) {
             html += `<div class="lsub" style="color:#ffb3b3">Blockers: ${escHtml(extra.blockers.join(' · '))}</div>`;
@@ -7804,13 +7820,13 @@
         const renderStackedDetails = (chList) => {
           if (!fullDet || !Array.isArray(chList) || !chList.length) return '';
           let html = '<div class="lcrit">';
-          for (const item of chList.slice(0, 8)) {
+          for (const item of chList.slice(0, 30)) {
             const m = item.mon || {};
             const crits = Array.isArray(item.p?.criteria) && item.p.criteria.length ? item.p.criteria : [];
             const prog = m.max > 0 ? ` (${m.cur}/${m.max})` : '';
             html += `<div class="lcrit-row"><span class="lcrit-num">▸</span><span><b>${escHtml(m.name || '')}</b>${escHtml(prog)}: ${escHtml(crits.length > 1 ? crits.map((c, i) => `(${i + 1}) ${c.text}`).join(' · ') : (m.reqText || 'Doable'))}</span></div>`;
           }
-          if (chList.length > 8) html += `<div class="lsub">+${chList.length - 8} more stacked challenges…</div>`;
+          if (chList.length > 30) html += `<div class="lsub">+${chList.length - 30} more stacked challenges…</div>`;
           html += '</div>';
           return html;
         };
