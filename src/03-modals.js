@@ -108,6 +108,28 @@
       if (gm === 'fusion' && o?.kind === 'newMove' && (b.nearFuseSlots.size + b.fusibleReadyCount) >= 2) g -= 1500;
       if (b.needSustain && (st.some((x) => LIVE.has(x)) || /max\s*hp|armor|regen|lifesteal|shield|vida|armadura|血量|护甲/i.test(txt))) g += 600;
     }
+    // 1b) Linear Pre-Exit Move Fusion Urgency (cfg.fuseBeforeLeave): scales linearly 0 -> +9000 as zone time nears 0
+    if (run && cfg.fuseBeforeLeave) {
+      const fp = getFusionPlan(run);
+      if (fp.needsLeveling && fp.urgency > 0) {
+        if (o?.kind === 'upMove') {
+          const mv = run.player?.moves?.[o.slot];
+          const isSt = mv && !mv.def?.fusion && !mv.link && !(mv.parents?.length) && !['random', 'weather', 'fusion'].includes(mv.def?.arch) && (mv.level || 0) < 8;
+          if (isSt) {
+            const pairMul = fp.topPairSlots.has(o.slot) ? 1.0 : 0.72;
+            g += Math.round(fp.urgency * 9000 * pairMul);
+          }
+        } else if (o?.kind === 'newMove' && fp.urgency > 0.3 && fp.standalone.length >= 2) {
+          g -= Math.round(fp.urgency * 2200);    // Prefer upgrading existing moves to Lv 8 over diluting slots when urgent
+        }
+      }
+      // Boost planned fusion ingredient moves when cfg.usePlan is on so we assemble combinable pairs first
+      if (cfg.usePlan && state.activeBuildFusionMoveNames?.size && (o?.kind === 'newMove' || o?.kind === 'upMove')) {
+        const mvNm = o.kind === 'newMove' ? String(o.name || o.id || '') : String(run.player?.moves?.[o.slot]?.def?.name || run.player?.moves?.[o.slot]?.def?.id || '');
+        const mvK = mvNm.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (mvK && state.activeBuildFusionMoveNames.has(mvK)) g += 3000;
+      }
+    }
     // 2) Active Goal Mode boosts
     if (gm === 'heal' && (st.some((x) => LIVE.has(x)) || /heal|regen|lifesteal|overheal|max\s*hp|curar|vida|恢复|生命/i.test(txt))) g += 3500;
     if (gm === 'gold' && (st.includes('gold') || st.includes('luck') || /\bgold\b|coin|luck|oro|suerte|金币|幸运/i.test(txt))) g += 3500;
@@ -305,12 +327,19 @@
     return Number.isFinite(op) && op < 0.9;
   };
 
-  function itemChoice(run, items, info) {        // Poké Ball / item choice: Build Plan > Priority Stat > Rarity + stats
+  function itemChoice(run, items, info) {        // Poké Ball / item choice: Build Plan > Scanned Plan > Priority Stat > Goal Synergy > Rarity + stats
     try {
       const [ok] = checkAllowed(run);            // Ranked check
       if (!ok || !cfg.autoItem || !items?.length) return;
       if (info && Array.isArray(info) && info.length === items.length) {
-        const best = pickBest(info, (d, i) => (itemInPlan(run, items[i]) ? 10000 : 0) + (d?.rarity ?? 0) * 100 + tier(d?.stats, false, String(items[i] || ''), null, run)); // Planned, build-synergy & priority-stat items first
+        const best = pickBest(info, (d, i) => {
+          const itemKey = String(items[i] || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const inGamePlan = itemInPlan(run, items[i]);
+          const inScannedPlan = !inGamePlan && cfg.usePlan && itemKey.length >= 3 && !!state.activeBuildItemNames?.has(itemKey);
+          const planBonus = inGamePlan ? 20000 : inScannedPlan ? 14000 : 0;
+          const descTxt = [items[i], d?.name, d?.desc, d?.description].filter(Boolean).join(' ');
+          return planBonus + (d?.rarity ?? 0) * 100 + tier(d?.stats, false, descTxt, null, run);
+        });
         log(`Picked item #${best + 1}`);
         setTimeout(() => clickCard('.cards button.card, .cards .card:not(.offer)', best), 400);
       } else {
@@ -326,12 +355,16 @@
     } catch {}
   }
 
-  function blessing(run, opts) {                 // Altar blessing: highest rarity + best stat tier
+  function blessing(run, opts) {                 // Altar blessing: Build Synergy / Criteria > Priority Stat > Rarity + stat tier
     try {
       const [ok] = checkAllowed(run);            // Ranked check
       if (!ok || !cfg.autoBless || !opts?.length) return;
       // 2026-12-04: support stat / mod.stat / bare string in mods to guard against schema drift
-      const best = pickBest(opts, (o) => (o?.rarity ?? 0) * 100 + tier((o?.mods || []).map((m) => m?.stat ?? m?.mod?.stat ?? m), true)); // Same priority as level-up, without penalizing difficulty blessings
+      const best = pickBest(opts, (o) => {
+        const mods = (o?.mods || []).map((m) => m?.stat ?? m?.mod?.stat ?? m);
+        const txt = [o?.name, o?.title, o?.desc, o?.description].filter(Boolean).join(' ');
+        return (o?.rarity ?? 0) * 100 + tier(mods, true, txt, null, run);
+      });
       log(`Picked blessing #${best + 1}`);
       setTimeout(() => clickCard('.cards button.card', best), 400);
     } catch {}
@@ -499,21 +532,33 @@
       if (now - state.modalSeen < 1200) return;
       state.billModal = m;
       const rawRows = [...m.querySelectorAll('.bm-row:not(.off)')];  // All fusible move pairs
-      // Prioritize rows marked in Build Plan (.bp-on / .bp-badge / .planned) or matching planSnap moves
+      // Prioritize rows marked in Build Plan (.bp-on / .bp-badge / .planned), scanned Build Plan fusions, or matching planSnap moves
       const plan = cfg.usePlan ? getPlan(run) : null;
-      const planNames = new Set([...(plan?.moves || []), ...(plan?.fusions || [])].map((x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean));
+      const planNames = new Set([
+        ...(plan?.moves || []),
+        ...(plan?.fusions || []),
+        ...(state.activeBuildMoveNames || []),
+        ...(state.activeBuildFusionNames || []),
+      ].map((x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean));
+      const scannedFusions = state.activeBuildFusionNames || new Set();
       const rowPlanScore = (r) => {
         if (!cfg.usePlan) return 0;
-        if (r.classList.contains('bp-on') || r.querySelector('.bp-badge, .planned, .fh-line.planned')) return 1000;
+        if (r.classList.contains('bp-on') || r.querySelector('.bp-badge, .planned, .fh-line.planned')) return 2000;
         const ds = `${r.dataset?.id || ''} ${r.dataset?.fusion || ''} ${r.textContent || ''}`.toLowerCase().replace(/[^a-z0-9]/g, '');
-        for (const pn of planNames) if (pn.length >= 4 && ds.includes(pn)) return 500;
-        return 0;
+        for (const fn of scannedFusions) if (fn.length >= 4 && ds.includes(fn)) return 1500;
+        let hits = 0;
+        for (const pn of planNames) if (pn.length >= 4 && ds.includes(pn)) hits++;
+        return hits * 500;
       };
       const rows = rawRows.map((r, i) => ({ r, i, s: rowPlanScore(r) })).sort((a, b) => (b.s - a.s) || (a.i - b.i));
       const isMissingNo = () => /missing\s*no/i.test(m.querySelector('.bm-detail')?.textContent || ''); // Skip pairs that produce MissingNo.
       const isPlannedDetail = () => cfg.usePlan && !!m.querySelector('.bm-detail .bp-on, .bm-detail .bp-badge, .bm-detail .planned');
       const close = (why) => { [...m.querySelectorAll('button.btn.ghost')].pop()?.click(); log(why); };
-      if (!rows.length) { close('Fusion Machine: no fusible moves yet'); return; }
+      if (!rows.length) {
+        if (fuseReady(run)) state.billUsedStage = run.stage; // Bill already spent on this stage
+        close('Fusion Machine: no fusible moves yet');
+        return;
+      }
       const tryRow = (k) => {                    // Test each pair (planned first): select -> verify not MissingNo. -> fuse
         if (!m.isConnected) return;
         if (k >= rows.length) { state.billSkipSig = state.run ? moveSig(state.run) : null; close('Fusion Machine: only produces MissingNo., skipping'); return; }
@@ -606,14 +651,17 @@
         if (spin && !spin.disabled) { spin.click(); log('Slots: single spin'); }
         return;
       }
-      const cards = [...m.querySelectorAll('.cards button.card, .cards .card:not(.offer)')].filter((c) => visible(c) && !isCardMaxed(c));
-      const fossil = ours && ses.kind === 'fossil' && cards.length >= 2;              // Fossil (Aerodactyl): pick 2nd option
+      const cards = [...m.querySelectorAll('.cards button.card, .cards .card:not(.offer)')].filter((c) => visible(c) && !isCardMaxed(c) && !c.classList.contains('locked'));
+      const title = m.querySelector('h1, h2')?.textContent || '';
+      const headText = `${title} ${(m.querySelector('.sub, p')?.textContent || '')}`.slice(0, 300);
+      const isDitto = (ours && ses?.kind === 'ditto') || /ditto|百变怪|duplicate|copy\s+(?:an?\s+)?item|duplicar/i.test(headText);
+      const isFossil = (ours && ses?.kind === 'fossil') || /aerodactyl|fossil|fósil|化石/i.test(headText);
+      const isDojoLike = (ours && ['dojo', 'porygon', 'nest'].includes(ses?.kind)) || /dojo|porygon|nest|pact|pacto|道馆|多边兽/i.test(headText);
       // Sanctuary modals:
       //   showSanctuaryPath:  cards[0]=sanctuary/legendary, cards[1]=direct overtime -> always pick Sanctuary/Legendary (0)
       //   showLeaveSanctuary: cards[0]=overtime, cards[1]=leave -> pick Overtime if cfg.enterOvertime, else Leave
       const pathCards = cards.filter((c) => c.className.includes('path'));
       const isSanctuaryChoice = pathCards.length === 2;
-      const title = m.querySelector('h1')?.textContent || '';
       let sanctPick = 1;  // Default for showLeaveSanctuary: pick 2nd card (Leave/End)
       if (isSanctuaryChoice) {
         const isSanctuaryPath = /sanctuary portal|the legendary|圣坛传送门|portal del santuario|el legendario/i.test(title);
@@ -628,15 +676,102 @@
           else if (otIdx === 0) sanctPick = 1;
         }
       }
-      // Generic / Ditto card modal: pick highest-scoring card (Build Plan > Priority Stat > Rarity) instead of blindly picking cards[0]
+
+      // ---- Ditto Choice (user-configurable cfg.dittoMode: smart | plan | rarity | damage | econ | survival | manual) ----
+      if (isDitto && cards.length) {
+        const dMode = cfg.dittoMode || 'smart';
+        if (dMode === 'manual') {
+          state.modalOurs = false; // Do not auto-close — let user choose!
+          log('Ditto: manual mode (waiting for your pick)');
+          return;
+        }
+        const rarScore = (el) => {
+          const rTxt = (el.querySelector('.top .rar')?.textContent || el.querySelector('.top')?.textContent || '').toLowerCase();
+          if (/mythic|mítico|神话|神話/i.test(rTxt)) return 5000;
+          if (/legendary|legendario|传说|傳說/i.test(rTxt)) return 4000;
+          if (/epic|épico|史诗|史詩/i.test(rTxt)) return 3000;
+          if (/special|especial|特殊/i.test(rTxt)) return 2500;
+          if (/rare|raro|稀有/i.test(rTxt)) return 2000;
+          if (/uncommon|poco común|少见/i.test(rTxt)) return 1500;
+          const mRC = (el.style.getPropertyValue('--rc') || '').match(/--r(\d)/);
+          return mRC ? (+mRC[1] + 1) * 1000 : 1000;
+        };
+        const dittoScore = (c) => {
+          const txt = (c.textContent || '').toLowerCase();
+          const base = domCardScore(c, cfg.usePlan);
+          const rar = rarScore(c);
+          const isPlan = c.classList.contains('bp-on') || !!c.querySelector('.bp-badge:not(.fav), .fh-line.planned') || matchesScannedBuildPlan(c);
+          const isDmg = /damage|attack\s*speed|crit|projectile|area|pierce|special|physical|sp\.?\s*atk|cooldown|daño|伤害|暴击|攻速/i.test(txt);
+          const isEcon = /\bgold\b|coin|\bxp\b|\bexp\b|\bluck\b|pickup|magnet|stardust|oro|suerte|金币|经验|幸运/i.test(txt);
+          const isSurv = /max\s*hp|armor|regen|lifesteal|shield|overheal|evasion|heal|vida|armadura|血量|护甲|恢复/i.test(txt);
+          if (dMode === 'rarity') return rar * 10 + (isPlan ? 300 : 0) + (prioTextMatch(txt) ? 150 : 0);
+          if (dMode === 'plan') return (isPlan ? 50000 : 0) + rar * 4 + base;
+          if (dMode === 'damage') return (isDmg ? 12000 : 0) + rar * 2 + base;
+          if (dMode === 'econ') return (isEcon ? 12000 : 0) + rar * 2 + base;
+          if (dMode === 'survival') return (isSurv ? 12000 : 0) + rar * 2 + base;
+          // 'smart': Plan > Priority Stat > Goal Synergy > Rarity (weighted strongly for Ditto duplication!) > Offense/Econ
+          return base + rar * 2 + (isDmg ? 600 : 0) + (isEcon ? 400 : 0);
+        };
+        const bestD = cards[pickBest(cards, dittoScore)];
+        if (bestD) {
+          bestD.click();
+          const nm = (bestD.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 22);
+          log(`Ditto (${dMode}): copied ${nm || 'best item'}`);
+        }
+        return;
+      }
+
+      // ---- Fossil (Aerodactyl) Choice (user-configurable cfg.fossilMode: smart | option1 | option2 | skip) ----
+      if (isFossil && cards.length >= 2) {
+        const fMode = cfg.fossilMode || 'smart';
+        if (fMode === 'skip') { log('Fossil: skipped (mode = skip)'); return; }
+        let pickIdx = 1;
+        if (fMode === 'option1') pickIdx = 0;
+        else if (fMode === 'option2') pickIdx = 1;
+        else {
+          // 'smart': inspect HP cost / downside vs current HP & sustain
+          const hpNow = run?.player ? (run.player.hp / Math.max(1, run.player.maxHp)) : 1;
+          const riskyRe = /-\d+%|lose\s+\d+|cost.*hp|sacrifice|max\s*hp|cursed|curse|damage\s+taken|pierde|牺牲/i;
+          const c0Risk = riskyRe.test(cards[0].textContent || '');
+          const c1Risk = riskyRe.test(cards[1].textContent || '');
+          if (hpNow < 0.65 && (c0Risk !== c1Risk)) pickIdx = c0Risk ? 1 : 0;
+          else pickIdx = pickBest(cards, (c) => domCardScore(c, cfg.usePlan));
+        }
+        cards[pickIdx].click();
+        const nm = (cards[pickIdx].querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 20);
+        log(`Fossil (${fMode}): picked #${pickIdx + 1}${nm ? ' ' + nm : ''}`);
+        return;
+      }
+
+      // ---- Dojo / Porygon / Nest / Pact Choices (user-configurable cfg.dojoMode: smart | safe | risky) ----
+      if (isDojoLike && cards.length) {
+        const djMode = cfg.dojoMode || 'smart';
+        const hpNow = run?.player ? (run.player.hp / Math.max(1, run.player.maxHp)) : 1;
+        const riskRe = /difficulty|curse|elite|-\d+%\s*(?:max\s*)?hp|lose\s+\d+|sacrifice|damage\s+taken|dificultad|maldición|难度|诅咒/i;
+        const dojoScore = (c) => {
+          let s = domCardScore(c, cfg.usePlan);
+          const isRisky = riskRe.test(c.textContent || '');
+          if (djMode === 'safe' && isRisky) s -= 6000;
+          else if (djMode === 'risky' && isRisky) s += 3500;
+          else if (djMode === 'smart' && isRisky && hpNow < 0.55) s -= 4000;
+          return s;
+        };
+        const bestDj = cards[pickBest(cards, dojoScore)];
+        if (bestDj) {
+          bestDj.click();
+          const nm = (bestDj.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 20);
+          log(`${cn(ses?.kind || 'modal')} (${djMode}): picked ${nm || 'best option'}`);
+        }
+        return;
+      }
+
+      // Generic / Sanctuary card modal: pick Sanctuary choice or highest-scoring card (Build Plan > Priority Stat > Goal > Rarity)
       const bestGeneric = cards.length ? cards[pickBest(cards, (c) => domCardScore(c, cfg.usePlan))] : null;
-      const card = fossil ? cards[1]
-        : isSanctuaryChoice ? pathCards[sanctPick]
-        : bestGeneric;
+      const card = isSanctuaryChoice ? pathCards[sanctPick] : bestGeneric;
       if (card) {
         card.click();
         const nm = (card.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 18);
-        log(fossil ? 'Fossil: picked option #2' : isSanctuaryChoice ? `Sanctuary: picked card #${sanctPick + 1} (${cfg.enterOvertime ? 'Overtime' : 'Leave'})` : `Modal: picked ${nm || 'best option'}`);
+        log(isSanctuaryChoice ? `Sanctuary: picked card #${sanctPick + 1} (${cfg.enterOvertime ? 'Overtime' : 'Leave'})` : `Modal: picked ${nm || 'best option'}`);
       }
       return;
     }
@@ -811,6 +946,19 @@
           return;
         }
         const plan = cfg.autoPlan ? state.autoPlanTarget : null;
+        const wantStarter = plan?.partner && !/any\s*(unlocked\s*)?partner/i.test(plan.partner) ? plan.partner : '';
+        const wantStarterKey = wantStarter ? normId(wantStarter) : '';
+        // Open The League the exact same way League Scan does, select the planner's Pokémon, then continue into Classic
+        if (cfg.autoPlan && wantStarterKey && state.autoPickedStarter !== wantStarterKey && state.selectPokemonInLeague) {
+          if (state.preRunPickBusy) return;
+          state.preRunPickBusy = true;
+          state.selectPokemonInLeague(wantStarter, () => {
+            state.autoPickedStarter = wantStarterKey;
+            state.preRunPickBusy = false;
+            state.autoStartAt = performance.now();
+          });
+          return;
+        }
         const flow = [
           // 1) Main Menu -> Play (pause ~1s afterward so Mode Hub finishes mounting before clicking Classic)
           { action: () => {

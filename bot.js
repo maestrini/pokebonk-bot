@@ -64,6 +64,11 @@
     bossAt3: true,        // Auto-summon stage boss when remaining time reaches bossAtMin
     bossAtMin: 4,         // Minutes remaining in zone when boss summoning begins (10 = immediately, 4 = default)
     bossSeals: 3,         // Number of Challenge Seals to awaken boss with (0, 1, 2, or 3)
+    fuseBeforeLeave: true, // Make sure to fuse moves before leaving zone (linear urgency as timer nears 0; explores for Bill; never overrides Boss/Catch)
+    dittoMode: 'smart',   // Ditto copy priority: smart | plan | rarity | damage | econ | survival | manual
+    fossilMode: 'smart',  // Fossil (Aerodactyl) choice: smart | option1 | option2 | skip
+    dojoMode: 'smart',    // Dojo / Porygon / Nest choice: smart | safe | risky
+    buildGuideOpen: true, // Live Build-Guided View inside #pb-bot showing best next moves & fusion combos
     portal: true,         // Enter portal once available
     stayAtPortal: false,  // Stay in the map as long as possible: camp at portal after clearing until HP <= portalLeaveHp%
     portalLeaveHp: 40,    // HP % threshold to stop camping and immediately enter the portal
@@ -215,6 +220,62 @@
     const mv = run.player?.moves || [];
     return mv.filter((m) => m && !m.def?.fusion && !m.link && !(m.parents?.length) && !['random', 'weather', 'fusion'].includes(m.def?.arch) && (m.level || 0) >= 8).length >= 2;
   }
+  // Comprehensive fusion & linear pre-exit urgency analyzer (used by combat/exploration, level-up card scoring, and Live Build Guide)
+  function getFusionPlan(run) {
+    const empty = { slots: 5, moves: [], standalone: [], ready: [], under8: [], fused: [], maxAttacks: false, canFuseNow: false, needsLeveling: false, billOnMap: null, billUsedHere: false, urgency: 0, timeLeft: 600, topPairSlots: new Set() };
+    const pl = run?.player;
+    if (!pl) return empty;
+    const slots = pl.moveSlots ?? pl.moves?.length ?? 5;
+    const rawMoves = pl.moves || [];
+    const moves = [];
+    const standalone = [];
+    const ready = [];
+    const under8 = [];
+    const fused = [];
+    const planMoveKeys = state.activeBuildMoveNames || null;
+    const planFusionIngKeys = state.activeBuildFusionMoveNames || null;
+    rawMoves.forEach((m, slot) => {
+      if (!m) return;
+      const name = String(m.def?.name || m.def?.id || 'Move');
+      const key = name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const lvl = m.level || 1;
+      const isFused = !!(m.def?.fusion || m.link || m.parents?.length || m.def?.arch === 'fusion');
+      const isStandalone = !isFused && !['random', 'weather', 'fusion'].includes(m.def?.arch);
+      const isPlanned = !!(planMoveKeys && planMoveKeys.has(key));
+      const isFusionIng = !!(planFusionIngKeys && planFusionIngKeys.has(key));
+      const entry = { m, slot, name, key, level: lvl, isFused, isStandalone, isPlanned, isFusionIng };
+      moves.push(entry);
+      if (isFused) fused.push(entry);
+      else if (isStandalone) {
+        standalone.push(entry);
+        if (lvl >= 8) ready.push(entry);
+        else under8.push(entry);
+      }
+    });
+    // Rank under-8 standalone moves closest to Lv 8 (prioritizing planned fusion ingredients!)
+    under8.sort((a, b) => (b.isFusionIng - a.isFusionIng) || (b.level - a.level) || (b.isPlanned - a.isPlanned));
+    const topPairSlots = new Set();
+    const needSlots = Math.max(0, 2 - ready.length);
+    for (const u of under8.slice(0, Math.max(2, needSlots))) topPairSlots.add(u.slot);
+    const maxAttacks = moves.length >= slots;
+    const iaList = run.interactables?.list || [];
+    const billOnMap = iaList.find((o) => o.kind === 'bill' && !o.used && !((state.visited.get(o) || 0) && performance.now() - state.visited.get(o) < 60000)) || null;
+    const anyUsedBill = iaList.some((o) => o.kind === 'bill' && o.used);
+    const billUsedHere = state.billUsedStage === run.stage || (anyUsedBill && !iaList.some((o) => o.kind === 'bill' && !o.used));
+    const billSkipped = !!(state.billSkipSig && state.billSkipSig === moveSig(run));
+    const canFuseNow = ready.length >= 2 && !billSkipped && !billUsedHere;
+    const needsLeveling = standalone.length >= 2 && ready.length < 2 && !billSkipped && !billUsedHere;
+    const timedZone = !isEndless(run) && !run.tower && !run.expedition;
+    const timeLeft = timedZone ? Math.max(0, 600 - (run.stageTime || 0)) : 600;
+    const linear = timedZone ? Math.max(0, Math.min(1, (run.stageTime || 0) / 600)) : 0;
+    let urgency = 0;
+    if (cfg.fuseBeforeLeave && cfg.useNpc && timedZone && (canFuseNow || needsLeveling)) {
+      urgency = run.stageCleared ? Math.max(linear, canFuseNow ? 1.0 : 0.85) : linear;
+      // When all attack slots are full and ready to fuse, elevate urgency floor so we seek Bill promptly
+      if (maxAttacks && canFuseNow) urgency = Math.max(urgency, 0.75);
+    }
+    return { slots, moves, standalone, ready, under8, fused, maxAttacks, canFuseNow, needsLeveling, billOnMap, billUsedHere, urgency, timeLeft, topPairSlots };
+  }
   const isPurple = (o) => o && ((o.kind === 'altar' && (o.data?.tier === 2 || o.data?.tier === 3)) || o.kind === 'greed'); // Purple (Epic/Gengar) and Golden altars
   const purpleOk = (run) => !!cfg.usePurpleAltars && !isFinal(run); // Golden & purple altars: controlled by usePurpleAltars toggle
   function objectWeight(run, o) {                // Weight for map interactables (0 = ignore)
@@ -252,7 +313,11 @@
       case 'ditto': return cfg.useNpc && run.player.items?.size ? 14 : 0;       // Ditto: duplicate an item (only if holding items)
       case 'meowth': return cfg.useNpc && cfg.goalMode !== 'gold' ? 14 : 0;     // Meowth shop: buy affordable items (skipped in Gold Hoarder mode)
       case 'dojo': return cfg.useNpc && (run.player.level || 0) >= 30 ? 15 : 0; // Dojo challenge: lv 30+ only
-      case 'bill': return cfg.useNpc && fuseReady(run) ? 25 : 0;                // Bill's Fusion Machine: only when 2 moves are lv 8+
+      case 'bill': {
+        if (!cfg.useNpc || !fuseReady(run)) return 0;
+        const fp = getFusionPlan(run);
+        return 25 + (cfg.fuseBeforeLeave ? Math.round(fp.urgency * 45) + (fp.maxAttacks ? 30 : 0) : 0);
+      }
       case 'porygon': case 'nest': return cfg.useNpc ? 14 : 0;                  // Porygon, Nest: pick best option
       case 'slots': return cfg.useNpc && cfg.slotsMode !== 'off' && cfg.goalMode !== 'gold' ? 6 : 0; // Slot machine: controlled by slotsMode
       case 'fossil': return cfg.useNpc && hp > 0.6 ? 15 : 0;                    // Fossil (Aerodactyl): pick 2nd option; costs max HP so require high HP
@@ -441,10 +506,17 @@
       return len > 1e-3 ? [dx / len, dz / len] : null;
     }
 
-    // Priority 2: Summon boss at 3 min left / enter portal after boss -> skip ult dive and altars
-    const billObj = cfg.useNpc && (run.stageTime || 0) < 560 && fuseReady(run) ?
+    // Priority 2: Summon boss at bossAtMin / fuse moves before leaving / enter portal after boss -> skip ult dive and altars
+    const fp = getFusionPlan(run);
+    const billMaxTime = cfg.fuseBeforeLeave ? 588 : 560;
+    const billObj = cfg.useNpc && (run.stageTime || 0) < billMaxTime && fp.canFuseNow ?
       (run.interactables?.list || []).find((o) => o.kind === 'bill' && objectWeight(run, o) > 0) : null; // Moves ready to fuse and Bill's Machine is on the map
-    const urgent = !!billObj || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned) || state.portalCamp || state.portalEscape ||
+    // Track visited map sectors per stage so we can explore for Bill's Fusion Machine when ready to fuse (especially at max attacks)
+    if (state.exploredStage !== run.stage) { state.exploredStage = run.stage; state.exploredCells = new Set(); }
+    const cellSz = 26;
+    if (state.exploredCells) state.exploredCells.add(`${Math.floor(p.x / cellSz)},${Math.floor(p.z / cellSz)}`);
+    const wantExploreForBill = !!(cfg.fuseBeforeLeave && fp.canFuseNow && !billObj && !fp.billUsedHere && (run.stageTime || 0) < 575 && (fp.maxAttacks || fp.urgency >= 0.45));
+    const urgent = !!billObj || (wantExploreForBill && (fp.maxAttacks || fp.urgency >= 0.65)) || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned) || state.portalCamp || state.portalEscape ||
       (cfg.portal && !cfg.stayAtPortal && run.stageCleared && state.clearedAt && performance.now() - state.clearedAt > 15000);
 
     // ---- Priority 3: Ultimate dive: when Ult is ready and HP is healthy -> dive into densest cluster (fired in frame()), then retreat ----
@@ -546,11 +618,15 @@
             state.portalCamp = false;
           }
         } else {
-          // Normal exit: open nearby free Poké Balls within 45m before entering portal (game prompts otherwise); ignore after 570s to exit before 600s
-          const free = (ia?.list || []).filter((o) => !o.used && (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) && Math.hypot(o.x - p.x, o.z - p.z) < 45)
-            .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
-          const o = free && (run.stageTime || 0) < 570 ? free : nearestObj(['portal']);
-          if (o) forced = { x: o.x, z: o.z, label: o.kind };
+          // Normal exit: if fuseBeforeLeave is active and moves are ready to fuse (and HP is safe), fuse at Bill BEFORE entering portal!
+          const delayForFuse = !!(cfg.fuseBeforeLeave && fp.canFuseNow && (billObj || wantExploreForBill) && hp * 100 > (cfg.portalLeaveHp || 35) && (run.stageTime || 0) < 585);
+          if (!delayForFuse) {
+            // Open nearby free Poké Balls within 45m before entering portal (game prompts otherwise); ignore after 570s to exit before 600s
+            const free = (ia?.list || []).filter((o) => !o.used && (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) && Math.hypot(o.x - p.x, o.z - p.z) < 45)
+              .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+            const o = free && (run.stageTime || 0) < 570 ? free : nearestObj(['portal']);
+            if (o) forced = { x: o.x, z: o.z, label: o.kind };
+          }
         }
       }
     } else state.clearedAt = 0;
@@ -590,8 +666,30 @@
     if (bossIdx >= 0 && en.alive[bossIdx]) {
       forced = { x: en.x[bossIdx], z: en.z[bossIdx], label: 'Fight Boss (Stage Progress)', keep: 11 };
     }
-    // Priority 2: Fuse moves at Bill's Machine. 2026-12-04: yield during boss summon window and while boss is alive.
-    if (billObj && bossIdx < 0 && !(cfg.bossAt3 && bossTime(run) && !run.bossSpawned)) forced = { x: billObj.x, z: billObj.z, label: 'bill' };
+    // Priority 2: Fuse moves at Bill's Machine (or explore map to find Bill when ready at max attacks / urgent).
+    // Strictly yields to active Bosses, Boss Summon window, and Catching Pokémon!
+    const bossWindowNow = !!(cfg.bossAt3 && bossTime(run) && !run.bossSpawned);
+    if (billObj && bossIdx < 0 && !bossWindowNow) {
+      forced = { x: billObj.x, z: billObj.z, label: `bill (fuse ${Math.round(fp.urgency * 100)}%)` };
+    } else if (wantExploreForBill && bossIdx < 0 && !bossWindowNow && !capturing) {
+      const limExp = run.terrain?.walkLim || 90;
+      const span = Math.min(limExp * 0.72, 110);
+      let exBest = null, exDist = Infinity;
+      for (let gx0 = -2; gx0 <= 2; gx0++) {
+        for (let gz0 = -2; gz0 <= 2; gz0++) {
+          const cx0 = (gx0 / 2) * span, cz0 = (gz0 / 2) * span;
+          if (state.exploredCells?.has(`${Math.floor(cx0 / cellSz)},${Math.floor(cz0 / cellSz)}`)) continue;
+          const d0 = Math.hypot(cx0 - p.x, cz0 - p.z);
+          if (d0 > 12 && d0 < exDist) { exDist = d0; exBest = { x: cx0, z: cz0 }; }
+        }
+      }
+      if (!exBest && state.exploredCells) state.exploredCells.clear();
+      if (exBest && (fp.maxAttacks || fp.urgency >= 0.65 || run.stageCleared)) {
+        forced = { x: exBest.x, z: exBest.z, label: `Explore for Bill (${Math.round(fp.urgency * 100)}%)` };
+      } else if (exBest) {
+        consider(exBest.x, exBest.z, 12 + fp.urgency * 40 + (fp.maxAttacks ? 28 : 0), 'Explore for Bill', false, 0, 0.3, Infinity);
+      }
+    }
     if (capturing) {                             // Catching Pokémon: overrides all other targets
       if (capIdx >= 0) forced = { x: en.x[capIdx], z: en.z[capIdx], label: 'Catch Pokémon: throw Poké Ball', keep: 0 };
       else if (amigoPos) forced = { x: amigoPos.x, z: amigoPos.z, label: 'Catch Alpha: throw Friend Ball', keep: 0 };
@@ -606,8 +704,9 @@
     } else {
       if (cfg.getMons && capIdx >= 0) consider(en.x[capIdx], en.z[capIdx], 10, 'Catch Pokémon'); // Weakened Pokémon: top priority to throw ball
       if (!lowHp) for (const [i, w, label, keep] of hunts) consider(en.x[i], en.z[i], w, label, false, keep); // Priority hunts (skip at low HP)
-      // Combat leveling: XP mainly comes from kills; approach and orbit nearby enemies when healthy
-      if (cfg.fight && !lowHp && nearD < 30) consider(p.x + nx, p.z + nz, cfg.fightW, 'Fight enemies', false, hurt ? cfg.fightDist + 3 : cfg.fightDist); // nx/nz points to nearest enemy
+      // Combat leveling: XP mainly comes from kills; approach and orbit nearby enemies when healthy (boosted linearly when urgent to level moves for fusion)
+      const fuseXpMul = (fp.needsLeveling && fp.urgency > 0.1) ? (1 + fp.urgency * 1.1) : 1;
+      if (cfg.fight && !lowHp && nearD < 30) consider(p.x + nx, p.z + nz, cfg.fightW * fuseXpMul, 'Fight enemies', false, hurt ? cfg.fightDist + 3 : cfg.fightDist); // nx/nz points to nearest enemy
       const iaW = new Map();                     // Precompute all desired interactables and their weights
       if (ia?.list) for (const o of ia.list) { const w = objectWeight(run, o); if (w) iaW.set(o, w); }
       const iaPts = [...iaW.keys()];
@@ -627,7 +726,7 @@
         let w = PICKUP_W[kind] ?? 2;
         if (kind === 'heal') w = lowHp ? 9 : cfg.goalMode === 'heal' && hp < 0.96 ? 11 : state.wantHeal && hp < 0.65 ? 8 : hurt ? 7 : hp < 0.8 ? 3 : 0.5; // Heal: boosted in Heal goal or low HP
         if (kind === 'coin' && cfg.goalMode === 'gold') w = 14;                  // Gold Hoarder goal: prioritize coins strongly
-        if (kind === 'xp') w = cfg.xpW;          // XP orb weight
+        if (kind === 'xp') w = cfg.xpW * ((fp.needsLeveling && fp.urgency > 0.1) ? (1 + fp.urgency * 0.9) : 1); // XP orb weight (boosted when pushing Lv 8 fusion)
         consider(pk.x[i], pk.z[i], w, kind, false, 0, (kind === 'xp' || kind === 'coin') && !hurt ? 0.2 : 0.5); // Slight crowd penalty for XP/coins when healthy; avoid crowds when hurt
       }
       if (lowHp && best && best.label !== 'heal' && best.label !== 'berry' && danger > 0.15) best = null; // Only seek heals if low HP and in danger
@@ -699,6 +798,9 @@
         state.run = run;                         // Track current run (for auto-restart and panel)
         state.billSkipSig = null;                // Reset per-run transient state so nothing leaks from previous run
         state.billModal = null;
+        state.billUsedStage = -1;
+        state.exploredStage = -1;
+        state.exploredCells = new Set();
         state.altar = null;
         state.wantRift = null;
         state.escapeFrom = null;
@@ -1056,6 +1158,28 @@
       if (gm === 'fusion' && o?.kind === 'newMove' && (b.nearFuseSlots.size + b.fusibleReadyCount) >= 2) g -= 1500;
       if (b.needSustain && (st.some((x) => LIVE.has(x)) || /max\s*hp|armor|regen|lifesteal|shield|vida|armadura|血量|护甲/i.test(txt))) g += 600;
     }
+    // 1b) Linear Pre-Exit Move Fusion Urgency (cfg.fuseBeforeLeave): scales linearly 0 -> +9000 as zone time nears 0
+    if (run && cfg.fuseBeforeLeave) {
+      const fp = getFusionPlan(run);
+      if (fp.needsLeveling && fp.urgency > 0) {
+        if (o?.kind === 'upMove') {
+          const mv = run.player?.moves?.[o.slot];
+          const isSt = mv && !mv.def?.fusion && !mv.link && !(mv.parents?.length) && !['random', 'weather', 'fusion'].includes(mv.def?.arch) && (mv.level || 0) < 8;
+          if (isSt) {
+            const pairMul = fp.topPairSlots.has(o.slot) ? 1.0 : 0.72;
+            g += Math.round(fp.urgency * 9000 * pairMul);
+          }
+        } else if (o?.kind === 'newMove' && fp.urgency > 0.3 && fp.standalone.length >= 2) {
+          g -= Math.round(fp.urgency * 2200);    // Prefer upgrading existing moves to Lv 8 over diluting slots when urgent
+        }
+      }
+      // Boost planned fusion ingredient moves when cfg.usePlan is on so we assemble combinable pairs first
+      if (cfg.usePlan && state.activeBuildFusionMoveNames?.size && (o?.kind === 'newMove' || o?.kind === 'upMove')) {
+        const mvNm = o.kind === 'newMove' ? String(o.name || o.id || '') : String(run.player?.moves?.[o.slot]?.def?.name || run.player?.moves?.[o.slot]?.def?.id || '');
+        const mvK = mvNm.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (mvK && state.activeBuildFusionMoveNames.has(mvK)) g += 3000;
+      }
+    }
     // 2) Active Goal Mode boosts
     if (gm === 'heal' && (st.some((x) => LIVE.has(x)) || /heal|regen|lifesteal|overheal|max\s*hp|curar|vida|恢复|生命/i.test(txt))) g += 3500;
     if (gm === 'gold' && (st.includes('gold') || st.includes('luck') || /\bgold\b|coin|luck|oro|suerte|金币|幸运/i.test(txt))) g += 3500;
@@ -1253,12 +1377,19 @@
     return Number.isFinite(op) && op < 0.9;
   };
 
-  function itemChoice(run, items, info) {        // Poké Ball / item choice: Build Plan > Priority Stat > Rarity + stats
+  function itemChoice(run, items, info) {        // Poké Ball / item choice: Build Plan > Scanned Plan > Priority Stat > Goal Synergy > Rarity + stats
     try {
       const [ok] = checkAllowed(run);            // Ranked check
       if (!ok || !cfg.autoItem || !items?.length) return;
       if (info && Array.isArray(info) && info.length === items.length) {
-        const best = pickBest(info, (d, i) => (itemInPlan(run, items[i]) ? 10000 : 0) + (d?.rarity ?? 0) * 100 + tier(d?.stats, false, String(items[i] || ''), null, run)); // Planned, build-synergy & priority-stat items first
+        const best = pickBest(info, (d, i) => {
+          const itemKey = String(items[i] || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const inGamePlan = itemInPlan(run, items[i]);
+          const inScannedPlan = !inGamePlan && cfg.usePlan && itemKey.length >= 3 && !!state.activeBuildItemNames?.has(itemKey);
+          const planBonus = inGamePlan ? 20000 : inScannedPlan ? 14000 : 0;
+          const descTxt = [items[i], d?.name, d?.desc, d?.description].filter(Boolean).join(' ');
+          return planBonus + (d?.rarity ?? 0) * 100 + tier(d?.stats, false, descTxt, null, run);
+        });
         log(`Picked item #${best + 1}`);
         setTimeout(() => clickCard('.cards button.card, .cards .card:not(.offer)', best), 400);
       } else {
@@ -1274,12 +1405,16 @@
     } catch {}
   }
 
-  function blessing(run, opts) {                 // Altar blessing: highest rarity + best stat tier
+  function blessing(run, opts) {                 // Altar blessing: Build Synergy / Criteria > Priority Stat > Rarity + stat tier
     try {
       const [ok] = checkAllowed(run);            // Ranked check
       if (!ok || !cfg.autoBless || !opts?.length) return;
       // 2026-12-04: support stat / mod.stat / bare string in mods to guard against schema drift
-      const best = pickBest(opts, (o) => (o?.rarity ?? 0) * 100 + tier((o?.mods || []).map((m) => m?.stat ?? m?.mod?.stat ?? m), true)); // Same priority as level-up, without penalizing difficulty blessings
+      const best = pickBest(opts, (o) => {
+        const mods = (o?.mods || []).map((m) => m?.stat ?? m?.mod?.stat ?? m);
+        const txt = [o?.name, o?.title, o?.desc, o?.description].filter(Boolean).join(' ');
+        return (o?.rarity ?? 0) * 100 + tier(mods, true, txt, null, run);
+      });
       log(`Picked blessing #${best + 1}`);
       setTimeout(() => clickCard('.cards button.card', best), 400);
     } catch {}
@@ -1447,21 +1582,33 @@
       if (now - state.modalSeen < 1200) return;
       state.billModal = m;
       const rawRows = [...m.querySelectorAll('.bm-row:not(.off)')];  // All fusible move pairs
-      // Prioritize rows marked in Build Plan (.bp-on / .bp-badge / .planned) or matching planSnap moves
+      // Prioritize rows marked in Build Plan (.bp-on / .bp-badge / .planned), scanned Build Plan fusions, or matching planSnap moves
       const plan = cfg.usePlan ? getPlan(run) : null;
-      const planNames = new Set([...(plan?.moves || []), ...(plan?.fusions || [])].map((x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean));
+      const planNames = new Set([
+        ...(plan?.moves || []),
+        ...(plan?.fusions || []),
+        ...(state.activeBuildMoveNames || []),
+        ...(state.activeBuildFusionNames || []),
+      ].map((x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean));
+      const scannedFusions = state.activeBuildFusionNames || new Set();
       const rowPlanScore = (r) => {
         if (!cfg.usePlan) return 0;
-        if (r.classList.contains('bp-on') || r.querySelector('.bp-badge, .planned, .fh-line.planned')) return 1000;
+        if (r.classList.contains('bp-on') || r.querySelector('.bp-badge, .planned, .fh-line.planned')) return 2000;
         const ds = `${r.dataset?.id || ''} ${r.dataset?.fusion || ''} ${r.textContent || ''}`.toLowerCase().replace(/[^a-z0-9]/g, '');
-        for (const pn of planNames) if (pn.length >= 4 && ds.includes(pn)) return 500;
-        return 0;
+        for (const fn of scannedFusions) if (fn.length >= 4 && ds.includes(fn)) return 1500;
+        let hits = 0;
+        for (const pn of planNames) if (pn.length >= 4 && ds.includes(pn)) hits++;
+        return hits * 500;
       };
       const rows = rawRows.map((r, i) => ({ r, i, s: rowPlanScore(r) })).sort((a, b) => (b.s - a.s) || (a.i - b.i));
       const isMissingNo = () => /missing\s*no/i.test(m.querySelector('.bm-detail')?.textContent || ''); // Skip pairs that produce MissingNo.
       const isPlannedDetail = () => cfg.usePlan && !!m.querySelector('.bm-detail .bp-on, .bm-detail .bp-badge, .bm-detail .planned');
       const close = (why) => { [...m.querySelectorAll('button.btn.ghost')].pop()?.click(); log(why); };
-      if (!rows.length) { close('Fusion Machine: no fusible moves yet'); return; }
+      if (!rows.length) {
+        if (fuseReady(run)) state.billUsedStage = run.stage; // Bill already spent on this stage
+        close('Fusion Machine: no fusible moves yet');
+        return;
+      }
       const tryRow = (k) => {                    // Test each pair (planned first): select -> verify not MissingNo. -> fuse
         if (!m.isConnected) return;
         if (k >= rows.length) { state.billSkipSig = state.run ? moveSig(state.run) : null; close('Fusion Machine: only produces MissingNo., skipping'); return; }
@@ -1554,14 +1701,17 @@
         if (spin && !spin.disabled) { spin.click(); log('Slots: single spin'); }
         return;
       }
-      const cards = [...m.querySelectorAll('.cards button.card, .cards .card:not(.offer)')].filter((c) => visible(c) && !isCardMaxed(c));
-      const fossil = ours && ses.kind === 'fossil' && cards.length >= 2;              // Fossil (Aerodactyl): pick 2nd option
+      const cards = [...m.querySelectorAll('.cards button.card, .cards .card:not(.offer)')].filter((c) => visible(c) && !isCardMaxed(c) && !c.classList.contains('locked'));
+      const title = m.querySelector('h1, h2')?.textContent || '';
+      const headText = `${title} ${(m.querySelector('.sub, p')?.textContent || '')}`.slice(0, 300);
+      const isDitto = (ours && ses?.kind === 'ditto') || /ditto|百变怪|duplicate|copy\s+(?:an?\s+)?item|duplicar/i.test(headText);
+      const isFossil = (ours && ses?.kind === 'fossil') || /aerodactyl|fossil|fósil|化石/i.test(headText);
+      const isDojoLike = (ours && ['dojo', 'porygon', 'nest'].includes(ses?.kind)) || /dojo|porygon|nest|pact|pacto|道馆|多边兽/i.test(headText);
       // Sanctuary modals:
       //   showSanctuaryPath:  cards[0]=sanctuary/legendary, cards[1]=direct overtime -> always pick Sanctuary/Legendary (0)
       //   showLeaveSanctuary: cards[0]=overtime, cards[1]=leave -> pick Overtime if cfg.enterOvertime, else Leave
       const pathCards = cards.filter((c) => c.className.includes('path'));
       const isSanctuaryChoice = pathCards.length === 2;
-      const title = m.querySelector('h1')?.textContent || '';
       let sanctPick = 1;  // Default for showLeaveSanctuary: pick 2nd card (Leave/End)
       if (isSanctuaryChoice) {
         const isSanctuaryPath = /sanctuary portal|the legendary|圣坛传送门|portal del santuario|el legendario/i.test(title);
@@ -1576,15 +1726,102 @@
           else if (otIdx === 0) sanctPick = 1;
         }
       }
-      // Generic / Ditto card modal: pick highest-scoring card (Build Plan > Priority Stat > Rarity) instead of blindly picking cards[0]
+
+      // ---- Ditto Choice (user-configurable cfg.dittoMode: smart | plan | rarity | damage | econ | survival | manual) ----
+      if (isDitto && cards.length) {
+        const dMode = cfg.dittoMode || 'smart';
+        if (dMode === 'manual') {
+          state.modalOurs = false; // Do not auto-close — let user choose!
+          log('Ditto: manual mode (waiting for your pick)');
+          return;
+        }
+        const rarScore = (el) => {
+          const rTxt = (el.querySelector('.top .rar')?.textContent || el.querySelector('.top')?.textContent || '').toLowerCase();
+          if (/mythic|mítico|神话|神話/i.test(rTxt)) return 5000;
+          if (/legendary|legendario|传说|傳說/i.test(rTxt)) return 4000;
+          if (/epic|épico|史诗|史詩/i.test(rTxt)) return 3000;
+          if (/special|especial|特殊/i.test(rTxt)) return 2500;
+          if (/rare|raro|稀有/i.test(rTxt)) return 2000;
+          if (/uncommon|poco común|少见/i.test(rTxt)) return 1500;
+          const mRC = (el.style.getPropertyValue('--rc') || '').match(/--r(\d)/);
+          return mRC ? (+mRC[1] + 1) * 1000 : 1000;
+        };
+        const dittoScore = (c) => {
+          const txt = (c.textContent || '').toLowerCase();
+          const base = domCardScore(c, cfg.usePlan);
+          const rar = rarScore(c);
+          const isPlan = c.classList.contains('bp-on') || !!c.querySelector('.bp-badge:not(.fav), .fh-line.planned') || matchesScannedBuildPlan(c);
+          const isDmg = /damage|attack\s*speed|crit|projectile|area|pierce|special|physical|sp\.?\s*atk|cooldown|daño|伤害|暴击|攻速/i.test(txt);
+          const isEcon = /\bgold\b|coin|\bxp\b|\bexp\b|\bluck\b|pickup|magnet|stardust|oro|suerte|金币|经验|幸运/i.test(txt);
+          const isSurv = /max\s*hp|armor|regen|lifesteal|shield|overheal|evasion|heal|vida|armadura|血量|护甲|恢复/i.test(txt);
+          if (dMode === 'rarity') return rar * 10 + (isPlan ? 300 : 0) + (prioTextMatch(txt) ? 150 : 0);
+          if (dMode === 'plan') return (isPlan ? 50000 : 0) + rar * 4 + base;
+          if (dMode === 'damage') return (isDmg ? 12000 : 0) + rar * 2 + base;
+          if (dMode === 'econ') return (isEcon ? 12000 : 0) + rar * 2 + base;
+          if (dMode === 'survival') return (isSurv ? 12000 : 0) + rar * 2 + base;
+          // 'smart': Plan > Priority Stat > Goal Synergy > Rarity (weighted strongly for Ditto duplication!) > Offense/Econ
+          return base + rar * 2 + (isDmg ? 600 : 0) + (isEcon ? 400 : 0);
+        };
+        const bestD = cards[pickBest(cards, dittoScore)];
+        if (bestD) {
+          bestD.click();
+          const nm = (bestD.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 22);
+          log(`Ditto (${dMode}): copied ${nm || 'best item'}`);
+        }
+        return;
+      }
+
+      // ---- Fossil (Aerodactyl) Choice (user-configurable cfg.fossilMode: smart | option1 | option2 | skip) ----
+      if (isFossil && cards.length >= 2) {
+        const fMode = cfg.fossilMode || 'smart';
+        if (fMode === 'skip') { log('Fossil: skipped (mode = skip)'); return; }
+        let pickIdx = 1;
+        if (fMode === 'option1') pickIdx = 0;
+        else if (fMode === 'option2') pickIdx = 1;
+        else {
+          // 'smart': inspect HP cost / downside vs current HP & sustain
+          const hpNow = run?.player ? (run.player.hp / Math.max(1, run.player.maxHp)) : 1;
+          const riskyRe = /-\d+%|lose\s+\d+|cost.*hp|sacrifice|max\s*hp|cursed|curse|damage\s+taken|pierde|牺牲/i;
+          const c0Risk = riskyRe.test(cards[0].textContent || '');
+          const c1Risk = riskyRe.test(cards[1].textContent || '');
+          if (hpNow < 0.65 && (c0Risk !== c1Risk)) pickIdx = c0Risk ? 1 : 0;
+          else pickIdx = pickBest(cards, (c) => domCardScore(c, cfg.usePlan));
+        }
+        cards[pickIdx].click();
+        const nm = (cards[pickIdx].querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 20);
+        log(`Fossil (${fMode}): picked #${pickIdx + 1}${nm ? ' ' + nm : ''}`);
+        return;
+      }
+
+      // ---- Dojo / Porygon / Nest / Pact Choices (user-configurable cfg.dojoMode: smart | safe | risky) ----
+      if (isDojoLike && cards.length) {
+        const djMode = cfg.dojoMode || 'smart';
+        const hpNow = run?.player ? (run.player.hp / Math.max(1, run.player.maxHp)) : 1;
+        const riskRe = /difficulty|curse|elite|-\d+%\s*(?:max\s*)?hp|lose\s+\d+|sacrifice|damage\s+taken|dificultad|maldición|难度|诅咒/i;
+        const dojoScore = (c) => {
+          let s = domCardScore(c, cfg.usePlan);
+          const isRisky = riskRe.test(c.textContent || '');
+          if (djMode === 'safe' && isRisky) s -= 6000;
+          else if (djMode === 'risky' && isRisky) s += 3500;
+          else if (djMode === 'smart' && isRisky && hpNow < 0.55) s -= 4000;
+          return s;
+        };
+        const bestDj = cards[pickBest(cards, dojoScore)];
+        if (bestDj) {
+          bestDj.click();
+          const nm = (bestDj.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 20);
+          log(`${cn(ses?.kind || 'modal')} (${djMode}): picked ${nm || 'best option'}`);
+        }
+        return;
+      }
+
+      // Generic / Sanctuary card modal: pick Sanctuary choice or highest-scoring card (Build Plan > Priority Stat > Goal > Rarity)
       const bestGeneric = cards.length ? cards[pickBest(cards, (c) => domCardScore(c, cfg.usePlan))] : null;
-      const card = fossil ? cards[1]
-        : isSanctuaryChoice ? pathCards[sanctPick]
-        : bestGeneric;
+      const card = isSanctuaryChoice ? pathCards[sanctPick] : bestGeneric;
       if (card) {
         card.click();
         const nm = (card.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 18);
-        log(fossil ? 'Fossil: picked option #2' : isSanctuaryChoice ? `Sanctuary: picked card #${sanctPick + 1} (${cfg.enterOvertime ? 'Overtime' : 'Leave'})` : `Modal: picked ${nm || 'best option'}`);
+        log(isSanctuaryChoice ? `Sanctuary: picked card #${sanctPick + 1} (${cfg.enterOvertime ? 'Overtime' : 'Leave'})` : `Modal: picked ${nm || 'best option'}`);
       }
       return;
     }
@@ -1759,6 +1996,19 @@
           return;
         }
         const plan = cfg.autoPlan ? state.autoPlanTarget : null;
+        const wantStarter = plan?.partner && !/any\s*(unlocked\s*)?partner/i.test(plan.partner) ? plan.partner : '';
+        const wantStarterKey = wantStarter ? normId(wantStarter) : '';
+        // Open The League the exact same way League Scan does, select the planner's Pokémon, then continue into Classic
+        if (cfg.autoPlan && wantStarterKey && state.autoPickedStarter !== wantStarterKey && state.selectPokemonInLeague) {
+          if (state.preRunPickBusy) return;
+          state.preRunPickBusy = true;
+          state.selectPokemonInLeague(wantStarter, () => {
+            state.autoPickedStarter = wantStarterKey;
+            state.preRunPickBusy = false;
+            state.autoStartAt = performance.now();
+          });
+          return;
+        }
         const flow = [
           // 1) Main Menu -> Play (pause ~1s afterward so Mode Hub finishes mounting before clicking Classic)
           { action: () => {
@@ -1956,7 +2206,7 @@
     ['Priority Loot', [['getMeta', 'Meta resources (Bonk, leads)'], ['getMons', 'Catch weakened Pokémon'], ['freeCage', 'Free caged Pokémon (paid)'],
       ['openFree', 'Free Poké Balls'], ['getLoot', 'Coins / Items / XP'], ['openPaid', 'Paid Poké Balls (if affordable)']]],
     ['Interactables', [['useMisc', 'Magnemite / Berries / Rocks / Altars'], ['risky', 'Cursed Altar / Ball / Rhydon (risky)'], ['usePurpleAltars', 'Purple / Golden / Gengar altars'],
-      ['useNpc', 'Shop / Ditto / Dojo / Bill etc.'], ['shopMultiBuy', 'Shop: buy multiple items'], ['rifts', 'Rift automation (open & enter)'], ['saveIncense3', 'Save 3 incense for Fused Rifts'], ['bossAt3', 'Auto-summon stage boss'], ['portal', 'Enter portal when ready'], ['stayAtPortal', 'Stay at portal until low HP'], ['enterOvertime', 'Enter Overtime after Sanctuary']]],
+      ['useNpc', 'Shop / Ditto / Dojo / Bill etc.'], ['shopMultiBuy', 'Shop: buy multiple items'], ['fuseBeforeLeave', 'Fuse moves before leaving zone'], ['rifts', 'Rift automation (open & enter)'], ['saveIncense3', 'Save 3 incense for Fused Rifts'], ['bossAt3', 'Auto-summon stage boss'], ['portal', 'Enter portal when ready'], ['stayAtPortal', 'Stay at portal until low HP'], ['enterOvertime', 'Enter Overtime after Sanctuary']]],
     ['Combat', [['fight', 'Fight to level up (approach & orbit)'], ['autoUlt', 'Auto Ultimate (R) on crowds'], ['autoForm', 'Auto Mega / Max Form (F)'], ['ultDive', 'Dive into crowd for Ult, then retreat'], ['clearMob', 'Clear large crowds (orbit edge)'], ['hunt', 'Hunt: capture / shiny / treasure / elite / boss']]],
     ['Survival', [['flee', 'Flee + seek heal at low HP']]],
     ['Choices', [['autoPick', 'Auto-pick level-up cards', 'F9'], ['usePlan', 'Prioritize Build Plan cards/items'], ['inRunCriteriaDraft', 'Boost cards for active challenge criteria'], ['allowCurse', 'Allow Difficulty / Curse cards'], ['autoReroll', 'Reroll if all 3 cards are junk'], ['autoBanish', 'Banish recurring junk cards'], ['autoItem', 'Auto-pick Poké Ball items'], ['autoBless', 'Auto-pick blessings'], ['autoModal', 'Auto-handle other modals']]],
@@ -2013,12 +2263,27 @@
         #pb-bot .goal-hud .gh-m{color:#9ab6e0;font-size:10.5px;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         #pb-bot .goal-hud .gh-tags{display:flex;flex-wrap:wrap;gap:3px;margin-top:3px}
         #pb-bot .goal-hud .gh-tag{padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.08);color:#d7e7ff;font-size:10px}
+        #pb-bot .bguide{display:none;margin:4px 10px 4px;padding:6px 7px;border-radius:6px;background:rgba(36,52,44,.42);border:1px solid rgba(92,214,141,.35);font-size:11px;line-height:1.35}
+        #pb-bot .bguide .bg-hd{display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-weight:700;color:#b8f5cf}
+        #pb-bot .bguide .bg-hd i{font-style:normal;font-size:10px;opacity:.8}
+        #pb-bot .bguide.closed .bg-body{display:none}
+        #pb-bot .bguide .bg-act{margin-top:4px;padding:4px 6px;border-radius:5px;background:rgba(255,204,102,.13);border:1px solid rgba(255,204,102,.35);color:#ffe4a8;font-weight:600;font-size:11px}
+        #pb-bot .bguide .bg-act.ready{background:rgba(52,208,88,.18);border-color:rgba(82,224,116,.5);color:#caffd7}
+        #pb-bot .bguide .bg-bar{height:4px;border-radius:2px;background:rgba(255,255,255,.1);margin-top:4px;overflow:hidden}
+        #pb-bot .bguide .bg-bar i{display:block;height:100%;background:linear-gradient(90deg,#52d080,#ffcc66,#ff6b6b)}
+        #pb-bot .bguide .bg-row{margin-top:4px;display:flex;flex-wrap:wrap;gap:3px}
+        #pb-bot .bguide .bg-pill{padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.08);color:#dce4f5;font-size:10px}
+        #pb-bot .bguide .bg-pill.ok{background:rgba(47,158,90,.32);color:#c9f7d8}
+        #pb-bot .bguide .bg-pill.fus{background:rgba(155,114,242,.32);color:#e6d8ff}
+        #pb-bot .bguide .bg-pill.plan{background:rgba(255,193,7,.24);color:#ffe7a0;border:1px solid rgba(255,193,7,.4)}
+        #pb-bot .bguide .bg-lbl{margin-top:4px;font-size:10px;color:#93a8b8;font-weight:600}
         #pb-bot.min .body{display:none}
       </style>
       <div class="hd"><b>PokéBonk Bot</b><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
       <div class="st off" id="pb-st">Waiting for run to start...</div>
       <button type="button" class="ap-stop" id="pb-stop-ap">⏹ Stop Auto-Run</button>
       <div class="goal-hud" id="pb-goal-hud"></div>
+      <div class="bguide" id="pb-build-guide"></div>
       <div class="tg" id="pb-tg"></div>
       <div class="body">
         <div class="sec" data-sec="Presets"><h4><span>Presets</span><i>▾</i></h4><div class="sec-b">
@@ -2050,6 +2315,17 @@
           <label class="row">Slot machine <select id="pb-slots">
             <option value="off">Off (save gold)</option><option value="single">Single spin</option>
             <option value="x10">x10 multi-spin</option><option value="max">All-in (Máximo)</option></select></label>
+          <label class="row">Ditto copy <select id="pb-ditto">
+            <option value="smart">Smart (Plan &gt; Prio &gt; Rarity)</option><option value="plan">Build Plan First</option>
+            <option value="rarity">Highest Rarity</option><option value="damage">Damage / Crit / Spd</option>
+            <option value="econ">Gold / XP / Luck</option><option value="survival">HP / Armor / Sustain</option>
+            <option value="manual">Manual (let me pick)</option></select></label>
+          <label class="row">Fossil choice <select id="pb-fossil">
+            <option value="smart">Smart (HP-aware)</option><option value="option1">Always Option #1</option>
+            <option value="option2">Always Option #2</option><option value="skip">Skip (save HP)</option></select></label>
+          <label class="row">Dojo / Porygon / Nest <select id="pb-dojo">
+            <option value="smart">Smart (HP-aware)</option><option value="safe">Safe (avoid risk)</option>
+            <option value="risky">Risky (max reward)</option></select></label>
           <label class="row">Summon boss at <select id="pb-bmin">
             <option value="10">Immediately</option><option value="5">5 min left</option>
             <option value="4">4 min left</option><option value="3">3 min left</option>
@@ -2140,12 +2416,15 @@
       chips[def.key] = c;
       $('pb-prio').appendChild(c);
     }
-    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode');
+    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo');
     jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
     seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); save(); sync(); }; // Update boss seal count
     bmin.onchange = () => { cfg.bossAtMin = Math.max(1, Math.min(10, Math.round(+bmin.value))); save(); sync(); };   // Update boss summon time
     slotsSel.onchange = () => { cfg.slotsMode = slotsSel.value; save(); sync(); }; // Update slot machine mode
     fmodeSel.onchange = () => { cfg.formMode = fmodeSel.value; save(); sync(); };  // Update Mega / Max Form timing mode
+    dittoSel.onchange = () => { cfg.dittoMode = dittoSel.value; save(); sync(); }; // Update Ditto copy ranking mode
+    fossilSel.onchange = () => { cfg.fossilMode = fossilSel.value; save(); sync(); }; // Update Fossil choice mode
+    dojoSel.onchange = () => { cfg.dojoMode = dojoSel.value; save(); sync(); };    // Update Dojo / Porygon / Nest choice mode
     const ult = $('pb-ult');
     ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // Ult enemy threshold
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
@@ -2157,7 +2436,7 @@
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
-      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; ult.value = cfg.ultMin;
+      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';
@@ -2265,12 +2544,108 @@
           const qLen = Array.isArray(cfg.goalQueue) ? cfg.goalQueue.length : 0;
           if (qLen > 0) bits.push(`Queue: ${qLen}`);
           const escH = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-          goalHud.innerHTML = `<div class="gh-t" title="${escH(tgt?.reqText || title)}">🎯 ${escH(title)}</div>`
+          const nextGoalHtml = `<div class="gh-t" title="${escH(tgt?.reqText || title)}">🎯 ${escH(title)}</div>`
             + (bits.length ? `<div class="gh-m">${escH(bits.join(' · '))}</div>` : '')
             + (tags.length ? `<div class="gh-tags">${tags.map((t) => `<span class="gh-tag">${escH(t)}</span>`).join('')}</div>` : '');
+          if (goalHud.__lastHtml !== nextGoalHtml) { goalHud.__lastHtml = nextGoalHtml; goalHud.innerHTML = nextGoalHtml; }
           goalHud.style.display = 'block';
         } else {
           goalHud.style.display = 'none';
+        }
+      }
+      const bGuide = $('pb-build-guide');
+      if (bGuide) {
+        if (inRun && run && run.player) {
+          const sp = String(run.player.species || run.player.name || run.player.id || '');
+          if (state.syncActiveBuildItems && state.lastGuideSpecies !== sp) {
+            state.lastGuideSpecies = sp;
+            try { state.syncActiveBuildItems(sp); } catch {}
+          }
+          const fp = getFusionPlan(run);
+          const bld = state.activeBuildObj;
+          const bldItems = bld ? dedupeBuildItems(bld.items) : [];
+          const escB = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+          const eqMoveKeys = new Set(fp.moves.map((x) => x.key));
+          const planMoves = bldItems.filter((it) => it.kind === 'move').sort((a, b) => (b.forFusion ? 1 : 0) - (a.forFusion ? 1 : 0));
+          const missingMoves = planMoves.filter((it) => !eqMoveKeys.has(it.key));
+          const missingFusionMoves = missingMoves.filter((it) => it.forFusion);
+          const planFusions = bldItems.filter((it) => it.kind === 'fusion');
+          const planGear = bldItems.filter((it) => it.kind === 'item' || it.kind === 'relic' || it.kind === 'vitamin');
+          const emptySlots = Math.max(0, fp.slots - fp.moves.length);
+          const fmtT = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+          // Compute Bill distance & compass direction if visible on map
+          let billHint = '';
+          if (fp.billOnMap && run.player.pos) {
+            const bdx = fp.billOnMap.x - run.player.pos.x, bdz = fp.billOnMap.z - run.player.pos.z;
+            const bd = Math.round(Math.hypot(bdx, bdz));
+            const dirs = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
+            const dirLbl = dirs[Math.round(Math.atan2(bdz, bdx) / (Math.PI / 4) + 8) % 8];
+            billHint = ` · Bill ${bd}m ${dirLbl}`;
+          } else if (fp.billUsedHere) {
+            billHint = ' · Bill used here';
+          } else {
+            billHint = ' · Explore for Bill';
+          }
+          let actCls = 'bg-act';
+          let actMsg = '';
+          if (fp.canFuseNow) {
+            actCls = 'bg-act ready';
+            const pairTxt = fp.ready.slice(0, 2).map((x) => x.name).join(' + ');
+            actMsg = `⚡ Fuse Now: ${pairTxt}${billHint}`;
+          } else if (emptySlots > 0 && missingMoves.length) {
+            const topPicks = (missingFusionMoves.length ? missingFusionMoves : missingMoves).slice(0, 3).map((x) => (x.forFusion ? `★${x.name}` : x.name)).join(', ');
+            actMsg = `➕ Pick Move (${emptySlots} open): ${topPicks}`;
+          } else if (fp.needsLeveling && fp.under8.length) {
+            const needTxt = fp.under8.slice(0, 2).map((x) => `${x.name} (${x.level}/8)`).join(' & ');
+            const urgTxt = cfg.fuseBeforeLeave ? ` · Urgency ${Math.round(fp.urgency * 100)}% (${fmtT(fp.timeLeft)})` : '';
+            actMsg = `🔼 Level for Fusion: ${needTxt}${urgTxt}`;
+          } else if (fp.fused.length) {
+            const dom = state.lastBuild?.dominant || 'mixed';
+            actMsg = `✓ ${fp.fused.length} Fused · Scale ${dom} & planned gear`;
+          } else {
+            actMsg = `Pick moves toward Lv 8 to unlock Bill's Fusion`;
+          }
+          const eqPills = fp.moves.map((x) => {
+            const cls = x.isFused ? 'bg-pill fus' : x.level >= 8 ? 'bg-pill ok' : x.isFusionIng || x.isPlanned ? 'bg-pill plan' : 'bg-pill';
+            const tag = x.isFused ? '⚡' : x.level >= 8 ? '✓' : x.isFusionIng ? '★' : '';
+            return `<span class="${cls}">${tag}${escB(x.name)} Lv${x.level}</span>`;
+          }).join('');
+          const pickNextHtml = missingMoves.length
+            ? `<div class="bg-lbl">Pick Moves for Combos (${planMoves.length - missingMoves.length}/${planMoves.length}):</div><div class="bg-row">${missingMoves.slice(0, 6).map((x) => `<span class="bg-pill ${x.forFusion ? 'plan' : ''}">${x.forFusion ? '★ ' : ''}${escB(x.name)}</span>`).join('')}</div>`
+            : '';
+          const fusionsHtml = planFusions.length
+            ? `<div class="bg-lbl">Target Fusions:</div><div class="bg-row">${planFusions.slice(0, 4).map((x) => `<span class="bg-pill fus">🔮 ${escB(x.name)}</span>`).join('')}</div>`
+            : '';
+          const gearHtml = planGear.length
+            ? `<div class="bg-lbl">Plan Gear (${planGear.length}):</div><div class="bg-row">${planGear.slice(0, 6).map((x) => `<span class="bg-pill">${escB(x.name)}</span>`).join('')}${planGear.length > 6 ? `<span class="bg-pill">+${planGear.length - 6}</span>` : ''}</div>`
+            : '';
+          const urgBar = (cfg.fuseBeforeLeave && fp.urgency > 0)
+            ? `<div class="bg-bar" title="Pre-exit fusion urgency: ${Math.round(fp.urgency * 100)}%"><i style="width:${Math.round(fp.urgency * 100)}%"></i></div>`
+            : '';
+          const open = cfg.buildGuideOpen !== false;
+          bGuide.className = 'bguide' + (open ? '' : ' closed');
+          const ttl = bld ? `🧭 ${escB(bld.partner || sp)} · ${escB(bld.name)}` : `🧭 Live Build & Fusion Guide`;
+          const nextGuideHtml = `<div class="bg-hd" id="pb-bg-tog"><span>${ttl}</span><i>${open ? '▾' : '▸'}</i></div>`
+            + `<div class="bg-body"><div class="${actCls}">${escB(actMsg)}</div>${urgBar}`
+            + (eqPills ? `<div class="bg-lbl">Equipped Moves (${fp.moves.length}/${fp.slots}):</div><div class="bg-row">${eqPills}</div>` : '')
+            + pickNextHtml + fusionsHtml + gearHtml + `</div>`;
+          if (bGuide.__lastHtml !== nextGuideHtml) {
+            bGuide.__lastHtml = nextGuideHtml;
+            bGuide.innerHTML = nextGuideHtml;
+            const bgTog = bGuide.querySelector('#pb-bg-tog');
+            if (bgTog) bgTog.onclick = () => {
+              cfg.buildGuideOpen = !(cfg.buildGuideOpen !== false);
+              save();
+              bGuide.classList.toggle('closed', !cfg.buildGuideOpen);
+              const ic = bgTog.querySelector('i');
+              if (ic) ic.textContent = cfg.buildGuideOpen ? '▾' : '▸';
+              bGuide.__lastHtml = '';
+            };
+          }
+          bGuide.style.display = 'block';
+        } else {
+          state.lastGuideSpecies = '';
+          bGuide.style.display = 'none';
         }
       }
       $('pb-tg').textContent = inRun && state.allowed && state.target ? 'Target: ' + cn(state.target) : '';
@@ -7912,6 +8287,115 @@
       ensureOnScreen('lab', alive, startLabScan, failLab);
     };
 
+    // Select a specific unlocked Pokémon inside The League using the exact same navigation as League Scan (ensureOnScreen('league')),
+    // then click Confirm/Select if present and return to Main Menu (unless already on Classic pre-match Start screen).
+    const selectPokemonInLeague = (monName, onDone = null) => {
+      const wantName = String(monName || '').trim();
+      const wantKey = normId(wantName);
+      if (!wantKey || /any.*partner/i.test(wantName)) { if (typeof onDone === 'function') onDone(false); return; }
+      if (scanning) { if (typeof onDone === 'function') onDone(false); return; }
+      const myId = ++scanRunId;
+      scanning = 'pick_mon';
+      scanStage = `Select: ${wantName}`;
+      render();
+      const alive = () => scanning === 'pick_mon' && myId === scanRunId && el.style.display !== 'none';
+      const finish = (ok, msg = '', needMain = true) => {
+        if (myId === scanRunId) { scanning = null; scanStage = ''; }
+        render();
+        if (msg) log(msg);
+        const onClassicReady = !!document.querySelector('button.btn.big.red, .rg-tier');
+        if (needMain && !onClassicReady) {
+          navigateToMainMenu(() => el.style.display !== 'none', () => { if (typeof onDone === 'function') onDone(ok); });
+        } else {
+          if (typeof onDone === 'function') onDone(ok);
+        }
+      };
+      const NOISE_SEL = 'button, .badge, [class*="badge" i], [class*="rarity" i], [class*="tier" i], [class*="fav" i], [class*="star" i], [class*="heart" i], [class*="lock" i], [class*="shiny" i], [class*="tag" i], [class*="chip" i]';
+      const BADGE_SKIP = /^(?:common|uncommon|rare|epic|legendary|mythic|starter|favorite|favourited|favorited|fav|locked|unlocked|new|ready|shiny|owned|all|in\s+my\s+league)$/i;
+      const cardMatchKey = (card) => {
+        const keys = [];
+        const pushK = (raw) => {
+          const t = String(raw || '').replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆⭐♥❤✓✔]/g, '').trim();
+          if (!t || BADGE_SKIP.test(t) || /^\?+$/.test(t)) return;
+          const k = normId(t);
+          if (k && k.length >= 2 && !keys.includes(k)) keys.push(k);
+        };
+        try {
+          const nameNodes = [...card.querySelectorAll('[class*="name" i], h1, h2, h3, h4, figcaption, [class*="label" i]')]
+            .filter((n) => !n.matches(NOISE_SEL) && !n.closest(NOISE_SEL));
+          const leaves = nameNodes.filter((n) => !nameNodes.some((o) => o !== n && n.contains(o)));
+          for (const n of (leaves.length ? leaves : nameNodes)) pushK(n.innerText || n.textContent || '');
+        } catch {}
+        pushK(card.dataset?.name);
+        pushK(card.dataset?.species);
+        pushK(card.dataset?.id);
+        const img = card.querySelector('img');
+        if (img) {
+          pushK(img.alt);
+          const src = img.getAttribute('src') || img.src || '';
+          const stem = (src.split('/').pop() || '').split('?')[0].replace(/\.[a-z0-9]+$/i, '')
+            .replace(/^(?:poke|mon|sprite|icon|char|thumb|shiny|normal|front|portrait)[_-]+/i, '')
+            .replace(/[_-]+(?:sprite|icon|thumb|shiny|normal|front|portrait|small|mini)$/i, '');
+          if (stem && !/^\d+$/.test(stem)) pushK(stem);
+        }
+        (card.innerText || '').split(/\n/).forEach(pushK);
+        return keys;
+      };
+      const findMatchingCard = () => {
+        const cards = findLeagueCardsDOM().filter((c) => !isLeagueCardElLocked(c));
+        const exact = cards.find((c) => cardMatchKey(c).includes(wantKey));
+        if (exact) return exact;
+        return cards.find((c) => cardMatchKey(c).some((k) => k.length >= 3 && (k.includes(wantKey) || wantKey.includes(k)))) || null;
+      };
+      const clickConfirmOrDone = () => {
+        if (!alive()) return;
+        const btns = [...document.querySelectorAll('button, [role="button"]')].filter((b) => isVisMenuBtn(b));
+        const goBtn = document.querySelector('button.ls-go');
+        const confirmBtn = (goBtn && isVisMenuBtn(goBtn)) ? goBtn : btns.find((b) => {
+          const t = (b.innerText || '').replace(/\s+/g, ' ').trim();
+          if (!t || t.length > 40 || /locked|look\s+for\s+it|back|close|cancel|reset|random|filter|all|shiny|wardrobe|in\s+my\s+league/i.test(t)) return false;
+          return /^(?:select|choose|use|equip|pick|confirm|ready|play(?:\s+with|\s+as)?|set\s+(?:active|partner|starter)|elegir|seleccionar|选择|确认|出战)\b/i.test(t);
+        });
+        if (confirmBtn) {
+          try { confirmBtn.click(); } catch {}
+          setTimeout(() => finish(true, `Auto-Run: selected ${wantName} in League`), 450);
+        } else {
+          finish(true, `Auto-Run: selected ${wantName} in League`);
+        }
+      };
+      const tryPickInLeague = (usedSearch = false) => {
+        if (!alive()) return;
+        const match = findMatchingCard();
+        if (match) {
+          try { match.scrollIntoView({ block: 'center' }); } catch {}
+          setTimeout(() => {
+            if (!alive()) return;
+            try { match.click(); } catch {}
+            setTimeout(clickConfirmOrDone, 320);
+          }, 120);
+          return;
+        }
+        if (!usedSearch) {
+          const searchInp = [...document.querySelectorAll('input[type="text"], input[type="search"], input:not([type])')]
+            .find((i) => i.offsetParent && !i.closest('#pb-bot, #pb-league') && /search|name|buscar|搜索/i.test(`${i.placeholder || ''} ${i.getAttribute('aria-label') || ''}`));
+          if (searchInp) {
+            try {
+              const nativeSet = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+              if (nativeSet) nativeSet.call(searchInp, wantName);
+              else searchInp.value = wantName;
+              searchInp.dispatchEvent(new Event('input', { bubbles: true }));
+              searchInp.dispatchEvent(new Event('change', { bubbles: true }));
+            } catch {}
+            setTimeout(() => tryPickInLeague(true), 350);
+            return;
+          }
+        }
+        finish(false, `Auto-Run: could not find unlocked "${wantName}" in League — using current starter`);
+      };
+      ensureOnScreen('league', alive, () => setTimeout(() => tryPickInLeague(false), 260), () => finish(false, `Auto-Run: could not open League to pick ${wantName}`, false));
+    };
+    state.selectPokemonInLeague = selectPokemonInLeague;
+
     // Mark a Pokémon as "Wanted Pokémon" in The League ("Look for it" button) so its line spawns sooner on its habitat maps
     const markPokemonWanted = (monName, monKey = '', onDone = null, returnToMenu = false) => {
       const wantName = String(monName || '').trim();
@@ -8019,7 +8503,7 @@
     state.buyNextLab = buyNextLab;
     state.refreshPlannerCache = () => {
       harvestSaveAndBundle(cache); harvestAchSaveAndBundle(cache);
-      harvestLeagueDOM(cache); harvestAchDOM(cache); harvestLabDOM(cache);
+      harvestAchDOM(cache); harvestLabDOM(cache);
       syncBuildsWithProgress(cache);
       saveLeagueCache(cache);
     };
@@ -8117,10 +8601,10 @@
       }
     };
 
-    // Sync active scanned Build Plan item/move/vitamin/relic names to state.activeBuildItemNames for Smart Shop & Relic scoring
+    // Sync active scanned Build Plan (moves, fusion ingredients, fusions, vitamins, items, relics) to state for Smart Shop, Fusion, & Live Build Guide
     const syncActiveBuildItems = (partnerHint = '') => {
       const allB = Object.values(cache.builds || {});
-      const pk = normId(partnerHint || state.autoPlanTarget?.partner || cfg.leagueTarget?.partner || state.run?.player?.species || '');
+      const pk = normId(partnerHint || state.run?.player?.species || state.autoPlanTarget?.partner || cfg.leagueTarget?.partner || '');
       let bld = null;
       if (cfg.targetBuildPlan && cache.builds?.[cfg.targetBuildPlan]) {
         const tb = cache.builds[cfg.targetBuildPlan];
@@ -8132,17 +8616,32 @@
           || null;
       }
       if (!bld) bld = resolveTargetBuild(cache).build || null;
-      const set = new Set();
+      const itemSet = new Set();
+      const moveSet = new Set();
+      const fusionMoveSet = new Set();
+      const fusionSet = new Set();
       if (bld) {
         for (const it of dedupeBuildItems(bld.items)) {
-          if (it.key && it.key.length >= 3) set.add(it.key);
-          const nmK = normId(it.name || '');
-          if (nmK && nmK.length >= 3) set.add(nmK);
+          const keys = [it.key, normId(it.name || '')].filter((k) => k && k.length >= 3);
+          for (const k of keys) {
+            itemSet.add(k);
+            if (it.kind === 'move') {
+              moveSet.add(k);
+              if (it.forFusion) fusionMoveSet.add(k);
+            } else if (it.kind === 'fusion') {
+              fusionSet.add(k);
+            }
+          }
         }
       }
-      state.activeBuildItemNames = set;
+      state.activeBuildItemNames = itemSet;
+      state.activeBuildMoveNames = moveSet;
+      state.activeBuildFusionMoveNames = fusionMoveSet;
+      state.activeBuildFusionNames = fusionSet;
+      state.activeBuildObj = bld;
       return bld;
     };
+    state.syncActiveBuildItems = syncActiveBuildItems;
     const pickBuildPlanNameFor = (partnerName) => {
       const pk = normId(partnerName || '');
       if (!pk) return '';
@@ -8156,7 +8655,6 @@
     const recomputeAutoPlan = () => {
       harvestSaveAndBundle(cache);
       harvestAchSaveAndBundle(cache);
-      harvestLeagueDOM(cache);
       harvestAchDOM(cache);
       saveLeagueCache(cache);
       const ld = analyzeLeague(cache);
@@ -8285,10 +8783,11 @@
       state.postRunPhase = null;
       state.preRunWantedPending = null;
       state.preRunWantedBusy = false;
+      state.preRunPickBusy = false;
       stuckTracker.sig = '';
       stuckTracker.streak = 0;
       stuckTracker.skippedSigs.clear();
-      if (scanning === 'all') { scanning = null; state.scanningAll = false; scanStage = ''; scanRunId++; }
+      if (scanning === 'all' || scanning === 'pick_mon' || scanning === 'wanted') { scanning = null; state.scanningAll = false; scanStage = ''; scanRunId++; }
       if (state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; }
       applyLeagueTune(null, syncBot);
       save(); if (typeof syncBot === 'function') syncBot();
@@ -9542,7 +10041,7 @@
                   : `Loaded: ${data.allMons.length} Mons · ${achTotalCnt} Ach · ${allBuilds.length} Plans · ${allLab.length} Lab`;
     };
 
-    // Instant auto-scan whenever Achievements, The League, or Lab opens (debounced MutationObserver, menu-only; Builds are manual-scan only)
+    // Instant auto-scan whenever Achievements or Lab opens (debounced MutationObserver, menu-only; League & Builds are manual-scan only to prevent false positives)
     let mutTimer = null, lastAchToast = 0;
     const obs = new MutationObserver(() => {
       if (scanning || el.style.display === 'none') return;
@@ -9552,9 +10051,8 @@
         if (scanning || el.style.display === 'none') return;
         try {
           const ah = harvestAchDOM(cache);
-          const lh = harvestLeagueDOM(cache);
           const uh = harvestLabDOM(cache);
-          if (ah || lh || uh) {
+          if (ah || uh) {
             saveLeagueCache(cache);
             render();
             const tNow = performance.now();
@@ -9562,7 +10060,6 @@
               lastAchToast = tNow;
               if (ah) log(`Auto-scanned ${ah} achievement(s)`);
               else if (uh) log(`Auto-scanned ${uh} Lab upgrade(s)`);
-              else if (lh) log(`Auto-scanned ${lh} League entry(s)`);
             }
           }
         } catch {}
@@ -9587,7 +10084,6 @@
       cache = loadLeagueCache();
       harvestSaveAndBundle(cache);
       harvestAchSaveAndBundle(cache);
-      harvestLeagueDOM(cache);
       harvestAchDOM(cache);
       harvestLabDOM(cache);
       saveLeagueCache(cache);
@@ -9737,7 +10233,7 @@
       passiveTick: () => {
         if (scanning) return;
         const h1 = harvestSaveAndBundle(cache) + harvestAchSaveAndBundle(cache);
-        const h2 = harvestLeagueDOM(cache) + harvestAchDOM(cache) + harvestLabDOM(cache);
+        const h2 = harvestAchDOM(cache) + harvestLabDOM(cache);
         if (h1 || h2) {
           saveLeagueCache(cache);
           if (cfg.goalMode === 'stardust' && cfg.leagueTarget?.achKey) {

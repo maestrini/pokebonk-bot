@@ -4,7 +4,7 @@
     ['Priority Loot', [['getMeta', 'Meta resources (Bonk, leads)'], ['getMons', 'Catch weakened Pokémon'], ['freeCage', 'Free caged Pokémon (paid)'],
       ['openFree', 'Free Poké Balls'], ['getLoot', 'Coins / Items / XP'], ['openPaid', 'Paid Poké Balls (if affordable)']]],
     ['Interactables', [['useMisc', 'Magnemite / Berries / Rocks / Altars'], ['risky', 'Cursed Altar / Ball / Rhydon (risky)'], ['usePurpleAltars', 'Purple / Golden / Gengar altars'],
-      ['useNpc', 'Shop / Ditto / Dojo / Bill etc.'], ['shopMultiBuy', 'Shop: buy multiple items'], ['rifts', 'Rift automation (open & enter)'], ['saveIncense3', 'Save 3 incense for Fused Rifts'], ['bossAt3', 'Auto-summon stage boss'], ['portal', 'Enter portal when ready'], ['stayAtPortal', 'Stay at portal until low HP'], ['enterOvertime', 'Enter Overtime after Sanctuary']]],
+      ['useNpc', 'Shop / Ditto / Dojo / Bill etc.'], ['shopMultiBuy', 'Shop: buy multiple items'], ['fuseBeforeLeave', 'Fuse moves before leaving zone'], ['rifts', 'Rift automation (open & enter)'], ['saveIncense3', 'Save 3 incense for Fused Rifts'], ['bossAt3', 'Auto-summon stage boss'], ['portal', 'Enter portal when ready'], ['stayAtPortal', 'Stay at portal until low HP'], ['enterOvertime', 'Enter Overtime after Sanctuary']]],
     ['Combat', [['fight', 'Fight to level up (approach & orbit)'], ['autoUlt', 'Auto Ultimate (R) on crowds'], ['autoForm', 'Auto Mega / Max Form (F)'], ['ultDive', 'Dive into crowd for Ult, then retreat'], ['clearMob', 'Clear large crowds (orbit edge)'], ['hunt', 'Hunt: capture / shiny / treasure / elite / boss']]],
     ['Survival', [['flee', 'Flee + seek heal at low HP']]],
     ['Choices', [['autoPick', 'Auto-pick level-up cards', 'F9'], ['usePlan', 'Prioritize Build Plan cards/items'], ['inRunCriteriaDraft', 'Boost cards for active challenge criteria'], ['allowCurse', 'Allow Difficulty / Curse cards'], ['autoReroll', 'Reroll if all 3 cards are junk'], ['autoBanish', 'Banish recurring junk cards'], ['autoItem', 'Auto-pick Poké Ball items'], ['autoBless', 'Auto-pick blessings'], ['autoModal', 'Auto-handle other modals']]],
@@ -61,12 +61,27 @@
         #pb-bot .goal-hud .gh-m{color:#9ab6e0;font-size:10.5px;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         #pb-bot .goal-hud .gh-tags{display:flex;flex-wrap:wrap;gap:3px;margin-top:3px}
         #pb-bot .goal-hud .gh-tag{padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.08);color:#d7e7ff;font-size:10px}
+        #pb-bot .bguide{display:none;margin:4px 10px 4px;padding:6px 7px;border-radius:6px;background:rgba(36,52,44,.42);border:1px solid rgba(92,214,141,.35);font-size:11px;line-height:1.35}
+        #pb-bot .bguide .bg-hd{display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-weight:700;color:#b8f5cf}
+        #pb-bot .bguide .bg-hd i{font-style:normal;font-size:10px;opacity:.8}
+        #pb-bot .bguide.closed .bg-body{display:none}
+        #pb-bot .bguide .bg-act{margin-top:4px;padding:4px 6px;border-radius:5px;background:rgba(255,204,102,.13);border:1px solid rgba(255,204,102,.35);color:#ffe4a8;font-weight:600;font-size:11px}
+        #pb-bot .bguide .bg-act.ready{background:rgba(52,208,88,.18);border-color:rgba(82,224,116,.5);color:#caffd7}
+        #pb-bot .bguide .bg-bar{height:4px;border-radius:2px;background:rgba(255,255,255,.1);margin-top:4px;overflow:hidden}
+        #pb-bot .bguide .bg-bar i{display:block;height:100%;background:linear-gradient(90deg,#52d080,#ffcc66,#ff6b6b)}
+        #pb-bot .bguide .bg-row{margin-top:4px;display:flex;flex-wrap:wrap;gap:3px}
+        #pb-bot .bguide .bg-pill{padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.08);color:#dce4f5;font-size:10px}
+        #pb-bot .bguide .bg-pill.ok{background:rgba(47,158,90,.32);color:#c9f7d8}
+        #pb-bot .bguide .bg-pill.fus{background:rgba(155,114,242,.32);color:#e6d8ff}
+        #pb-bot .bguide .bg-pill.plan{background:rgba(255,193,7,.24);color:#ffe7a0;border:1px solid rgba(255,193,7,.4)}
+        #pb-bot .bguide .bg-lbl{margin-top:4px;font-size:10px;color:#93a8b8;font-weight:600}
         #pb-bot.min .body{display:none}
       </style>
       <div class="hd"><b>PokéBonk Bot</b><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
       <div class="st off" id="pb-st">Waiting for run to start...</div>
       <button type="button" class="ap-stop" id="pb-stop-ap">⏹ Stop Auto-Run</button>
       <div class="goal-hud" id="pb-goal-hud"></div>
+      <div class="bguide" id="pb-build-guide"></div>
       <div class="tg" id="pb-tg"></div>
       <div class="body">
         <div class="sec" data-sec="Presets"><h4><span>Presets</span><i>▾</i></h4><div class="sec-b">
@@ -98,6 +113,17 @@
           <label class="row">Slot machine <select id="pb-slots">
             <option value="off">Off (save gold)</option><option value="single">Single spin</option>
             <option value="x10">x10 multi-spin</option><option value="max">All-in (Máximo)</option></select></label>
+          <label class="row">Ditto copy <select id="pb-ditto">
+            <option value="smart">Smart (Plan &gt; Prio &gt; Rarity)</option><option value="plan">Build Plan First</option>
+            <option value="rarity">Highest Rarity</option><option value="damage">Damage / Crit / Spd</option>
+            <option value="econ">Gold / XP / Luck</option><option value="survival">HP / Armor / Sustain</option>
+            <option value="manual">Manual (let me pick)</option></select></label>
+          <label class="row">Fossil choice <select id="pb-fossil">
+            <option value="smart">Smart (HP-aware)</option><option value="option1">Always Option #1</option>
+            <option value="option2">Always Option #2</option><option value="skip">Skip (save HP)</option></select></label>
+          <label class="row">Dojo / Porygon / Nest <select id="pb-dojo">
+            <option value="smart">Smart (HP-aware)</option><option value="safe">Safe (avoid risk)</option>
+            <option value="risky">Risky (max reward)</option></select></label>
           <label class="row">Summon boss at <select id="pb-bmin">
             <option value="10">Immediately</option><option value="5">5 min left</option>
             <option value="4">4 min left</option><option value="3">3 min left</option>
@@ -188,12 +214,15 @@
       chips[def.key] = c;
       $('pb-prio').appendChild(c);
     }
-    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode');
+    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo');
     jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
     seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); save(); sync(); }; // Update boss seal count
     bmin.onchange = () => { cfg.bossAtMin = Math.max(1, Math.min(10, Math.round(+bmin.value))); save(); sync(); };   // Update boss summon time
     slotsSel.onchange = () => { cfg.slotsMode = slotsSel.value; save(); sync(); }; // Update slot machine mode
     fmodeSel.onchange = () => { cfg.formMode = fmodeSel.value; save(); sync(); };  // Update Mega / Max Form timing mode
+    dittoSel.onchange = () => { cfg.dittoMode = dittoSel.value; save(); sync(); }; // Update Ditto copy ranking mode
+    fossilSel.onchange = () => { cfg.fossilMode = fossilSel.value; save(); sync(); }; // Update Fossil choice mode
+    dojoSel.onchange = () => { cfg.dojoMode = dojoSel.value; save(); sync(); };    // Update Dojo / Porygon / Nest choice mode
     const ult = $('pb-ult');
     ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // Ult enemy threshold
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
@@ -205,7 +234,7 @@
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
-      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; ult.value = cfg.ultMin;
+      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';
@@ -313,12 +342,108 @@
           const qLen = Array.isArray(cfg.goalQueue) ? cfg.goalQueue.length : 0;
           if (qLen > 0) bits.push(`Queue: ${qLen}`);
           const escH = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-          goalHud.innerHTML = `<div class="gh-t" title="${escH(tgt?.reqText || title)}">🎯 ${escH(title)}</div>`
+          const nextGoalHtml = `<div class="gh-t" title="${escH(tgt?.reqText || title)}">🎯 ${escH(title)}</div>`
             + (bits.length ? `<div class="gh-m">${escH(bits.join(' · '))}</div>` : '')
             + (tags.length ? `<div class="gh-tags">${tags.map((t) => `<span class="gh-tag">${escH(t)}</span>`).join('')}</div>` : '');
+          if (goalHud.__lastHtml !== nextGoalHtml) { goalHud.__lastHtml = nextGoalHtml; goalHud.innerHTML = nextGoalHtml; }
           goalHud.style.display = 'block';
         } else {
           goalHud.style.display = 'none';
+        }
+      }
+      const bGuide = $('pb-build-guide');
+      if (bGuide) {
+        if (inRun && run && run.player) {
+          const sp = String(run.player.species || run.player.name || run.player.id || '');
+          if (state.syncActiveBuildItems && state.lastGuideSpecies !== sp) {
+            state.lastGuideSpecies = sp;
+            try { state.syncActiveBuildItems(sp); } catch {}
+          }
+          const fp = getFusionPlan(run);
+          const bld = state.activeBuildObj;
+          const bldItems = bld ? dedupeBuildItems(bld.items) : [];
+          const escB = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+          const eqMoveKeys = new Set(fp.moves.map((x) => x.key));
+          const planMoves = bldItems.filter((it) => it.kind === 'move').sort((a, b) => (b.forFusion ? 1 : 0) - (a.forFusion ? 1 : 0));
+          const missingMoves = planMoves.filter((it) => !eqMoveKeys.has(it.key));
+          const missingFusionMoves = missingMoves.filter((it) => it.forFusion);
+          const planFusions = bldItems.filter((it) => it.kind === 'fusion');
+          const planGear = bldItems.filter((it) => it.kind === 'item' || it.kind === 'relic' || it.kind === 'vitamin');
+          const emptySlots = Math.max(0, fp.slots - fp.moves.length);
+          const fmtT = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+          // Compute Bill distance & compass direction if visible on map
+          let billHint = '';
+          if (fp.billOnMap && run.player.pos) {
+            const bdx = fp.billOnMap.x - run.player.pos.x, bdz = fp.billOnMap.z - run.player.pos.z;
+            const bd = Math.round(Math.hypot(bdx, bdz));
+            const dirs = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
+            const dirLbl = dirs[Math.round(Math.atan2(bdz, bdx) / (Math.PI / 4) + 8) % 8];
+            billHint = ` · Bill ${bd}m ${dirLbl}`;
+          } else if (fp.billUsedHere) {
+            billHint = ' · Bill used here';
+          } else {
+            billHint = ' · Explore for Bill';
+          }
+          let actCls = 'bg-act';
+          let actMsg = '';
+          if (fp.canFuseNow) {
+            actCls = 'bg-act ready';
+            const pairTxt = fp.ready.slice(0, 2).map((x) => x.name).join(' + ');
+            actMsg = `⚡ Fuse Now: ${pairTxt}${billHint}`;
+          } else if (emptySlots > 0 && missingMoves.length) {
+            const topPicks = (missingFusionMoves.length ? missingFusionMoves : missingMoves).slice(0, 3).map((x) => (x.forFusion ? `★${x.name}` : x.name)).join(', ');
+            actMsg = `➕ Pick Move (${emptySlots} open): ${topPicks}`;
+          } else if (fp.needsLeveling && fp.under8.length) {
+            const needTxt = fp.under8.slice(0, 2).map((x) => `${x.name} (${x.level}/8)`).join(' & ');
+            const urgTxt = cfg.fuseBeforeLeave ? ` · Urgency ${Math.round(fp.urgency * 100)}% (${fmtT(fp.timeLeft)})` : '';
+            actMsg = `🔼 Level for Fusion: ${needTxt}${urgTxt}`;
+          } else if (fp.fused.length) {
+            const dom = state.lastBuild?.dominant || 'mixed';
+            actMsg = `✓ ${fp.fused.length} Fused · Scale ${dom} & planned gear`;
+          } else {
+            actMsg = `Pick moves toward Lv 8 to unlock Bill's Fusion`;
+          }
+          const eqPills = fp.moves.map((x) => {
+            const cls = x.isFused ? 'bg-pill fus' : x.level >= 8 ? 'bg-pill ok' : x.isFusionIng || x.isPlanned ? 'bg-pill plan' : 'bg-pill';
+            const tag = x.isFused ? '⚡' : x.level >= 8 ? '✓' : x.isFusionIng ? '★' : '';
+            return `<span class="${cls}">${tag}${escB(x.name)} Lv${x.level}</span>`;
+          }).join('');
+          const pickNextHtml = missingMoves.length
+            ? `<div class="bg-lbl">Pick Moves for Combos (${planMoves.length - missingMoves.length}/${planMoves.length}):</div><div class="bg-row">${missingMoves.slice(0, 6).map((x) => `<span class="bg-pill ${x.forFusion ? 'plan' : ''}">${x.forFusion ? '★ ' : ''}${escB(x.name)}</span>`).join('')}</div>`
+            : '';
+          const fusionsHtml = planFusions.length
+            ? `<div class="bg-lbl">Target Fusions:</div><div class="bg-row">${planFusions.slice(0, 4).map((x) => `<span class="bg-pill fus">🔮 ${escB(x.name)}</span>`).join('')}</div>`
+            : '';
+          const gearHtml = planGear.length
+            ? `<div class="bg-lbl">Plan Gear (${planGear.length}):</div><div class="bg-row">${planGear.slice(0, 6).map((x) => `<span class="bg-pill">${escB(x.name)}</span>`).join('')}${planGear.length > 6 ? `<span class="bg-pill">+${planGear.length - 6}</span>` : ''}</div>`
+            : '';
+          const urgBar = (cfg.fuseBeforeLeave && fp.urgency > 0)
+            ? `<div class="bg-bar" title="Pre-exit fusion urgency: ${Math.round(fp.urgency * 100)}%"><i style="width:${Math.round(fp.urgency * 100)}%"></i></div>`
+            : '';
+          const open = cfg.buildGuideOpen !== false;
+          bGuide.className = 'bguide' + (open ? '' : ' closed');
+          const ttl = bld ? `🧭 ${escB(bld.partner || sp)} · ${escB(bld.name)}` : `🧭 Live Build & Fusion Guide`;
+          const nextGuideHtml = `<div class="bg-hd" id="pb-bg-tog"><span>${ttl}</span><i>${open ? '▾' : '▸'}</i></div>`
+            + `<div class="bg-body"><div class="${actCls}">${escB(actMsg)}</div>${urgBar}`
+            + (eqPills ? `<div class="bg-lbl">Equipped Moves (${fp.moves.length}/${fp.slots}):</div><div class="bg-row">${eqPills}</div>` : '')
+            + pickNextHtml + fusionsHtml + gearHtml + `</div>`;
+          if (bGuide.__lastHtml !== nextGuideHtml) {
+            bGuide.__lastHtml = nextGuideHtml;
+            bGuide.innerHTML = nextGuideHtml;
+            const bgTog = bGuide.querySelector('#pb-bg-tog');
+            if (bgTog) bgTog.onclick = () => {
+              cfg.buildGuideOpen = !(cfg.buildGuideOpen !== false);
+              save();
+              bGuide.classList.toggle('closed', !cfg.buildGuideOpen);
+              const ic = bgTog.querySelector('i');
+              if (ic) ic.textContent = cfg.buildGuideOpen ? '▾' : '▸';
+              bGuide.__lastHtml = '';
+            };
+          }
+          bGuide.style.display = 'block';
+        } else {
+          state.lastGuideSpecies = '';
+          bGuide.style.display = 'none';
         }
       }
       $('pb-tg').textContent = inRun && state.allowed && state.target ? 'Target: ' + cn(state.target) : '';

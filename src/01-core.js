@@ -64,6 +64,11 @@
     bossAt3: true,        // Auto-summon stage boss when remaining time reaches bossAtMin
     bossAtMin: 4,         // Minutes remaining in zone when boss summoning begins (10 = immediately, 4 = default)
     bossSeals: 3,         // Number of Challenge Seals to awaken boss with (0, 1, 2, or 3)
+    fuseBeforeLeave: true, // Make sure to fuse moves before leaving zone (linear urgency as timer nears 0; explores for Bill; never overrides Boss/Catch)
+    dittoMode: 'smart',   // Ditto copy priority: smart | plan | rarity | damage | econ | survival | manual
+    fossilMode: 'smart',  // Fossil (Aerodactyl) choice: smart | option1 | option2 | skip
+    dojoMode: 'smart',    // Dojo / Porygon / Nest choice: smart | safe | risky
+    buildGuideOpen: true, // Live Build-Guided View inside #pb-bot showing best next moves & fusion combos
     portal: true,         // Enter portal once available
     stayAtPortal: false,  // Stay in the map as long as possible: camp at portal after clearing until HP <= portalLeaveHp%
     portalLeaveHp: 40,    // HP % threshold to stop camping and immediately enter the portal

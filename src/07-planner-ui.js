@@ -1817,6 +1817,115 @@
       ensureOnScreen('lab', alive, startLabScan, failLab);
     };
 
+    // Select a specific unlocked Pokémon inside The League using the exact same navigation as League Scan (ensureOnScreen('league')),
+    // then click Confirm/Select if present and return to Main Menu (unless already on Classic pre-match Start screen).
+    const selectPokemonInLeague = (monName, onDone = null) => {
+      const wantName = String(monName || '').trim();
+      const wantKey = normId(wantName);
+      if (!wantKey || /any.*partner/i.test(wantName)) { if (typeof onDone === 'function') onDone(false); return; }
+      if (scanning) { if (typeof onDone === 'function') onDone(false); return; }
+      const myId = ++scanRunId;
+      scanning = 'pick_mon';
+      scanStage = `Select: ${wantName}`;
+      render();
+      const alive = () => scanning === 'pick_mon' && myId === scanRunId && el.style.display !== 'none';
+      const finish = (ok, msg = '', needMain = true) => {
+        if (myId === scanRunId) { scanning = null; scanStage = ''; }
+        render();
+        if (msg) log(msg);
+        const onClassicReady = !!document.querySelector('button.btn.big.red, .rg-tier');
+        if (needMain && !onClassicReady) {
+          navigateToMainMenu(() => el.style.display !== 'none', () => { if (typeof onDone === 'function') onDone(ok); });
+        } else {
+          if (typeof onDone === 'function') onDone(ok);
+        }
+      };
+      const NOISE_SEL = 'button, .badge, [class*="badge" i], [class*="rarity" i], [class*="tier" i], [class*="fav" i], [class*="star" i], [class*="heart" i], [class*="lock" i], [class*="shiny" i], [class*="tag" i], [class*="chip" i]';
+      const BADGE_SKIP = /^(?:common|uncommon|rare|epic|legendary|mythic|starter|favorite|favourited|favorited|fav|locked|unlocked|new|ready|shiny|owned|all|in\s+my\s+league)$/i;
+      const cardMatchKey = (card) => {
+        const keys = [];
+        const pushK = (raw) => {
+          const t = String(raw || '').replace(/^#?\d+\s*/, '').replace(/[🔒✨★☆⭐♥❤✓✔]/g, '').trim();
+          if (!t || BADGE_SKIP.test(t) || /^\?+$/.test(t)) return;
+          const k = normId(t);
+          if (k && k.length >= 2 && !keys.includes(k)) keys.push(k);
+        };
+        try {
+          const nameNodes = [...card.querySelectorAll('[class*="name" i], h1, h2, h3, h4, figcaption, [class*="label" i]')]
+            .filter((n) => !n.matches(NOISE_SEL) && !n.closest(NOISE_SEL));
+          const leaves = nameNodes.filter((n) => !nameNodes.some((o) => o !== n && n.contains(o)));
+          for (const n of (leaves.length ? leaves : nameNodes)) pushK(n.innerText || n.textContent || '');
+        } catch {}
+        pushK(card.dataset?.name);
+        pushK(card.dataset?.species);
+        pushK(card.dataset?.id);
+        const img = card.querySelector('img');
+        if (img) {
+          pushK(img.alt);
+          const src = img.getAttribute('src') || img.src || '';
+          const stem = (src.split('/').pop() || '').split('?')[0].replace(/\.[a-z0-9]+$/i, '')
+            .replace(/^(?:poke|mon|sprite|icon|char|thumb|shiny|normal|front|portrait)[_-]+/i, '')
+            .replace(/[_-]+(?:sprite|icon|thumb|shiny|normal|front|portrait|small|mini)$/i, '');
+          if (stem && !/^\d+$/.test(stem)) pushK(stem);
+        }
+        (card.innerText || '').split(/\n/).forEach(pushK);
+        return keys;
+      };
+      const findMatchingCard = () => {
+        const cards = findLeagueCardsDOM().filter((c) => !isLeagueCardElLocked(c));
+        const exact = cards.find((c) => cardMatchKey(c).includes(wantKey));
+        if (exact) return exact;
+        return cards.find((c) => cardMatchKey(c).some((k) => k.length >= 3 && (k.includes(wantKey) || wantKey.includes(k)))) || null;
+      };
+      const clickConfirmOrDone = () => {
+        if (!alive()) return;
+        const btns = [...document.querySelectorAll('button, [role="button"]')].filter((b) => isVisMenuBtn(b));
+        const goBtn = document.querySelector('button.ls-go');
+        const confirmBtn = (goBtn && isVisMenuBtn(goBtn)) ? goBtn : btns.find((b) => {
+          const t = (b.innerText || '').replace(/\s+/g, ' ').trim();
+          if (!t || t.length > 40 || /locked|look\s+for\s+it|back|close|cancel|reset|random|filter|all|shiny|wardrobe|in\s+my\s+league/i.test(t)) return false;
+          return /^(?:select|choose|use|equip|pick|confirm|ready|play(?:\s+with|\s+as)?|set\s+(?:active|partner|starter)|elegir|seleccionar|选择|确认|出战)\b/i.test(t);
+        });
+        if (confirmBtn) {
+          try { confirmBtn.click(); } catch {}
+          setTimeout(() => finish(true, `Auto-Run: selected ${wantName} in League`), 450);
+        } else {
+          finish(true, `Auto-Run: selected ${wantName} in League`);
+        }
+      };
+      const tryPickInLeague = (usedSearch = false) => {
+        if (!alive()) return;
+        const match = findMatchingCard();
+        if (match) {
+          try { match.scrollIntoView({ block: 'center' }); } catch {}
+          setTimeout(() => {
+            if (!alive()) return;
+            try { match.click(); } catch {}
+            setTimeout(clickConfirmOrDone, 320);
+          }, 120);
+          return;
+        }
+        if (!usedSearch) {
+          const searchInp = [...document.querySelectorAll('input[type="text"], input[type="search"], input:not([type])')]
+            .find((i) => i.offsetParent && !i.closest('#pb-bot, #pb-league') && /search|name|buscar|搜索/i.test(`${i.placeholder || ''} ${i.getAttribute('aria-label') || ''}`));
+          if (searchInp) {
+            try {
+              const nativeSet = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+              if (nativeSet) nativeSet.call(searchInp, wantName);
+              else searchInp.value = wantName;
+              searchInp.dispatchEvent(new Event('input', { bubbles: true }));
+              searchInp.dispatchEvent(new Event('change', { bubbles: true }));
+            } catch {}
+            setTimeout(() => tryPickInLeague(true), 350);
+            return;
+          }
+        }
+        finish(false, `Auto-Run: could not find unlocked "${wantName}" in League — using current starter`);
+      };
+      ensureOnScreen('league', alive, () => setTimeout(() => tryPickInLeague(false), 260), () => finish(false, `Auto-Run: could not open League to pick ${wantName}`, false));
+    };
+    state.selectPokemonInLeague = selectPokemonInLeague;
+
     // Mark a Pokémon as "Wanted Pokémon" in The League ("Look for it" button) so its line spawns sooner on its habitat maps
     const markPokemonWanted = (monName, monKey = '', onDone = null, returnToMenu = false) => {
       const wantName = String(monName || '').trim();
@@ -1924,7 +2033,7 @@
     state.buyNextLab = buyNextLab;
     state.refreshPlannerCache = () => {
       harvestSaveAndBundle(cache); harvestAchSaveAndBundle(cache);
-      harvestLeagueDOM(cache); harvestAchDOM(cache); harvestLabDOM(cache);
+      harvestAchDOM(cache); harvestLabDOM(cache);
       syncBuildsWithProgress(cache);
       saveLeagueCache(cache);
     };
@@ -2022,10 +2131,10 @@
       }
     };
 
-    // Sync active scanned Build Plan item/move/vitamin/relic names to state.activeBuildItemNames for Smart Shop & Relic scoring
+    // Sync active scanned Build Plan (moves, fusion ingredients, fusions, vitamins, items, relics) to state for Smart Shop, Fusion, & Live Build Guide
     const syncActiveBuildItems = (partnerHint = '') => {
       const allB = Object.values(cache.builds || {});
-      const pk = normId(partnerHint || state.autoPlanTarget?.partner || cfg.leagueTarget?.partner || state.run?.player?.species || '');
+      const pk = normId(partnerHint || state.run?.player?.species || state.autoPlanTarget?.partner || cfg.leagueTarget?.partner || '');
       let bld = null;
       if (cfg.targetBuildPlan && cache.builds?.[cfg.targetBuildPlan]) {
         const tb = cache.builds[cfg.targetBuildPlan];
@@ -2037,17 +2146,32 @@
           || null;
       }
       if (!bld) bld = resolveTargetBuild(cache).build || null;
-      const set = new Set();
+      const itemSet = new Set();
+      const moveSet = new Set();
+      const fusionMoveSet = new Set();
+      const fusionSet = new Set();
       if (bld) {
         for (const it of dedupeBuildItems(bld.items)) {
-          if (it.key && it.key.length >= 3) set.add(it.key);
-          const nmK = normId(it.name || '');
-          if (nmK && nmK.length >= 3) set.add(nmK);
+          const keys = [it.key, normId(it.name || '')].filter((k) => k && k.length >= 3);
+          for (const k of keys) {
+            itemSet.add(k);
+            if (it.kind === 'move') {
+              moveSet.add(k);
+              if (it.forFusion) fusionMoveSet.add(k);
+            } else if (it.kind === 'fusion') {
+              fusionSet.add(k);
+            }
+          }
         }
       }
-      state.activeBuildItemNames = set;
+      state.activeBuildItemNames = itemSet;
+      state.activeBuildMoveNames = moveSet;
+      state.activeBuildFusionMoveNames = fusionMoveSet;
+      state.activeBuildFusionNames = fusionSet;
+      state.activeBuildObj = bld;
       return bld;
     };
+    state.syncActiveBuildItems = syncActiveBuildItems;
     const pickBuildPlanNameFor = (partnerName) => {
       const pk = normId(partnerName || '');
       if (!pk) return '';
@@ -2061,7 +2185,6 @@
     const recomputeAutoPlan = () => {
       harvestSaveAndBundle(cache);
       harvestAchSaveAndBundle(cache);
-      harvestLeagueDOM(cache);
       harvestAchDOM(cache);
       saveLeagueCache(cache);
       const ld = analyzeLeague(cache);
@@ -2190,10 +2313,11 @@
       state.postRunPhase = null;
       state.preRunWantedPending = null;
       state.preRunWantedBusy = false;
+      state.preRunPickBusy = false;
       stuckTracker.sig = '';
       stuckTracker.streak = 0;
       stuckTracker.skippedSigs.clear();
-      if (scanning === 'all') { scanning = null; state.scanningAll = false; scanStage = ''; scanRunId++; }
+      if (scanning === 'all' || scanning === 'pick_mon' || scanning === 'wanted') { scanning = null; state.scanningAll = false; scanStage = ''; scanRunId++; }
       if (state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; }
       applyLeagueTune(null, syncBot);
       save(); if (typeof syncBot === 'function') syncBot();
@@ -3447,7 +3571,7 @@
                   : `Loaded: ${data.allMons.length} Mons · ${achTotalCnt} Ach · ${allBuilds.length} Plans · ${allLab.length} Lab`;
     };
 
-    // Instant auto-scan whenever Achievements, The League, or Lab opens (debounced MutationObserver, menu-only; Builds are manual-scan only)
+    // Instant auto-scan whenever Achievements or Lab opens (debounced MutationObserver, menu-only; League & Builds are manual-scan only to prevent false positives)
     let mutTimer = null, lastAchToast = 0;
     const obs = new MutationObserver(() => {
       if (scanning || el.style.display === 'none') return;
@@ -3457,9 +3581,8 @@
         if (scanning || el.style.display === 'none') return;
         try {
           const ah = harvestAchDOM(cache);
-          const lh = harvestLeagueDOM(cache);
           const uh = harvestLabDOM(cache);
-          if (ah || lh || uh) {
+          if (ah || uh) {
             saveLeagueCache(cache);
             render();
             const tNow = performance.now();
@@ -3467,7 +3590,6 @@
               lastAchToast = tNow;
               if (ah) log(`Auto-scanned ${ah} achievement(s)`);
               else if (uh) log(`Auto-scanned ${uh} Lab upgrade(s)`);
-              else if (lh) log(`Auto-scanned ${lh} League entry(s)`);
             }
           }
         } catch {}
@@ -3492,7 +3614,6 @@
       cache = loadLeagueCache();
       harvestSaveAndBundle(cache);
       harvestAchSaveAndBundle(cache);
-      harvestLeagueDOM(cache);
       harvestAchDOM(cache);
       harvestLabDOM(cache);
       saveLeagueCache(cache);
@@ -3642,7 +3763,7 @@
       passiveTick: () => {
         if (scanning) return;
         const h1 = harvestSaveAndBundle(cache) + harvestAchSaveAndBundle(cache);
-        const h2 = harvestLeagueDOM(cache) + harvestAchDOM(cache) + harvestLabDOM(cache);
+        const h2 = harvestAchDOM(cache) + harvestLabDOM(cache);
         if (h1 || h2) {
           saveLeagueCache(cache);
           if (cfg.goalMode === 'stardust' && cfg.leagueTarget?.achKey) {

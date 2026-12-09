@@ -30,6 +30,62 @@
     const mv = run.player?.moves || [];
     return mv.filter((m) => m && !m.def?.fusion && !m.link && !(m.parents?.length) && !['random', 'weather', 'fusion'].includes(m.def?.arch) && (m.level || 0) >= 8).length >= 2;
   }
+  // Comprehensive fusion & linear pre-exit urgency analyzer (used by combat/exploration, level-up card scoring, and Live Build Guide)
+  function getFusionPlan(run) {
+    const empty = { slots: 5, moves: [], standalone: [], ready: [], under8: [], fused: [], maxAttacks: false, canFuseNow: false, needsLeveling: false, billOnMap: null, billUsedHere: false, urgency: 0, timeLeft: 600, topPairSlots: new Set() };
+    const pl = run?.player;
+    if (!pl) return empty;
+    const slots = pl.moveSlots ?? pl.moves?.length ?? 5;
+    const rawMoves = pl.moves || [];
+    const moves = [];
+    const standalone = [];
+    const ready = [];
+    const under8 = [];
+    const fused = [];
+    const planMoveKeys = state.activeBuildMoveNames || null;
+    const planFusionIngKeys = state.activeBuildFusionMoveNames || null;
+    rawMoves.forEach((m, slot) => {
+      if (!m) return;
+      const name = String(m.def?.name || m.def?.id || 'Move');
+      const key = name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const lvl = m.level || 1;
+      const isFused = !!(m.def?.fusion || m.link || m.parents?.length || m.def?.arch === 'fusion');
+      const isStandalone = !isFused && !['random', 'weather', 'fusion'].includes(m.def?.arch);
+      const isPlanned = !!(planMoveKeys && planMoveKeys.has(key));
+      const isFusionIng = !!(planFusionIngKeys && planFusionIngKeys.has(key));
+      const entry = { m, slot, name, key, level: lvl, isFused, isStandalone, isPlanned, isFusionIng };
+      moves.push(entry);
+      if (isFused) fused.push(entry);
+      else if (isStandalone) {
+        standalone.push(entry);
+        if (lvl >= 8) ready.push(entry);
+        else under8.push(entry);
+      }
+    });
+    // Rank under-8 standalone moves closest to Lv 8 (prioritizing planned fusion ingredients!)
+    under8.sort((a, b) => (b.isFusionIng - a.isFusionIng) || (b.level - a.level) || (b.isPlanned - a.isPlanned));
+    const topPairSlots = new Set();
+    const needSlots = Math.max(0, 2 - ready.length);
+    for (const u of under8.slice(0, Math.max(2, needSlots))) topPairSlots.add(u.slot);
+    const maxAttacks = moves.length >= slots;
+    const iaList = run.interactables?.list || [];
+    const billOnMap = iaList.find((o) => o.kind === 'bill' && !o.used && !((state.visited.get(o) || 0) && performance.now() - state.visited.get(o) < 60000)) || null;
+    const anyUsedBill = iaList.some((o) => o.kind === 'bill' && o.used);
+    const billUsedHere = state.billUsedStage === run.stage || (anyUsedBill && !iaList.some((o) => o.kind === 'bill' && !o.used));
+    const billSkipped = !!(state.billSkipSig && state.billSkipSig === moveSig(run));
+    const canFuseNow = ready.length >= 2 && !billSkipped && !billUsedHere;
+    const needsLeveling = standalone.length >= 2 && ready.length < 2 && !billSkipped && !billUsedHere;
+    const timedZone = !isEndless(run) && !run.tower && !run.expedition;
+    const timeLeft = timedZone ? Math.max(0, 600 - (run.stageTime || 0)) : 600;
+    const linear = timedZone ? Math.max(0, Math.min(1, (run.stageTime || 0) / 600)) : 0;
+    let urgency = 0;
+    if (cfg.fuseBeforeLeave && cfg.useNpc && timedZone && (canFuseNow || needsLeveling)) {
+      urgency = run.stageCleared ? Math.max(linear, canFuseNow ? 1.0 : 0.85) : linear;
+      // When all attack slots are full and ready to fuse, elevate urgency floor so we seek Bill promptly
+      if (maxAttacks && canFuseNow) urgency = Math.max(urgency, 0.75);
+    }
+    return { slots, moves, standalone, ready, under8, fused, maxAttacks, canFuseNow, needsLeveling, billOnMap, billUsedHere, urgency, timeLeft, topPairSlots };
+  }
   const isPurple = (o) => o && ((o.kind === 'altar' && (o.data?.tier === 2 || o.data?.tier === 3)) || o.kind === 'greed'); // Purple (Epic/Gengar) and Golden altars
   const purpleOk = (run) => !!cfg.usePurpleAltars && !isFinal(run); // Golden & purple altars: controlled by usePurpleAltars toggle
   function objectWeight(run, o) {                // Weight for map interactables (0 = ignore)
@@ -67,7 +123,11 @@
       case 'ditto': return cfg.useNpc && run.player.items?.size ? 14 : 0;       // Ditto: duplicate an item (only if holding items)
       case 'meowth': return cfg.useNpc && cfg.goalMode !== 'gold' ? 14 : 0;     // Meowth shop: buy affordable items (skipped in Gold Hoarder mode)
       case 'dojo': return cfg.useNpc && (run.player.level || 0) >= 30 ? 15 : 0; // Dojo challenge: lv 30+ only
-      case 'bill': return cfg.useNpc && fuseReady(run) ? 25 : 0;                // Bill's Fusion Machine: only when 2 moves are lv 8+
+      case 'bill': {
+        if (!cfg.useNpc || !fuseReady(run)) return 0;
+        const fp = getFusionPlan(run);
+        return 25 + (cfg.fuseBeforeLeave ? Math.round(fp.urgency * 45) + (fp.maxAttacks ? 30 : 0) : 0);
+      }
       case 'porygon': case 'nest': return cfg.useNpc ? 14 : 0;                  // Porygon, Nest: pick best option
       case 'slots': return cfg.useNpc && cfg.slotsMode !== 'off' && cfg.goalMode !== 'gold' ? 6 : 0; // Slot machine: controlled by slotsMode
       case 'fossil': return cfg.useNpc && hp > 0.6 ? 15 : 0;                    // Fossil (Aerodactyl): pick 2nd option; costs max HP so require high HP
@@ -256,10 +316,17 @@
       return len > 1e-3 ? [dx / len, dz / len] : null;
     }
 
-    // Priority 2: Summon boss at 3 min left / enter portal after boss -> skip ult dive and altars
-    const billObj = cfg.useNpc && (run.stageTime || 0) < 560 && fuseReady(run) ?
+    // Priority 2: Summon boss at bossAtMin / fuse moves before leaving / enter portal after boss -> skip ult dive and altars
+    const fp = getFusionPlan(run);
+    const billMaxTime = cfg.fuseBeforeLeave ? 588 : 560;
+    const billObj = cfg.useNpc && (run.stageTime || 0) < billMaxTime && fp.canFuseNow ?
       (run.interactables?.list || []).find((o) => o.kind === 'bill' && objectWeight(run, o) > 0) : null; // Moves ready to fuse and Bill's Machine is on the map
-    const urgent = !!billObj || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned) || state.portalCamp || state.portalEscape ||
+    // Track visited map sectors per stage so we can explore for Bill's Fusion Machine when ready to fuse (especially at max attacks)
+    if (state.exploredStage !== run.stage) { state.exploredStage = run.stage; state.exploredCells = new Set(); }
+    const cellSz = 26;
+    if (state.exploredCells) state.exploredCells.add(`${Math.floor(p.x / cellSz)},${Math.floor(p.z / cellSz)}`);
+    const wantExploreForBill = !!(cfg.fuseBeforeLeave && fp.canFuseNow && !billObj && !fp.billUsedHere && (run.stageTime || 0) < 575 && (fp.maxAttacks || fp.urgency >= 0.45));
+    const urgent = !!billObj || (wantExploreForBill && (fp.maxAttacks || fp.urgency >= 0.65)) || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned) || state.portalCamp || state.portalEscape ||
       (cfg.portal && !cfg.stayAtPortal && run.stageCleared && state.clearedAt && performance.now() - state.clearedAt > 15000);
 
     // ---- Priority 3: Ultimate dive: when Ult is ready and HP is healthy -> dive into densest cluster (fired in frame()), then retreat ----
@@ -361,11 +428,15 @@
             state.portalCamp = false;
           }
         } else {
-          // Normal exit: open nearby free Poké Balls within 45m before entering portal (game prompts otherwise); ignore after 570s to exit before 600s
-          const free = (ia?.list || []).filter((o) => !o.used && (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) && Math.hypot(o.x - p.x, o.z - p.z) < 45)
-            .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
-          const o = free && (run.stageTime || 0) < 570 ? free : nearestObj(['portal']);
-          if (o) forced = { x: o.x, z: o.z, label: o.kind };
+          // Normal exit: if fuseBeforeLeave is active and moves are ready to fuse (and HP is safe), fuse at Bill BEFORE entering portal!
+          const delayForFuse = !!(cfg.fuseBeforeLeave && fp.canFuseNow && (billObj || wantExploreForBill) && hp * 100 > (cfg.portalLeaveHp || 35) && (run.stageTime || 0) < 585);
+          if (!delayForFuse) {
+            // Open nearby free Poké Balls within 45m before entering portal (game prompts otherwise); ignore after 570s to exit before 600s
+            const free = (ia?.list || []).filter((o) => !o.used && (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) && Math.hypot(o.x - p.x, o.z - p.z) < 45)
+              .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+            const o = free && (run.stageTime || 0) < 570 ? free : nearestObj(['portal']);
+            if (o) forced = { x: o.x, z: o.z, label: o.kind };
+          }
         }
       }
     } else state.clearedAt = 0;
@@ -405,8 +476,30 @@
     if (bossIdx >= 0 && en.alive[bossIdx]) {
       forced = { x: en.x[bossIdx], z: en.z[bossIdx], label: 'Fight Boss (Stage Progress)', keep: 11 };
     }
-    // Priority 2: Fuse moves at Bill's Machine. 2026-12-04: yield during boss summon window and while boss is alive.
-    if (billObj && bossIdx < 0 && !(cfg.bossAt3 && bossTime(run) && !run.bossSpawned)) forced = { x: billObj.x, z: billObj.z, label: 'bill' };
+    // Priority 2: Fuse moves at Bill's Machine (or explore map to find Bill when ready at max attacks / urgent).
+    // Strictly yields to active Bosses, Boss Summon window, and Catching Pokémon!
+    const bossWindowNow = !!(cfg.bossAt3 && bossTime(run) && !run.bossSpawned);
+    if (billObj && bossIdx < 0 && !bossWindowNow) {
+      forced = { x: billObj.x, z: billObj.z, label: `bill (fuse ${Math.round(fp.urgency * 100)}%)` };
+    } else if (wantExploreForBill && bossIdx < 0 && !bossWindowNow && !capturing) {
+      const limExp = run.terrain?.walkLim || 90;
+      const span = Math.min(limExp * 0.72, 110);
+      let exBest = null, exDist = Infinity;
+      for (let gx0 = -2; gx0 <= 2; gx0++) {
+        for (let gz0 = -2; gz0 <= 2; gz0++) {
+          const cx0 = (gx0 / 2) * span, cz0 = (gz0 / 2) * span;
+          if (state.exploredCells?.has(`${Math.floor(cx0 / cellSz)},${Math.floor(cz0 / cellSz)}`)) continue;
+          const d0 = Math.hypot(cx0 - p.x, cz0 - p.z);
+          if (d0 > 12 && d0 < exDist) { exDist = d0; exBest = { x: cx0, z: cz0 }; }
+        }
+      }
+      if (!exBest && state.exploredCells) state.exploredCells.clear();
+      if (exBest && (fp.maxAttacks || fp.urgency >= 0.65 || run.stageCleared)) {
+        forced = { x: exBest.x, z: exBest.z, label: `Explore for Bill (${Math.round(fp.urgency * 100)}%)` };
+      } else if (exBest) {
+        consider(exBest.x, exBest.z, 12 + fp.urgency * 40 + (fp.maxAttacks ? 28 : 0), 'Explore for Bill', false, 0, 0.3, Infinity);
+      }
+    }
     if (capturing) {                             // Catching Pokémon: overrides all other targets
       if (capIdx >= 0) forced = { x: en.x[capIdx], z: en.z[capIdx], label: 'Catch Pokémon: throw Poké Ball', keep: 0 };
       else if (amigoPos) forced = { x: amigoPos.x, z: amigoPos.z, label: 'Catch Alpha: throw Friend Ball', keep: 0 };
@@ -421,8 +514,9 @@
     } else {
       if (cfg.getMons && capIdx >= 0) consider(en.x[capIdx], en.z[capIdx], 10, 'Catch Pokémon'); // Weakened Pokémon: top priority to throw ball
       if (!lowHp) for (const [i, w, label, keep] of hunts) consider(en.x[i], en.z[i], w, label, false, keep); // Priority hunts (skip at low HP)
-      // Combat leveling: XP mainly comes from kills; approach and orbit nearby enemies when healthy
-      if (cfg.fight && !lowHp && nearD < 30) consider(p.x + nx, p.z + nz, cfg.fightW, 'Fight enemies', false, hurt ? cfg.fightDist + 3 : cfg.fightDist); // nx/nz points to nearest enemy
+      // Combat leveling: XP mainly comes from kills; approach and orbit nearby enemies when healthy (boosted linearly when urgent to level moves for fusion)
+      const fuseXpMul = (fp.needsLeveling && fp.urgency > 0.1) ? (1 + fp.urgency * 1.1) : 1;
+      if (cfg.fight && !lowHp && nearD < 30) consider(p.x + nx, p.z + nz, cfg.fightW * fuseXpMul, 'Fight enemies', false, hurt ? cfg.fightDist + 3 : cfg.fightDist); // nx/nz points to nearest enemy
       const iaW = new Map();                     // Precompute all desired interactables and their weights
       if (ia?.list) for (const o of ia.list) { const w = objectWeight(run, o); if (w) iaW.set(o, w); }
       const iaPts = [...iaW.keys()];
@@ -442,7 +536,7 @@
         let w = PICKUP_W[kind] ?? 2;
         if (kind === 'heal') w = lowHp ? 9 : cfg.goalMode === 'heal' && hp < 0.96 ? 11 : state.wantHeal && hp < 0.65 ? 8 : hurt ? 7 : hp < 0.8 ? 3 : 0.5; // Heal: boosted in Heal goal or low HP
         if (kind === 'coin' && cfg.goalMode === 'gold') w = 14;                  // Gold Hoarder goal: prioritize coins strongly
-        if (kind === 'xp') w = cfg.xpW;          // XP orb weight
+        if (kind === 'xp') w = cfg.xpW * ((fp.needsLeveling && fp.urgency > 0.1) ? (1 + fp.urgency * 0.9) : 1); // XP orb weight (boosted when pushing Lv 8 fusion)
         consider(pk.x[i], pk.z[i], w, kind, false, 0, (kind === 'xp' || kind === 'coin') && !hurt ? 0.2 : 0.5); // Slight crowd penalty for XP/coins when healthy; avoid crowds when hurt
       }
       if (lowHp && best && best.label !== 'heal' && best.label !== 'berry' && danger > 0.15) best = null; // Only seek heals if low HP and in danger
@@ -514,6 +608,9 @@
         state.run = run;                         // Track current run (for auto-restart and panel)
         state.billSkipSig = null;                // Reset per-run transient state so nothing leaks from previous run
         state.billModal = null;
+        state.billUsedStage = -1;
+        state.exploredStage = -1;
+        state.exploredCells = new Set();
         state.altar = null;
         state.wantRift = null;
         state.escapeFrom = null;
