@@ -35,6 +35,14 @@
         #pb-bot .live-stats{display:none;margin:4px 10px 4px;padding:4px 6px;border-radius:6px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);font-size:10.5px;color:#cfd5ec;grid-template-columns:repeat(3,1fr);gap:2px 6px;text-align:center}
         #pb-bot .live-stats span{color:#8f96b0;display:block;font-size:9.5px}
         #pb-bot .live-stats b{color:#fff;font-weight:600}
+        #pb-bot .live-stats .ls-exp{grid-column:1 / -1;margin-top:3px;padding-top:3px;border-top:1px solid rgba(255,255,255,.07);text-align:left}
+        #pb-bot .live-stats .ls-exp-top{display:flex;align-items:center;justify-content:space-between;font-size:9.5px}
+        #pb-bot .live-stats .ls-exp-top span{display:inline}
+        #pb-bot .live-stats .ls-exp-top b{font-size:10px;color:#9ed4ff}
+        #pb-bot .live-stats .ls-exp.full .ls-exp-top b{color:#8ff0a4}
+        #pb-bot .live-stats .ls-ebar{height:3px;border-radius:2px;background:rgba(255,255,255,.1);margin-top:2px;overflow:hidden}
+        #pb-bot .live-stats .ls-ebar i{display:block;height:100%;background:linear-gradient(90deg,#4ea1ff,#7ce38b);transition:width .25s ease}
+        #pb-bot .live-stats .ls-exp.full .ls-ebar i{background:#46d369}
         #pb-bot.live-off .live-wrap{display:none}
         #pb-bot .st{margin:8px 10px 2px;padding:4px 8px;border-radius:6px;font-weight:600;text-align:center}
         #pb-bot .on{background:#1d5e36;color:#c9f7d8}#pb-bot .off{background:#6b2525;color:#ffd6d6}
@@ -758,16 +766,23 @@
       $('pb-tg').textContent = inRun && state.allowed && state.target ? 'Target: ' + cn(state.target) : '';
       const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
       const left = run && !isEndless(run) && !run.tower && !run.expedition ? fmt(Math.max(0, 600 - (run.stageTime || 0))) : '-';
+      const expTotal = state.exploredTotal || 25;
+      const expSeen = inRun && run && state.exploredStage === run.stage ? (state.exploredSeen?.size ?? state.exploredCells?.size ?? 0) : 0;
+      const expPct = inRun && run ? Math.min(100, Math.round((expSeen / expTotal) * 100)) : null;
       const liveStatsEl = $('pb-live-stats');
       if (liveStatsEl) {
         if (inRun && run) {
           const hpPct = run.player?.maxHp ? `${Math.round((run.player.hp / run.player.maxHp) * 100)}%` : '-';
+          const expFull = expPct >= 100;
           const lsHtml = `<div><span>Stage / Lv</span><b>S${run.stage || 1} · ${run.player?.level ?? '-'}</b></div>`
             + `<div><span>Zone Left</span><b>${left}</b></div>`
             + `<div><span>HP</span><b>${hpPct}</b></div>`
             + `<div><span>Time</span><b>${fmt(run.time || 0)}</b></div>`
             + `<div><span>Gold</span><b>${Math.floor(run.gold || 0)}</b></div>`
-            + `<div><span>Kills</span><b>${run.stats?.kills ?? 0}</b></div>`;
+            + `<div><span>Kills</span><b>${run.stats?.kills ?? 0}</b></div>`
+            + `<div class="ls-exp${expFull ? ' full' : ''}" title="Visited ${expSeen} of ${expTotal} map sectors in Stage ${run.stage || 1}">`
+            + `<div class="ls-exp-top"><span>🗺️ Map Explored</span><b>${expPct}% (${expSeen}/${expTotal})</b></div>`
+            + `<div class="ls-ebar"><i style="width:${expPct}%"></i></div></div>`;
           if (liveStatsEl.__lastHtml !== lsHtml) { liveStatsEl.__lastHtml = lsHtml; liveStatsEl.innerHTML = lsHtml; }
           liveStatsEl.style.display = 'grid';
         } else {
@@ -777,6 +792,7 @@
       const cell = (k, v) => `<div><span>${k}</span><b>${v}</b></div>`;
       $('pb-stats').innerHTML =
         cell('Run Time', run ? fmt(run.time || 0) : '-') + cell('Zone Left', left) +
+        cell('Map Explored', expPct != null ? `${expPct}%` : '-') +
         cell('Level', run?.player?.level ?? '-') + cell('Gold', run ? Math.floor(run.gold || 0) : '-') +
         cell('Kills', run?.stats?.kills ?? '-') + cell('Runs Done', state.runsDone) + cell('Total Kills', state.totalKills);
       $('pb-log').textContent = state.log.join('\n');

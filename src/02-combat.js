@@ -168,10 +168,35 @@
     }
     return best || [-p.x / cl, -p.z / cl];
   }
+  function updateExplored(run, p) {              // Track visited 5x5 map sectors per stage (always live for HUD & exploration)
+    if (state.exploredStage !== run.stage) {
+      state.exploredStage = run.stage;
+      state.exploredCells = new Set();
+      state.exploredSeen = new Set();
+      state.exploredAllStage = -1;
+    }
+    const limExp = run.terrain?.walkLim || 90;
+    const expSpan = Math.min(limExp * 0.76, 115);
+    state.exploredTotal = 25;
+    if (!state.exploredCells) state.exploredCells = new Set();
+    if (!state.exploredSeen) state.exploredSeen = new Set();
+    for (let gx0 = -2; gx0 <= 2; gx0++) {
+      for (let gz0 = -2; gz0 <= 2; gz0++) {
+        const cx0 = (gx0 / 2) * expSpan, cz0 = (gz0 / 2) * expSpan;
+        if (Math.hypot(cx0 - p.x, cz0 - p.z) <= 22) {
+          const key = `${gx0},${gz0}`;
+          state.exploredCells.add(key);
+          state.exploredSeen.add(key);
+        }
+      }
+    }
+    return expSpan;
+  }
   function steer(run, info, input) {             // Compute desired movement unit vector [x, z] in world space, or null to stand still
     const p = run.player?.pos;                   // Player position (ground is the x-z plane)
     const en = run.enemies;                      // Enemy pool: parallel typed arrays (x[i], z[i], alive[i]...)
     if (!p || !en) return null;                  // Wait until loaded
+    const expSpan = updateExplored(run, p);
     const cap = run.capture;                     // Capture flow: fight/roaming (weaken first) -> weakened (ready to throw ball)
     const capIdx = cap?.state === 'weakened' ? cap.index : -1;                       // Already weakened, ready to throw ball
     let capFight = cap && (cap.state === 'fight' || cap.state === 'roaming') ? cap.index : -1; // Needs to be weakened first
@@ -332,19 +357,8 @@
       ? Math.max(0, Math.min(1, (run.stageTime || 0) / Math.max(60, bossStartSec())))
       : (run.stageCleared && portalObj ? Math.max(0.45, Math.min(1, ((run.stageTime || 0) - 360) / 195)) : 0);
 
-    // Track visited 5x5 map sectors per stage (shared by "Explore whole map for all zones" & Bill exploration)
-    if (state.exploredStage !== run.stage) { state.exploredStage = run.stage; state.exploredCells = new Set(); state.exploredAllStage = -1; }
-    const limExp = run.terrain?.walkLim || 90;
-    const expSpan = Math.min(limExp * 0.76, 115);
-    const expTotal = 25;
-    if (state.exploredCells) {
-      for (let gx0 = -2; gx0 <= 2; gx0++) {
-        for (let gz0 = -2; gz0 <= 2; gz0++) {
-          const cx0 = (gx0 / 2) * expSpan, cz0 = (gz0 / 2) * expSpan;
-          if (Math.hypot(cx0 - p.x, cz0 - p.z) <= 22) state.exploredCells.add(`${gx0},${gz0}`);
-        }
-      }
-    }
+    // 5x5 sector exploration helper (visited cells updated at top of steer() via updateExplored)
+    const expTotal = state.exploredTotal || 25;
     const findNextSector = () => {
       let bestS = null, bestScore = Infinity;
       const anchorK = goalAnchor ? (-0.35 + anchorProgress * 1.2) : 0; // Early: visit far-from-boss side first; Late: sweep into boss region!
@@ -657,6 +671,7 @@
         state.exploredStage = -1;
         state.exploredAllStage = -1;
         state.exploredCells = new Set();
+        state.exploredSeen = new Set();
         state.runStarterSpecies = String(run.player?.starter || run.player?.baseSpecies || run.player?.species || run.player?.name || run.player?.id || '');
         state.lastGuideSpecies = '';
         try { state.syncActiveBuildItems?.(state.runStarterSpecies, true); } catch {}
