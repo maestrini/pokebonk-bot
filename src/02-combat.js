@@ -629,12 +629,47 @@
       return sec;
     };
 
-    // ---- Just summoned boss / retreated from Ult: move away safely while grabbing safe secondary targets along the retreat cone ----
+    // ---- Stay at Portal (emergency exit ALWAYS runs first; Portal Camp ALWAYS stays Goal #1) ----
+    if (!run.stageCleared || !portalObj) { state.portalEscape = false; state.portalCamp = false; }
+    else if (cfg.stayAtPortal) {
+      if (!state.portalEscape && hp * 100 <= cfg.portalLeaveHp) {
+        state.portalEscape = true;
+        state.portalCamp = false;
+        log(`HP ${Math.round(hp * 100)}% <= ${cfg.portalLeaveHp}%, leaving via portal!`);
+      }
+      // Emergency portal exit: override low-HP flee & Ult retreat and rush straight into the portal
+      if (state.portalEscape) {
+        const pdx = portalObj.x - p.x, pdz = portalObj.z - p.z, pd = Math.hypot(pdx, pdz) || 1;
+        info.escaping = true;
+        state.target = 'portal';
+        state.primaryPos = { x: portalObj.x, z: portalObj.z };
+        // Slight dodging only while far from portal; within 4m push straight onto the portal so enemies can't body-block exit
+        const dodgeK = pd > 4 ? 0.5 : 0;
+        const dx = pdx / pd + rx * dodgeK, dz = pdz / pd + rz * dodgeK;
+        const len = Math.hypot(dx, dz);
+        return len > 1e-3 ? [dx / len, dz / len] : null;
+      }
+    }
+
+    // ---- Just summoned boss / retreated from Ult: move away safely (when Portal Camping, Portal Camp stays Goal #1 and Ult retreat is Goal #2 tethered to portal!) ----
     if (state.escapeFrom && performance.now() < state.escapeFrom.until) {
       const ex = p.x - state.escapeFrom.x, ez = p.z - state.escapeFrom.z, ed = Math.hypot(ex, ez) || 1;
       let ux = ex / ed, uz = ez / ed;
       if (ed < 0.5) { ux = -p.x / (Math.hypot(p.x, p.z) || 1); uz = -p.z / (Math.hypot(p.x, p.z) || 1); } // Standing right on summon point: run toward map center
       info.escaping = true;
+      if (state.portalCamp && portalObj) {
+        // Portal Camp remains Goal #1; Ult retreat is only a tethered Secondary Goal so we never leave the portal!
+        state.target = 'Portal Camp';
+        state.primaryPos = { x: portalObj.x, z: portalObj.z };
+        state.subTarget = state.escapeFrom.label || 'Retreating after Ult';
+        const px0 = portalObj.x - p.x, pz0 = portalObj.z - p.z, pd0 = Math.hypot(px0, pz0) || 1;
+        const ptx = px0 / pd0, ptz = pz0 / pd0;
+        const pW = pd0 > 8 ? 0.8 : 0.45;
+        const rW = pd0 > 8 ? 0.3 : 0.55;
+        const bx = ptx * pW + ux * rW + rx * 0.6, bz = ptz * pW + uz * rW + rz * 0.6;
+        const bl = Math.hypot(bx, bz);
+        return bl > 1e-3 ? [bx / bl, bz / bl] : [ptx, ptz];
+      }
       state.target = state.escapeFrom.label || 'Retreating after summon';
       const sec = findSecondaryTarget({ mode: 'retreat', dirX: ux, dirZ: uz, minDot: 0.2, maxDist: 26, maxCrowd: lowHp ? 0 : 1, onlyHeal: lowHp });
       if (sec) {
@@ -646,27 +681,6 @@
         if (bl > 1e-3) return [bx / bl, bz / bl];
       }
       return [ux, uz];
-    }
-
-    // ---- Stay at Portal (farm as long as possible until HP <= portalLeaveHp%) ----
-    if (!run.stageCleared || !portalObj) { state.portalEscape = false; state.portalCamp = false; }
-    else if (cfg.stayAtPortal) {
-      if (!state.portalEscape && hp * 100 <= cfg.portalLeaveHp) {
-        state.portalEscape = true;
-        state.portalCamp = false;
-        log(`HP ${Math.round(hp * 100)}% <= ${cfg.portalLeaveHp}%, leaving via portal!`);
-      }
-      // Emergency portal exit: override low-HP flee and rush straight into the portal
-      if (state.portalEscape) {
-        const pdx = portalObj.x - p.x, pdz = portalObj.z - p.z, pd = Math.hypot(pdx, pdz) || 1;
-        info.escaping = true;
-        state.target = 'portal';
-        // Slight dodging only while far from portal; within 4m push straight onto the portal so enemies can't body-block exit
-        const dodgeK = pd > 4 ? 0.5 : 0;
-        const dx = pdx / pd + rx * dodgeK, dz = pdz / pd + rz * dodgeK;
-        const len = Math.hypot(dx, dz);
-        return len > 1e-3 ? [dx / len, dz / len] : null;
-      }
     }
 
     // ---- Survival protection: HP below threshold with nearby enemies -> heal or flee safely toward a secondary goal ----
@@ -1037,21 +1051,23 @@
         state.subTarget = forced.subLabel;
         state.subPos = forced.subRaw || { x: forced.x, z: forced.z };
       }
-      // Secondary on-the-way corridor goal while traveling to a distant overarching goal (Boss Summon, Bill, Explore, Portal, Rift, Purple Altar)
+      // Secondary on-the-way corridor goal while traveling to a distant overarching goal (Boss Summon, Bill, Explore, Portal, Rift, Purple Altar, or long pre-exit hop)
       // Strictly never interrupts active Boss Fight, Catching Pokémon, Emergency Portal Escape, or Portal Camp itself.
-      const isTravelForced = !forced.isSecondary && !forced.stay && !capturing && bossIdx < 0 && !state.portalEscape
+      const isLongPreExitHop = !!(forced.isSecondary && forced.isPortalPrimary && !state.portalCamp && !lowHp && (run.stageTime || 0) < 570);
+      const isTravelForced = (!forced.isSecondary || isLongPreExitHop) && !state.altar && !capturing && bossIdx < 0 && !state.portalEscape && !state.portalCamp
         && !/^Fight Boss|^Catch /i.test(forced.label || '') && (run.stageTime || 0) < (forced.isPortalPrimary ? 572 : 578);
       if (isTravelForced) {
         const forcedD = Math.hypot(forced.x - p.x, forced.z - p.z);
-        if (forcedD > (forced.isPortalPrimary ? 10 : 13)) {
+        const minTravelD = isLongPreExitHop ? 18 : (forced.isPortalPrimary ? 10 : forced.stay ? 9 : 13);
+        if (forcedD > minTravelD) {
           const isPortalPath = !!forced.isPortalPrimary || forced.label === 'portal';
           const tightGoal = isPortalPath || /^(?:boss|shrine|Heading to Rift)/i.test(forced.label || '');
-          const maxDetour = isPortalPath ? 7 : tightGoal ? 10 : 18;
+          const maxDetour = isLongPreExitHop ? 6 : isPortalPath ? 7 : tightGoal ? 10 : 18;
           const onWay = findSecondaryTarget({
             mode: 'corridor',
             goalX: forced.x, goalZ: forced.z,
             maxDetour,
-            maxDist: Math.min(isPortalPath ? 22 : 34, forcedD - 3),
+            maxDist: Math.min(isLongPreExitHop ? 20 : isPortalPath ? 22 : 34, forcedD - 3),
             maxCrowd: lowHp ? 0 : (isPortalPath || hurt ? 1 : 3),
             onlyHeal: lowHp,
             highValueOnly: isPortalPath,
@@ -1100,6 +1116,34 @@
         consider(pk.x[i], pk.z[i], w, kind, false, 0, (kind === 'xp' || kind === 'coin') && !hurt ? 0.2 : 0.5); // Slight crowd penalty for XP/coins when healthy; avoid crowds when hurt
       }
       if (lowHp && best && best.label !== 'heal' && best.label !== 'berry' && danger > 0.15) best = null; // Only seek heals if low HP and in danger
+      // Generalized secondary corridor goal for distant non-forced travel:
+      //   1) Any distant interactable/NPC/Altar/Explore sector (>12m, Altar >9m), AND
+      //   2) Long approach to a distant priority hunt (Shiny/Treasure/Alpha/Elite when > keep+12m away, tight 5m corridor)
+      if (best && !state.altar && !capturing && bossIdx < 0 && best.label !== 'heal' && best.label !== 'berry'
+        && !/^Fight enemies|^Clear mob|^Catch /i.test(best.label || '')) {
+        const bestD = Math.hypot(best.x - p.x, best.z - p.z);
+        const isDistantHunt = !!(best.keep && !best.noOrbit && bestD > best.keep + 12);
+        const isDistantTravel = !best.keep && bestD > (best.stay || best.label === 'altar' ? 9 : 12);
+        if (isDistantTravel || isDistantHunt) {
+          const isExplore = /^Explore map/i.test(best.label || '');
+          const maxDet = isDistantHunt ? 5 : isExplore ? 15 : (best.stay || best.label === 'altar') ? 12 : 13;
+          state.primaryPos = { x: best.x, z: best.z };
+          const onWayG = findSecondaryTarget({
+            mode: 'corridor',
+            goalX: best.x, goalZ: best.z,
+            maxDetour: maxDet,
+            maxDist: Math.min(isDistantHunt ? 20 : 28, bestD - 3),
+            maxCrowd: lowHp ? 0 : (isDistantHunt || hurt ? 1 : 2),
+            onlyHeal: lowHp,
+            highValueOnly: isDistantHunt,
+          });
+          if (onWayG) {
+            best = { x: onWayG.x, z: onWayG.z, label: best.label };
+            state.subTarget = onWayG.label;
+            state.subPos = { x: onWayG.x, z: onWayG.z };
+          }
+        }
+      }
       // Crowd clear (>= clearMin enemies within 15m): orbit the outer edge of the pack safely while keeping dodge repulsion active
       if (cfg.clearMob && !lowHp && hp >= 0.4) {
         let cx = 0, cz = 0, cn = 0;

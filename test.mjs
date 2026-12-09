@@ -381,4 +381,82 @@ test('Closed-loop Run Tempo, Challenge Gold Floor, and Multi-Hop Pre-Exit Route 
   bot.stop();
 });
 
+test('Altar travel picks corridor secondary goal & Portal Camp keeps Ult retreat as tethered secondary', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  // 1) Walking toward an Altar at (45, 0) with a Chest Key on the way at (14, 1) -> Altar Goal #1, Key Goal #2
+  const runAltar = {
+    state: 'play', stage: 1, stageCleared: false, stageTime: 60, time: 60, gold: 0,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 10, grounded: true, species: 'Charmander', moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: {
+      list: [{ kind: 'altar', x: 45, z: 0, r: 3, used: false }],
+      chestCost: () => 50, cageCost: () => 60,
+    },
+    pickups: { n: 1, alive: [1], kind: [7], x: [14], z: [1] }, // chestkey at (14, 1)
+  };
+  bot.frame(runAltar, input);
+  assert.equal(bot.state.target, 'altar', 'Altar must stay Goal #1 while approaching');
+  assert.equal(bot.state.primaryPos?.x, 45, 'primaryPos must stay anchored to Altar');
+  assert.equal(bot.state.subTarget, 'chestkey', 'on-the-way pickup should run as Secondary Goal');
+
+  // 2) While Portal Camping, an active Ult retreat stays Secondary Goal tethered to Portal Camp (Goal #1)!
+  bot.cfg.stayAtPortal = true;
+  bot.cfg.portalLeaveHp = 35;
+  const runCampUlt = {
+    ...runAltar,
+    stageCleared: true, stageTime: 500, time: 500,
+    player: { ...runAltar.player, pos: { x: 42, z: 0 }, hp: 90, maxHp: 100 },
+    interactables: { list: [{ kind: 'portal', x: 50, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.frame(runCampUlt, input);                   // Enter Portal Camp
+  assert.equal(bot.state.portalCamp, true);
+  bot.state.escapeFrom = { x: 49, z: 0, until: Date.now() + 3000, label: 'Retreating after Ult' };
+  input.stickX = 0; input.stickY = 0;
+  bot.frame(runCampUlt, input);
+  assert.equal(bot.state.target, 'Portal Camp', 'Portal Camp must stay Goal #1 even during Ult retreat');
+  assert.equal(bot.state.subTarget, 'Retreating after Ult', 'Ult retreat must be demoted to Secondary Goal');
+  assert.equal(bot.state.primaryPos?.x, 50, 'primaryPos must stay anchored to Portal');
+  bot.stop();
+});
+
+test('Generalized corridors work for distant NPCs (Meowth Shop) and distant Priority Hunts (Shiny)', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  // 1) Distant Meowth Shop at (45, 0) with Rare Candy on the way at (15, 1)
+  const runShop = {
+    state: 'play', stage: 1, stageCleared: false, stageTime: 60, time: 60, gold: 300,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 10, grounded: true, species: 'Charmander', moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: { list: [{ kind: 'meowth', x: 45, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 1, alive: [1], kind: [6], x: [15], z: [1] }, // candy
+  };
+  bot.frame(runShop, input);
+  assert.equal(bot.state.target, 'meowth', 'Meowth Shop should stay Goal #1');
+  assert.equal(bot.state.subTarget, 'candy', 'on-the-way candy should be Secondary Goal');
+
+  // 2) Distant Shiny Hunt at (20, 0) (keep=5 -> 20 > 17, cost=2.2) with Bomb right on the path at (13, 0.5) (cost=2.5)
+  const runHunt = {
+    ...runShop,
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    enemies: { n: 1, alive: [1], x: [20], z: [0], radius: [0.5], flags: [2048], dying: [0], charm: [0] },
+    pickups: { n: 1, alive: [1], kind: [4], x: [13], z: [0.5] }, // bomb
+  };
+  bot.frame(runHunt, input);
+  assert.equal(bot.state.target, 'Shiny Pokémon', 'Shiny hunt should stay Goal #1');
+  assert.equal(bot.state.subTarget, 'bomb', 'tight-corridor Bomb should be grabbed on the approach');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
