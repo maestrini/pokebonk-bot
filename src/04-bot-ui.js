@@ -1,6 +1,6 @@
   // ==================== Panel UI ====================
   const TOGGLES = [                              // [Section, [[settingKey, label, hotkey], ...]]
-    ['Movement', [['autoMove', 'Auto-move + loot', 'F8'], ['autoDodge', 'Dash when surrounded'], ['autoJump', 'Auto-jump (anti-stuck)', 'F6'], ['exploreMap', 'Explore whole map for all zones']]],
+    ['Movement', [['autoMove', 'Auto-move + loot', 'F8'], ['autoDodge', 'Dash when surrounded'], ['autoJump', 'Auto-jump (anti-stuck)', 'F6'], ['exploreMap', 'Explore whole map for all zones'], ['secondaryGoal', 'Secondary goals (loot/open on the way)']]],
     ['Priority Loot', [['getMeta', 'Meta resources (Bonk, leads)'], ['getMons', 'Catch weakened Pokémon'], ['freeCage', 'Free caged Pokémon (paid)'],
       ['openFree', 'Free Poké Balls'], ['getLoot', 'Coins / Items / XP'], ['openPaid', 'Paid Poké Balls (if affordable)']]],
     ['Interactables', [['useMisc', 'Magnemite / Berries / Rocks / Altars'], ['risky', 'Cursed Altar / Ball / Rhydon (risky)'], ['usePurpleAltars', 'Purple / Golden / Gengar altars'],
@@ -801,7 +801,9 @@
           bGuide.style.display = 'none';
         }
       }
-      $('pb-tg').textContent = inRun && state.allowed && state.target ? 'Target: ' + cn(state.target) : '';
+      $('pb-tg').textContent = inRun && state.allowed && state.target
+        ? 'Target: ' + cn(state.target) + (state.subTarget ? ' ↳ ' + cn(state.subTarget) : '')
+        : '';
       const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
       const left = run && !isEndless(run) && !run.tower && !run.expedition ? fmt(Math.max(0, 600 - (run.stageTime || 0))) : '-';
       const expTotal = state.exploredTotal || 25;

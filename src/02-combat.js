@@ -306,19 +306,94 @@
     const lowHp = hp < 0.35;                     // Critical HP
     const hurt = hp < 0.45;                      // Injured: play more conservatively (wider kiting, avoid diving crowds for loot)
     const crowd = (x, z) => { let c = 0; for (let j = 0; j < foes.length; j += 2) if (Math.hypot(foes[j] - x, foes[j + 1] - z) < 5) c++; return c; }; // Enemy count within 5m of a point
+    state.subTarget = '';                        // Clear secondary goal each frame unless actively used
 
-    // ---- Just summoned boss: run directly away from the summon point for 4s ----
+    // ---- Secondary Priority Goal Picker (reused during Ult retreat, Low-HP flee, Portal camping, & traveling to overarching goals) ----
+    // Finds the best safe, quick interactable or pickup that fits within the primary action's safety/corridor constraints.
+    const ia0 = run.interactables;
+    const portalObj = cfg.portal && run.stageCleared ? (ia0?.list || []).find((o) => o.kind === 'portal' && !o.used) : null;
+    const findSecondaryTarget = (opts) => {
+      if (cfg.secondaryGoal === false) return null;
+      const {
+        mode = 'corridor',
+        dirX = 0, dirZ = 0, minDot = 0.2,
+        anchorX = 0, anchorZ = 0, maxAnchorDist = Infinity,
+        goalX = 0, goalZ = 0, maxDetour = 14,
+        maxDist = 28, maxCrowd = 2, onlyHeal = false,
+      } = opts || {};
+      const goalD = mode === 'corridor' ? Math.hypot(goalX - p.x, goalZ - p.z) : 0;
+      let sec = null, secScore = Infinity;
+      const evalCand = (x, z, w, label) => {
+        if (!(w > 0)) return;
+        const d = Math.hypot(x - p.x, z - p.z);
+        if (d < 0.7 || d > maxDist) return;
+        const cr = crowd(x, z);
+        if (cr > maxCrowd) return;
+        if (mode === 'retreat' || (mode === 'flee' && (dirX || dirZ))) {
+          const dot = ((x - p.x) * dirX + (z - p.z) * dirZ) / d;
+          if (dot < minDot) return;
+        }
+        if (mode === 'camp') {
+          if (Math.hypot(x - anchorX, z - anchorZ) > maxAnchorDist) return;
+        }
+        let detour = 0;
+        if (mode === 'corridor') {
+          if (d >= goalD - 2.5) return;          // Never overshoot past the main goal
+          const toGoal = Math.hypot(goalX - x, goalZ - z);
+          detour = d + toGoal - goalD;
+          const effDetour = (label === 'xp' || label === 'coin') ? Math.min(maxDetour, 6) : maxDetour;
+          if (detour > effDetour) return;
+        }
+        const sc = (d + 2 + detour * 1.4) / w * (1 + 0.45 * cr);
+        if (sc < secScore) { secScore = sc; sec = { x, z, d, label }; }
+      };
+      // 1) Quick safe map interactables (chests, bonk, berries, cages, rocks — never altars/NPC modals during flee/retreat/corridor)
+      for (const o of ia0?.list || []) {
+        if (!o || o.used || o.kind === 'portal' || o.kind === 'boss' || o.kind === 'shrine') continue;
+        if (NEEDS_STAY.has(o.kind) || NPC_KINDS.has(o.kind)) continue;
+        if (onlyHeal && o.kind !== 'berry') continue;
+        if ((mode === 'flee' || mode === 'retreat') && (o.kind === 'cursed' || o.kind === 'cursedchest' || o.kind === 'rhydon' || o.kind === 'greed')) continue;
+        let w = objectWeight(run, o);
+        if (!(w > 0)) continue;
+        if (o.kind === 'berry' && hp < 0.75) w = Math.max(w, 18);
+        evalCand(o.x, o.z, w * 1.15, o.kind);
+      }
+      // 2) Ground pickups (heals, candies, keys, TMs, magnets, coins, XP)
+      const pkSec = run.pickups;
+      if (cfg.getLoot && pkSec) {
+        for (let i = 0; i < pkSec.n; i++) {
+          if (!pkSec.alive[i]) continue;
+          const kind = PICKUP_KINDS[pkSec.kind[i]];
+          if (onlyHeal && kind !== 'heal') continue;
+          let w = PICKUP_W[kind] ?? 2;
+          if (kind === 'heal') w = hp < 0.55 ? 20 : hp < 0.8 ? 8 : 1;
+          else if (kind === 'coin' && cfg.goalMode === 'gold') w = 14;
+          else if (kind === 'xp') w = Math.max(1.5, cfg.xpW || 2);
+          evalCand(pkSec.x[i], pkSec.z[i], w, kind);
+        }
+      }
+      return sec;
+    };
+
+    // ---- Just summoned boss / retreated from Ult: move away safely while grabbing safe secondary targets along the retreat cone ----
     if (state.escapeFrom && performance.now() < state.escapeFrom.until) {
       const ex = p.x - state.escapeFrom.x, ez = p.z - state.escapeFrom.z, ed = Math.hypot(ex, ez) || 1;
       let ux = ex / ed, uz = ez / ed;
       if (ed < 0.5) { ux = -p.x / (Math.hypot(p.x, p.z) || 1); uz = -p.z / (Math.hypot(p.x, p.z) || 1); } // Standing right on summon point: run toward map center
-      info.escaping = true; state.target = state.escapeFrom.label || 'Retreating after summon';
+      info.escaping = true;
+      state.target = state.escapeFrom.label || 'Retreating after summon';
+      const sec = findSecondaryTarget({ mode: 'retreat', dirX: ux, dirZ: uz, minDot: 0.2, maxDist: 26, maxCrowd: lowHp ? 0 : 1, onlyHeal: lowHp });
+      if (sec) {
+        state.subTarget = sec.label;
+        const sx = (sec.x - p.x) / (sec.d || 1), sz = (sec.z - p.z) / (sec.d || 1);
+        const bx = ux * 0.65 + sx * 0.55 + rx * 0.6, bz = uz * 0.65 + sz * 0.55 + rz * 0.6;
+        const bl = Math.hypot(bx, bz);
+        if (bl > 1e-3) return [bx / bl, bz / bl];
+      }
       return [ux, uz];
     }
 
     // ---- Stay at Portal (farm as long as possible until HP <= portalLeaveHp%) ----
-    const ia0 = run.interactables;
-    const portalObj = cfg.portal && run.stageCleared ? (ia0?.list || []).find((o) => o.kind === 'portal' && !o.used) : null;
     if (!run.stageCleared || !portalObj) { state.portalEscape = false; state.portalCamp = false; }
     else if (cfg.stayAtPortal) {
       if (!state.portalEscape && hp * 100 <= cfg.portalLeaveHp) {
@@ -339,7 +414,7 @@
       }
     }
 
-    // ---- Survival protection: HP below threshold with nearby enemies -> drop all goals, heal or flee ----
+    // ---- Survival protection: HP below threshold with nearby enemies -> heal or flee safely toward a secondary goal ----
     const lim0 = run.terrain?.walkLim || 1e9;
     const fleeAt = bossIdx >= 0 ? Math.max(cfg.fleeHp, 45) : cfg.fleeHp; // Start fleeing at >=45% HP during boss fights
     const effFleeAt = state.portalCamp ? Math.min(fleeAt, cfg.portalLeaveHp) : fleeAt; // While camping at portal, let portalLeaveHp exit before fleeing away
@@ -355,7 +430,14 @@
       let fx, fz;
       if (hd < Infinity) { fx = (hx - p.x) / hd; fz = (hz - p.z) / hd; state.target = 'Low HP: seeking heal'; }
       else {
-        // 2) No safe heal -> evaluate 16 directions for fewest enemies and farthest from map edges
+        // 2) No safe heal -> evaluate 16 directions for fewest enemies & edge avoidance, softly biased toward a safe secondary target or overarching anchor
+        const fleeSec = findSecondaryTarget({ mode: 'flee', maxDist: 30, maxCrowd: 0 });
+        const fleeGuide = fleeSec || (portalObj && Math.hypot(portalObj.x - p.x, portalObj.z - p.z) > 10 ? { x: portalObj.x, z: portalObj.z, label: 'portal' } : null);
+        let fgx = 0, fgz = 0;
+        if (fleeGuide) {
+          const gd = Math.hypot(fleeGuide.x - p.x, fleeGuide.z - p.z) || 1;
+          fgx = (fleeGuide.x - p.x) / gd; fgz = (fleeGuide.z - p.z) / gd;
+        }
         let bestT = Infinity; fx = 0; fz = 0;
         for (let a = 0; a < 16; a++) {
           const ux = Math.cos(a * Math.PI / 8), uz = Math.sin(a * Math.PI / 8);
@@ -372,9 +454,18 @@
           }
           const pr = Math.hypot(p.x, p.z) / lim0;                          // Near map edge: strongly bias back toward center
           if (pr > 0.6) t -= ((-p.x * ux - p.z * uz) / (Math.hypot(p.x, p.z) || 1)) * (pr - 0.6) * 8;
+          // Gentle tie-breaker toward safe secondary target (never overrides enemy danger or edge penalties)
+          if (fleeGuide) t -= (fgx * ux + fgz * uz) * 0.55;
           if (t < bestT) { bestT = t; fx = ux; fz = uz; }
         }
         state.target = 'Low HP: fleeing';
+        // If a completely safe secondary target sits right inside our chosen safe escape cone, scoop/open it on the fly!
+        if (fleeSec && (fgx * fx + fgz * fz) >= 0.45) {
+          state.subTarget = fleeSec.label;
+          if (fleeSec.d <= 14) { fx = fx * 0.55 + fgx * 0.45; fz = fz * 0.55 + fgz * 0.45; }
+        } else if (fleeGuide && (fgx * fx + fgz * fz) >= 0.5) {
+          state.subTarget = fleeGuide.label;
+        }
       }
       const dx = fx + rx * 2, dz = fz + rz * 2;  // Layer 2x enemy repulsion on top
       const len = Math.hypot(dx, dz);
@@ -526,9 +617,17 @@
           if (!hasOtherWork && portalObj) {
             if (!state.portalCamp) { state.portalCamp = true; log(`Everything done — camping at portal (leave <= ${cfg.portalLeaveHp}% HP)`); }
             const pd = Math.hypot(portalObj.x - p.x, portalObj.z - p.z);
-            forced = pd > 5
-              ? { x: portalObj.x, z: portalObj.z, label: 'Portal Camp (returning)' }
-              : { x: portalObj.x, z: portalObj.z, label: `Portal Camp (leave <= ${cfg.portalLeaveHp}% HP)`, keep: 3.5 };
+            // Secondary goal while Portal Camping (when HP is comfortably above leave threshold): scoop nearby loot/chests within a safe 22m leash around the portal!
+            const campSec = (hp * 100 > (cfg.portalLeaveHp || 35) + 8 && pd <= 22)
+              ? findSecondaryTarget({ mode: 'camp', anchorX: portalObj.x, anchorZ: portalObj.z, maxAnchorDist: 22, maxDist: 24, maxCrowd: hurt ? 1 : 3 })
+              : null;
+            if (campSec) {
+              forced = { x: campSec.x, z: campSec.z, label: 'Portal Camp', subLabel: campSec.label, isSecondary: true };
+            } else {
+              forced = pd > 5
+                ? { x: portalObj.x, z: portalObj.z, label: 'Portal Camp (returning)' }
+                : { x: portalObj.x, z: portalObj.z, label: `Portal Camp (leave <= ${cfg.portalLeaveHp}% HP)`, keep: 3.5 };
+            }
           } else {
             state.portalCamp = false;
           }
@@ -607,6 +706,30 @@
     else if (state.lockSet) { if (run.lockTarget >= 0) run.lockTarget = -1; state.lockSet = false; } // Release bot lock once done
     if (forced && (state.portalCamp || !(lowHp && danger > 0.15))) {   // Forced target (stay anchored while portal camping; otherwise prioritize survival if low HP and in danger)
       best = forced;
+      if (forced.subLabel) state.subTarget = forced.subLabel;
+      // Secondary on-the-way corridor goal while traveling to a distant overarching goal (Boss Summon, Bill, Explore, Portal, Rift, Purple Altar)
+      // Strictly never interrupts active Boss Fight, Catching Pokémon, Emergency Portal Escape, or Portal Camp itself.
+      const isTravelForced = !forced.isSecondary && !forced.stay && !capturing && bossIdx < 0 && !state.portalEscape
+        && !/^Fight Boss|^Catch /i.test(forced.label || '') && (run.stageTime || 0) < 578;
+      if (isTravelForced) {
+        const forcedD = Math.hypot(forced.x - p.x, forced.z - p.z);
+        if (forcedD > 13) {
+          const tightGoal = /^(?:boss|shrine|portal|Heading to Rift)/i.test(forced.label || '');
+          const maxDetour = tightGoal ? 10 : 18;
+          const onWay = findSecondaryTarget({
+            mode: 'corridor',
+            goalX: forced.x, goalZ: forced.z,
+            maxDetour,
+            maxDist: Math.min(34, forcedD - 3),
+            maxCrowd: lowHp ? 0 : (hurt ? 1 : 3),
+            onlyHeal: lowHp,
+          });
+          if (onWay) {
+            best = { x: onWay.x, z: onWay.z, label: forced.label };
+            state.subTarget = onWay.label;
+          }
+        }
+      }
     } else {
       if (cfg.getMons && capIdx >= 0) consider(en.x[capIdx], en.z[capIdx], 10, 'Catch Pokémon'); // Weakened Pokémon: top priority to throw ball
       if (!lowHp) for (const [i, w, label, keep] of hunts) consider(en.x[i], en.z[i], w, label, false, keep); // Priority hunts (skip at low HP)

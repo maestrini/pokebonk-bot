@@ -15,6 +15,7 @@
     autoDodge: true,      // Auto-dash (Shift) to escape when surrounded
     autoJump: true,       // Auto-jump (Space) to avoid getting stuck on ledges/walls
     exploreMap: false,    // Systematically explore all 25 sectors of the map in every zone before leaving
+    secondaryGoal: true,  // Secondary priority goal: loot/open safe items during fleeing, portal camping, Ult retreat, & on the way to main goals
     jumpMode: 'always',   // always = jump continuously | stuck = jump only when stuck
     autoUlt: true,        // Auto-cast Ultimate (R): hold until enough enemies are nearby
     autoForm: true,       // Auto-cast Mega Evolution / Forma Máxima (F) when charged
@@ -153,6 +154,7 @@
     restartTimer: null,        // Timer waiting to start the next run
     lastUse: 0, lastDodge: 0, lastUlt: 0, lastThrow: 0, lastForm: 0, // Cooldown timestamps per action
     target: '',                // Current target label (shown in panel)
+    subTarget: '',             // Current secondary goal label (shown alongside primary target in panel)
     modalEl: null,             // Modal element currently being handled
     modalSeen: 0,              // Timestamp when this modal was first seen
     modalStep: 0,              // Handling step: 0 = untouched / 1 = selected once / 2 = closing
