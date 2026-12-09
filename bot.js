@@ -74,14 +74,14 @@
     collapsed: false,     // Whether panel is collapsed
     secClosed: {},        // Persisted collapsed state per UI section title
     leagueOpen: false,    // Whether the separate menu-only League Planner dropdown is expanded
-    leagueTab: 'target',  // Active top tab: target | runs | dust | build
-    leagueView: 'recommend', // Active sub-filter in Next Run tab: recommend | byMon | doable | catches | blocked
+    leagueTab: 'league', // Active top tab: league | dust | builds | lab
+    leagueView: 'roadmap', // Active sub-view in League tab: roadmap | recommend | byMon | doable | catches | blocked
     dustSort: 'value',    // Active sort in Dust tab: value | dust | progress | byMon
-    buildView: 'planner', // Active sub-view in Build tab: planner | roster | synergy
+    labFilter: 'all',     // Active filter in Lab tab: all | build | avail | maxed
     leagueMon: '',        // Selected unlocked Pokémon in "By Pokémon" view
     leagueGoal: { kind: 'all_league', key: '', label: 'Complete The League' }, // Active long-term target (unlock_mon | shiny_mon | all_league | all_shinies | custom)
     pinnedTargets: [],    // User-pinned quick-switch targets [{ kind, key, label }]
-    autoPlan: null,       // Autonomous planner loop: null | 'league' | 'stardust' (play casual -> menu -> recompute -> repeat)
+    autoPlan: null,       // Autonomous planner loop: null | 'league' | 'stardust' | 'build' (play Classic -> menu -> recompute -> repeat)
     autoClaimAch: true,   // Auto-claim completed achievements (on Achievements screen & between Auto-Runs)
     autoLab: false,       // Optional: auto-buy Lab upgrades between Auto-Runs
     labMode: 'build_roi', // Lab buy strategy: build_only | build_roi | roi | cheapest
@@ -97,6 +97,10 @@
   cfg.autoRestart = false;                       // Must be explicitly reactivated on startup
   if (cfg.xpW === 4 && !cfg.xpWSet) cfg.xpW = 2;
   if (cfg.fightW === 6 && !cfg.fightWSet) cfg.fightW = 3;  // Migrate old defaults (fightW 6->3, xpW 4->2) unless user customized them
+  // Migrate legacy tab/view names cleanly
+  if (cfg.leagueTab === 'target') { cfg.leagueTab = 'league'; if (!cfg.leagueView || cfg.leagueView === 'recommend') cfg.leagueView = 'roadmap'; }
+  else if (cfg.leagueTab === 'runs') { cfg.leagueTab = 'league'; if (!cfg.leagueView || cfg.leagueView === 'roadmap') cfg.leagueView = 'recommend'; }
+  else if (cfg.leagueTab === 'build') { cfg.leagueTab = 'builds'; }
   const save = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(cfg)); } catch {} }; // Persist settings to localStorage
 
   const state = {                                // Runtime state (displayed by panel)
@@ -1774,7 +1778,7 @@
           { action: () => {
             if (!cfg.autoPlan) return false;
             if (document.querySelector('button.mm-item.play, .mh-pill, .rg-tier, button.ls-go, button.btn.big.red, .sm-modal, .season-modal')) return false;
-            if (cfg.autoPlan === 'stardust') {
+            if (cfg.autoPlan === 'stardust' || cfg.autoPlan === 'build') {
               const claims = findClaimableAchButtons();
               if (claims.length) { claims[0].click(); log('Auto-Run: claimed achievement dust'); return true; }
             }
@@ -2132,7 +2136,7 @@
       st.className = 'st ' + ((inRun && state.allowed) || state.restartTimer ? 'on' : 'off');
       if (stopApBtn) {
         stopApBtn.style.display = cfg.autoPlan ? 'block' : 'none';
-        if (cfg.autoPlan) stopApBtn.textContent = cfg.autoPlan === 'stardust' ? '⏹ Stop Dust Auto-Run' : '⏹ Stop League Auto-Run';
+        if (cfg.autoPlan) stopApBtn.textContent = cfg.autoPlan === 'stardust' ? '⏹ Stop Dust Auto-Run' : cfg.autoPlan === 'build' ? '⏹ Stop Build Auto-Run' : '⏹ Stop League Auto-Run';
       }
       $('pb-tg').textContent = inRun && state.allowed && state.target ? 'Target: ' + cn(state.target) : '';
       const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -3191,6 +3195,82 @@
     }
     if (diff) cache.builds[k] = next;
     return diff;
+  }
+
+  // Cross-link a scanned Build Plan's missing/locked items against League (locked Pokémon teachers/partners) & Lab (buyable upgrades)
+  function analyzeBuildBlockers(build, cache, leagueData) {
+    const items = dedupeBuildItems(build?.items);
+    const missing = items.filter((it) => !it.owned || it.locked);
+    const leagueBlockersMap = new Map();
+    const labBlockers = [];
+    const otherMissing = [];
+    const allMons = leagueData?.allMons || [];
+    const byMonKey = leagueData?.byKey || new Map();
+
+    const addLeagueBlocker = (monObj, itemName, reason) => {
+      if (!monObj) return;
+      const mk = normId(monObj.id || monObj.name);
+      if (!mk) return;
+      if (!leagueBlockersMap.has(mk)) {
+        leagueBlockersMap.set(mk, { key: mk, name: monObj.name || titleCase(mk), unlocked: !!monObj.unlocked, eligible: !!monObj.eligible, items: [], reason: reason || '' });
+      }
+      const ent = leagueBlockersMap.get(mk);
+      if (itemName && !ent.items.includes(itemName)) ent.items.push(itemName);
+      if (reason && !ent.reason) ent.reason = reason;
+    };
+
+    // Check if the build's own Pokémon is still locked in League
+    const partnerK = normId(build?.partnerKey || build?.partner || '');
+    const partnerEntry = partnerK ? byMonKey.get(partnerK) : null;
+    if (partnerEntry && !partnerEntry.mon.unlocked) {
+      addLeagueBlocker(partnerEntry.mon, build.partner || partnerEntry.mon.name, `${partnerEntry.mon.name} isn't unlocked in your League yet.`);
+    }
+
+    const matchMonInText = (text) => {
+      if (!text) return null;
+      // Direct "Taught by <Mon>" / "<Mon>, who isn't in your League" extraction first
+      const m1 = /(?:taught\s+by|from|requires|needs)\s+([A-Z][A-Za-z0-9'. -]{1,22}?)(?:,|\s+who\b|\s+isn'?t\b|\s+not\b|\.|$)/i.exec(text);
+      if (m1) {
+        const hit = byMonKey.get(normId(m1[1]));
+        if (hit) return hit.mon;
+      }
+      const low = text.toLowerCase();
+      for (const m of allMons) {
+        if (m.unlocked || !m.name || m.name.length < 3) continue;
+        const esc = m.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (new RegExp(`(?:^|[^a-z0-9])${esc}(?:$|[^a-z0-9])`, 'i').test(low)) return m;
+      }
+      return null;
+    };
+
+    // Inspect build warnings for locked League Pokémon (even if not attached to a specific item yet)
+    for (const w of (build?.warnings || [])) {
+      const m = matchMonInText(w);
+      if (m && !m.unlocked) addLeagueBlocker(m, '', w);
+    }
+
+    // Classify every missing item into League-locked, Lab-buyable, or other
+    for (const it of missing) {
+      const monBlocker = matchMonInText(it.warnReason || '');
+      if (monBlocker && !monBlocker.unlocked) {
+        addLeagueBlocker(monBlocker, it.name, it.warnReason);
+        continue;
+      }
+      const labIt = cache?.lab?.[it.key] || Object.values(cache?.lab || {}).find((l) => {
+        const lk = normId(l.id || l.name);
+        return lk && (lk === it.key || (lk.length >= 4 && it.key.length >= 4 && (lk.includes(it.key) || it.key.includes(lk))));
+      }) || null;
+      const cost = labIt?.cost || it.cost || 0;
+      if ((labIt && !labIt.maxed) || cost > 0 || /\blab\b/i.test(it.warnReason || '')) {
+        labBlockers.push({ item: it, labEntry: labIt, cost, affordable: !!labIt?.affordable });
+      } else {
+        otherMissing.push(it);
+      }
+    }
+
+    const leagueBlockers = [...leagueBlockersMap.values()].filter((b) => !b.unlocked);
+    const totalLabDust = labBlockers.reduce((s, x) => s + (x.cost || 0), 0);
+    return { items, missing, leagueBlockers, labBlockers, otherMissing, totalLabDust };
   }
 
   // Resolve active Target Build from (cfg.targetBuildMon, cfg.targetBuildPlan):
@@ -4437,19 +4517,24 @@
         #pb-league .btile.warn .bst{color:#ffd98e}
         #pb-league .bscroll{max-height:270px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;padding-right:2px}
         #pb-league .bwarn{background:rgba(214,69,69,.14);border:1px solid rgba(214,69,69,.42);border-radius:6px;padding:4px 6px;font-size:10px;color:#ffc4c4;line-height:1.35;max-height:96px;overflow-y:auto}
+        #pb-league .bact-bar{display:flex;flex-wrap:wrap;gap:4px}
+        #pb-league .bact-pill{background:rgba(214,69,69,.18);border:1px solid rgba(255,150,150,.45);color:#ffd6d6;border-radius:10px;padding:2px 7px;font-size:10px;cursor:pointer;display:inline-flex;align-items:center;gap:3px}
+        #pb-league .bact-pill:hover{background:rgba(214,69,69,.32)}
+        #pb-league .bact-pill.lab{background:rgba(155,114,242,.18);border-color:rgba(180,145,255,.45);color:#e9d5ff}
+        #pb-league .bact-pill.lab:hover{background:rgba(155,114,242,.32)}
       </style>
-      <div class="lhd"><b>🏆 League & Dust</b><span class="lbadge" id="pbl-badge">Menu Only</span><button type="button" class="lbtn sm stop" id="pbl-hd-stop" style="display:none" title="Stop Auto-Run">⏹ Stop</button><button id="pbl-tog" title="Expand / Collapse">▸</button></div>
+      <div class="lhd"><b>🏆 Planner</b><span class="lbadge" id="pbl-badge">Menu Only</span><button type="button" class="lbtn sm stop" id="pbl-hd-stop" style="display:none" title="Stop Auto-Run">⏹ Stop</button><button id="pbl-tog" title="Expand / Collapse">▸</button></div>
       <div class="lbody">
         <div class="lstats" id="pbl-stats"></div>
         <div class="lbar">
           <button type="button" class="lbtn pri" id="pbl-scan" title="Auto-cycle Achievements, Lab, The League (before Classic match), and Builds and return to menu">🔍 Scan All Screens</button>
-          <button type="button" class="lbtn sm" id="pbl-clear" title="Clear scan cache & rescan live">↺</button>
+          <button type="button" class="lbtn sm" id="pbl-clear" title="Click twice to clear cached scan data">↺</button>
         </div>
         <div class="ltabs" id="pbl-tabs">
-          <button type="button" class="ltab" data-tab="target">🎯 Target</button>
-          <button type="button" class="ltab" data-tab="runs">▶ Runs</button>
+          <button type="button" class="ltab" data-tab="league">🏆 League</button>
           <button type="button" class="ltab" data-tab="dust">⭐ Dust</button>
-          <button type="button" class="ltab" data-tab="build">🔧 Build</button>
+          <button type="button" class="ltab" data-tab="builds">🔧 Builds</button>
+          <button type="button" class="ltab" data-tab="lab">🧪 Lab</button>
         </div>
         <div id="pbl-tgt"></div>
         <div id="pbl-pane"></div>
@@ -4467,10 +4552,10 @@
     let scanRunId = 0;
     let query = '';
     let dustQuery = '';
-    let buildQuery = '';
-    let buildFilter = 'all';                     // all | missing | ready
+    let labQuery = '';
     let buildSheetCat = 'all';                   // all | move | vitamin | fusion | item | relic | missing
     let pickerKind = cfg.leagueGoal?.kind || 'all_league';
+    let clearArmUntil = 0;                       // 2-click confirmation timestamp for Clear button
 
     // Shared Builds subscreen scanner: stays on "My Builds", opens each Pokémon's build popup, scans its plans/items, closes the popup (Esc / Close), and moves to the next Pokémon.
     const scanBuildsSubscreenCore = ({ targetMonKey = '', activeOnly = false, alive, onProgress, onDone }) => {
@@ -5860,7 +5945,6 @@
     const recomputeAutoPlan = () => {
       harvestSaveAndBundle(cache);
       harvestAchSaveAndBundle(cache);
-      harvestBuildsFromSave(cache);
       harvestLeagueDOM(cache);
       harvestAchDOM(cache);
       saveLeagueCache(cache);
@@ -5899,6 +5983,54 @@
           title: topItem ? `${topItem.ach.name}${topItem.ach.dust ? ` (+${topItem.ach.dust})` : ''}` : 'Boss + Rift Stardust',
         };
         log(`Auto-Run (Dust): Play ${state.autoPlanTarget.partner || 'Current'} → ${state.autoPlanTarget.title}`);
+      } else if (cfg.autoPlan === 'build') {
+        const res = resolveTargetBuild(cache);
+        const bld = res.build;
+        if (!bld) {
+          cfg.autoPlan = null; state.autoPlanTarget = null;
+          save(); if (typeof syncBot === 'function') syncBot();
+          log('🔧 Complete Build Auto-Run: no scanned build selected — scan a build first.');
+          render();
+          return;
+        }
+        const blk = analyzeBuildBlockers(bld, cache, ld);
+        if (!blk.missing.length) {
+          cfg.autoPlan = null; cfg.autoRestart = false; state.autoPlanTarget = null;
+          save(); if (typeof syncBot === 'function') syncBot();
+          log(`🔧 Build complete (${res.monName || bld.partner} · ${bld.name}) — Auto-Run stopped!`);
+          render();
+          return;
+        }
+        // Step 1: If a required move/fusion teacher Pokémon is still locked in League, unlock them first!
+        const nextLeagueBlk = blk.leagueBlockers[0] || null;
+        if (nextLeagueBlk) {
+          const rm = buildRoadmap({ kind: 'unlock_mon', key: nextLeagueBlk.key, label: `🔓 ${nextLeagueBlk.name}` }, ld);
+          const nx = rm.next;
+          if (nx?.tunePayload) applyLeagueTune(nx.tunePayload, syncBot);
+          const parsed = nx?.tunePayload ? parseChallenge({ id: 'tmp', name: nx.title, reqText: nx.tunePayload.reqText || nx.sub || '' }, ld.allMons) : null;
+          state.autoPlanTarget = {
+            mode: 'build',
+            partner: nx?.playMon || ld.recommendations[0]?.mon.name || '',
+            map: parsed?.reqMap || '',
+            diff: parsed?.reqDiff || '',
+            title: `Unlock ${nextLeagueBlk.name}${nextLeagueBlk.items.length ? ` (for ${nextLeagueBlk.items[0]})` : ''}`,
+          };
+          log(`Auto-Run (Build): Play ${state.autoPlanTarget.partner || 'Current'} → ${state.autoPlanTarget.title}`);
+        } else {
+          // Step 2: Farm Stardust (and auto-buy build Lab items between runs if Auto-Lab is enabled)
+          const ad = analyzeAchievements(cache, ld);
+          const topItem = ad.doable[0] || null;
+          const topRun = ad.dustRuns[0] || null;
+          startStardustGrind(ld, ad, syncBot, topItem);
+          state.autoPlanTarget = {
+            mode: 'build',
+            partner: topItem?.bestMon?.name || topRun?.mon?.name || res.monName || ld.owned[0]?.name || '',
+            map: topItem?.p.reqMap || '',
+            diff: topItem?.p.reqDiff || '',
+            title: `Farm Dust (${blk.missing.length} left${blk.totalLabDust ? ` · ${blk.totalLabDust.toLocaleString()} Dust` : ''})`,
+          };
+          log(`Auto-Run (Build): Play ${state.autoPlanTarget.partner || 'Current'} → ${state.autoPlanTarget.title}`);
+        }
       }
       render();
     };
@@ -5929,6 +6061,7 @@
       // Only auto-scan all screens if Auto-Run is missing the scanned data it needs
       const needScan = (mode === 'league' && Object.keys(cache.mons || {}).length < 5)
         || (mode === 'stardust' && Object.keys(cache.achs || {}).length < 3)
+        || (mode === 'build' && (!Object.keys(cache.builds || {}).length || Object.keys(cache.mons || {}).length < 5))
         || (cfg.autoLab && Object.keys(cache.lab || {}).length < 2);
       if (needScan && !scanning) {
         state.autoPlanRecomputed = false;
@@ -5952,27 +6085,65 @@
     const render = () => {
       el.classList.toggle('closed', !cfg.leagueOpen);
       L('pbl-tog').textContent = cfg.leagueOpen ? '▾' : '▸';
-      const tab = cfg.leagueTab || 'target';
+      const tab = (['league', 'dust', 'builds', 'lab'].includes(cfg.leagueTab) ? cfg.leagueTab : 'league');
+      if (cfg.leagueTab !== tab) cfg.leagueTab = tab;
       el.querySelectorAll('.ltab').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
 
       const data = analyzeLeague(cache);
-      L('pbl-badge').textContent = data.allMons.length ? `${data.unlockedCount}/${data.allMons.length} · ${data.doable.length} doable` : 'Scan League';
-      const hdStop = L('pbl-hd-stop');
-      if (hdStop) hdStop.style.display = cfg.autoPlan ? 'inline-flex' : 'none';
-      L('pbl-stats').innerHTML =
-        `<div class="lstat"><b>${data.unlockedCount}/${data.allMons.length}</b><span>Unlocked</span></div>` +
-        `<div class="lstat"><b>${data.doable.length}</b><span>Doable</span></div>` +
-        `<div class="lstat"><b>${data.eligible.length}</b><span>Catchable</span></div>` +
-        `<div class="lstat"><b>${data.shinyCount}</b><span>Shinies</span></div>`;
+      const achData = analyzeAchievements(cache, data);
+      const allBuilds = Object.values(cache.builds || {});
+      const allLab = Object.values(cache.lab || {});
+      const resolvedBuild = resolveTargetBuild(cache);
+      const curBlk = resolvedBuild.build ? analyzeBuildBlockers(resolvedBuild.build, cache, data) : null;
 
+      // Header badge + Stop button ONLY shown in collapsed header (when expanded, the banner owns the single Stop button)
+      L('pbl-badge').textContent = cfg.autoPlan
+        ? (cfg.autoPlan === 'stardust' ? 'Auto: Dust' : cfg.autoPlan === 'build' ? 'Auto: Build' : 'Auto: League')
+        : (data.allMons.length ? `${data.unlockedCount}/${data.allMons.length} · ${data.doable.length} doable` : 'Scan Screens');
+      const hdStop = L('pbl-hd-stop');
+      if (hdStop) hdStop.style.display = (cfg.autoPlan && !cfg.leagueOpen) ? 'inline-flex' : 'none';
+
+      // Context-aware 4-stat header bar tailored to the active tab
+      if (tab === 'dust') {
+        L('pbl-stats').innerHTML =
+          `<div class="lstat"><b>${achData.totalAvailDust.toLocaleString()}</b><span>Dust Left</span></div>` +
+          `<div class="lstat"><b>${achData.doable.length}</b><span>Doable</span></div>` +
+          `<div class="lstat"><b>${achData.claimable.length}</b><span>Claimable</span></div>` +
+          `<div class="lstat"><b>${achData.all.length}</b><span>Scanned</span></div>`;
+      } else if (tab === 'builds') {
+        const monSet = new Set(allBuilds.map((b) => b.partnerKey || normId(b.partner || '')).filter(Boolean));
+        const curTot = curBlk ? curBlk.items.length : 0;
+        const curMiss = curBlk ? curBlk.missing.length : 0;
+        L('pbl-stats').innerHTML =
+          `<div class="lstat"><b>${monSet.size}</b><span>Pokémon</span></div>` +
+          `<div class="lstat"><b>${allBuilds.length}</b><span>Plans</span></div>` +
+          `<div class="lstat"><b>${curTot ? `${curTot - curMiss}/${curTot}` : '-'}</b><span>Active Ready</span></div>` +
+          `<div class="lstat"><b>${curMiss}</b><span>Missing</span></div>`;
+      } else if (tab === 'lab') {
+        const maxedCnt = allLab.filter((x) => x.maxed).length;
+        const buildDust = curBlk ? curBlk.totalLabDust : 0;
+        L('pbl-stats').innerHTML =
+          `<div class="lstat"><b>${allLab.length}</b><span>Upgrades</span></div>` +
+          `<div class="lstat"><b>${maxedCnt}</b><span>Maxed</span></div>` +
+          `<div class="lstat"><b>${buildDust ? buildDust.toLocaleString() : '0'}</b><span>Build Dust</span></div>` +
+          `<div class="lstat"><b>${cfg.autoLab ? 'ON' : 'OFF'}</b><span>Auto-Lab</span></div>`;
+      } else {
+        L('pbl-stats').innerHTML =
+          `<div class="lstat"><b>${data.unlockedCount}/${data.allMons.length}</b><span>Unlocked</span></div>` +
+          `<div class="lstat"><b>${data.doable.length}</b><span>Doable</span></div>` +
+          `<div class="lstat"><b>${data.eligible.length}</b><span>Catchable</span></div>` +
+          `<div class="lstat"><b>${data.shinyCount}</b><span>Shinies</span></div>`;
+      }
+
+      // Single clean status banner for active Auto-Run OR manual Tune
       if (cfg.autoPlan) {
         const ap = state.autoPlanTarget;
-        const lbl = cfg.autoPlan === 'stardust' ? 'Stardust Auto-Run' : 'League Auto-Run';
+        const lbl = cfg.autoPlan === 'stardust' ? 'Stardust Auto-Run' : cfg.autoPlan === 'build' ? 'Complete Build Auto-Run' : 'League Auto-Run';
         const sub = state.scanningAll ? `Scanning ${scanStage || 'screens'} before launching Classic match…` : (ap ? `Next: ${ap.partner || 'Current'}${ap.map ? ` · ${ap.map}` : ''}${ap.diff ? ` (${ap.diff})` : ''} → ${ap.title}` : 'Entering Classic match…');
-        L('pbl-tgt').innerHTML = `<div class="ltgt" style="background:rgba(90,55,150,.22);border-color:rgba(155,114,242,.55)"><div><b>🔄 ${lbl} (Classic)</b><br>${escHtml(sub.slice(0, 100))}</div><button type="button" class="lbtn sm stop" id="pbl-stop-ap">Stop</button></div>`;
-        L('pbl-stop-ap').onclick = () => toggleAutoPlan(cfg.autoPlan);
+        L('pbl-tgt').innerHTML = `<div class="ltgt" style="background:rgba(90,55,150,.22);border-color:rgba(155,114,242,.55)"><div><b>🔄 ${lbl} (Classic)</b><br>${escHtml(sub.slice(0, 105))}</div><button type="button" class="lbtn sm stop" id="pbl-stop-ap">⏹ Stop</button></div>`;
+        L('pbl-stop-ap').onclick = () => stopAutoPlan();
       } else if (cfg.leagueTarget) {
-        L('pbl-tgt').innerHTML = `<div class="ltgt"><div><b>Tuned: ${escHtml(cfg.leagueTarget.name)}</b><br>${escHtml((cfg.leagueTarget.partner ? `Play ${cfg.leagueTarget.partner} · ` : '') + (cfg.leagueTarget.reqText || cfg.leagueTarget.goalMode)).slice(0, 92)}</div><button type="button" class="lbtn sm" id="pbl-clr-tgt">Clear</button></div>`;
+        L('pbl-tgt').innerHTML = `<div class="ltgt"><div><b>Tuned: ${escHtml(cfg.leagueTarget.name)}</b><br>${escHtml((cfg.leagueTarget.partner ? `Play ${cfg.leagueTarget.partner} · ` : '') + (cfg.leagueTarget.reqText || cfg.leagueTarget.goalMode)).slice(0, 95)}</div><button type="button" class="lbtn sm" id="pbl-clr-tgt">Clear</button></div>`;
         L('pbl-clr-tgt').onclick = () => { applyLeagueTune(null, syncBot); render(); };
       } else {
         L('pbl-tgt').innerHTML = '';
@@ -5981,141 +6152,17 @@
       const pane = L('pbl-pane');
       pane.innerHTML = '';
 
-      if (tab === 'target') {
+      // ==================== TAB 1: 🏆 LEAGUE (Roadmap + Best Runs + By Pokémon + Doable + Catch/Shiny + Blocked) ====================
+      if (tab === 'league') {
         const wrap = document.createElement('div'); wrap.className = 'llist';
-        // Dedicated League Auto-Scan button for Target section
         const lScanBar = document.createElement('div'); lScanBar.className = 'lbar';
-        lScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'league' ? 'stop' : ''}" title="While on The League screen, scans all locked Pokémon challenges">${scanning === 'league' ? '⏹ Stop League Scan' : '🔍 Auto-Scan League'}</button>`;
+        lScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'league' ? 'stop' : ''}" title="While on The League / Classic pre-match roster, scans all locked Pokémon challenges">${scanning === 'league' ? '⏹ Stop League Scan' : '🔍 Auto-Scan League'}</button>`;
         lScanBar.querySelector('button').onclick = runLeagueAutoScan;
         wrap.appendChild(lScanBar);
-        // 1) Pinned quick-switch target chips
-        const pins = Array.isArray(cfg.pinnedTargets) ? cfg.pinnedTargets : [];
-        if (pins.length) {
-          const pinRow = document.createElement('div'); pinRow.className = 'lpills';
-          pins.forEach((pt, pi) => {
-            const active = cfg.leagueGoal?.kind === pt.kind && cfg.leagueGoal?.key === pt.key && cfg.leagueGoal?.label === pt.label;
-            const b = document.createElement('button'); b.type = 'button'; b.className = 'lpill' + (active ? ' on' : '');
-            b.innerHTML = `${escHtml(pt.label)}<span class="px" title="Unpin">×</span>`;
-            b.onclick = (ev) => {
-              if (ev.target.classList.contains('px')) { cfg.pinnedTargets.splice(pi, 1); save(); render(); return; }
-              setGoal(pt);
-            };
-            pinRow.appendChild(b);
-          });
-          wrap.appendChild(pinRow);
-        }
-        // 2) Dynamic target builder (Unlock <any>, Shiny <any>, 100% League, All Shinies, Custom)
-        const box = document.createElement('div'); box.className = 'lcard';
-        const kinds = [['shiny_mon', 'Shiny ✨'], ['unlock_mon', 'Unlock'], ['all_league', '100% League'], ['all_shinies', 'All Shinies'], ['custom', 'Custom']];
-        box.innerHTML = `<div class="lpills" id="pbl-k"></div><div class="lrow" id="pbl-pick-row"></div>`;
-        const kBar = box.querySelector('#pbl-k');
-        kinds.forEach(([k, lbl]) => {
-          const kb = document.createElement('button'); kb.type = 'button'; kb.className = 'lpill' + (pickerKind === k ? ' on' : '');
-          kb.textContent = lbl;
-          kb.onclick = () => {
-            pickerKind = k;
-            if (k === 'all_league') setGoal({ kind: 'all_league', key: '', label: '100% League' });
-            else if (k === 'all_shinies') setGoal({ kind: 'all_shinies', key: '', label: 'All Shinies' });
-            else render();
-          };
-          kBar.appendChild(kb);
-        });
-        const pickRow = box.querySelector('#pbl-pick-row');
-        if (pickerKind === 'shiny_mon' || pickerKind === 'unlock_mon') {
-          const pool = pickerKind === 'unlock_mon' ? data.allMons.filter((m) => !m.unlocked) : data.allMons;
-          const opts = pool.map((m) => {
-            const ic = m.shiny ? '✨' : m.unlocked ? '✓' : m.eligible ? '⚡' : '🔒';
-            return `<option value="${escHtml(normId(m.id || m.name))}">${ic} ${escHtml(m.name)}</option>`;
-          }).join('');
-          pickRow.innerHTML = `<select id="pbl-target-mon">${opts || '<option value="">Scan League first…</option>'}</select>` +
-            `<button type="button" class="lbtn sm pri" id="pbl-set">Set</button>` +
-            `<button type="button" class="lbtn sm" id="pbl-pin" title="Pin target">+Pin</button>`;
-          const sel = pickRow.querySelector('#pbl-target-mon');
-          if (cfg.leagueGoal?.key && [...sel.options].some((o) => o.value === cfg.leagueGoal.key)) sel.value = cfg.leagueGoal.key;
-          const makeMonGoal = () => {
-            const k = sel.value; if (!k) return null;
-            const nm = data.byKey.get(k)?.mon.name || titleCase(k);
-            return { kind: pickerKind, key: k, label: pickerKind === 'shiny_mon' ? `✨ ${nm}` : `🔓 ${nm}` };
-          };
-          sel.onchange = () => { const g = makeMonGoal(); if (g) setGoal(g); };
-          pickRow.querySelector('#pbl-set').onclick = () => { const g = makeMonGoal(); if (g) setGoal(g); };
-          pickRow.querySelector('#pbl-pin').onclick = () => { const g = makeMonGoal(); if (g) { pinGoal(g); setGoal(g); } };
-        } else if (pickerKind === 'custom') {
-          pickRow.innerHTML = `<input type="text" class="lsearch" id="pbl-custom" placeholder="e.g. Shiny Mew, Heal 7000, Rocky Desert Hard">` +
-            `<button type="button" class="lbtn sm pri" id="pbl-set">Set</button><button type="button" class="lbtn sm" id="pbl-pin">+Pin</button>`;
-          const inp = pickRow.querySelector('#pbl-custom');
-          if (cfg.leagueGoal?.kind === 'custom') inp.value = cfg.leagueGoal.label || '';
-          const parseCustom = () => {
-            const raw = (inp.value || '').trim(); if (!raw) return null;
-            // Smart match: if user types "Shiny <Name>" or "<Name>" matching a discovered Pokémon, resolve dynamically!
-            const sm = /^shiny\s+(.+)$/i.exec(raw);
-            if (sm && data.byKey.has(normId(sm[1]))) {
-              const nm = data.byKey.get(normId(sm[1])).mon.name;
-              return { kind: 'shiny_mon', key: normId(sm[1]), label: `✨ ${nm}` };
-            }
-            if (data.byKey.has(normId(raw))) {
-              const nm = data.byKey.get(normId(raw)).mon.name;
-              return { kind: 'unlock_mon', key: normId(raw), label: `🔓 ${nm}` };
-            }
-            return { kind: 'custom', key: normId(raw), label: raw };
-          };
-          pickRow.querySelector('#pbl-set').onclick = () => { const g = parseCustom(); if (g) setGoal(g); };
-          pickRow.querySelector('#pbl-pin').onclick = () => { const g = parseCustom(); if (g) { pinGoal(g); setGoal(g); } };
-          inp.onkeydown = (ev) => { if (ev.key === 'Enter') { const g = parseCustom(); if (g) setGoal(g); } };
-        } else {
-          pickRow.innerHTML = `<span class="lsub" style="flex:1">Active: <b>${escHtml(cfg.leagueGoal?.label || '100% League')}</b></span><button type="button" class="lbtn sm" id="pbl-pin">+Pin</button>`;
-          pickRow.querySelector('#pbl-pin').onclick = () => { pinGoal(cfg.leagueGoal || { kind: pickerKind, key: '', label: pickerKind === 'all_shinies' ? 'All Shinies' : '100% League' }); render(); };
-        }
-        wrap.appendChild(box);
 
-        // 3) Dynamic Roadmap & Highlighted Next Action (+ Auto-Run League button)
-        const rm = buildRoadmap(cfg.leagueGoal, data);
-        const leagueAutoOn = cfg.autoPlan === 'league';
-        if (rm.next) {
-          const act = rm.next.tunePayload && isTuned(rm.next.tunePayload.name);
-          const nc = document.createElement('div'); nc.className = 'lcard ' + (leagueAutoOn || act ? 'tuned' : 'hi');
-          nc.innerHTML = `<div class="lcard-top"><b>Next: ${escHtml(rm.next.title)}</b><span class="lacts">` +
-            `${rm.next.tunePayload ? `<button type="button" class="lbtn sm ${act ? 'act' : 'pri'}" id="pbl-nx-tune">${act ? 'Tuned ✓' : 'Tune'}</button>` : ''}` +
-            `<button type="button" class="lbtn sm ${leagueAutoOn ? 'stop' : 'run'}" id="pbl-nx-auto" title="Play Casual match with next suggestion, return to menu, recompute, and repeat">${leagueAutoOn ? '⏹ Stop' : '▶ Auto-Run'}</button></span></div>` +
-            `<div class="ltags"><span class="ltag ok">Play: ${escHtml(rm.next.playMon)}</span>${(rm.next.tags || []).map((t) => `<span class="ltag">${escHtml(t)}</span>`).join('')}</div>` +
-            `<div class="lsub">${escHtml(rm.next.sub)}</div>`;
-          const tBtn = nc.querySelector('#pbl-nx-tune');
-          if (tBtn) tBtn.onclick = () => { applyLeagueTune(act ? null : rm.next.tunePayload, syncBot); render(); };
-          nc.querySelector('#pbl-nx-auto').onclick = () => toggleAutoPlan('league');
-          wrap.appendChild(nc);
-        } else {
-          const ac = document.createElement('div'); ac.className = 'lcard hi';
-          ac.innerHTML = `<div class="lcard-top"><b>League Auto-Run</b><button type="button" class="lbtn sm ${leagueAutoOn ? 'stop' : 'run'}">${leagueAutoOn ? '⏹ Stop' : '▶ Auto-Run'}</button></div>` +
-            `<div class="lsub">${rm.done ? 'Target complete! Pick another target or switch to Stardust Auto-Run.' : 'Enters Casual match with the next suggestion, returns to menu, and repeats.'}</div>`;
-          ac.querySelector('button').onclick = () => toggleAutoPlan('league');
-          wrap.appendChild(ac);
-        }
-        rm.steps.forEach((st, idx) => {
-          const sc = document.createElement('div'); sc.className = 'lstep ' + (st.state || '');
-          const act = st.ch && isTuned(st.ch.mon.name);
-          sc.innerHTML = `<span class="lstep-n">${st.state === 'done' ? '✓' : idx + 1}</span><div class="lstep-b">` +
-            `<div class="lcard-top"><b>${escHtml(st.title)}</b>${st.ch ? `<button type="button" class="lbtn sm ${act ? 'act' : 'pri'}">${act ? 'Active ✓' : 'Tune'}</button>` : ''}</div>` +
-            `<div class="lsub">${escHtml(st.sub)}</div>${st.mon ? progBar(st.mon) : ''}</div>`;
-          if (st.ch) {
-            sc.querySelector('button').onclick = () => {
-              const ch = st.ch;
-              applyLeagueTune(act ? null : { name: ch.mon.name, partner: ch.bestMon?.name || '', reqText: ch.mon.reqText, tags: ch.p.tags, types: ch.p.reqTypes, oneRun: ch.p.oneRun, goalMode: ch.p.goalMode }, syncBot);
-              render();
-            };
-          }
-          wrap.appendChild(sc);
-        });
-        pane.appendChild(wrap);
-      } else if (tab === 'runs') {
-        const wrap = document.createElement('div'); wrap.className = 'llist';
-        // Dedicated League Auto-Scan button for Runs section
-        const rScanBar = document.createElement('div'); rScanBar.className = 'lbar';
-        rScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'league' ? 'stop' : ''}" title="While on The League screen, scans all locked Pokémon challenges">${scanning === 'league' ? '⏹ Stop League Scan' : '🔍 Auto-Scan League'}</button>`;
-        rScanBar.querySelector('button').onclick = runLeagueAutoScan;
-        wrap.appendChild(rScanBar);
-        const subViews = [['recommend', 'Best Runs'], ['byMon', 'By Pokémon'], ['doable', 'Doable'], ['catches', 'Catch/Shiny'], ['blocked', 'Blocked']];
+        const subViews = [['roadmap', '🎯 Roadmap'], ['recommend', 'Best Runs'], ['byMon', 'By Pokémon'], ['doable', 'Doable'], ['catches', 'Catch/Shiny'], ['blocked', 'Blocked']];
         const vBar = document.createElement('div'); vBar.className = 'lpills';
-        const view = cfg.leagueView || 'recommend';
+        const view = subViews.some(([k]) => k === cfg.leagueView) ? cfg.leagueView : 'roadmap';
         subViews.forEach(([k, lbl]) => {
           const b = document.createElement('button'); b.type = 'button'; b.className = 'lpill' + (view === k ? ' on' : '');
           b.textContent = lbl;
@@ -6124,113 +6171,232 @@
         });
         wrap.appendChild(vBar);
 
-        if (view === 'byMon') {
-          const mRow = document.createElement('div'); mRow.className = 'lrow';
-          mRow.innerHTML = `<span>Owned</span><select id="pbl-mon">${data.owned.length ? data.owned.map((m) => `<option value="${escHtml(normId(m.id || m.name))}">${escHtml(m.name)}${m.shiny ? ' ✨' : ''}</option>`).join('') : '<option value="">Scan League first…</option>'}</select>`;
-          const mSel = mRow.querySelector('select');
-          if (cfg.leagueMon && [...mSel.options].some((o) => o.value === cfg.leagueMon)) mSel.value = cfg.leagueMon;
-          cfg.leagueMon = mSel.value;
-          mSel.onchange = () => { cfg.leagueMon = mSel.value; save(); render(); };
-          wrap.appendChild(mRow);
-        }
+        if (view === 'roadmap') {
+          const pins = Array.isArray(cfg.pinnedTargets) ? cfg.pinnedTargets : [];
+          if (pins.length) {
+            const pinRow = document.createElement('div'); pinRow.className = 'lpills';
+            pins.forEach((pt, pi) => {
+              const active = cfg.leagueGoal?.kind === pt.kind && cfg.leagueGoal?.key === pt.key && cfg.leagueGoal?.label === pt.label;
+              const b = document.createElement('button'); b.type = 'button'; b.className = 'lpill' + (active ? ' on' : '');
+              b.innerHTML = `${escHtml(pt.label)}<span class="px" title="Unpin">×</span>`;
+              b.onclick = (ev) => {
+                if (ev.target.classList.contains('px')) { cfg.pinnedTargets.splice(pi, 1); save(); render(); return; }
+                setGoal(pt);
+              };
+              pinRow.appendChild(b);
+            });
+            wrap.appendChild(pinRow);
+          }
 
-        const qInp = document.createElement('input'); qInp.type = 'text'; qInp.className = 'lsearch'; qInp.id = 'pbl-runs-q';
-        qInp.placeholder = 'Filter Pokémon, type, map, or challenge…'; qInp.value = query;
-        wrap.appendChild(qInp);
+          const box = document.createElement('div'); box.className = 'lcard';
+          const kinds = [['unlock_mon', 'Unlock'], ['shiny_mon', 'Shiny ✨'], ['all_league', '100% League'], ['all_shinies', 'All Shinies'], ['custom', 'Custom']];
+          box.innerHTML = `<div class="lpills" id="pbl-k"></div><div class="lrow" id="pbl-pick-row"></div>`;
+          const kBar = box.querySelector('#pbl-k');
+          kinds.forEach(([k, lbl]) => {
+            const kb = document.createElement('button'); kb.type = 'button'; kb.className = 'lpill' + (pickerKind === k ? ' on' : '');
+            kb.textContent = lbl;
+            kb.onclick = () => {
+              pickerKind = k;
+              if (k === 'all_league') setGoal({ kind: 'all_league', key: '', label: '100% League' });
+              else if (k === 'all_shinies') setGoal({ kind: 'all_shinies', key: '', label: 'All Shinies' });
+              else render();
+            };
+            kBar.appendChild(kb);
+          });
+          const pickRow = box.querySelector('#pbl-pick-row');
+          if (pickerKind === 'shiny_mon' || pickerKind === 'unlock_mon') {
+            const pool = pickerKind === 'unlock_mon' ? data.allMons.filter((m) => !m.unlocked) : data.allMons;
+            const opts = pool.map((m) => {
+              const ic = m.shiny ? '✨' : m.unlocked ? '✓' : m.eligible ? '⚡' : '🔒';
+              return `<option value="${escHtml(normId(m.id || m.name))}">${ic} ${escHtml(m.name)}</option>`;
+            }).join('');
+            pickRow.innerHTML = `<select id="pbl-target-mon">${opts || '<option value="">Scan League first…</option>'}</select>` +
+              `<button type="button" class="lbtn sm pri" id="pbl-set">Set</button>` +
+              `<button type="button" class="lbtn sm" id="pbl-pin" title="Pin target">+Pin</button>`;
+            const sel = pickRow.querySelector('#pbl-target-mon');
+            if (cfg.leagueGoal?.key && [...sel.options].some((o) => o.value === cfg.leagueGoal.key)) sel.value = cfg.leagueGoal.key;
+            const makeMonGoal = () => {
+              const k = sel.value; if (!k) return null;
+              const nm = data.byKey.get(k)?.mon.name || titleCase(k);
+              return { kind: pickerKind, key: k, label: pickerKind === 'shiny_mon' ? `✨ ${nm}` : `🔓 ${nm}` };
+            };
+            sel.onchange = () => { const g = makeMonGoal(); if (g) setGoal(g); };
+            pickRow.querySelector('#pbl-set').onclick = () => { const g = makeMonGoal(); if (g) setGoal(g); };
+            pickRow.querySelector('#pbl-pin').onclick = () => { const g = makeMonGoal(); if (g) { pinGoal(g); setGoal(g); } };
+          } else if (pickerKind === 'custom') {
+            pickRow.innerHTML = `<input type="text" class="lsearch" id="pbl-custom" placeholder="e.g. Shiny Mew, Heal 7000, Rocky Desert Hard">` +
+              `<button type="button" class="lbtn sm pri" id="pbl-set">Set</button><button type="button" class="lbtn sm" id="pbl-pin">+Pin</button>`;
+            const inp = pickRow.querySelector('#pbl-custom');
+            if (cfg.leagueGoal?.kind === 'custom') inp.value = cfg.leagueGoal.label || '';
+            const parseCustom = () => {
+              const raw = (inp.value || '').trim(); if (!raw) return null;
+              const sm = /^shiny\s+(.+)$/i.exec(raw);
+              if (sm && data.byKey.has(normId(sm[1]))) {
+                const nm = data.byKey.get(normId(sm[1])).mon.name;
+                return { kind: 'shiny_mon', key: normId(sm[1]), label: `✨ ${nm}` };
+              }
+              if (data.byKey.has(normId(raw))) {
+                const nm = data.byKey.get(normId(raw)).mon.name;
+                return { kind: 'unlock_mon', key: normId(raw), label: `🔓 ${nm}` };
+              }
+              return { kind: 'custom', key: normId(raw), label: raw };
+            };
+            pickRow.querySelector('#pbl-set').onclick = () => { const g = parseCustom(); if (g) setGoal(g); };
+            pickRow.querySelector('#pbl-pin').onclick = () => { const g = parseCustom(); if (g) { pinGoal(g); setGoal(g); } };
+            inp.onkeydown = (ev) => { if (ev.key === 'Enter') { const g = parseCustom(); if (g) setGoal(g); } };
+          } else {
+            pickRow.innerHTML = `<span class="lsub" style="flex:1">Active: <b>${escHtml(cfg.leagueGoal?.label || '100% League')}</b></span><button type="button" class="lbtn sm" id="pbl-pin">+Pin</button>`;
+            pickRow.querySelector('#pbl-pin').onclick = () => { pinGoal(cfg.leagueGoal || { kind: pickerKind, key: '', label: pickerKind === 'all_shinies' ? 'All Shinies' : '100% League' }); render(); };
+          }
+          wrap.appendChild(box);
 
-        const listEl = document.createElement('div'); listEl.className = 'llist';
-        const fillRunsList = () => {
-          listEl.innerHTML = '';
-          if (!data.allMons.length) {
-            listEl.innerHTML = '<div class="lcard"><div class="lsub">No Pokémon scanned yet. Open <b>The League</b> in the game menu and click <b>Auto-Scan League</b> to load your real roster & challenges.</div></div>';
-          } else if (view === 'recommend') {
-            const recs = data.recommendations.filter((r) => matchesQ(r.mon.name, ...(r.mon.types || []), ...r.matched.map((x) => x.ch.mon.name + ' ' + x.ch.mon.reqText)));
-            if (!recs.length) listEl.innerHTML = '<div class="lcard"><div class="lsub">No unlocked Pokémon match this filter.</div></div>';
-            for (const rec of recs.slice(0, 30)) {
-              const top = rec.matched.slice(0, 3), primary = top[0]?.ch;
-              const tgtName = `${rec.mon.name} (${rec.matched.length} goals)`, act = isTuned(tgtName);
-              const c = document.createElement('div'); c.className = 'lcard' + (act ? ' tuned' : top.length >= 2 ? ' hi' : '');
-              const names = top.map((x) => x.ch.mon.name).join(', ') + (rec.matched.length > 3 ? ` +${rec.matched.length - 3}` : '');
-              c.innerHTML = `<div class="lcard-top"><b>${escHtml(rec.mon.name)}${rec.mon.shiny ? ' ✨' : ''}</b><button type="button" class="lbtn sm ${act ? 'act' : 'pri'}">${act ? 'Active ✓' : 'Tune'}</button></div>` +
-                `<div class="ltags"><span class="ltag ok">${rec.matched.length} doable</span>${rec.needsShiny ? '<span class="ltag warn">No Shiny</span>' : ''}${(rec.mon.types || []).map((t) => `<span class="ltag">${escHtml(titleCase(t))}</span>`).join('')}</div>` +
-                `<div class="lsub">${names ? 'Advances: ' + escHtml(names) : 'No overlapping challenges yet.'}</div>`;
-              c.querySelector('button').onclick = () => {
-                applyLeagueTune(act ? null : { name: tgtName, partner: rec.mon.name, reqText: primary?.mon.reqText || names, tags: [...new Set(top.flatMap((x) => x.ch.p.tags))], types: [...new Set([...(rec.mon.types || []), ...top.flatMap((x) => x.ch.p.reqTypes)])], oneRun: top.some((x) => x.ch.p.oneRun), goalMode: primary?.p.goalMode || 'auto' }, syncBot);
+          const rm = buildRoadmap(cfg.leagueGoal, data);
+          const leagueAutoOn = cfg.autoPlan === 'league';
+          if (rm.next) {
+            const act = rm.next.tunePayload && isTuned(rm.next.tunePayload.name);
+            const nc = document.createElement('div'); nc.className = 'lcard ' + (leagueAutoOn || act ? 'tuned' : 'hi');
+            nc.innerHTML = `<div class="lcard-top"><b>Next: ${escHtml(rm.next.title)}</b><span class="lacts">` +
+              `${rm.next.tunePayload ? `<button type="button" class="lbtn sm ${act ? 'act' : 'pri'}" id="pbl-nx-tune">${act ? 'Tuned ✓' : 'Tune'}</button>` : ''}` +
+              `${leagueAutoOn ? '<span class="ltag ok">Running</span>' : `<button type="button" class="lbtn sm run" id="pbl-nx-auto" title="Play Classic match with next suggestion, return to menu, recompute, and repeat">▶ Auto-Run</button>`}</span></div>` +
+              `<div class="ltags"><span class="ltag ok">Play: ${escHtml(rm.next.playMon)}</span>${(rm.next.tags || []).map((t) => `<span class="ltag">${escHtml(t)}</span>`).join('')}</div>` +
+              `<div class="lsub">${escHtml(rm.next.sub)}</div>`;
+            const tBtn = nc.querySelector('#pbl-nx-tune');
+            if (tBtn) tBtn.onclick = () => { applyLeagueTune(act ? null : rm.next.tunePayload, syncBot); render(); };
+            const aBtn = nc.querySelector('#pbl-nx-auto');
+            if (aBtn) aBtn.onclick = () => toggleAutoPlan('league');
+            wrap.appendChild(nc);
+          } else {
+            const ac = document.createElement('div'); ac.className = 'lcard hi';
+            ac.innerHTML = `<div class="lcard-top"><b>League Auto-Run</b>${leagueAutoOn ? '<span class="ltag ok">Running</span>' : `<button type="button" class="lbtn sm run">▶ Auto-Run</button>`}</div>` +
+              `<div class="lsub">${rm.done ? 'Target complete! Pick another target or switch to Dust / Builds.' : 'Enters Classic match with the next suggestion, returns to menu, and repeats.'}</div>`;
+            const b = ac.querySelector('button');
+            if (b) b.onclick = () => toggleAutoPlan('league');
+            wrap.appendChild(ac);
+          }
+          rm.steps.forEach((st, idx) => {
+            const sc = document.createElement('div'); sc.className = 'lstep ' + (st.state || '');
+            const act = st.ch && isTuned(st.ch.mon.name);
+            sc.innerHTML = `<span class="lstep-n">${st.state === 'done' ? '✓' : idx + 1}</span><div class="lstep-b">` +
+              `<div class="lcard-top"><b>${escHtml(st.title)}</b>${st.ch ? `<button type="button" class="lbtn sm ${act ? 'act' : 'pri'}">${act ? 'Active ✓' : 'Tune'}</button>` : ''}</div>` +
+              `<div class="lsub">${escHtml(st.sub)}</div>${st.mon ? progBar(st.mon) : ''}</div>`;
+            if (st.ch) {
+              sc.querySelector('button').onclick = () => {
+                const ch = st.ch;
+                applyLeagueTune(act ? null : { name: ch.mon.name, partner: ch.bestMon?.name || '', reqText: ch.mon.reqText, tags: ch.p.tags, types: ch.p.reqTypes, oneRun: ch.p.oneRun, goalMode: ch.p.goalMode }, syncBot);
                 render();
               };
-              listEl.appendChild(c);
             }
-          } else if (view === 'byMon') {
-            const rec = data.recommendations.find((r) => r.key === cfg.leagueMon);
-            const filtered = rec ? rec.matched.filter((it) => matchesQ(it.ch.mon.name, it.ch.mon.reqText, ...(it.ch.p.reqTypes || []), it.ch.p.reqMap, it.ch.p.reqDiff)) : [];
-            if (!rec || !filtered.length) listEl.innerHTML = `<div class="lcard"><div class="lsub">${rec ? `No matching doable challenges for ${escHtml(rec.mon.name)}.` : 'Select an unlocked Pokémon above.'}</div></div>`;
-            for (const item of filtered.slice(0, 50)) {
-              const ch = item.ch, m = ch.mon, act = isTuned(m.name);
-              const c = document.createElement('div'); c.className = 'lcard' + (act ? ' tuned' : '');
-              c.innerHTML = `<div class="lcard-top"><b>${escHtml(m.name)}</b><button type="button" class="lbtn sm ${act ? 'act' : 'pri'}">${act ? 'Active ✓' : 'Tune'}</button></div>` +
-                `<div class="lsub">${escHtml(m.reqText || 'Scan card in League for exact text')}</div>` + progBar(m) +
-                `<div class="ltags">${item.reasons.map((r) => `<span class="ltag ok">${escHtml(r)}</span>`).join('')}${ch.p.oneRun ? '<span class="ltag warn">One-Run</span>' : ''}${ch.p.reqDiff ? `<span class="ltag warn">${escHtml(ch.p.reqDiff)}</span>` : ''}${m.max > 0 ? `<span class="ltag">${m.cur}/${m.max}</span>` : ''}</div>`;
-              c.querySelector('button').onclick = () => { applyLeagueTune(act ? null : { name: m.name, partner: rec.mon.name, reqText: m.reqText, tags: ch.p.tags, types: ch.p.reqTypes, oneRun: ch.p.oneRun, goalMode: ch.p.goalMode }, syncBot); render(); };
-              listEl.appendChild(c);
-            }
-          } else if (view === 'doable') {
-            const list = data.doable.filter((ch) => matchesQ(ch.mon.name, ch.mon.reqText, ch.bestMon?.name || '', ...(ch.p.reqTypes || []), ch.p.reqMap, ch.p.reqDiff));
-            if (!list.length) listEl.innerHTML = '<div class="lcard"><div class="lsub">No matching doable challenges.</div></div>';
-            for (const ch of list.slice(0, 50)) {
-              const m = ch.mon, p = ch.p, act = isTuned(m.name);
-              const c = document.createElement('div'); c.className = 'lcard' + (act ? ' tuned' : '');
-              c.innerHTML = `<div class="lcard-top"><b>${escHtml(m.name)}</b><button type="button" class="lbtn sm ${act ? 'act' : 'pri'}">${act ? 'Active ✓' : 'Tune'}</button></div>` +
-                `<div class="lsub">${escHtml(m.reqText || 'Scan card in League for requirement')}</div>` + progBar(m) +
-                `<div class="ltags">${ch.bestMon ? `<span class="ltag ok">Play: ${escHtml(ch.bestMon.name)}</span>` : ''}${p.oneRun ? '<span class="ltag warn">One-Run</span>' : ''}${p.reqMap ? `<span class="ltag">${escHtml(p.reqMap)}</span>` : ''}${p.reqDiff ? `<span class="ltag warn">${escHtml(p.reqDiff)}</span>` : ''}${m.max > 0 ? `<span class="ltag">${m.cur}/${m.max}</span>` : ''}${ch.chainValue > 1 ? `<span class="ltag ok">Chain +${ch.chainValue}</span>` : ''}</div>`;
-              c.querySelector('button').onclick = () => { applyLeagueTune(act ? null : { name: m.name, partner: ch.bestMon?.name || '', reqText: m.reqText, tags: p.tags, types: p.reqTypes, oneRun: p.oneRun, goalMode: p.goalMode }, syncBot); render(); };
-              listEl.appendChild(c);
-            }
-          } else if (view === 'catches') {
-            const huntAct = isTuned('Catch & Shiny Hunt');
-            const bc = document.createElement('div'); bc.className = 'lcard ' + (huntAct ? 'tuned' : 'hi');
-            bc.innerHTML = `<div class="lcard-top"><b>Catch & Shiny Hunt</b><button type="button" class="lbtn sm ${huntAct ? 'act' : 'pri'}">${huntAct ? 'Active ✓' : 'Tune'}</button></div>` +
-              `<div class="lsub">${data.eligible.length} ready to catch · ${data.missingShinies.length} unlocked missing Shiny ✨</div>`;
-            bc.querySelector('button').onclick = () => { applyLeagueTune(huntAct ? null : { name: 'Catch & Shiny Hunt', reqText: 'Luck + Capture + Stay at Portal', tags: ['catch'], types: [], oneRun: false, goalMode: 'catch' }, syncBot); render(); };
-            listEl.appendChild(bc);
-            for (const ch of data.eligible.filter((x) => matchesQ(x.mon.name)).slice(0, 30)) {
-              const c = document.createElement('div'); c.className = 'lcard';
-              c.innerHTML = `<div class="lcard-top"><b>${escHtml(ch.mon.name)}</b><span class="ltag ok">Ready to Catch</span></div><div class="lsub">Encounter & catch in a solo run.</div>`;
-              listEl.appendChild(c);
-            }
-            const miss = data.missingShinies.filter((m) => matchesQ(m.name, ...(m.types || [])));
-            if (miss.length) {
-              const sc = document.createElement('div'); sc.className = 'lcard';
-              sc.innerHTML = `<b>Missing Shinies (${miss.length})</b><div class="lsub">${escHtml(miss.slice(0, 45).map((m) => m.name).join(', '))}${miss.length > 45 ? '…' : ''}</div>`;
-              listEl.appendChild(sc);
-            }
-          } else if (view === 'blocked') {
-            const list = data.blocked.filter((ch) => matchesQ(ch.mon.name, ch.mon.reqText, ...ch.blockers));
-            if (!list.length) listEl.innerHTML = '<div class="lcard"><div class="lsub">No matching blocked challenges.</div></div>';
-            for (const ch of list.slice(0, 50)) {
-              const c = document.createElement('div'); c.className = 'lcard';
-              c.innerHTML = `<div class="lcard-top"><b>🔒 ${escHtml(ch.mon.name)}</b><button type="button" class="lbtn sm" title="Open roadmap to this Pokémon">Roadmap</button></div>` +
-                `<div class="lsub">${escHtml(ch.mon.reqText)}</div>` + progBar(ch.mon) +
-                `<div class="ltags">${ch.blockers.map((b) => `<span class="ltag blk">${escHtml(b)}</span>`).join('')}</div>`;
-              c.querySelector('button').onclick = () => { cfg.leagueTab = 'target'; setGoal({ kind: 'unlock_mon', key: ch.key, label: `🔓 ${ch.mon.name}` }); };
-              listEl.appendChild(c);
-            }
+            wrap.appendChild(sc);
+          });
+        } else {
+          if (view === 'byMon') {
+            const mRow = document.createElement('div'); mRow.className = 'lrow';
+            mRow.innerHTML = `<span>Owned</span><select id="pbl-mon">${data.owned.length ? data.owned.map((m) => `<option value="${escHtml(normId(m.id || m.name))}">${escHtml(m.name)}${m.shiny ? ' ✨' : ''}</option>`).join('') : '<option value="">Scan League first…</option>'}</select>`;
+            const mSel = mRow.querySelector('select');
+            if (cfg.leagueMon && [...mSel.options].some((o) => o.value === cfg.leagueMon)) mSel.value = cfg.leagueMon;
+            cfg.leagueMon = mSel.value;
+            mSel.onchange = () => { cfg.leagueMon = mSel.value; save(); render(); };
+            wrap.appendChild(mRow);
           }
-        };
-        qInp.oninput = () => { query = (qInp.value || '').trim().toLowerCase(); fillRunsList(); };
-        fillRunsList();
-        wrap.appendChild(listEl);
+
+          const qInp = document.createElement('input'); qInp.type = 'text'; qInp.className = 'lsearch'; qInp.id = 'pbl-runs-q';
+          qInp.placeholder = 'Filter Pokémon, type, map, or challenge…'; qInp.value = query;
+          wrap.appendChild(qInp);
+
+          const listEl = document.createElement('div'); listEl.className = 'llist';
+          const fillRunsList = () => {
+            listEl.innerHTML = '';
+            if (!data.allMons.length) {
+              listEl.innerHTML = '<div class="lcard"><div class="lsub">No Pokémon scanned yet. Click <b>Scan All Screens</b> above or open <b>The League</b> and click <b>Auto-Scan League</b>.</div></div>';
+            } else if (view === 'recommend') {
+              const recs = data.recommendations.filter((r) => matchesQ(r.mon.name, ...(r.mon.types || []), ...r.matched.map((x) => x.ch.mon.name + ' ' + x.ch.mon.reqText)));
+              if (!recs.length) listEl.innerHTML = '<div class="lcard"><div class="lsub">No unlocked Pokémon match this filter.</div></div>';
+              for (const rec of recs.slice(0, 30)) {
+                const top = rec.matched.slice(0, 3), primary = top[0]?.ch;
+                const tgtName = `${rec.mon.name} (${rec.matched.length} goals)`, act = isTuned(tgtName);
+                const c = document.createElement('div'); c.className = 'lcard' + (act ? ' tuned' : top.length >= 2 ? ' hi' : '');
+                const names = top.map((x) => x.ch.mon.name).join(', ') + (rec.matched.length > 3 ? ` +${rec.matched.length - 3}` : '');
+                c.innerHTML = `<div class="lcard-top"><b>${escHtml(rec.mon.name)}${rec.mon.shiny ? ' ✨' : ''}</b><button type="button" class="lbtn sm ${act ? 'act' : 'pri'}">${act ? 'Active ✓' : 'Tune'}</button></div>` +
+                  `<div class="ltags"><span class="ltag ok">${rec.matched.length} doable</span>${rec.needsShiny ? '<span class="ltag warn">No Shiny</span>' : ''}${(rec.mon.types || []).map((t) => `<span class="ltag">${escHtml(titleCase(t))}</span>`).join('')}</div>` +
+                  `<div class="lsub">${names ? 'Advances: ' + escHtml(names) : 'No overlapping challenges yet.'}</div>`;
+                c.querySelector('button').onclick = () => {
+                  applyLeagueTune(act ? null : { name: tgtName, partner: rec.mon.name, reqText: primary?.mon.reqText || names, tags: [...new Set(top.flatMap((x) => x.ch.p.tags))], types: [...new Set([...(rec.mon.types || []), ...top.flatMap((x) => x.ch.p.reqTypes)])], oneRun: top.some((x) => x.ch.p.oneRun), goalMode: primary?.p.goalMode || 'auto' }, syncBot);
+                  render();
+                };
+                listEl.appendChild(c);
+              }
+            } else if (view === 'byMon') {
+              const rec = data.recommendations.find((r) => r.key === cfg.leagueMon);
+              const filtered = rec ? rec.matched.filter((it) => matchesQ(it.ch.mon.name, it.ch.mon.reqText, ...(it.ch.p.reqTypes || []), it.ch.p.reqMap, it.ch.p.reqDiff)) : [];
+              if (!rec || !filtered.length) listEl.innerHTML = `<div class="lcard"><div class="lsub">${rec ? `No matching doable challenges for ${escHtml(rec.mon.name)}.` : 'Select an unlocked Pokémon above.'}</div></div>`;
+              for (const item of filtered.slice(0, 50)) {
+                const ch = item.ch, m = ch.mon, act = isTuned(m.name);
+                const c = document.createElement('div'); c.className = 'lcard' + (act ? ' tuned' : '');
+                c.innerHTML = `<div class="lcard-top"><b>${escHtml(m.name)}</b><button type="button" class="lbtn sm ${act ? 'act' : 'pri'}">${act ? 'Active ✓' : 'Tune'}</button></div>` +
+                  `<div class="lsub">${escHtml(m.reqText || 'Scan card in League for exact text')}</div>` + progBar(m) +
+                  `<div class="ltags">${item.reasons.map((r) => `<span class="ltag ok">${escHtml(r)}</span>`).join('')}${ch.p.oneRun ? '<span class="ltag warn">One-Run</span>' : ''}${ch.p.reqDiff ? `<span class="ltag warn">${escHtml(ch.p.reqDiff)}</span>` : ''}${m.max > 0 ? `<span class="ltag">${m.cur}/${m.max}</span>` : ''}</div>`;
+                c.querySelector('button').onclick = () => { applyLeagueTune(act ? null : { name: m.name, partner: rec.mon.name, reqText: m.reqText, tags: ch.p.tags, types: ch.p.reqTypes, oneRun: ch.p.oneRun, goalMode: ch.p.goalMode }, syncBot); render(); };
+                listEl.appendChild(c);
+              }
+            } else if (view === 'doable') {
+              const list = data.doable.filter((ch) => matchesQ(ch.mon.name, ch.mon.reqText, ch.bestMon?.name || '', ...(ch.p.reqTypes || []), ch.p.reqMap, ch.p.reqDiff));
+              if (!list.length) listEl.innerHTML = '<div class="lcard"><div class="lsub">No matching doable challenges.</div></div>';
+              for (const ch of list.slice(0, 50)) {
+                const m = ch.mon, p = ch.p, act = isTuned(m.name);
+                const c = document.createElement('div'); c.className = 'lcard' + (act ? ' tuned' : '');
+                c.innerHTML = `<div class="lcard-top"><b>${escHtml(m.name)}</b><button type="button" class="lbtn sm ${act ? 'act' : 'pri'}">${act ? 'Active ✓' : 'Tune'}</button></div>` +
+                  `<div class="lsub">${escHtml(m.reqText || 'Scan card in League for requirement')}</div>` + progBar(m) +
+                  `<div class="ltags">${ch.bestMon ? `<span class="ltag ok">Play: ${escHtml(ch.bestMon.name)}</span>` : ''}${p.oneRun ? '<span class="ltag warn">One-Run</span>' : ''}${p.reqMap ? `<span class="ltag">${escHtml(p.reqMap)}</span>` : ''}${p.reqDiff ? `<span class="ltag warn">${escHtml(p.reqDiff)}</span>` : ''}${m.max > 0 ? `<span class="ltag">${m.cur}/${m.max}</span>` : ''}${ch.chainValue > 1 ? `<span class="ltag ok">Chain +${ch.chainValue}</span>` : ''}</div>`;
+                c.querySelector('button').onclick = () => { applyLeagueTune(act ? null : { name: m.name, partner: ch.bestMon?.name || '', reqText: m.reqText, tags: p.tags, types: p.reqTypes, oneRun: p.oneRun, goalMode: p.goalMode }, syncBot); render(); };
+                listEl.appendChild(c);
+              }
+            } else if (view === 'catches') {
+              const huntAct = isTuned('Catch & Shiny Hunt');
+              const bc = document.createElement('div'); bc.className = 'lcard ' + (huntAct ? 'tuned' : 'hi');
+              bc.innerHTML = `<div class="lcard-top"><b>Catch & Shiny Hunt</b><button type="button" class="lbtn sm ${huntAct ? 'act' : 'pri'}">${huntAct ? 'Active ✓' : 'Tune'}</button></div>` +
+                `<div class="lsub">${data.eligible.length} ready to catch · ${data.missingShinies.length} unlocked missing Shiny ✨</div>`;
+              bc.querySelector('button').onclick = () => { applyLeagueTune(huntAct ? null : { name: 'Catch & Shiny Hunt', reqText: 'Luck + Capture + Stay at Portal', tags: ['catch'], types: [], oneRun: false, goalMode: 'catch' }, syncBot); render(); };
+              listEl.appendChild(bc);
+              for (const ch of data.eligible.filter((x) => matchesQ(x.mon.name)).slice(0, 30)) {
+                const c = document.createElement('div'); c.className = 'lcard';
+                c.innerHTML = `<div class="lcard-top"><b>${escHtml(ch.mon.name)}</b><span class="ltag ok">Ready to Catch</span></div><div class="lsub">Encounter & catch in a solo run.</div>`;
+                listEl.appendChild(c);
+              }
+              const miss = data.missingShinies.filter((m) => matchesQ(m.name, ...(m.types || [])));
+              if (miss.length) {
+                const sc = document.createElement('div'); sc.className = 'lcard';
+                sc.innerHTML = `<b>Missing Shinies (${miss.length})</b><div class="lsub">${escHtml(miss.slice(0, 45).map((m) => m.name).join(', '))}${miss.length > 45 ? '…' : ''}</div>`;
+                listEl.appendChild(sc);
+              }
+            } else if (view === 'blocked') {
+              const list = data.blocked.filter((ch) => matchesQ(ch.mon.name, ch.mon.reqText, ...ch.blockers));
+              if (!list.length) listEl.innerHTML = '<div class="lcard"><div class="lsub">No matching blocked challenges.</div></div>';
+              for (const ch of list.slice(0, 50)) {
+                const c = document.createElement('div'); c.className = 'lcard';
+                c.innerHTML = `<div class="lcard-top"><b>🔒 ${escHtml(ch.mon.name)}</b><button type="button" class="lbtn sm" title="Open roadmap to this Pokémon">Roadmap</button></div>` +
+                  `<div class="lsub">${escHtml(ch.mon.reqText)}</div>` + progBar(ch.mon) +
+                  `<div class="ltags">${ch.blockers.map((b) => `<span class="ltag blk">${escHtml(b)}</span>`).join('')}</div>`;
+                c.querySelector('button').onclick = () => { cfg.leagueView = 'roadmap'; setGoal({ kind: 'unlock_mon', key: ch.key, label: `🔓 ${ch.mon.name}` }); };
+                listEl.appendChild(c);
+              }
+            }
+          };
+          qInp.oninput = () => { query = (qInp.value || '').trim().toLowerCase(); fillRunsList(); };
+          fillRunsList();
+          wrap.appendChild(listEl);
+        }
         pane.appendChild(wrap);
+
+      // ==================== TAB 2: ⭐ DUST (Achievements + Auto-Claim + Stardust Auto-Run) ====================
       } else if (tab === 'dust') {
-        const achData = analyzeAchievements(cache, data);
         const wrap = document.createElement('div'); wrap.className = 'llist';
-        // Dedicated Achievements Auto-Scan + Auto-Claim toggle for Dust section
         const aScanBar = document.createElement('div'); aScanBar.className = 'lbar';
         aScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'ach' ? 'stop' : ''}" title="While on Achievements screen, scrolls through All to capture Stardust rewards">${scanning === 'ach' ? '⏹ Stop Achievement Scan' : '🔍 Auto-Scan Achievements'}</button>` +
           `<button type="button" class="lbtn sm ${cfg.autoClaimAch ? 'pri' : ''}" id="pbl-ac-tog" title="Automatically claim completed achievements when Achievements opens or between Auto-Runs">Auto-Claim: ${cfg.autoClaimAch ? 'ON' : 'OFF'}</button>`;
         aScanBar.querySelector('button').onclick = runAchAutoScan;
         aScanBar.querySelector('#pbl-ac-tog').onclick = () => { cfg.autoClaimAch = !cfg.autoClaimAch; save(); render(); };
         wrap.appendChild(aScanBar);
-        // Stardust summary + 1-click Stardust Grind & Auto-Run buttons
+
         const grindActive = cfg.goalMode === 'stardust';
         const dustAutoOn = cfg.autoPlan === 'stardust';
         const topItem = achData.doable[0] || null;
@@ -6238,7 +6404,7 @@
         const gCard = document.createElement('div'); gCard.className = 'lcard ' + (dustAutoOn || grindActive ? 'tuned' : 'hi');
         gCard.innerHTML = `<div class="lcard-top"><b>⭐ Stardust Grind</b><span class="lacts">` +
           `<button type="button" class="lbtn sm ${grindActive ? 'act' : 'pri'}" id="pbl-dust-tune">${grindActive ? 'Tuned ✓' : 'Grind'}</button>` +
-          `<button type="button" class="lbtn sm ${dustAutoOn ? 'stop' : 'run'}" id="pbl-dust-auto" title="Play Casual match for top Stardust achievement, return to menu, recompute, and repeat">${dustAutoOn ? '⏹ Stop' : '▶ Auto-Run'}</button></span></div>` +
+          `${dustAutoOn ? '<span class="ltag ok">Running</span>' : `<button type="button" class="lbtn sm run" id="pbl-dust-auto" title="Play Classic match for top Stardust achievement, return to menu, recompute, and repeat">▶ Auto-Run</button>`}</span></div>` +
           `<div class="ltags"><span class="ltag dust">+${achData.totalAvailDust.toLocaleString()} Dust Left</span><span class="ltag ok">${achData.doable.length} doable</span>` +
           `${topItem?.bestMon ? `<span class="ltag ok">Play: ${escHtml(topItem.bestMon.name)}</span>` : topRun?.mon ? `<span class="ltag ok">Play: ${escHtml(topRun.mon.name)}</span>` : ''}</div>` +
           `<div class="lsub">${topItem ? `Next target: <b>${escHtml(topItem.ach.name)}</b> (+${(topItem.ach.dust || 0).toLocaleString()} Dust) · Hard/Nightmare + 3 Seals + Fused Rifts` : 'Maximizes Stardust/hr: Hard/Nightmare + 3 Seals + Fused Rifts + auto-rotates top Dust achievements.'}</div>`;
@@ -6247,10 +6413,10 @@
           else startStardustGrind(data, achData, syncBot);
           render();
         };
-        gCard.querySelector('#pbl-dust-auto').onclick = () => toggleAutoPlan('stardust');
+        const daBtn = gCard.querySelector('#pbl-dust-auto');
+        if (daBtn) daBtn.onclick = () => toggleAutoPlan('stardust');
         wrap.appendChild(gCard);
 
-        // Claimable achievements quick bar (if any claimable buttons or completed achievements exist)
         const claimBtns = findClaimableAchButtons();
         if (achData.claimable.length || claimBtns.length) {
           const cc = document.createElement('div'); cc.className = 'lcard tuned';
@@ -6267,7 +6433,6 @@
           wrap.appendChild(cc);
         }
 
-        // Sort pills + search input (no focus loss)
         const dSorts = [['value', 'Best Value'], ['dust', 'Most Dust'], ['progress', 'Almost Done'], ['byMon', 'By Pokémon']];
         const dBar = document.createElement('div'); dBar.className = 'lpills';
         const dSort = cfg.dustSort || 'value';
@@ -6288,7 +6453,7 @@
           dList.innerHTML = '';
           const dq = (s) => !dustQuery || String(s || '').toLowerCase().includes(dustQuery);
           if (!achData.all.length) {
-            dList.innerHTML = '<div class="lcard"><div class="lsub">No achievements scanned yet. Open <b>Achievements</b> in the game menu and click <b>Scan</b> to load live Stardust rewards & progress!</div></div>';
+            dList.innerHTML = '<div class="lcard"><div class="lsub">No achievements scanned yet. Click <b>Scan All Screens</b> above or open <b>Achievements</b> and click <b>Auto-Scan Achievements</b>.</div></div>';
             return;
           }
           if (dSort === 'byMon') {
@@ -6332,18 +6497,16 @@
         fillDustList();
         wrap.appendChild(dList);
         pane.appendChild(wrap);
-      } else if (tab === 'build') {
-        const wrap = document.createElement('div'); wrap.className = 'llist';
-        const allBuilds = Object.values(cache.builds || {});
-        const resolved = resolveTargetBuild(cache);
 
+      // ==================== TAB 3: 🔧 BUILDS (Clean Inspector + League/Lab Cross-Links + Complete Build Auto-Run) ====================
+      } else if (tab === 'builds') {
+        const wrap = document.createElement('div'); wrap.className = 'llist';
         const KIND_META = [
           ['move', '⚔️ Moves'],
           ['vitamin', '💊 Vitamins'],
           ['fusion', '🔀 Fusions'],
           ['item', '🎒 Items'],
           ['relic', '🏺 Relics'],
-          ['fav', '⭐ Favorites'],
         ];
         const planStats = (b) => {
           const items = dedupeBuildItems(b?.items);
@@ -6360,7 +6523,7 @@
           return { items, owned, missing, dust, pct, byKind, complete: items.length > 0 && missing.length === 0 };
         };
 
-        // Group scanned plans by Pokémon (+ merge unlocked roster Pokémon so any Pokémon can be selected)
+        // Group scanned plans by Pokémon
         const plansByMon = new Map();
         for (const b of allBuilds) {
           const pk = b.partnerKey || normId(b.partner || '');
@@ -6370,20 +6533,14 @@
           if (b.partnerIcon && !ent.icon) ent.icon = b.partnerIcon;
           ent.plans.push(b);
         }
-        for (const m of data.owned) {
-          const mk = normId(m.id || m.name);
-          if (mk && !plansByMon.has(mk)) plansByMon.set(mk, { key: mk, name: m.name, icon: '', plans: [] });
-        }
         for (const entry of plansByMon.values()) {
           entry.plans.sort((a, b) => (b.selected ? 1 : 0) - (a.selected ? 1 : 0) || (b.items?.length || 0) - (a.items?.length || 0) || a.name.localeCompare(b.name));
           entry.primary = entry.plans.find((p) => p.selected) || entry.plans[0] || null;
           entry.stats = entry.primary ? planStats(entry.primary) : null;
         }
-        const scannedMons = [...plansByMon.values()].filter((m) => m.plans.length > 0).sort((a, b) => a.name.localeCompare(b.name));
-        const monOptions = [...plansByMon.values()].sort((a, b) => (b.plans.length > 0) - (a.plans.length > 0) || a.name.localeCompare(b.name));
-        const globalPlans = allBuilds.filter((b) => !(b.partnerKey || normId(b.partner || '')));
+        const scannedMons = [...plansByMon.values()].sort((a, b) => a.name.localeCompare(b.name));
 
-        // 1) Top Scan Bar: Scan Active Pokémon | Scan All Pokémon
+        // 1) Split Build Scan Bar
         const bScanBar = document.createElement('div'); bScanBar.className = 'lbar';
         const scanActOn = scanning === 'builds' && buildsScanMode === 'active';
         const scanAllOn = scanning === 'builds' && buildsScanMode === 'all';
@@ -6393,302 +6550,329 @@
         bScanBar.querySelector('#pbl-bscan-all').onclick = () => runBuildsAutoScan('all');
         wrap.appendChild(bScanBar);
 
-        // 2) Clean 2-tab switch: Scanned Builds Inspector vs Lab Upgrader & Run Audit
-        const bView = (cfg.buildView === 'lab' || cfg.buildView === 'synergy') ? 'lab' : 'builds';
-        const bBar = document.createElement('div'); bBar.className = 'lpills';
-        [['builds', `🃏 Builds (${scannedMons.length})`], ['lab', `🧪 Lab & Goal${cfg.autoLab ? ' · ON' : ''}`]].forEach(([k, lbl]) => {
-          const b = document.createElement('button'); b.type = 'button'; b.className = 'lpill' + (bView === k ? ' on' : '');
-          b.textContent = lbl;
-          b.onclick = () => { cfg.buildView = k; save(); render(); };
-          bBar.appendChild(b);
-        });
-        wrap.appendChild(bBar);
-
-        const activePlans = resolved.plansForMon.length ? resolved.plansForMon : (cfg.targetBuildMon ? [] : globalPlans);
+        const activePlans = resolvedBuild.plansForMon;
         const selPlanInMon = activePlans.find((b) => b.selected);
-        const activeBuild = resolved.build;
+        const activeBuild = resolvedBuild.build;
         const st = activeBuild ? planStats(activeBuild) : null;
+        const blk = activeBuild ? analyzeBuildBlockers(activeBuild, cache, data) : null;
 
-        if (bView === 'builds') {
-          // ---- Pokémon Selector (Dropdown + Quick-Switch Chips for Scanned Pokémon) ----
-          const selRow = document.createElement('div'); selRow.className = 'lrow';
-          const monSelOpts = `<option value="">✨ Auto (Active Pokémon${resolved.isAutoMon && resolved.monName ? `: ${escHtml(resolved.monName)}` : ''})</option>` +
-            monOptions.map((mo) => {
-              const s = mo.stats;
-              const badge = mo.plans.length
-                ? ` · ${mo.plans.length} plan${mo.plans.length > 1 ? 's' : ''}${s?.items.length ? ` (${s.owned.length}/${s.items.length}✓)` : ''}`
-                : ' · unscanned';
-              return `<option value="${escHtml(mo.key)}">${escHtml(mo.name)}${badge}</option>`;
-            }).join('');
-          selRow.innerHTML = `<span>Pokémon</span><select id="pbl-tmon">${monSelOpts}</select>`;
-          const tMonSel = selRow.querySelector('#pbl-tmon');
-          tMonSel.value = (cfg.targetBuildMon && [...tMonSel.options].some((o) => o.value === cfg.targetBuildMon)) ? cfg.targetBuildMon : '';
-          tMonSel.onchange = () => { cfg.targetBuildMon = tMonSel.value; cfg.targetBuildPlan = ''; save(); render(); };
-          wrap.appendChild(selRow);
-
-          if (scannedMons.length) {
-            const strip = document.createElement('div'); strip.className = 'bmon-strip';
-            const addMonChip = (key, label, icon, on) => {
-              const cb = document.createElement('button'); cb.type = 'button'; cb.className = 'bmon-chip' + (on ? ' on' : '');
-              cb.innerHTML = `${icon ? `<img src="${escHtml(icon)}" alt="">` : ''}${escHtml(label)}`;
-              cb.onclick = () => { cfg.targetBuildMon = key; cfg.targetBuildPlan = ''; save(); render(); };
-              strip.appendChild(cb);
-            };
-            addMonChip('', '✨ Auto', '', !cfg.targetBuildMon);
-            scannedMons.slice(0, 18).forEach((mo) => {
-              const s = mo.stats;
-              const tag = s?.complete ? ' ✓' : (s?.missing.length ? ` (${s.missing.length})` : '');
-              addMonChip(mo.key, `${mo.name}${tag}`, mo.icon, cfg.targetBuildMon === mo.key);
-            });
-            wrap.appendChild(strip);
+        // 2) Single Streamlined Pokémon Selector (quick chips when <= 10 scanned, compact select + chips when many)
+        if (scannedMons.length) {
+          if (scannedMons.length > 8) {
+            const selRow = document.createElement('div'); selRow.className = 'lrow';
+            const monSelOpts = `<option value="">✨ Auto${resolvedBuild.isAutoMon && resolvedBuild.monName ? ` (${escHtml(resolvedBuild.monName)})` : ''}</option>` +
+              scannedMons.map((mo) => {
+                const s = mo.stats;
+                const badge = ` · ${mo.plans.length}p${s?.items.length ? ` (${s.owned.length}/${s.items.length}✓)` : ''}`;
+                return `<option value="${escHtml(mo.key)}">${escHtml(mo.name)}${badge}</option>`;
+              }).join('');
+            selRow.innerHTML = `<span>Pokémon</span><select id="pbl-tmon">${monSelOpts}</select>`;
+            const tMonSel = selRow.querySelector('#pbl-tmon');
+            tMonSel.value = (cfg.targetBuildMon && [...tMonSel.options].some((o) => o.value === cfg.targetBuildMon)) ? cfg.targetBuildMon : '';
+            tMonSel.onchange = () => { cfg.targetBuildMon = tMonSel.value; cfg.targetBuildPlan = ''; buildSheetCat = 'all'; save(); render(); };
+            wrap.appendChild(selRow);
           }
+          const strip = document.createElement('div'); strip.className = 'bmon-strip';
+          const addMonChip = (key, label, icon, on) => {
+            const cb = document.createElement('button'); cb.type = 'button'; cb.className = 'bmon-chip' + (on ? ' on' : '');
+            cb.innerHTML = `${icon ? `<img src="${escHtml(icon)}" alt="">` : ''}${escHtml(label)}`;
+            cb.onclick = () => { cfg.targetBuildMon = key; cfg.targetBuildPlan = ''; buildSheetCat = 'all'; save(); render(); };
+            strip.appendChild(cb);
+          };
+          addMonChip('', '✨ Auto', '', !cfg.targetBuildMon);
+          scannedMons.slice(0, 18).forEach((mo) => {
+            const s = mo.stats;
+            const tag = s?.complete ? ' ✓' : (s?.missing.length ? ` (${s.missing.length})` : '');
+            addMonChip(mo.key, `${mo.name}${tag}`, mo.icon, cfg.targetBuildMon === mo.key);
+          });
+          wrap.appendChild(strip);
+        }
 
-          // ---- Plan Switcher Strip (Selected Plan + Every Individual Plan for This Pokémon) ----
-          if (activePlans.length) {
-            const pRow = document.createElement('div'); pRow.className = 'lpills';
-            const addPlanPill = (val, lbl, on) => {
-              const pb = document.createElement('button'); pb.type = 'button'; pb.className = 'lpill' + (on ? ' on' : '');
-              pb.textContent = lbl;
-              pb.onclick = () => { cfg.targetBuildPlan = val; if (val) cfg.targetBuild = val; save(); render(); };
-              pRow.appendChild(pb);
-            };
-            addPlanPill('', `⭐ Selected Plan${selPlanInMon ? ` (${selPlanInMon.name})` : ''}`, !cfg.targetBuildPlan);
-            activePlans.forEach((b) => {
-              const ps = planStats(b);
-              addPlanPill(b.id, `${b.selected ? '★ ' : ''}${b.name}${ps.items.length ? ` · ${ps.owned.length}/${ps.items.length}` : ''}`, cfg.targetBuildPlan === b.id);
-            });
-            wrap.appendChild(pRow);
-          }
+        // 3) Plan Switcher Strip (Selected Plan + Individual Plans)
+        if (activePlans.length) {
+          const pRow = document.createElement('div'); pRow.className = 'lpills';
+          const addPlanPill = (val, lbl, on) => {
+            const pb = document.createElement('button'); pb.type = 'button'; pb.className = 'lpill' + (on ? ' on' : '');
+            pb.textContent = lbl;
+            pb.onclick = () => { cfg.targetBuildPlan = val; if (val) cfg.targetBuild = val; buildSheetCat = 'all'; save(); render(); };
+            pRow.appendChild(pb);
+          };
+          addPlanPill('', `⭐ Selected${selPlanInMon ? ` (${selPlanInMon.name})` : ''}`, !cfg.targetBuildPlan);
+          activePlans.forEach((b) => {
+            const ps = planStats(b);
+            addPlanPill(b.id, `${b.selected ? '★ ' : ''}${b.name}${ps.items.length ? ` · ${ps.owned.length}/${ps.items.length}` : ''}`, cfg.targetBuildPlan === b.id);
+          });
+          wrap.appendChild(pRow);
+        }
 
-          // ---- Visual Build Sheet Card (Pokémon + Plan + Categorized Moves / Fusions / Vitamins / Relics / Items) ----
-          if (activeBuild && st) {
-            const monNm = resolved.monName || activeBuild.partner || 'Current Pokémon';
-            const monIcon = activeBuild.partnerIcon || plansByMon.get(resolved.monKey)?.icon || '';
-            const tuneNm = `Build: ${monNm} (${activeBuild.name})`;
-            const tunedNow = isTuned(tuneNm);
-            const sheet = document.createElement('div'); sheet.className = 'bsheet';
-            const badgeHtml = st.items.length
-              ? `<span class="ltag ${st.complete ? 'ok' : st.dust ? 'dust' : 'warn'}">${st.complete ? '✓ Complete' : `${st.owned.length}/${st.items.length} · ${st.pct}%`}</span>`
-              : `<span class="ltag">Empty</span>`;
+        // 4) Visual Build Sheet Card
+        if (activeBuild && st && blk) {
+          const monNm = resolvedBuild.monName || activeBuild.partner || 'Current Pokémon';
+          const monIcon = activeBuild.partnerIcon || plansByMon.get(resolvedBuild.monKey)?.icon || '';
+          const tuneNm = `Build: ${monNm} (${activeBuild.name})`;
+          const tunedNow = isTuned(tuneNm);
+          const buildAutoOn = cfg.autoPlan === 'build';
+          const sheet = document.createElement('div'); sheet.className = 'bsheet';
+          const badgeHtml = st.items.length
+            ? `<span class="ltag ${st.complete ? 'ok' : st.dust ? 'dust' : 'warn'}">${st.complete ? '✓ Complete' : `${st.owned.length}/${st.items.length} · ${st.pct}%`}</span>`
+            : `<span class="ltag">Empty</span>`;
 
-            sheet.innerHTML = `<div class="bsheet-hd">` +
-              `${monIcon ? `<img class="bsheet-ico" src="${escHtml(monIcon)}" alt="">` : ''}` +
-              `<div class="bsheet-ttl"><b>${escHtml(monNm)} · ${escHtml(activeBuild.name)}</b>` +
-              `<span>${activeBuild.selected ? '★ Active Plan' : 'Saved Plan'}${activeBuild.startingAttack ? ` · 🔥 ${escHtml(activeBuild.startingAttack)}` : ''}${resolved.usingSelected ? '' : ' (Locked)'}</span></div>` +
-              `${badgeHtml}<button type="button" class="lbtn sm ${tunedNow ? 'act' : 'pri'}" id="pbl-bld-tune">${tunedNow ? 'Tuned ✓' : '🎯 Tune'}</button></div>` +
-              `${st.items.length ? `<div class="lprog"><i style="width:${st.pct}%"></i></div>` : ''}`;
+          sheet.innerHTML = `<div class="bsheet-hd">` +
+            `${monIcon ? `<img class="bsheet-ico" src="${escHtml(monIcon)}" alt="">` : ''}` +
+            `<div class="bsheet-ttl"><b>${escHtml(monNm)} · ${escHtml(activeBuild.name)}</b>` +
+            `<span>${activeBuild.selected ? '★ Active Plan' : 'Saved Plan'}${activeBuild.startingAttack ? ` · 🔥 ${escHtml(activeBuild.startingAttack)}` : ''}</span></div>` +
+            `${badgeHtml}<button type="button" class="lbtn sm ${tunedNow ? 'act' : 'pri'}" id="pbl-bld-tune">${tunedNow ? 'Tuned ✓' : '🎯 Tune'}</button></div>` +
+            `${st.items.length ? `<div class="lprog"><i style="width:${st.pct}%"></i></div>` : ''}`;
 
-            sheet.querySelector('#pbl-bld-tune').onclick = () => {
-              applyLeagueTune(tunedNow ? null : {
-                name: tuneNm, partner: monNm,
-                reqText: `Build: ${activeBuild.name} (${st.items.map((x) => x.name).slice(0, 6).join(', ')})`,
-                tags: ['fusion'], types: cache.mons?.[resolved.monKey]?.types || [], oneRun: false, goalMode: 'auto',
-              }, syncBot);
-              render();
-            };
-
-            // Show ALL red League / unlock warnings captured from the build plan banner (scrollable if many)
-            if (Array.isArray(activeBuild.warnings) && activeBuild.warnings.length) {
-              const wBox = document.createElement('div'); wBox.className = 'bwarn';
-              wBox.innerHTML = activeBuild.warnings.map((w) => `⚠ ${escHtml(w)}`).join('<br>');
-              sheet.appendChild(wBox);
-            }
-
-            if (st.items.length) {
-              // Category filter pills inside the Build Sheet (matches Moves | Vitamins | Fusions | Items | Relics + Missing)
-              const catBar = document.createElement('div'); catBar.className = 'lpills';
-              const addCatPill = (ck, clbl) => {
-                const b = document.createElement('button'); b.type = 'button'; b.className = 'lpill' + (buildSheetCat === ck ? ' on' : '');
-                b.textContent = clbl;
-                b.onclick = () => { buildSheetCat = ck; render(); };
-                catBar.appendChild(b);
-              };
-              addCatPill('all', `All ${st.items.length}`);
-              for (const [kKind, kLbl] of KIND_META) {
-                const cnt = (st.byKind[kKind] || []).length;
-                if (cnt) addCatPill(kKind, `${kLbl.split(' ')[0]} ${activeBuild.counts?.[kKind] || cnt}`);
-              }
-              if (st.missing.length) addCatPill('missing', `⚠ ${st.missing.length}`);
-              sheet.appendChild(catBar);
-
-              // Scrollable categorized 2-column item grids (handles 100+ planned items cleanly)
-              const scArea = document.createElement('div'); scArea.className = 'bscroll';
-              for (const [kKind, kLabel] of KIND_META) {
-                if (buildSheetCat !== 'all' && buildSheetCat !== 'missing' && buildSheetCat !== kKind) continue;
-                let list = st.byKind[kKind];
-                if (!list || !list.length) continue;
-                if (buildSheetCat === 'missing') list = list.filter((x) => !x.owned || x.locked);
-                if (!list.length) continue;
-                const sec = document.createElement('div'); sec.className = 'bsec';
-                const ownCnt = list.filter((x) => x.owned && !x.locked).length;
-                const cntTag = activeBuild.counts?.[kKind] ? `${activeBuild.counts[kKind]}` : `${list.length}`;
-                sec.innerHTML = `<span>${kLabel} (${cntTag})</span><span>${ownCnt}/${list.length} ✓</span>`;
-                scArea.appendChild(sec);
-                const grid = document.createElement('div'); grid.className = 'bgrid';
-                for (const it of list) {
-                  const ok = it.owned && !it.locked;
-                  const cost = cache.lab?.[it.key]?.cost || it.cost || 0;
-                  const cls = ok ? 'ok' : (cost ? 'dust' : 'warn');
-                  const statusTxt = ok ? (it.forFusion ? '★✓' : '✓') : (cost ? `🛒${cost}` : '🔒');
-                  const tile = document.createElement('div'); tile.className = `btile ${cls}`;
-                  tile.title = `${it.name}${it.forFusion ? ' [For your fusion]' : ''}${it.warnReason ? ` — ${it.warnReason}` : (ok ? ' (Unlocked)' : cost ? ` (Lab: ${cost} Dust)` : ' (Locked)')}`;
-                  tile.innerHTML = `${it.icon ? `<img src="${escHtml(it.icon)}" alt="">` : ''}` +
-                    `<span class="bnm">${escHtml(it.name)}</span><span class="bst">${statusTxt}</span>`;
-                  grid.appendChild(tile);
-                }
-                scArea.appendChild(grid);
-              }
-              sheet.appendChild(scArea);
-              // Missing items footer + 1-click Auto-Buy Missing in Lab
-              if (st.missing.length) {
-                const foot = document.createElement('div'); foot.className = 'lbar'; foot.style.marginTop = '3px';
-                const autoBuyOn = cfg.autoLab && (cfg.labMode === 'build_only' || cfg.labMode === 'build_roi');
-                foot.innerHTML = `<span class="lsub" style="flex:1"><b>${st.missing.length}</b> missing${st.dust ? ` · <b>${st.dust.toLocaleString()} Dust</b>` : ''}</span>` +
-                  `<button type="button" class="lbtn sm ${autoBuyOn ? 'act' : 'pri'}" id="pbl-bld-autobuy">${autoBuyOn ? '🛒 Lab Auto-Buy ON ✓' : '🛒 Auto-Buy Missing'}</button>`;
-                foot.querySelector('#pbl-bld-autobuy').onclick = () => {
-                  if (autoBuyOn) cfg.autoLab = false;
-                  else { cfg.autoLab = true; if (cfg.labMode !== 'build_only' && cfg.labMode !== 'build_roi') cfg.labMode = 'build_roi'; }
-                  save(); render();
-                };
-                sheet.appendChild(foot);
-              }
-            } else {
-              const noIt = document.createElement('div'); noIt.className = 'lsub';
-              noIt.textContent = 'No items/moves captured for this plan yet — open this Pokémon in My Builds and click "Scan Active Pokémon".';
-              sheet.appendChild(noIt);
-            }
-            wrap.appendChild(sheet);
-          } else {
-            const empty = document.createElement('div'); empty.className = 'lcard';
-            const specNm = cfg.targetBuildMon ? (plansByMon.get(cfg.targetBuildMon)?.name || titleCase(cfg.targetBuildMon)) : '';
-            empty.innerHTML = `<b>${specNm ? `No Build Scanned for ${escHtml(specNm)}` : 'No Scanned Builds Yet'}</b>` +
-              `<div class="lsub">${specNm ? `Open <b>My Builds</b> and click <b>Scan Active Pokémon</b> or <b>Scan All Pokémon</b>.` : `Open <b>My Builds</b> in-game and click <b>Scan All Pokémon</b> (auto-clicks "With a build") to load every Pokémon's plans, moves, and items.`}</div>`;
-            wrap.appendChild(empty);
-          }
-
-          // ---- Searchable Overview of All Scanned Pokémon Builds (shown when >= 2 Pokémon are scanned) ----
-          if (scannedMons.length >= 2) {
-            const hdrRow = document.createElement('div'); hdrRow.className = 'bsec';
-            const incCnt = scannedMons.filter((m) => m.stats?.missing.length > 0).length;
-            const totDust = scannedMons.reduce((s, m) => s + (m.stats?.dust || 0), 0);
-            hdrRow.innerHTML = `<span>All Scanned Builds (${scannedMons.length})</span><span>${incCnt ? `${incCnt} incomplete${totDust ? ` · ${totDust.toLocaleString()} Dust` : ''}` : 'All complete ✓'}</span>`;
-            wrap.appendChild(hdrRow);
-
-            const fBar = document.createElement('div'); fBar.className = 'lbar';
-            const bqInp = document.createElement('input'); bqInp.type = 'text'; bqInp.className = 'lsearch';
-            bqInp.placeholder = 'Search Pokémon, plan, move, or item…'; bqInp.value = buildQuery;
-            fBar.appendChild(bqInp);
-            [['all', 'All'], ['missing', 'Missing'], ['ready', '✓']].forEach(([fk, flbl]) => {
-              const fb = document.createElement('button'); fb.type = 'button'; fb.className = 'lpill' + (buildFilter === fk ? ' on' : '');
-              fb.textContent = flbl;
-              fb.onclick = () => { buildFilter = fk; render(); };
-              fBar.appendChild(fb);
-            });
-            wrap.appendChild(fBar);
-
-            const bList = document.createElement('div'); bList.className = 'llist';
-            const fillBuildsList = () => {
-              bList.innerHTML = '';
-              const bq = (s) => !buildQuery || String(s || '').toLowerCase().includes(buildQuery);
-              const rows = scannedMons.filter((e) => {
-                if (buildFilter === 'missing' && !(e.stats && e.stats.missing.length > 0)) return false;
-                if (buildFilter === 'ready' && !(e.stats && e.stats.complete)) return false;
-                const hay = `${e.name} ${e.plans.map((p) => `${p.name} ${(p.items || []).map((x) => x.name).join(' ')}`).join(' ')}`;
-                return bq(hay);
-              });
-              if (!rows.length) {
-                bList.innerHTML = '<div class="lcard"><div class="lsub">No scanned builds match this filter.</div></div>';
-                return;
-              }
-              for (const entry of rows.slice(0, 50)) {
-                const s = entry.stats;
-                const isCur = resolved.monKey === entry.key;
-                const card = document.createElement('div'); card.className = 'lcard ' + (isCur ? 'tuned' : '');
-                card.style.cursor = 'pointer';
-                const itemPreview = (s?.items || []).slice(0, 5).map((x) => x.name).join(' · ');
-                card.innerHTML = `<div class="lcard-top"><b>${escHtml(entry.name)} · ${escHtml(entry.primary?.name || 'Build')}</b>` +
-                  `${s?.items.length ? `<span class="ltag ${s.complete ? 'ok' : s.dust ? 'dust' : 'warn'}">${s.complete ? '✓ Ready' : `${s.owned.length}/${s.items.length}`}</span>` : `<span class="ltag">${entry.plans.length} plan</span>`}</div>` +
-                  `${itemPreview ? `<div class="lsub">${escHtml(itemPreview)}${(s?.items.length || 0) > 5 ? ` +${s.items.length - 5}` : ''}</div>` : ''}`;
-                card.onclick = () => { cfg.targetBuildMon = entry.key; cfg.targetBuildPlan = ''; save(); render(); };
-                bList.appendChild(card);
-              }
-            };
-            bqInp.oninput = () => { buildQuery = (bqInp.value || '').trim().toLowerCase(); fillBuildsList(); };
-            fillBuildsList();
-            wrap.appendChild(bList);
-          }
-        } else {
-          // ---- TAB 2: Lab Auto-Upgrader + Run Goal + Last Run Audit ----
-          const labCard = document.createElement('div'); labCard.className = 'lcard ' + (cfg.autoLab ? 'tuned' : 'hi');
-          const nextBuildItem = st?.missing.find((it) => cache.lab?.[it.key] && !cache.lab[it.key].maxed) || st?.missing[0] || null;
-          labCard.innerHTML = `<div class="lcard-top"><b>🧪 Lab Auto-Upgrader (Optional)</b><span class="lacts">` +
-            `<button type="button" class="lbtn sm ${cfg.autoLab ? 'pri' : ''}" id="pbl-lab-tog">${cfg.autoLab ? 'ON ✓' : 'OFF'}</button>` +
-            `${isLabScreenOpen() ? '<button type="button" class="lbtn sm act" id="pbl-lab-now" title="Buy the top matching upgrade right now">Buy Next</button>' : ''}</span></div>` +
-            `<div class="lrow"><span>Strategy</span><select id="pbl-lab-mode">` +
-            `<option value="build_only">Complete Build Only (buy build items)</option>` +
-            `<option value="build_roi">Complete Build → then Best ROI</option>` +
-            `<option value="roi">Best ROI (Slots > Eco > DPS)</option>` +
-            `<option value="cheapest">Cheapest Affordable First</option></select></div>` +
-            `<div class="lsub" id="pbl-lab-sub"></div>`;
-          labCard.querySelector('#pbl-lab-tog').onclick = () => { cfg.autoLab = !cfg.autoLab; save(); render(); };
-          const buyNowBtn = labCard.querySelector('#pbl-lab-now');
-          if (buyNowBtn) buyNowBtn.onclick = () => { if (!buyNextLab()) log('Lab: no matching affordable upgrade found'); render(); };
-          const lmSel = labCard.querySelector('#pbl-lab-mode'); lmSel.value = cfg.labMode || 'build_roi';
-          lmSel.onchange = () => { cfg.labMode = lmSel.value; save(); render(); };
-          const labSub = labCard.querySelector('#pbl-lab-sub');
-          if (lmSel.value === 'build_only' || lmSel.value === 'build_roi') {
-            if (activeBuild && nextBuildItem) {
-              const nc = cache.lab?.[nextBuildItem.key]?.cost || nextBuildItem.cost || 0;
-              labSub.innerHTML = `Completing <b>${escHtml(resolved.monName || activeBuild.partner || 'Active')} · ${escHtml(activeBuild.name)}</b> → next: <b>${escHtml(nextBuildItem.name)}</b>${nc ? ` (${nc.toLocaleString()} Dust)` : ''} (${st.missing.length} left)`;
-            } else if (activeBuild && st?.complete) {
-              labSub.textContent = lmSel.value === 'build_roi' ? `${resolved.monName || 'Target'} build complete ✓ — buying Best ROI next.` : `${resolved.monName || 'Target'} build complete ✓ — holding Stardust.`;
-            } else {
-              labSub.textContent = 'Select or scan a Pokémon build in the Builds tab to prioritize its Lab items.';
-            }
-          } else {
-            labSub.textContent = lmSel.value === 'cheapest' ? 'Buys the cheapest affordable Lab upgrade first.' : 'Buys highest-ROI Lab upgrades (Slots > Economy > DPS).';
-          }
-          wrap.appendChild(labCard);
-
-          const goalCard = document.createElement('div'); goalCard.className = 'lcard';
-          goalCard.innerHTML = `<b>⚙ In-Run Build Goal</b>` +
-            `<div class="lrow"><span>Goal Mode</span><select id="pbl-goal">
-              <option value="auto">Auto Build Synergy (Phys/Spec/Lv8)</option>
-              <option value="stardust">⭐ Stardust Grind (Achievements + Boss Dust)</option>
-              <option value="heal">League: Sustain / Heal Run</option>
-              <option value="gold">League: Gold Hoarder (No Spend)</option>
-              <option value="fusion">League: Fusion / Lv 8 Push</option>
-              <option value="catch">League: Capture & Shiny Hunter</option>
-              <option value="clear">League: Boss / Difficulty Clear</option>
-              <option value="runs">League: Fast Run Counter</option>
-              <option value="off">Off (Manual settings only)</option></select></div>`;
-          const gSel = goalCard.querySelector('#pbl-goal'); gSel.value = cfg.goalMode || 'auto';
-          gSel.onchange = () => {
-            if (gSel.value === 'stardust') startStardustGrind(data, analyzeAchievements(cache, data), syncBot);
-            else { cfg.goalMode = gSel.value; save(); if (typeof syncBot === 'function') syncBot(); }
+          sheet.querySelector('#pbl-bld-tune').onclick = () => {
+            applyLeagueTune(tunedNow ? null : {
+              name: tuneNm, partner: monNm,
+              reqText: `Build: ${activeBuild.name} (${st.items.map((x) => x.name).slice(0, 6).join(', ')})`,
+              tags: ['fusion'], types: cache.mons?.[resolvedBuild.monKey]?.types || [], oneRun: false, goalMode: 'auto',
+            }, syncBot);
             render();
           };
-          wrap.appendChild(goalCard);
 
-          let lastB = state.lastBuild;
-          if (!lastB) { try { lastB = JSON.parse(localStorage.getItem(BUILD_KEY) || 'null'); } catch {} }
-          const auditCard = document.createElement('div'); auditCard.className = 'lcard';
-          if (lastB) {
-            const spKey = normId(lastB.species || '');
-            const spPlan = plansByMon.get(spKey)?.primary || null;
-            const runMoves = new Set((lastB.moves || []).map((m) => normId(m.name)));
-            const planHits = spPlan ? (spPlan.items || []).filter((it) => runMoves.has(it.key)).length : 0;
-            auditCard.innerHTML = `<div class="lcard-top"><b>Last Run: ${escHtml(titleCase(lastB.species))}</b><span class="ltag">Lv ${lastB.level} · Stage ${lastB.stage}</span></div>` +
-              `<div class="ltags"><span class="ltag ok">${escHtml(titleCase(lastB.dominant))} (${lastB.specMoves} Sp / ${lastB.physMoves} Ph)</span>` +
-              `<span class="ltag">Items: ${lastB.itemCount}</span><span class="ltag">Lv8 Ready: ${lastB.fusibleReadyCount}</span>` +
-              `${spPlan && spPlan.items.length ? `<span class="ltag dust">Plan Match: ${planHits}/${spPlan.items.length}</span>` : ''}` +
-              `${lastB.needSustain ? '<span class="ltag warn">Low Sustain</span>' : ''}</div>` +
-              `<div class="lsub">Moves: ${escHtml((lastB.moves || []).map((m) => `${m.name} Lv${m.level}`).join(', ') || 'None')}</div>`;
-          } else {
-            auditCard.innerHTML = `<b>Last Run Build Audit</b><div class="lsub">Start a run to inspect live scaling, Lv 8 fusion progress, and plan match rate.</div>`;
+          // Actionable Cross-Link Pills: League-locked teacher Pokémon + Lab-buyable Dust + Complete Build Auto-Run
+          if (blk.leagueBlockers.length || blk.labBlockers.length || st.missing.length) {
+            const actBar = document.createElement('div'); actBar.className = 'bact-bar';
+            for (const lb of blk.leagueBlockers.slice(0, 5)) {
+              const p = document.createElement('button'); p.type = 'button'; p.className = 'bact-pill';
+              p.title = lb.reason || `Open League Roadmap to unlock ${lb.name}`;
+              p.textContent = `🔓 Roadmap: ${lb.name}${lb.items.length ? ` (${lb.items.length})` : ''}`;
+              p.onclick = () => {
+                cfg.leagueTab = 'league';
+                cfg.leagueView = 'roadmap';
+                setGoal({ kind: 'unlock_mon', key: lb.key, label: `🔓 ${lb.name}` });
+              };
+              actBar.appendChild(p);
+            }
+            if (blk.labBlockers.length) {
+              const lp = document.createElement('button'); lp.type = 'button'; lp.className = 'bact-pill lab';
+              lp.title = 'Inspect missing build upgrades in the Lab tab';
+              lp.textContent = `🧪 ${blk.labBlockers.length} Lab${blk.totalLabDust ? ` (${blk.totalLabDust.toLocaleString()} Dust)` : ''}`;
+              lp.onclick = () => { cfg.leagueTab = 'lab'; cfg.labFilter = 'build'; save(); render(); };
+              actBar.appendChild(lp);
+            }
+            sheet.appendChild(actBar);
           }
-          wrap.appendChild(auditCard);
+
+          if (Array.isArray(activeBuild.warnings) && activeBuild.warnings.length) {
+            const wBox = document.createElement('div'); wBox.className = 'bwarn';
+            wBox.innerHTML = activeBuild.warnings.map((w) => `⚠ ${escHtml(w)}`).join('<br>');
+            sheet.appendChild(wBox);
+          }
+
+          if (st.items.length) {
+            // Reset stale category filter if selected category has 0 items on this build
+            if (buildSheetCat === 'missing' && !st.missing.length) buildSheetCat = 'all';
+            else if (buildSheetCat !== 'all' && buildSheetCat !== 'missing' && !(st.byKind[buildSheetCat]?.length)) buildSheetCat = 'all';
+
+            const catBar = document.createElement('div'); catBar.className = 'lpills';
+            const addCatPill = (ck, clbl) => {
+              const b = document.createElement('button'); b.type = 'button'; b.className = 'lpill' + (buildSheetCat === ck ? ' on' : '');
+              b.textContent = clbl;
+              b.onclick = () => { buildSheetCat = ck; render(); };
+              catBar.appendChild(b);
+            };
+            addCatPill('all', `All ${st.items.length}`);
+            for (const [kKind, kLbl] of KIND_META) {
+              const cnt = (st.byKind[kKind] || []).length;
+              if (cnt) addCatPill(kKind, `${kLbl.split(' ')[0]} ${activeBuild.counts?.[kKind] || cnt}`);
+            }
+            if (st.missing.length) addCatPill('missing', `⚠ ${st.missing.length}`);
+            sheet.appendChild(catBar);
+
+            const scArea = document.createElement('div'); scArea.className = 'bscroll';
+            for (const [kKind, kLabel] of KIND_META) {
+              if (buildSheetCat !== 'all' && buildSheetCat !== 'missing' && buildSheetCat !== kKind) continue;
+              let list = st.byKind[kKind];
+              if (!list || !list.length) continue;
+              if (buildSheetCat === 'missing') list = list.filter((x) => !x.owned || x.locked);
+              if (!list.length) continue;
+              const sec = document.createElement('div'); sec.className = 'bsec';
+              const ownCnt = list.filter((x) => x.owned && !x.locked).length;
+              const cntTag = activeBuild.counts?.[kKind] ? `${activeBuild.counts[kKind]}` : `${list.length}`;
+              sec.innerHTML = `<span>${kLabel} (${cntTag})</span><span>${ownCnt}/${list.length} ✓</span>`;
+              scArea.appendChild(sec);
+              const grid = document.createElement('div'); grid.className = 'bgrid';
+              for (const it of list) {
+                const ok = it.owned && !it.locked;
+                const cost = cache.lab?.[it.key]?.cost || it.cost || 0;
+                const cls = ok ? 'ok' : (cost ? 'dust' : 'warn');
+                const statusTxt = ok ? (it.forFusion ? '★✓' : '✓') : (cost ? `🛒${cost}` : '🔒');
+                const tile = document.createElement('div'); tile.className = `btile ${cls}`;
+                tile.title = `${it.name}${it.forFusion ? ' [For your fusion]' : ''}${it.warnReason ? ` — ${it.warnReason}` : (ok ? ' (Unlocked)' : cost ? ` (Lab: ${cost} Dust)` : ' (Locked)')}`;
+                tile.innerHTML = `${it.icon ? `<img src="${escHtml(it.icon)}" alt="">` : ''}` +
+                  `<span class="bnm">${escHtml(it.name)}</span><span class="bst">${statusTxt}</span>`;
+                grid.appendChild(tile);
+              }
+              scArea.appendChild(grid);
+            }
+            sheet.appendChild(scArea);
+
+            if (st.missing.length) {
+              const foot = document.createElement('div'); foot.className = 'lbar'; foot.style.marginTop = '3px';
+              const autoBuyOn = cfg.autoLab && (cfg.labMode === 'build_only' || cfg.labMode === 'build_roi');
+              foot.innerHTML =
+                `${buildAutoOn ? '<span class="ltag ok" style="flex:1;text-align:center">🔄 Completing Build…</span>' : `<button type="button" class="lbtn sm run" id="pbl-bld-auto" title="Auto-Run Classic matches to unlock missing League Pokémon & farm Stardust for this build">▶ Complete Build</button>`}` +
+                `<button type="button" class="lbtn sm ${autoBuyOn ? 'act' : ''}" id="pbl-bld-autobuy" title="Optional: auto-buy missing Lab items for this build between runs">${autoBuyOn ? '🧪 Auto-Lab ON' : '🧪 Auto-Lab'}</button>`;
+              const autoBtn = foot.querySelector('#pbl-bld-auto');
+              if (autoBtn) autoBtn.onclick = () => toggleAutoPlan('build');
+              foot.querySelector('#pbl-bld-autobuy').onclick = () => {
+                if (autoBuyOn) cfg.autoLab = false;
+                else { cfg.autoLab = true; if (cfg.labMode !== 'build_only' && cfg.labMode !== 'build_roi') cfg.labMode = 'build_roi'; }
+                save(); render();
+              };
+              sheet.appendChild(foot);
+            }
+          } else {
+            const noIt = document.createElement('div'); noIt.className = 'lsub';
+            noIt.textContent = 'No items/moves captured for this plan yet — open My Builds and click "Scan Active Pokémon".';
+            sheet.appendChild(noIt);
+          }
+          wrap.appendChild(sheet);
+        } else {
+          const empty = document.createElement('div'); empty.className = 'lcard';
+          empty.innerHTML = `<b>No Scanned Builds Yet</b>` +
+            `<div class="lsub">Click <b>Scan All Screens</b> above, or open <b>My Builds</b> in-game and click <b>Scan All Pokémon</b> (auto-clicks "With a build") to load every Pokémon's plans, moves, vitamins, fusions, items, and relics.</div>`;
+          wrap.appendChild(empty);
         }
+        pane.appendChild(wrap);
+
+      // ==================== TAB 4: 🧪 LAB (Lab Auto-Upgrader + Scanned Upgrades Inventory + Goal & Run Audit) ====================
+      } else if (tab === 'lab') {
+        const wrap = document.createElement('div'); wrap.className = 'llist';
+        const activeBuild = resolvedBuild.build;
+        const buildMissingKeys = new Set((curBlk?.missing || []).map((it) => it.key));
+
+        // 1) Optional Lab Auto-Upgrader Card
+        const labCard = document.createElement('div'); labCard.className = 'lcard ' + (cfg.autoLab ? 'tuned' : 'hi');
+        const nextBuildItem = curBlk?.labBlockers[0]?.item || curBlk?.missing[0] || null;
+        labCard.innerHTML = `<div class="lcard-top"><b>🧪 Lab Auto-Upgrader (Optional)</b><span class="lacts">` +
+          `<button type="button" class="lbtn sm ${cfg.autoLab ? 'pri' : ''}" id="pbl-lab-tog">${cfg.autoLab ? 'ON ✓' : 'OFF'}</button>` +
+          `${isLabScreenOpen() ? '<button type="button" class="lbtn sm act" id="pbl-lab-now" title="Buy the top matching upgrade right now">Buy Next</button>' : ''}</span></div>` +
+          `<div class="lrow"><span>Strategy</span><select id="pbl-lab-mode">` +
+          `<option value="build_only">Complete Build Only (buy build items)</option>` +
+          `<option value="build_roi">Complete Build → then Best ROI</option>` +
+          `<option value="roi">Best ROI (Slots > Eco > DPS)</option>` +
+          `<option value="cheapest">Cheapest Affordable First</option></select></div>` +
+          `<div class="lsub" id="pbl-lab-sub"></div>`;
+        labCard.querySelector('#pbl-lab-tog').onclick = () => { cfg.autoLab = !cfg.autoLab; save(); render(); };
+        const buyNowBtn = labCard.querySelector('#pbl-lab-now');
+        if (buyNowBtn) buyNowBtn.onclick = () => { if (!buyNextLab()) log('Lab: no matching affordable upgrade found'); render(); };
+        const lmSel = labCard.querySelector('#pbl-lab-mode'); lmSel.value = cfg.labMode || 'build_roi';
+        lmSel.onchange = () => { cfg.labMode = lmSel.value; save(); render(); };
+        const labSub = labCard.querySelector('#pbl-lab-sub');
+        if (lmSel.value === 'build_only' || lmSel.value === 'build_roi') {
+          if (activeBuild && nextBuildItem) {
+            const nc = cache.lab?.[nextBuildItem.key]?.cost || nextBuildItem.cost || 0;
+            labSub.innerHTML = `Target: <b>${escHtml(resolvedBuild.monName || activeBuild.partner || 'Active')} · ${escHtml(activeBuild.name)}</b> → next: <b>${escHtml(nextBuildItem.name)}</b>${nc ? ` (${nc.toLocaleString()} Dust)` : ''} (${curBlk.missing.length} left)`;
+          } else if (activeBuild && curBlk && !curBlk.missing.length) {
+            labSub.textContent = lmSel.value === 'build_roi' ? `${resolvedBuild.monName || 'Target'} build complete ✓ — buying Best ROI next.` : `${resolvedBuild.monName || 'Target'} build complete ✓ — holding Stardust.`;
+          } else {
+            labSub.textContent = 'Scan or select a Pokémon build in the Builds tab to prioritize its Lab items.';
+          }
+        } else {
+          labSub.textContent = lmSel.value === 'cheapest' ? 'Buys the cheapest affordable Lab upgrade first.' : 'Buys highest-ROI Lab upgrades (Slots > Economy > DPS).';
+        }
+        wrap.appendChild(labCard);
+
+        // 2) Scanned Lab Upgrades Inventory (searchable & filterable, highlighting items needed by active build!)
+        const lf = cfg.labFilter || 'all';
+        const lFBar = document.createElement('div'); lFBar.className = 'lpills';
+        [['all', `All (${allLab.length})`], ['build', `🎯 For Build`], ['avail', 'Unmaxed'], ['maxed', 'Maxed ✓']].forEach(([k, lbl]) => {
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'lpill' + (lf === k ? ' on' : '');
+          b.textContent = lbl;
+          b.onclick = () => { cfg.labFilter = k; save(); render(); };
+          lFBar.appendChild(b);
+        });
+        wrap.appendChild(lFBar);
+
+        const lqInp = document.createElement('input'); lqInp.type = 'text'; lqInp.className = 'lsearch';
+        lqInp.placeholder = 'Search Lab upgrades…'; lqInp.value = labQuery;
+        wrap.appendChild(lqInp);
+
+        const lList = document.createElement('div'); lList.className = 'bscroll';
+        const isForCurBuild = (u) => {
+          if (!buildMissingKeys.size) return false;
+          const uk = normId(u.id || u.name);
+          return uk && [...buildMissingKeys].some((bk) => uk === bk || (uk.length >= 4 && bk.length >= 4 && (uk.includes(bk) || bk.includes(uk))));
+        };
+        const fillLabList = () => {
+          lList.innerHTML = '';
+          if (!allLab.length) {
+            lList.innerHTML = '<div class="lcard"><div class="lsub">No Lab upgrades scanned yet. Open the <b>Lab</b> in-game or click <b>Scan All Screens</b> above.</div></div>';
+            return;
+          }
+          const rows = allLab
+            .filter((u) => {
+              if (lf === 'build' && (!isForCurBuild(u) || u.maxed)) return false;
+              if (lf === 'avail' && u.maxed) return false;
+              if (lf === 'maxed' && !u.maxed) return false;
+              if (labQuery && !`${u.name} ${u.desc || ''}`.toLowerCase().includes(labQuery)) return false;
+              return true;
+            })
+            .sort((a, b) => (isForCurBuild(b) - isForCurBuild(a)) || ((a.maxed ? 1 : 0) - (b.maxed ? 1 : 0)) || ((a.cost || 999999) - (b.cost || 999999)));
+          if (!rows.length) {
+            lList.innerHTML = `<div class="lcard"><div class="lsub">${lf === 'build' ? 'No unmaxed Lab upgrades matched your active build\'s missing items.' : 'No Lab upgrades match this filter.'}</div></div>`;
+            return;
+          }
+          for (const u of rows.slice(0, 60)) {
+            const forB = isForCurBuild(u) && !u.maxed;
+            const c = document.createElement('div'); c.className = 'lcard' + (forB ? ' hi' : '');
+            const lvTxt = u.maxLevel > 0 ? `Lv ${u.level || 0}/${u.maxLevel}` : (u.maxed ? 'MAX' : (u.level > 0 ? `Lv ${u.level}` : 'Lv 0'));
+            const tagHtml = u.maxed
+              ? '<span class="ltag ok">✓ Maxed</span>'
+              : (u.cost ? `<span class="ltag dust">${u.cost.toLocaleString()} Dust</span>` : '<span class="ltag">Available</span>');
+            c.innerHTML = `<div class="lcard-top"><b>${escHtml(u.name)}</b><span class="lacts">${forB ? '<span class="ltag warn">🎯 Build</span>' : ''}<span class="ltag">${lvTxt}</span>${tagHtml}</span></div>` +
+              `${u.desc ? `<div class="lsub">${escHtml(u.desc.slice(0, 95))}</div>` : ''}`;
+            lList.appendChild(c);
+          }
+        };
+        lqInp.oninput = () => { labQuery = (lqInp.value || '').trim().toLowerCase(); fillLabList(); };
+        fillLabList();
+        wrap.appendChild(lList);
+
+        // 3) In-Run Build Goal & Last Run Audit
+        const goalCard = document.createElement('div'); goalCard.className = 'lcard';
+        goalCard.innerHTML = `<b>⚙ In-Run Goal Mode</b>` +
+          `<div class="lrow"><span>Goal</span><select id="pbl-goal">
+            <option value="auto">Auto Build Synergy (Phys/Spec/Lv8)</option>
+            <option value="stardust">⭐ Stardust Grind (Achievements + Boss Dust)</option>
+            <option value="heal">League: Sustain / Heal Run</option>
+            <option value="gold">League: Gold Hoarder (No Spend)</option>
+            <option value="fusion">League: Fusion / Lv 8 Push</option>
+            <option value="catch">League: Capture & Shiny Hunter</option>
+            <option value="clear">League: Boss / Difficulty Clear</option>
+            <option value="runs">League: Fast Run Counter</option>
+            <option value="off">Off (Manual settings only)</option></select></div>`;
+        const gSel = goalCard.querySelector('#pbl-goal'); gSel.value = cfg.goalMode || 'auto';
+        gSel.onchange = () => {
+          if (gSel.value === 'stardust') startStardustGrind(data, achData, syncBot);
+          else { cfg.goalMode = gSel.value; save(); if (typeof syncBot === 'function') syncBot(); }
+          render();
+        };
+        wrap.appendChild(goalCard);
+
+        let lastB = state.lastBuild;
+        if (!lastB) { try { lastB = JSON.parse(localStorage.getItem(BUILD_KEY) || 'null'); } catch {} }
+        const auditCard = document.createElement('div'); auditCard.className = 'lcard';
+        if (lastB) {
+          const spKey = normId(lastB.species || '');
+          const spPlan = allBuilds.find((b) => (b.partnerKey || normId(b.partner || '')) === spKey && b.selected) || allBuilds.find((b) => (b.partnerKey || normId(b.partner || '')) === spKey) || null;
+          const runMoves = new Set((lastB.moves || []).map((m) => normId(m.name)));
+          const planHits = spPlan ? (spPlan.items || []).filter((it) => runMoves.has(it.key)).length : 0;
+          auditCard.innerHTML = `<div class="lcard-top"><b>Last Run: ${escHtml(titleCase(lastB.species))}</b><span class="ltag">Lv ${lastB.level} · Stage ${lastB.stage}</span></div>` +
+            `<div class="ltags"><span class="ltag ok">${escHtml(titleCase(lastB.dominant))} (${lastB.specMoves} Sp / ${lastB.physMoves} Ph)</span>` +
+            `<span class="ltag">Items: ${lastB.itemCount}</span><span class="ltag">Lv8 Ready: ${lastB.fusibleReadyCount}</span>` +
+            `${spPlan && spPlan.items.length ? `<span class="ltag dust">Plan Match: ${planHits}/${spPlan.items.length}</span>` : ''}` +
+            `${lastB.needSustain ? '<span class="ltag warn">Low Sustain</span>' : ''}</div>` +
+            `<div class="lsub">Moves: ${escHtml((lastB.moves || []).map((m) => `${m.name} Lv${m.level}`).join(', ') || 'None')}</div>`;
+        } else {
+          auditCard.innerHTML = `<b>Last Run Audit</b><div class="lsub">Start a run to inspect live scaling, Lv 8 fusion progress, and plan match rate.</div>`;
+        }
+        wrap.appendChild(auditCard);
         pane.appendChild(wrap);
       }
 
@@ -6696,6 +6880,12 @@
       if (scanBtn) {
         scanBtn.textContent = scanning === 'all' ? `⏹ Stop (${scanStage || 'Scan'})` : '🔍 Scan All Screens';
         scanBtn.className = 'lbtn ' + (scanning === 'all' ? 'stop' : 'pri');
+      }
+      const clrBtn = L('pbl-clear');
+      if (clrBtn) {
+        const armed = Date.now() < clearArmUntil;
+        clrBtn.textContent = armed ? 'Clear?' : '↺';
+        clrBtn.className = 'lbtn sm' + (armed ? ' stop' : '');
       }
       const cardsOnScreen = findLeagueCardsDOM().length;
       const achOnScreen = findAchCardsDOM().length;
@@ -6709,16 +6899,16 @@
           : scanning === 'ach'
             ? 'Auto-scanning Achievements (All)…'
             : scanning === 'builds'
-              ? 'Auto-scanning Builds…'
+              ? `Auto-scanning Builds${scanStage ? `: ${scanStage}` : ''}…`
               : achOpen
                 ? `Achievements open (${achOnScreen} visible, auto-scanned).`
                 : bldOpen
-                  ? `Builds screen open (${Object.keys(cache.builds || {}).length} build(s) scanned).`
+                  ? `Builds open (${allBuilds.length} plan(s) scanned — use Scan Active / All).`
                   : labOpen
-                    ? `Lab open (${Object.keys(cache.lab || {}).length} upgrade(s) scanned).`
+                    ? `Lab open (${allLab.length} upgrade(s) scanned).`
                     : cardsOnScreen >= 4
-                      ? `Found ${cardsOnScreen} tiles on screen — use "Auto-Scan League" to harvest all challenges.`
-                      : `Loaded: ${data.allMons.length} Pokémon · ${Object.keys(cache.achs || {}).length} Ach. · ${Object.keys(cache.builds || {}).length} Builds · ${Object.keys(cache.lab || {}).length} Lab.`;
+                      ? `Found ${cardsOnScreen} League tiles — click "Auto-Scan League" to harvest challenges.`
+                      : `Loaded: ${data.allMons.length} Mons · ${achData.all.length} Ach · ${allBuilds.length} Plans · ${allLab.length} Lab`;
     };
 
     // Instant auto-scan whenever Achievements, The League, or Lab opens (debounced MutationObserver, menu-only; Builds are manual-scan only)
@@ -6755,6 +6945,13 @@
     el.querySelectorAll('.ltab').forEach((b) => { b.onclick = () => { cfg.leagueTab = b.dataset.tab; save(); render(); }; });
     L('pbl-scan').onclick = () => runScanAllScreens();
     L('pbl-clear').onclick = () => {
+      if (Date.now() > clearArmUntil) {
+        clearArmUntil = Date.now() + 3000;
+        render();
+        setTimeout(() => { if (Date.now() >= clearArmUntil) render(); }, 3100);
+        return;
+      }
+      clearArmUntil = 0;
       try { localStorage.removeItem(LEAGUE_KEY); } catch {}
       cache = loadLeagueCache();
       harvestSaveAndBundle(cache);
@@ -6764,7 +6961,7 @@
       harvestLabDOM(cache);
       saveLeagueCache(cache);
       render();
-      log('Planner cache cleared & rescanned');
+      log('Planner cache cleared');
     };
 
     // Header dragging (independent of #pb-bot)
