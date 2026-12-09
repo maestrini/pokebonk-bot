@@ -1901,14 +1901,39 @@
     if (tags.includes('crit')) prio.add('crit');
     if (tags.includes('fusion') || tags.includes('level')) prio.add('xpGain');
     cfg.prioStats = [...prio];
+    const dustTargets = [];
+    if (topItem) {
+      dustTargets.push({
+        kind: 'dust',
+        name: topItem.ach.name,
+        reqText: topItem.ach.desc || topItem.ach.name,
+        cur: topItem.ach.cur || 0,
+        max: topItem.ach.max || 0,
+        dust: topItem.ach.dust || 0,
+        oneRun: !!topItem.p.oneRun,
+        tags,
+      });
+    }
+    if (topRun?.items?.length) {
+      for (const ex of topRun.items) {
+        if (topItem && ex.key === topItem.key) continue;
+        if (dustTargets.length >= 3) break;
+        dustTargets.push({ kind: 'dust', name: ex.ach.name, reqText: ex.ach.desc || ex.ach.name, cur: ex.ach.cur || 0, max: ex.ach.max || 0, dust: ex.ach.dust || 0, oneRun: !!ex.p.oneRun, tags: ex.p.tags || [] });
+      }
+    }
     cfg.leagueTarget = {
       name: topItem ? `⭐ ${topItem.ach.name} (${dustLbl})` : `⭐ Stardust Grind (${dustLbl})`,
+      goalLabel: `⭐ Stardust Grind (+${(achData.totalAvailDust || 0).toLocaleString()} Dust left)`,
+      goalPct: achData.all.length ? Math.round(((achData.all.length - achData.doable.length) / achData.all.length) * 100) : 0,
       achKey: topItem?.key || '',
       partner,
+      map: topItem?.p.reqMap || '',
+      diff: topItem?.p.reqDiff || '',
       reqText: topItem ? (topItem.ach.desc || topItem.ach.name) : 'Hard/Nightmare + 3 Seals + Fused Rifts for max Stardust',
       tags, types,
       oneRun: !!topItem?.p.oneRun,
       goalMode: 'stardust',
+      targets: dustTargets,
     };
     save();
     if (typeof syncBot === 'function') syncBot();
@@ -1953,11 +1978,17 @@
     const types = target.types || [];
     cfg.leagueTarget = {
       name: target.name,
+      goalLabel: target.goalLabel || cfg.leagueGoal?.label || '',
+      goalPct: target.goalPct ?? null,
       partner: target.partner || '',
       map: target.map || '',
+      diff: target.diff || '',
+      wantedMon: target.wantedMon || '',
       reqText: target.reqText || '',
       tags, types, oneRun: !!target.oneRun,
       goalMode: target.goalMode || 'auto',
+      targets: Array.isArray(target.targets) ? target.targets.slice(0, 5) : [],
+      totalStacked: target.totalStacked || 0,
     };
     cfg.goalMode = target.goalMode || 'auto';
     const prio = new Set();

@@ -2239,7 +2239,7 @@
         const nx = (cfg.autoRotateStuck && stuckTracker.skippedSigs.size)
           ? (candList.find((c) => !stuckTracker.skippedSigs.has(`league::${c.playMon || ''}::${c.title || ''}`)) || candList[0] || rm.next)
           : (candList[0] || rm.next);
-        if (nx?.tunePayload) applyLeagueTune(nx.tunePayload, syncBot);
+        if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, goalLabel: rm.title, goalPct: rm.pct }, syncBot);
         const parsed = nx?.tunePayload ? parseChallenge({ id: 'tmp', name: nx.title, reqText: nx.tunePayload.reqText || nx.sub || '' }, ld.allMons) : null;
         const tgtMap = nx?.tunePayload?.map || nx?.catchMap || parsed?.reqMap || '';
         const wantMon = nx?.tunePayload?.wantedMon || nx?.wantedMon || '';
@@ -2251,6 +2251,8 @@
           diff: parsed?.reqDiff || '',
           wantedMon: wantMon,
           buildPlanName: pickBuildPlanNameFor(partnerName),
+          goalLabel: rm.title,
+          goalPct: rm.pct,
           title: nx?.title || cfg.leagueGoal?.label || 'League Run',
         };
         syncActiveBuildItems(partnerName);
@@ -2298,11 +2300,17 @@
           return;
         }
         // Step 1: If a required move/fusion teacher Pokémon is still locked in League, unlock them first!
+        const bldPct = blk.items.length ? Math.round(((blk.items.length - blk.missing.length) / blk.items.length) * 100) : 0;
+        const bldGoalLabel = `🔧 ${res.monName || bld.partner} · ${bld.name} (${blk.items.length - blk.missing.length}/${blk.items.length})`;
         const nextLeagueBlk = blk.leagueBlockers[0] || null;
         if (nextLeagueBlk) {
           const rm = buildRoadmap({ kind: 'unlock_mon', key: nextLeagueBlk.key, label: `🔓 ${nextLeagueBlk.name}` }, ld);
           const nx = rm.next;
-          if (nx?.tunePayload) applyLeagueTune(nx.tunePayload, syncBot);
+          const bTargets = [
+            ...(nx?.tunePayload?.targets || []),
+            { kind: 'build', name: `Unlock ${nextLeagueBlk.name}`, reqText: nextLeagueBlk.items.length ? `Teaches for build: ${nextLeagueBlk.items.join(', ')}` : 'Required League teacher for this build', cur: 0, max: 1, tags: [] },
+          ].slice(0, 4);
+          if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, goalLabel: bldGoalLabel, goalPct: bldPct, targets: bTargets }, syncBot);
           const parsed = nx?.tunePayload ? parseChallenge({ id: 'tmp', name: nx.title, reqText: nx.tunePayload.reqText || nx.sub || '' }, ld.allMons) : null;
           const partnerName = nx?.playMon || ld.recommendations[0]?.mon.name || '';
           state.autoPlanTarget = {
@@ -2311,6 +2319,8 @@
             map: nx?.tunePayload?.map || parsed?.reqMap || '',
             diff: parsed?.reqDiff || '',
             buildPlanName: pickBuildPlanNameFor(partnerName),
+            goalLabel: bldGoalLabel,
+            goalPct: bldPct,
             title: `Unlock ${nextLeagueBlk.name}${nextLeagueBlk.items.length ? ` (for ${nextLeagueBlk.items[0]})` : ''}`,
           };
           syncActiveBuildItems(partnerName);
@@ -2321,6 +2331,18 @@
           const topItem = ad.doable[0] || null;
           const topRun = ad.dustRuns[0] || null;
           startStardustGrind(ld, ad, syncBot, topItem);
+          if (cfg.leagueTarget) {
+            cfg.leagueTarget.goalLabel = bldGoalLabel;
+            cfg.leagueTarget.goalPct = bldPct;
+            const labNeed = blk.labBlockers.slice(0, 2).map((lb) => ({
+              kind: 'build',
+              name: lb.item.name,
+              reqText: lb.cost ? `Lab unlock for build (${lb.cost.toLocaleString()} Dust)` : 'Missing build unlock',
+              dust: lb.cost || 0, cur: 0, max: 0, tags: [],
+            }));
+            cfg.leagueTarget.targets = [...(cfg.leagueTarget.targets || []).slice(0, 2), ...labNeed].slice(0, 4);
+            save();
+          }
           const partnerName = topItem?.bestMon?.name || topRun?.mon?.name || res.monName || ld.owned[0]?.name || '';
           state.autoPlanTarget = {
             mode: 'build',
@@ -2328,6 +2350,8 @@
             map: topItem?.p.reqMap || '',
             diff: topItem?.p.reqDiff || '',
             buildPlanName: (normId(partnerName) === (res.monKey || normId(bld.partner || ''))) ? (bld.name || '') : pickBuildPlanNameFor(partnerName),
+            goalLabel: bldGoalLabel,
+            goalPct: bldPct,
             title: `Farm Dust (${blk.missing.length} left${blk.totalLabDust ? ` · ${blk.totalLabDust.toLocaleString()} Dust` : ''})`,
           };
           syncActiveBuildItems(partnerName);
@@ -2409,6 +2433,43 @@
       memoAchKey = k;
       memoAchData = analyzeAchievements(cache, data);
       return memoAchData;
+    };
+
+    // Cached snapshot for the in-game Challenge Visualization HUD (works for Auto-Run, Tuned, AND manual runs!)
+    let snapSig = '', snapVal = null;
+    state.getRunChallengeSnapshot = (speciesName = '') => {
+      const spKey = normId(speciesName || state.runStarterSpecies || '');
+      const sig = `${cache.__rev || 0}|${spKey}|${cfg.autoPlan || ''}|${cfg.leagueGoal?.kind || ''}:${cfg.leagueGoal?.key || ''}|${cfg.leagueTarget?.name || ''}`;
+      if (snapVal && snapSig === sig) return snapVal;
+      snapSig = sig;
+      const ld = getLeagueData();
+      if (!ld.allMons.length && !cfg.leagueTarget) { snapVal = null; return null; }
+      const rm = buildRoadmap(cfg.leagueGoal, ld);
+      const spRec = spKey ? ld.recommendations.find((r) => r.key === spKey) : null;
+      const monTargets = [];
+      if (spRec) {
+        for (const m of spRec.matched.slice(0, 4)) {
+          monTargets.push({ kind: 'league', name: m.ch.mon.name, reqText: m.ch.mon.reqText || 'Unlock challenge', cur: m.ch.mon.cur || 0, max: m.ch.mon.max || 0, oneRun: !!m.ch.p.oneRun, tags: m.ch.p.tags || [] });
+        }
+        if (spRec.bonusDust?.topNames?.length) {
+          monTargets.push({ kind: 'dust', name: spRec.bonusDust.topNames[0] + (spRec.bonusDust.count > 1 ? ` +${spRec.bonusDust.count - 1}` : ''), reqText: 'Compatible Stardust achievement', dust: spRec.bonusDust.totalDust || 0, cur: 0, max: 0, tags: [] });
+        }
+      } else if (rm.next?.tunePayload?.targets?.length) {
+        monTargets.push(...rm.next.tunePayload.targets.slice(0, 4));
+      } else if (rm.next) {
+        monTargets.push({ kind: 'league', name: rm.next.title, reqText: rm.next.sub || '', cur: 0, max: 0, tags: rm.next.tunePayload?.tags || [] });
+      }
+      snapVal = {
+        goalLabel: rm.title || cfg.leagueGoal?.label || 'The League',
+        goalPct: rm.pct ?? 0,
+        partner: spRec?.mon.name || rm.next?.playMon || '',
+        map: spRec?.bestMap || rm.next?.tunePayload?.map || '',
+        diff: spRec?.bestDiff || rm.next?.tunePayload?.diff || '',
+        targets: monTargets,
+        totalStacked: spRec ? spRec.matched.length : monTargets.length,
+        tags: spRec ? [...new Set(spRec.matched.slice(0, 4).flatMap((x) => x.ch.p.tags || []))] : (rm.next?.tunePayload?.tags || []),
+      };
+      return snapVal;
     };
 
     const render = () => {

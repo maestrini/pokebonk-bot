@@ -64,11 +64,35 @@
         #pb-bot .log{font-size:11px;color:#9aa1b8;white-space:pre-line;min-height:14px}
         #pb-bot .ap-stop{display:none;width:calc(100% - 20px);margin:4px 10px 2px;padding:5px 8px;border-radius:6px;border:1px solid #e05252;background:#8c2828;color:#ffe6e6;font:600 12px/1.25 system-ui;cursor:pointer;text-align:center}
         #pb-bot .ap-stop:hover{background:#a83232}
-        #pb-bot .goal-hud{display:none;margin:4px 10px 4px;padding:5px 7px;border-radius:6px;background:rgba(46,74,122,.28);border:1px solid rgba(114,166,255,.32);font-size:11px;line-height:1.35}
-        #pb-bot .goal-hud .gh-t{font-weight:700;color:#cfe2ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-        #pb-bot .goal-hud .gh-m{color:#9ab6e0;font-size:10.5px;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-        #pb-bot .goal-hud .gh-tags{display:flex;flex-wrap:wrap;gap:3px;margin-top:3px}
-        #pb-bot .goal-hud .gh-tag{padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.08);color:#d7e7ff;font-size:10px}
+        #pb-bot .goal-hud{display:none;margin:4px 10px 4px;padding:6px 7px;border-radius:7px;background:linear-gradient(180deg,rgba(44,68,118,.34),rgba(24,34,58,.46));border:1px solid rgba(114,166,255,.38);font-size:11px;line-height:1.35}
+        #pb-bot .goal-hud .gh-hd{display:flex;align-items:center;gap:5px;cursor:pointer}
+        #pb-bot .goal-hud .gh-mode{flex:0 0 auto;font-size:9px;font-weight:700;letter-spacing:.3px;padding:1px 5px;border-radius:4px;background:rgba(155,114,242,.3);color:#e7daff;text-transform:uppercase}
+        #pb-bot .goal-hud .gh-mode.tuned{background:rgba(47,129,247,.32);color:#cce3ff}
+        #pb-bot .goal-hud .gh-mode.plan{background:rgba(255,255,255,.1);color:#c4d2ea}
+        #pb-bot .goal-hud .gh-ttl{flex:1;min-width:0;font-weight:700;color:#e6f0ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-bot .goal-hud .gh-pct{flex:0 0 auto;font-size:10px;font-weight:700;color:#9ed4ff}
+        #pb-bot .goal-hud .gh-hd i{font-style:normal;font-size:10px;opacity:.75}
+        #pb-bot .goal-hud.closed .gh-body{display:none}
+        #pb-bot .goal-hud .gh-gbar{height:3px;border-radius:2px;background:rgba(255,255,255,.1);margin-top:4px;overflow:hidden}
+        #pb-bot .goal-hud .gh-gbar i{display:block;height:100%;background:linear-gradient(90deg,#4ea1ff,#7ce38b)}
+        #pb-bot .goal-hud .gh-ctx{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px}
+        #pb-bot .goal-hud .gh-chip{padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.08);color:#c7daf7;font-size:9.5px}
+        #pb-bot .goal-hud .gh-chip.ok{background:rgba(46,160,67,.28);color:#bdf5c9}
+        #pb-bot .goal-hud .gh-chip.warn{background:rgba(255,193,7,.22);color:#ffe49c}
+        #pb-bot .goal-hud .gh-list{display:flex;flex-direction:column;gap:4px;margin-top:5px}
+        #pb-bot .goal-hud .gh-item{padding:4px 6px;border-radius:5px;background:rgba(12,16,28,.45);border:1px solid rgba(255,255,255,.08)}
+        #pb-bot .goal-hud .gh-item.pri{border-color:rgba(114,166,255,.35);background:rgba(30,48,84,.36)}
+        #pb-bot .goal-hud .gh-it-top{display:flex;align-items:center;justify-content:space-between;gap:5px}
+        #pb-bot .goal-hud .gh-it-top b{font-size:10.5px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-bot .goal-hud .gh-it-stat{flex:0 0 auto;font-size:9.5px;font-weight:700;color:#ffd98e}
+        #pb-bot .goal-hud .gh-it-stat.ok{color:#8ff0a4}
+        #pb-bot .goal-hud .gh-it-req{font-size:10px;color:#b8c8e2;margin-top:2px;line-height:1.3;white-space:normal;overflow-wrap:anywhere}
+        #pb-bot .goal-hud .gh-pbar{height:3px;border-radius:2px;background:rgba(255,255,255,.1);margin-top:3px;overflow:hidden}
+        #pb-bot .goal-hud .gh-pbar i{display:block;height:100%;background:#5aa9ff}
+        #pb-bot .goal-hud .gh-live{display:flex;flex-wrap:wrap;gap:3px;margin-top:5px;padding-top:4px;border-top:1px solid rgba(255,255,255,.08)}
+        #pb-bot .goal-hud .gh-tag{padding:1px 5px;border-radius:4px;background:rgba(92,166,255,.16);color:#cfe4ff;font-size:9.5px}
+        #pb-bot .goal-hud .gh-tag.live{background:rgba(52,208,88,.18);color:#c2f7cc}
+        #pb-bot .goal-hud .gh-q{margin-top:4px;font-size:9.5px;color:#ffd98e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         #pb-bot .bguide{display:none;margin:4px 10px 4px;padding:6px 7px;border-radius:6px;background:rgba(36,52,44,.42);border:1px solid rgba(92,214,141,.35);font-size:11px;line-height:1.35}
         #pb-bot .bguide .bg-hd{display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-weight:700;color:#b8f5cf}
         #pb-bot .bguide .bg-hd i{font-style:normal;font-size:10px;opacity:.8}
@@ -367,23 +391,111 @@
       if (goalHud) {
         const tgt = cfg.leagueTarget;
         const ap = cfg.autoPlan ? state.autoPlanTarget : null;
-        if (tgt || ap) {
-          const title = tgt?.name || ap?.title || 'Active Goal';
-          const bits = [];
-          const partner = ap?.partner || tgt?.partner;
-          const map = ap?.map || tgt?.map;
-          if (partner) bits.push(`Play: ${partner}`);
-          if (map) bits.push(`Map: ${map}`);
-          if (ap?.buildPlanName) bits.push(`Plan: ${ap.buildPlanName}`);
-          if (cfg.goalMode && cfg.goalMode !== 'auto') bits.push(`Mode: ${cfg.goalMode}`);
-          const tags = [...new Set([...(tgt?.tags || []), ...(tgt?.types || [])])].slice(0, 5);
-          const qLen = Array.isArray(cfg.goalQueue) ? cfg.goalQueue.length : 0;
-          if (qLen > 0) bits.push(`Queue: ${qLen}`);
+        const runSp = inRun && run?.player ? String(run.player.species || run.player.name || run.player.id || '') : '';
+        const snap = (!tgt && !ap && inRun && state.getRunChallengeSnapshot) ? state.getRunChallengeSnapshot(runSp) : null;
+        const src = tgt || ap || snap;
+        if (src) {
           const escH = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-          const nextGoalHtml = `<div class="gh-t" title="${escH(tgt?.reqText || title)}">🎯 ${escH(title)}</div>`
-            + (bits.length ? `<div class="gh-m">${escH(bits.join(' · '))}</div>` : '')
-            + (tags.length ? `<div class="gh-tags">${tags.map((t) => `<span class="gh-tag">${escH(t)}</span>`).join('')}</div>` : '');
-          if (goalHud.__lastHtml !== nextGoalHtml) { goalHud.__lastHtml = nextGoalHtml; goalHud.innerHTML = nextGoalHtml; }
+          const normK = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const modeLbl = cfg.autoPlan
+            ? (cfg.autoPlan === 'stardust' ? '🔄 Dust' : cfg.autoPlan === 'build' ? '🔄 Build' : '🔄 Auto')
+            : (tgt ? '🎯 Tuned' : '🧭 Plan');
+          const modeCls = cfg.autoPlan ? 'gh-mode' : (tgt ? 'gh-mode tuned' : 'gh-mode plan');
+          const goalLabel = ap?.goalLabel || tgt?.goalLabel || snap?.goalLabel || tgt?.name || ap?.title || 'Active Goal';
+          const goalPct = ap?.goalPct ?? tgt?.goalPct ?? snap?.goalPct ?? null;
+          const partner = ap?.partner || tgt?.partner || snap?.partner || '';
+          const map = ap?.map || tgt?.map || snap?.map || '';
+          const diff = ap?.diff || tgt?.diff || snap?.diff || (cfg.runDifficulty && cfg.runDifficulty !== 'current' ? cfg.runDifficulty : '');
+          const planNm = ap?.buildPlanName || '';
+          const wanted = ap?.wantedMon || tgt?.wantedMon || '';
+          const curSpK = normK(state.runStarterSpecies || runSp);
+          const partK = normK(partner);
+          const partMatch = inRun && curSpK && partK && (curSpK === partK || curSpK.includes(partK) || partK.includes(curSpK));
+
+          // Context chips (Partner, Map, Difficulty, Build Plan, Wanted)
+          const chips = [];
+          if (partner && !/any.*partner/i.test(partner)) {
+            chips.push(`<span class="gh-chip ${partMatch ? 'ok' : (inRun && curSpK ? 'warn' : '')}">${partMatch ? '✓ ' : ''}Play: ${escH(partner)}</span>`);
+          }
+          if (map) chips.push(`<span class="gh-chip">🗺 ${escH(map)}</span>`);
+          if (diff) chips.push(`<span class="gh-chip">⚔ ${escH(diff === 'highest' ? 'Highest' : diff)}</span>`);
+          if (planNm) chips.push(`<span class="gh-chip">🔧 ${escH(planNm)}</span>`);
+          if (wanted) chips.push(`<span class="gh-chip">🏷 ${escH(wanted)}</span>`);
+
+          // Active targets being worked toward (primary + stacked double-dips)
+          let items = Array.isArray(tgt?.targets) && tgt.targets.length ? tgt.targets
+            : Array.isArray(snap?.targets) && snap.targets.length ? snap.targets
+              : [];
+          if (!items.length) {
+            items = [{
+              kind: cfg.goalMode === 'stardust' ? 'dust' : cfg.goalMode === 'catch' ? 'catch' : 'league',
+              name: tgt?.name || ap?.title || goalLabel,
+              reqText: tgt?.reqText || '',
+              cur: 0, max: 0, oneRun: !!tgt?.oneRun,
+              tags: tgt?.tags || [],
+            }];
+          }
+          const iconFor = (k) => k === 'catch' ? '🟢' : k === 'shiny' ? '✨' : k === 'dust' ? '⭐' : k === 'build' ? '🔧' : '🔓';
+          const listHtml = items.slice(0, 4).map((it, idx) => {
+            const pct = it.max > 0 ? Math.min(100, Math.round(((it.cur || 0) / it.max) * 100)) : -1;
+            const statTxt = it.kind === 'catch' ? 'Ready!'
+              : it.max > 0 ? `${(it.cur || 0).toLocaleString()}/${it.max.toLocaleString()} (${pct}%)`
+                : it.dust > 0 ? `+${it.dust.toLocaleString()}✦`
+                  : it.oneRun ? 'One-Run' : '';
+            const statOk = it.kind === 'catch' || pct >= 100;
+            return `<div class="gh-item${idx === 0 ? ' pri' : ''}">`
+              + `<div class="gh-it-top"><b>${iconFor(it.kind)} ${escH(it.name)}</b>${statTxt ? `<span class="gh-it-stat${statOk ? ' ok' : ''}">${escH(statTxt)}</span>` : ''}</div>`
+              + (it.reqText ? `<div class="gh-it-req">${escH(it.reqText)}</div>` : '')
+              + (it.max > 0 ? `<div class="gh-pbar"><i style="width:${pct}%"></i></div>` : '')
+              + `</div>`;
+          }).join('');
+          const extraStacked = (tgt?.totalStacked || snap?.totalStacked || 0) - Math.min(4, items.length);
+
+          // Live in-run relevance metrics + active criteria boost tags
+          const tags = [...new Set([...(tgt?.tags || snap?.tags || []), ...(tgt?.types || [])])];
+          const liveChips = [];
+          if (inRun && run) {
+            const fpNow = getFusionPlan(run);
+            if (tags.includes('gold') || cfg.goalMode === 'gold') liveChips.push(`<span class="gh-tag live">💰 ${Math.floor(run.gold || 0).toLocaleString()}g</span>`);
+            if (tags.includes('catch') || tags.includes('shiny') || cfg.goalMode === 'catch') liveChips.push(`<span class="gh-tag live">🔴 Caught: ${(run.stats?.captured?.length || 0) + (run.stats?.shinies?.length || 0)}</span>`);
+            if (tags.includes('fusion') || cfg.goalMode === 'fusion') liveChips.push(`<span class="gh-tag live">⚡ Lv8: ${fpNow.ready.length}/2 · Fused: ${fpNow.fused.length}</span>`);
+            if (tags.includes('heal') || tags.includes('survive') || cfg.goalMode === 'heal') {
+              const hpP = run.player?.maxHp ? Math.round((run.player.hp / run.player.maxHp) * 100) : 100;
+              liveChips.push(`<span class="gh-tag live">❤ ${hpP}% HP · S${run.stage || 1}</span>`);
+            }
+            if (tags.includes('kills') || tags.includes('boss') || tags.includes('clear') || tags.includes('damage')) liveChips.push(`<span class="gh-tag live">💀 ${(run.stats?.kills || 0).toLocaleString()} kills</span>`);
+            if (tags.includes('level')) liveChips.push(`<span class="gh-tag live">⬆ Lv ${run.player?.level || 1}</span>`);
+          }
+          if (cfg.inRunCriteriaDraft !== false && tags.length) {
+            for (const t of tags.slice(0, 5)) liveChips.push(`<span class="gh-tag">✨ ${escH(t)}</span>`);
+          }
+
+          const qArr = Array.isArray(cfg.goalQueue) ? cfg.goalQueue : [];
+          const qHtml = qArr.length ? `<div class="gh-q">📋 Next in Queue (${qArr.length}): ${escH(qArr[0].label)}</div>` : '';
+          const gOpen = cfg.goalHudOpen !== false;
+          goalHud.className = 'goal-hud' + (gOpen ? '' : ' closed');
+          const nextGoalHtml = `<div class="gh-hd" id="pb-gh-tog"><span class="${modeCls}">${modeLbl}</span><span class="gh-ttl" title="${escH(goalLabel)}">${escH(goalLabel)}</span>`
+            + `${goalPct != null ? `<span class="gh-pct">${goalPct}%</span>` : ''}<i>${gOpen ? '▾' : '▸'}</i></div>`
+            + (goalPct != null ? `<div class="gh-gbar"><i style="width:${Math.min(100, Math.max(0, goalPct))}%"></i></div>` : '')
+            + `<div class="gh-body">`
+            + (chips.length ? `<div class="gh-ctx">${chips.join('')}</div>` : '')
+            + `<div class="gh-list">${listHtml}</div>`
+            + (extraStacked > 0 ? `<div style="margin-top:3px;font-size:9.5px;color:#9ab6e0">+${extraStacked} more compatible challenge${extraStacked === 1 ? '' : 's'} stacked in this run</div>` : '')
+            + (liveChips.length ? `<div class="gh-live">${liveChips.join('')}</div>` : '')
+            + qHtml + `</div>`;
+          if (goalHud.__lastHtml !== nextGoalHtml) {
+            goalHud.__lastHtml = nextGoalHtml;
+            goalHud.innerHTML = nextGoalHtml;
+            const ghTog = goalHud.querySelector('#pb-gh-tog');
+            if (ghTog) ghTog.onclick = () => {
+              cfg.goalHudOpen = !(cfg.goalHudOpen !== false);
+              save();
+              goalHud.classList.toggle('closed', !cfg.goalHudOpen);
+              const ic = ghTog.querySelector('i');
+              if (ic) ic.textContent = cfg.goalHudOpen ? '▾' : '▸';
+              goalHud.__lastHtml = '';
+            };
+          }
           goalHud.style.display = 'block';
         } else {
           goalHud.style.display = 'none';

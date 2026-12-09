@@ -1542,11 +1542,29 @@
       const sharedLine = rec.sharedCriteria?.length ? `Shared criteria: ${rec.sharedCriteria.slice(0, 3).join(' · ')}` : '';
       const dustLine = rec.bonusDust ? ` · ⭐ +${rec.bonusDust.totalDust ? rec.bonusDust.totalDust.toLocaleString() : rec.bonusDust.count} Dust (${rec.bonusDust.topNames[0]})` : '';
       const buildNeedHit = top.find((x) => x.ch.buildNeed)?.ch.buildNeed || null;
+      const hudTargets = top.map((x) => ({
+        kind: 'league',
+        name: x.ch.mon.name,
+        reqText: x.ch.mon.reqText || 'Complete unlock challenge',
+        cur: x.ch.mon.cur || 0,
+        max: x.ch.mon.max || 0,
+        oneRun: !!x.ch.p.oneRun,
+        tags: x.ch.p.tags || [],
+      }));
+      if (rec.bonusDust?.topNames?.length) {
+        hudTargets.push({
+          kind: 'dust',
+          name: rec.bonusDust.topNames[0] + (rec.bonusDust.count > 1 ? ` +${rec.bonusDust.count - 1}` : ''),
+          reqText: `Double-dip Stardust achievement${rec.bonusDust.count > 1 ? 's' : ''}`,
+          dust: rec.bonusDust.totalDust || 0,
+          cur: 0, max: 0, tags: [],
+        });
+      }
       return nextAction(
         rec.mon.name,
         overlaps.length > 1 ? `Unlock ${overlaps.slice(0, 2).join(', ')}${overlaps.length > 2 ? ` +${overlaps.length - 2}` : ''}` : `Unlock ${primary.mon.name}`,
         (sharedLine || primary.mon.reqText || 'Advance top stacked challenges') + dustLine,
-        { name: `${rec.mon.name} (${rec.matched.length} unlocks)`, partner: rec.mon.name, reqText: [mapTag, diffTag, primary.mon.reqText].filter(Boolean).join(' · '), tags: [...new Set(top.flatMap((x) => x.ch.p.tags))], types: [...new Set([...(rec.mon.types || []), ...top.flatMap((x) => x.ch.p.reqTypes)])], oneRun: top.some((x) => x.ch.p.oneRun), goalMode: primary.p.goalMode },
+        { name: `${rec.mon.name} (${rec.matched.length} unlocks)`, partner: rec.mon.name, map: mapTag, diff: diffTag, reqText: [mapTag, diffTag, primary.mon.reqText].filter(Boolean).join(' · '), tags: [...new Set(top.flatMap((x) => x.ch.p.tags))], types: [...new Set([...(rec.mon.types || []), ...top.flatMap((x) => x.ch.p.reqTypes)])], oneRun: top.some((x) => x.ch.p.oneRun), goalMode: primary.p.goalMode, targets: hudTargets, totalStacked: rec.matched.length },
         [reasonTag || `${rec.matched.length} stacked`, ...(diffTag ? [diffTag] : []), ...(mapTag ? [mapTag] : []), ...(rec.bonusDust ? [`⭐ +${rec.bonusDust.totalDust || rec.bonusDust.count} Dust`] : []), ...(buildNeedHit ? [`🔧 Build Teacher`] : []), ...(rec.buildInfo?.complete ? ['🔧 Build ✓'] : []), ...(rec.sharedCriteria?.slice(0, 2) || []), ...(rec.needsShiny ? ['No Shiny'] : [])].filter(Boolean),
         { mon: primary.mon, rec, stacked: rec.matched.map((x) => x.ch), sharedCriteria: rec.sharedCriteria || [], buildInfo: rec.buildInfo, bonusDust: rec.bonusDust, reason: reasonTag || `${rec.matched.length} goals in 1 run` }
       );
@@ -1558,11 +1576,25 @@
       const bonus = ch.synergies?.length
         ? ch.synergies.slice(0, 2).map((s) => `${s.name} (${s.shared.slice(0, 2).join('/')})`)
         : (rec ? rec.matched.filter((x) => x.ch.key !== ch.key).slice(0, 2).map((x) => x.ch.mon.name) : []);
+      const hudTargets = [{
+        kind: 'league',
+        name: ch.mon.name,
+        reqText: ch.mon.reqText || 'Complete unlock challenge',
+        cur: ch.mon.cur || 0,
+        max: ch.mon.max || 0,
+        oneRun: !!ch.p.oneRun,
+        tags: ch.p.tags || [],
+      }];
+      if (rec) {
+        for (const extra of rec.matched.filter((x) => x.ch.key !== ch.key).slice(0, 2)) {
+          hudTargets.push({ kind: 'league', name: extra.ch.mon.name, reqText: extra.ch.mon.reqText || '', cur: extra.ch.mon.cur || 0, max: extra.ch.mon.max || 0, oneRun: !!extra.ch.p.oneRun, tags: extra.ch.p.tags || [] });
+        }
+      }
       return nextAction(
         bestP,
         `Unlock ${ch.mon.name}${suffix}`,
         (ch.mon.reqText || 'Complete unlock challenge') + (bonus.length ? ` · Stacks: ${bonus.join(', ')}` : ''),
-        { name: `${ch.mon.name}${suffix}`, partner: bestP, reqText: ch.mon.reqText, tags: ch.p.tags, types: ch.p.reqTypes, oneRun: ch.p.oneRun, goalMode: ch.p.goalMode },
+        { name: `${ch.mon.name}${suffix}`, partner: bestP, map: ch.p.reqMap || '', diff: ch.p.reqDiff || '', reqText: ch.mon.reqText, tags: ch.p.tags, types: ch.p.reqTypes, oneRun: ch.p.oneRun, goalMode: ch.p.goalMode, targets: hudTargets },
         [reasonTag, ...(ch.buildNeed ? [`🔧 For ${ch.buildNeed.usedBy[0]}`] : []), ...(ch.p.reqMap ? [ch.p.reqMap] : []), ...(ch.p.reqDiff ? [ch.p.reqDiff] : []), ...(ch.p.oneRun ? ['One-Run'] : []), ...(ch.synergies?.length ? [`Stacks +${ch.synergies.length}`] : []), ...(ch.chainValue > 1 ? [`Unblocks +${ch.chainValue}`] : [])].filter(Boolean),
         { mon: ch.mon, ch, stacked: [ch], sharedCriteria: ch.synergies?.[0]?.shared || [], buildInfo: rec?.buildInfo || null, reason: reasonTag || (ch.chainValue > 1 ? `Chain +${ch.chainValue}` : 'Direct unlock') }
       );
@@ -1578,13 +1610,17 @@
       const shinyMapName = bestShinyMap?.map || '';
       const shinyWanted = bestShinyMap?.mons?.find((m) => m.unlocked)?.name || bestShinyMap?.mons?.[0]?.name || '';
       const shinyMapList = bestShinyMap ? bestShinyMap.mons.slice(0, 3).map((m) => m.name).join(', ') : '';
+      const shinyHudTargets = [
+        ...(data.eligible.slice(0, 2).map((x) => ({ kind: 'catch', name: x.mon.name, reqText: `Ready to catch${x.mon.habitats?.length ? ` (${x.mon.habitats.slice(0, 2).join(', ')})` : ''}`, cur: 1, max: 1, tags: ['catch'] }))),
+        ...((bestShinyMap ? bestShinyMap.mons : data.missingShinies).slice(0, 3).map((m) => ({ kind: 'shiny', name: `Shiny ${m.name}`, reqText: shinyMapName ? `Hunt on ${shinyMapName} (Luck + Stay at Portal)` : 'Maximize Luck + Rifts + Catch', cur: 0, max: 1, tags: ['shiny', 'catch'] }))),
+      ].slice(0, 4);
       pushChoice(nextAction(
         topRec?.mon.name || 'Any unlocked partner',
         data.eligible.length
           ? `Catch ${data.eligible[0].mon.name} & Hunt Shinies${shinyMapName ? ` on ${shinyMapName}` : ''}`
           : (shinyMapName ? `Shiny Hunt on ${shinyMapName} (${bestShinyMap.mons.length} missing)` : `Shiny Hunt (${data.missingShinies.length} missing)`),
         `Maximize Luck + Stay at Portal + Rifts.${shinyMapName ? ` Top Shiny map: ${shinyMapName} (${shinyMapList}${bestShinyMap.mons.length > 3 ? ` +${bestShinyMap.mons.length - 3}` : ''}).` : ''}${topRec?.matched.length ? ` Bonus: advances ${topRec.matched.length} unlock(s).` : ''}`,
-        { name: shinyMapName ? `Shiny Hunt (${shinyMapName})` : 'All Shinies Hunt', partner: topRec?.mon.name || '', map: shinyMapName, wantedMon: shinyWanted, reqText: shinyMapName ? `Luck + Capture on ${shinyMapName} (${shinyMapList})` : 'Luck + Capture + Stay at Portal', tags: ['catch', 'shiny'], types: [], oneRun: false, goalMode: 'catch' },
+        { name: shinyMapName ? `Shiny Hunt (${shinyMapName})` : 'All Shinies Hunt', partner: topRec?.mon.name || '', map: shinyMapName, wantedMon: shinyWanted, reqText: shinyMapName ? `Luck + Capture on ${shinyMapName} (${shinyMapList})` : 'Luck + Capture + Stay at Portal', tags: ['catch', 'shiny'], types: [], oneRun: false, goalMode: 'catch', targets: shinyHudTargets },
         [...(shinyMapName ? [`Map: ${shinyMapName}`] : []), 'Luck + Catch', 'Stay at Portal'],
         { catchMap: shinyMapName, wantedMon: shinyWanted }
       ));
@@ -1621,11 +1657,17 @@
         const catchCountOnMap = bestCatchMap ? bestCatchMap.mons.length : data.eligible.length;
         const catchNamesOnMap = (bestCatchMap ? bestCatchMap.mons : data.eligible).slice(0, 3).map((x) => x.mon.name).join(', ');
         const topRec = data.recommendations[0];
+        const catchTargets = (bestCatchMap ? bestCatchMap.mons : data.eligible).slice(0, 4).map((x) => ({
+          kind: 'catch',
+          name: x.mon.name,
+          reqText: x.mon.habitats?.length ? `Ready to catch · Lives in ${x.mon.habitats.join(', ')}` : 'Challenge 100% done — encounter & catch in solo run',
+          cur: 1, max: 1, tags: ['catch'],
+        }));
         pushChoice(nextAction(
           topRec?.mon.name || 'Any partner',
           catchMapName ? `Catch ${el0.mon.name}${catchCountOnMap > 1 ? ` +${catchCountOnMap - 1}` : ''} on ${catchMapName}` : `Catch ${el0.mon.name} (Ready Now!)`,
           `${data.eligible.length} ready to catch${catchMapName ? ` · Best map: ${catchMapName} (${catchNamesOnMap})` : ' — encounter & catch in a solo run.'}`,
-          { name: `Catch ${el0.mon.name}`, partner: topRec?.mon.name || '', map: catchMapName, wantedMon: el0.mon.name, reqText: catchMapName ? `Ready to catch on ${catchMapName}` : 'Ready to catch in solo run', tags: ['catch'], types: el0.mon.types || [], oneRun: false, goalMode: 'catch' },
+          { name: `Catch ${el0.mon.name}`, partner: topRec?.mon.name || '', map: catchMapName, wantedMon: el0.mon.name, reqText: catchMapName ? `Ready to catch on ${catchMapName}` : 'Ready to catch in solo run', tags: ['catch'], types: el0.mon.types || [], oneRun: false, goalMode: 'catch', targets: catchTargets },
           ['Ready to Catch', ...(catchMapName ? [`Map: ${catchMapName}`] : []), 'Luck'],
           { mon: el0.mon, wantedMon: el0.mon.name, catchMap: catchMapName }
         ));
