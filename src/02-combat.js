@@ -611,6 +611,9 @@
         state.billUsedStage = -1;
         state.exploredStage = -1;
         state.exploredCells = new Set();
+        state.runStarterSpecies = String(run.player?.starter || run.player?.baseSpecies || run.player?.species || run.player?.name || run.player?.id || '');
+        state.lastGuideSpecies = '';
+        try { state.syncActiveBuildItems?.(state.runStarterSpecies, true); } catch {}
         state.altar = null;
         state.wantRift = null;
         state.escapeFrom = null;

@@ -2131,21 +2131,36 @@
       }
     };
 
-    // Sync active scanned Build Plan (moves, fusion ingredients, fusions, vitamins, items, relics) to state for Smart Shop, Fusion, & Live Build Guide
-    const syncActiveBuildItems = (partnerHint = '') => {
+    // Sync active scanned Build Plan strictly for the matching Pokémon (never falls back to another Pokémon's build!)
+    const syncActiveBuildItems = (partnerHint = '', strictInRun = false) => {
       const allB = Object.values(cache.builds || {});
-      const pk = normId(partnerHint || state.run?.player?.species || state.autoPlanTarget?.partner || cfg.leagueTarget?.partner || '');
-      let bld = null;
-      if (cfg.targetBuildPlan && cache.builds?.[cfg.targetBuildPlan]) {
-        const tb = cache.builds[cfg.targetBuildPlan];
-        if (!pk || !tb.partnerKey || tb.partnerKey === pk) bld = tb;
+      const candKeys = new Set();
+      const addK = (v) => { const k = normId(v || ''); if (k && k.length >= 2) candKeys.add(k); };
+      addK(partnerHint);
+      if (strictInRun || state.run) {
+        addK(state.runStarterSpecies);
+        addK(state.run?.player?.starter);
+        addK(state.run?.player?.baseSpecies);
+        addK(state.run?.player?.species);
+        addK(state.run?.player?.name);
+      } else if (!candKeys.size) {
+        addK(state.autoPlanTarget?.partner);
+        addK(cfg.leagueTarget?.partner);
       }
-      if (!bld && pk) {
-        bld = allB.find((b) => (b.partnerKey || normId(b.partner || '')) === pk && b.selected)
-          || allB.find((b) => (b.partnerKey || normId(b.partner || '')) === pk)
+      const matchesMon = (b) => {
+        if (!b || !candKeys.size) return false;
+        const bpk = b.partnerKey || normId(b.partner || '');
+        return !!bpk && candKeys.has(bpk);
+      };
+      let bld = null;
+      if (cfg.targetBuildPlan && cache.builds?.[cfg.targetBuildPlan] && matchesMon(cache.builds[cfg.targetBuildPlan])) {
+        bld = cache.builds[cfg.targetBuildPlan];
+      }
+      if (!bld && candKeys.size) {
+        bld = allB.find((b) => matchesMon(b) && b.selected)
+          || allB.find((b) => matchesMon(b))
           || null;
       }
-      if (!bld) bld = resolveTargetBuild(cache).build || null;
       const itemSet = new Set();
       const moveSet = new Set();
       const fusionMoveSet = new Set();
@@ -2177,7 +2192,8 @@
       if (!pk) return '';
       if (cfg.targetBuildPlan && cache.builds?.[cfg.targetBuildPlan]) {
         const tb = cache.builds[cfg.targetBuildPlan];
-        if (!tb.partnerKey || tb.partnerKey === pk) return tb.name || '';
+        const tbPk = tb.partnerKey || normId(tb.partner || '');
+        if (tbPk && tbPk === pk) return tb.name || '';
       }
       return '';
     };
@@ -3664,7 +3680,7 @@
           el.style.display = want;
           if (!vis) {
             // Entering a run: snapshot current progress for post-run delta summary, run history & stuck-target detection
-            syncActiveBuildItems(state.run?.player?.species || state.autoPlanTarget?.partner || '');
+            syncActiveBuildItems(state.runStarterSpecies || state.run?.player?.species || '', true);
             preRunSnap = takeProgressSnapshot(cache);
             preRunTargetSig = cfg.autoPlan && state.autoPlanTarget
               ? `${cfg.autoPlan}::${state.autoPlanTarget.partner || ''}::${state.autoPlanTarget.title || ''}`
