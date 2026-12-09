@@ -320,6 +320,18 @@
     const billMaxTime = cfg.fuseBeforeLeave ? 588 : 560;
     const billObj = cfg.useNpc && (run.stageTime || 0) < billMaxTime && fp.canFuseNow ?
       (run.interactables?.list || []).find((o) => o.kind === 'bill' && objectWeight(run, o) > 0) : null; // Moves ready to fuse and Bill's Machine is on the map
+    // Basic Boss-Convergence Path Planner:
+    //   Before boss summon: clear far-from-boss sectors first, then smoothly funnel exploration & looting into the boss-containing region as bossStartSec() nears.
+    //   After boss defeat: converge remaining exploration/looting toward the exit portal as zone time runs down.
+    const iaAll = run.interactables?.list || [];
+    const bossAnchor = (!run.bossSpawned && cfg.bossAt3 && !isEndless(run) && !run.tower && !run.expedition)
+      ? iaAll.find((o) => (o.kind === 'boss' || o.kind === 'shrine') && !o.used) || null
+      : null;
+    const goalAnchor = bossAnchor || (run.stageCleared && portalObj ? portalObj : null);
+    const anchorProgress = bossAnchor
+      ? Math.max(0, Math.min(1, (run.stageTime || 0) / Math.max(60, bossStartSec())))
+      : (run.stageCleared && portalObj ? Math.max(0.45, Math.min(1, ((run.stageTime || 0) - 360) / 195)) : 0);
+
     // Track visited 5x5 map sectors per stage (shared by "Explore whole map for all zones" & Bill exploration)
     if (state.exploredStage !== run.stage) { state.exploredStage = run.stage; state.exploredCells = new Set(); state.exploredAllStage = -1; }
     const limExp = run.terrain?.walkLim || 90;
@@ -334,13 +346,16 @@
       }
     }
     const findNextSector = () => {
-      let bestS = null, bestD = Infinity;
+      let bestS = null, bestScore = Infinity;
+      const anchorK = goalAnchor ? (-0.35 + anchorProgress * 1.2) : 0; // Early: visit far-from-boss side first; Late: sweep into boss region!
       for (let gx0 = -2; gx0 <= 2; gx0++) {
         for (let gz0 = -2; gz0 <= 2; gz0++) {
           if (state.exploredCells?.has(`${gx0},${gz0}`)) continue;
           const cx0 = (gx0 / 2) * expSpan, cz0 = (gz0 / 2) * expSpan;
           const d0 = Math.hypot(cx0 - p.x, cz0 - p.z);
-          if (d0 < bestD) { bestD = d0; bestS = { x: cx0, z: cz0, visited: state.exploredCells?.size || 0, total: expTotal }; }
+          const dA = goalAnchor ? Math.hypot(cx0 - goalAnchor.x, cz0 - goalAnchor.z) : 0;
+          const sc = d0 + anchorK * dA;
+          if (sc < bestScore) { bestScore = sc; bestS = { x: cx0, z: cz0, visited: state.exploredCells?.size || 0, total: expTotal }; }
         }
       }
       return bestS;
@@ -409,14 +424,22 @@
       }
     }
 
-    // ---- Target selection: pick candidate with lowest (distance / weight * crowd penalty) ----
+    // ---- Target selection: pick candidate with lowest (distance / weight * crowd penalty * boss-path bias) ----
     let best = null, bestCost = Infinity;
     const prevT = state.curTarget;               // Target selected on previous frame
+    const pAnchorD = goalAnchor ? Math.hypot(goalAnchor.x - p.x, goalAnchor.z - p.z) : 0;
+    const anchorRamp = (goalAnchor && anchorProgress >= 0.45 && pAnchorD > 18) ? ((anchorProgress - 0.45) / 0.55) : 0;
     const consider = (x, z, w, label, stay, keep, crowdK = 0.6, maxD = 110, next = 0) => { // keep = kiting distance; crowdK = crowd penalty factor; next = distance to next hop
       if (!(w > 0)) return;
       const d = Math.hypot(x - p.x, z - p.z);
       if (d > maxD) return;                      // Ignore targets beyond max range (map interactables have infinite range)
       let cost = (d + 2 + 0.5 * next) / w * (1 + crowdK * crowd(x, z)); // Include half the next-hop distance to chain nearby targets and minimize backtracking
+      // Funnel looting & interactables smoothly toward the boss-containing region (or portal) in the second half of the zone
+      if (anchorRamp > 0 && label !== 'Catch Pokémon' && label !== 'heal' && label !== 'berry') {
+        const tAnchorD = Math.hypot(goalAnchor.x - x, goalAnchor.z - z);
+        const delta = Math.max(-1, Math.min(1, (tAnchorD - pAnchorD) / Math.max(25, pAnchorD)));
+        cost *= Math.max(0.65, 1 + delta * 0.42 * anchorRamp);
+      }
       if (prevT && prevT.label === label && Math.hypot(prevT.x - x, prevT.z - z) < 1.5) cost *= 0.7; // Target hysteresis: 30% discount for current target to avoid jittering
       if (cost < bestCost) { bestCost = cost; best = { x, z, d, label, stay, keep }; }
     };
