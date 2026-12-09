@@ -286,6 +286,12 @@
         row.innerHTML = `<span>${label}${hot ? `<kbd>${hot}</kbd>` : ''}</span><i class="sw"></i>`;
         row.onclick = () => {
           cfg[key] = !cfg[key];
+          if (key === 'stayAtPortal') {
+            state.userToggledStay = true;
+            if (cfg.preTuneSnap) cfg.preTuneSnap.stayAtPortal = cfg.stayAtPortal;
+          } else if (cfg.preTuneSnap && key in cfg.preTuneSnap) {
+            cfg.preTuneSnap[key] = cfg[key];
+          }
           if (key === 'autoDifficulty') {
             cfg.runDifficulty = cfg.autoDifficulty ? 'highest' : 'current';
             try { document.querySelectorAll('#pbl-rdiff .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.d === cfg.runDifficulty)); } catch {}
@@ -363,7 +369,7 @@
     jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
     seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); if (state.outcomeDiag) { state.outcomeDiag.count = 0; state.outcomeDiag.causes = []; } save(); sync(); }; // Update boss seal count
     adjSel.onchange = () => { cfg.autoAdjustStreak = Math.max(0, Math.min(10, Math.floor(+adjSel.value || 0))); save(); sync(); }; // Update auto-adjust N-streak threshold
-    bmin.onchange = () => { cfg.bossAtMin = Math.max(1, Math.min(10, Math.round(+bmin.value))); save(); sync(); };   // Update boss summon time
+    bmin.onchange = () => { cfg.bossAtMin = Math.max(1, Math.min(10, Math.round(+bmin.value))); if (cfg.preTuneSnap) cfg.preTuneSnap.bossAtMin = cfg.bossAtMin; save(); sync(); };   // Update boss summon time
     slotsSel.onchange = () => { cfg.slotsMode = slotsSel.value; save(); sync(); }; // Update slot machine mode
     fmodeSel.onchange = () => { cfg.formMode = fmodeSel.value; save(); sync(); };  // Update Mega / Max Form timing mode
     dittoSel.onchange = () => { cfg.dittoMode = dittoSel.value; save(); sync(); }; // Update Ditto copy ranking mode
@@ -1029,7 +1035,7 @@
             const moreBtn = goalHud.querySelector('#pb-gh-more');
             if (moreBtn) moreBtn.onclick = () => { state.goalHudExpanded = !state.goalHudExpanded; goalHud.__lastHtml = ''; };
             const stayBtn = goalHud.querySelector('#pb-gh-stay');
-            if (stayBtn) stayBtn.onclick = () => { cfg.stayAtPortal = !cfg.stayAtPortal; save(); sync(); goalHud.__lastHtml = ''; };
+            if (stayBtn) stayBtn.onclick = () => { cfg.stayAtPortal = !cfg.stayAtPortal; state.userToggledStay = true; if (cfg.preTuneSnap) cfg.preTuneSnap.stayAtPortal = cfg.stayAtPortal; save(); sync(); goalHud.__lastHtml = ''; };
             goalHud.querySelectorAll('.gh-fbtn').forEach((b) => {
               b.onclick = () => {
                 const picked = allItems.find((x) => x.id === b.dataset.fid);

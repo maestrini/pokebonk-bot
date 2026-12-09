@@ -2767,7 +2767,7 @@
           const partnerName = buildCanDoStep
             ? buildMonName
             : (eqPool[0] || nx?.playMon || buildMonName || ld.recommendations[0]?.mon.name || '');
-          if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, partner: partnerName || nx.tunePayload.partner, equalPartners: eqPool, map: bMap, diff: bDiff, wantedMon: wantMon, goalLabel: bldGoalLabel, goalPct: bldPct, targets: bTargets }, syncBot);
+          if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, forBuild: true, partner: partnerName || nx.tunePayload.partner, equalPartners: eqPool, map: bMap, diff: bDiff, wantedMon: wantMon, goalLabel: bldGoalLabel, goalPct: bldPct, targets: bTargets }, syncBot);
           state.autoPlanTarget = {
             mode: 'build',
             partner: partnerName,
@@ -2797,7 +2797,7 @@
             || ad.doable[0]
             || null;
           const topRun = buildDustRun || ad.dustRuns[0] || null;
-          startStardustGrind(ld, ad, syncBot, topItem);
+          startStardustGrind(ld, ad, syncBot, topItem, { forBuild: true });
           const partnerName = buildMonName || topItem?.bestMon?.name || topRun?.mon?.name || ld.owned[0]?.name || '';
           const eqPool = partnerName ? [partnerName] : [];
           if (cfg.leagueTarget) {
@@ -2875,6 +2875,7 @@
       state.autoPickedPlan = null;
       state.autoPickedMap = null;
       state.wantedVerifiedKey = '';
+      state.userToggledStay = false;
       state.postRunClaimPending = (mode === 'build');
       state.preRunDustChecked = false;
       state.preRunBuildUpgradePending = (mode === 'build');

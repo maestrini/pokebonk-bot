@@ -2111,40 +2111,58 @@
     return hits;
   }
 
-  function startStardustGrind(leagueData, achData, syncBot, specificItem = null) {
-    if (!cfg.preTuneSnap) {
-      cfg.preTuneSnap = {
-        goalMode: cfg.goalMode || 'auto',
-        prioStats: [...prioList()],
-        stayAtPortal: !!cfg.stayAtPortal,
-        portalLeaveHp: cfg.portalLeaveHp ?? 40,
-        bossAtMin: cfg.bossAtMin ?? 4,
-        bossSeals: cfg.bossSeals ?? 3,
-        rifts: !!cfg.rifts,
-        saveIncense3: !!cfg.saveIncense3,
-        autoRestart: !!cfg.autoRestart,
-        autoDifficulty: !!cfg.autoDifficulty,
-        getMons: !!cfg.getMons,
-        hunt: !!cfg.hunt,
-        freeCage: !!cfg.freeCage,
-        enterOvertime: !!cfg.enterOvertime,
-        useNpc: !!cfg.useNpc,
-      };
-    }
+  function snapshotPreTune() {
+    if (cfg.preTuneSnap) return;
+    cfg.preTuneSnap = {
+      goalMode: cfg.goalMode || 'auto',
+      prioStats: [...prioList()],
+      stayAtPortal: !!cfg.stayAtPortal,
+      bossAtMin: cfg.bossAtMin ?? 4,
+      rifts: !!cfg.rifts,
+      saveIncense3: !!cfg.saveIncense3,
+      getMons: !!cfg.getMons,
+      hunt: !!cfg.hunt,
+      freeCage: !!cfg.freeCage,
+      enterOvertime: !!cfg.enterOvertime,
+      useNpc: !!cfg.useNpc,
+    };
+  }
+
+  function restorePreTuneBaseline() {
+    if (!cfg.preTuneSnap || typeof cfg.preTuneSnap !== 'object') return;
+    const s = cfg.preTuneSnap;
+    cfg.goalMode = s.goalMode || 'auto';
+    cfg.prioStats = Array.isArray(s.prioStats) ? [...s.prioStats] : [];
+    cfg.stayAtPortal = !!s.stayAtPortal;
+    cfg.bossAtMin = s.bossAtMin ?? 4;
+    cfg.rifts = !!s.rifts;
+    cfg.saveIncense3 = !!s.saveIncense3;
+    cfg.getMons = !!s.getMons;
+    cfg.hunt = !!s.hunt;
+    cfg.freeCage = !!s.freeCage;
+    cfg.enterOvertime = !!s.enterOvertime;
+    cfg.useNpc = !!s.useNpc;
+  }
+
+  function startStardustGrind(leagueData, achData, syncBot, specificItem = null, opts = null) {
+    snapshotPreTune();
+    restorePreTuneBaseline();                    // Prevent stale overrides from an earlier target (e.g. 'runs') leaking in
     const topItem = specificItem || achData.doable[0] || null;
     const topRun = !specificItem ? achData.dustRuns[0] : null;
     const tags = topItem ? [...topItem.p.tags] : [];
     const types = topItem ? [...topItem.p.reqTypes] : [];
     const partner = topItem?.bestMon?.name || topRun?.mon?.name || '';
     const dustLbl = topItem?.ach.dust ? `+${topItem.ach.dust} Dust` : (topRun?.totalDust ? `+${topRun.totalDust} Dust` : 'Boss + Rift Dust');
+    const isBuild = !!(opts?.forBuild || cfg.autoPlan === 'build');
     cfg.goalMode = 'stardust';
-    cfg.autoDifficulty = true;                   // Hard / Nightmare multiply Stardust
-    cfg.bossSeals = 3;                           // 3 Seals maximize Boss Stardust
+    // Never clobber user's Difficulty, Boss Seals, Portal Leave HP, or Auto-Restart!
     cfg.rifts = true;
     cfg.saveIncense3 = true;
-    cfg.autoRestart = true;
-    cfg.bossAtMin = tags.includes('runs') ? 10 : 4;
-    cfg.stayAtPortal = !!(tags.includes('heal') || tags.includes('survive') || tags.includes('catch') || topItem?.p.oneRun);
+    cfg.bossAtMin = tags.includes('runs') ? 10 : Math.min(cfg.bossAtMin || 4, 4);
+    const stayBeneficial = !!(isBuild || tags.includes('heal') || tags.includes('gold') || tags.includes('survive') || tags.includes('catch') || tags.includes('shiny') || topItem?.p.oneRun);
+    if (!state.userToggledStay) {
+      cfg.stayAtPortal = tags.includes('runs') ? false : (!!cfg.preTuneSnap.stayAtPortal || stayBeneficial);
+    }
     const prio = new Set(['damage', 'attackSpeed']);
     if (tags.includes('heal')) prio.add('survival');
     if (tags.includes('gold')) { prio.add('gold'); prio.add('luck'); }
@@ -2182,7 +2200,7 @@
       partner,
       map: topItem?.p.reqMap || '',
       diff: topItem?.p.reqDiff || '',
-      reqText: topItem ? (topItem.ach.desc || topItem.ach.name) : 'Hard/Nightmare + 3 Seals + Fused Rifts for max Stardust',
+      reqText: topItem ? (topItem.ach.desc || topItem.ach.name) : 'Fused Rifts + Portal Farm for max Stardust',
       tags, types,
       oneRun: !!topItem?.p.oneRun,
       goalMode: 'stardust',
@@ -2197,8 +2215,9 @@
   function applyLeagueTune(target, syncBot) {
     if (!target) {
       cfg.leagueTarget = null;
+      state.userToggledStay = false;
       if (cfg.preTuneSnap && typeof cfg.preTuneSnap === 'object') {
-        Object.assign(cfg, cfg.preTuneSnap, { prioStats: Array.isArray(cfg.preTuneSnap.prioStats) ? [...cfg.preTuneSnap.prioStats] : [] });
+        restorePreTuneBaseline();
         cfg.preTuneSnap = null;
       } else {
         cfg.goalMode = 'auto';
@@ -2208,27 +2227,11 @@
       log('Cleared League target (restored settings)');
       return;
     }
-    if (!cfg.preTuneSnap) {
-      cfg.preTuneSnap = {
-        goalMode: cfg.goalMode || 'auto',
-        prioStats: [...prioList()],
-        stayAtPortal: !!cfg.stayAtPortal,
-        portalLeaveHp: cfg.portalLeaveHp ?? 40,
-        bossAtMin: cfg.bossAtMin ?? 4,
-        bossSeals: cfg.bossSeals ?? 3,
-        rifts: !!cfg.rifts,
-        saveIncense3: !!cfg.saveIncense3,
-        autoRestart: !!cfg.autoRestart,
-        autoDifficulty: !!cfg.autoDifficulty,
-        getMons: !!cfg.getMons,
-        hunt: !!cfg.hunt,
-        freeCage: !!cfg.freeCage,
-        enterOvertime: !!cfg.enterOvertime,
-        useNpc: !!cfg.useNpc,
-      };
-    }
+    snapshotPreTune();
+    restorePreTuneBaseline();                    // Always start from clean user baseline so previous target's overrides never leak!
     const tags = target.tags || [];
     const types = target.types || [];
+    const isBuild = !!(target.forBuild || cfg.autoPlan === 'build');
     cfg.leagueTarget = {
       name: target.name,
       goalLabel: target.goalLabel || cfg.leagueGoal?.label || '',
@@ -2246,32 +2249,33 @@
     };
     cfg.goalMode = target.goalMode || 'auto';
     const prio = new Set();
-    // Goal-tailored run pacing + stat priority
+    let wantStay = !!cfg.preTuneSnap.stayAtPortal;
+    // Goal-tailored run pacing + stat priority (never clobbering user's Difficulty, Boss Seals, Portal Leave HP, or Auto-Restart)
     if (cfg.goalMode === 'heal' || tags.includes('heal')) {
-      prio.add('survival'); cfg.stayAtPortal = true; cfg.bossAtMin = 2; cfg.portalLeaveHp = 35;
+      prio.add('survival'); wantStay = true; cfg.bossAtMin = Math.min(cfg.bossAtMin || 4, 2);
     }
     if (cfg.goalMode === 'gold' || tags.includes('gold')) {
-      prio.add('gold'); prio.add('luck'); cfg.stayAtPortal = true; cfg.bossAtMin = 2; cfg.portalLeaveHp = 35;
+      prio.add('gold'); prio.add('luck'); wantStay = true; cfg.bossAtMin = Math.min(cfg.bossAtMin || 4, 2);
     }
     if (cfg.goalMode === 'catch' || tags.includes('catch') || tags.includes('shiny')) {
       prio.add('luck'); cfg.getMons = true; cfg.hunt = true; cfg.freeCage = true;
-      cfg.rifts = true; cfg.stayAtPortal = true; cfg.bossAtMin = 2; cfg.portalLeaveHp = 30;
+      cfg.rifts = true; wantStay = true; cfg.bossAtMin = Math.min(cfg.bossAtMin || 4, 2);
     }
     if (cfg.goalMode === 'fusion' || tags.includes('fusion')) {
-      prio.add('xpGain'); cfg.useNpc = true; cfg.bossAtMin = 3;
+      prio.add('xpGain'); cfg.useNpc = true; wantStay = true; cfg.bossAtMin = Math.min(cfg.bossAtMin || 4, 3);
     }
     if (cfg.goalMode === 'clear' || tags.includes('clear')) {
       prio.add('damage'); prio.add('attackSpeed'); prio.add('survival');
-      cfg.autoDifficulty = true; cfg.bossSeals = 3;
-    }
-    if (cfg.goalMode === 'runs' || tags.includes('runs')) {
-      cfg.bossAtMin = 10; cfg.autoRestart = true; cfg.stayAtPortal = false;
-      cfg.enterOvertime = false; cfg.rifts = false;
     }
     if (tags.includes('crit')) prio.add('crit');
-    if (tags.includes('survive') || target.oneRun) {
-      cfg.stayAtPortal = true; cfg.bossAtMin = Math.min(cfg.bossAtMin || 4, 2); cfg.portalLeaveHp = Math.min(cfg.portalLeaveHp || 40, 35);
+    if (tags.includes('survive') || target.oneRun || isBuild) {
+      wantStay = true; cfg.bossAtMin = Math.min(cfg.bossAtMin || 4, 2);
     }
+    if (cfg.goalMode === 'runs' || tags.includes('runs')) {
+      cfg.bossAtMin = 10; wantStay = false;
+      cfg.enterOvertime = false; cfg.rifts = false;
+    }
+    if (!state.userToggledStay) cfg.stayAtPortal = wantStay;
     if (prio.size) cfg.prioStats = [...prio];
     save();
     if (typeof syncBot === 'function') syncBot();

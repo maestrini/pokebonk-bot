@@ -669,4 +669,63 @@ test('Movable decision notifications extract game icons, enforce max count, stac
   bot.stop();
 });
 
+test('Complete Build & Planner tuning preserve Stay at Portal, Difficulty, Boss Seals, and never leak prior target overrides', () => {
+  const initialCache = {
+    updatedAt: Date.now(),
+    mons: {
+      charmander: { id: 'charmander', name: 'Charmander', unlocked: true },
+    },
+    achs: {
+      kill500: { id: 'kill500', name: 'Defeat 500 Enemies', desc: 'Defeat 500 enemies', dust: 250, cur: 100, max: 500, done: false, claimed: false },
+    },
+    lab: {
+      metronome: { id: 'metronome', name: 'Metronome', level: 0, maxLevel: 1, maxed: false, cost: 500 },
+    },
+    builds: {
+      'charmander::main': {
+        id: 'charmander::main',
+        name: 'Main Plan',
+        partner: 'Charmander',
+        partnerKey: 'charmander',
+        selected: true,
+        domScanned: true,
+        warnings: ['Metronome is locked'],
+        items: [
+          { key: 'metronome', name: 'Metronome', kind: 'item', owned: false, locked: true, cost: 500 },
+        ],
+      },
+    },
+    meta: { runs: 1, maps: [], diffs: [], played: ['charmander'] },
+  };
+  const { win } = createMockBrowser({ 'pbBot.leagueCache.v2': JSON.stringify(initialCache) });
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  // User configured Hard, 1 Seal, 50% Portal Leave HP, Stay at Portal ON, Auto-Restart OFF
+  bot.cfg.runDifficulty = 'hard';
+  bot.cfg.autoDifficulty = false;
+  bot.cfg.bossSeals = 1;
+  bot.cfg.portalLeaveHp = 50;
+  bot.cfg.stayAtPortal = true;
+  bot.cfg.autoRestart = false;
+  bot.cfg.autoPlan = 'build';
+  bot.state.recomputeAutoPlan?.();
+
+  assert.equal(bot.cfg.stayAtPortal, true, 'Complete Build must keep Stay at Portal enabled');
+  assert.equal(bot.cfg.bossSeals, 1, 'Complete Build must NOT overwrite user Boss Seals');
+  assert.equal(bot.cfg.runDifficulty, 'hard', 'Complete Build must NOT overwrite user Run Difficulty');
+  assert.equal(bot.cfg.autoDifficulty, false, 'Complete Build must NOT clobber autoDifficulty');
+  assert.equal(bot.cfg.portalLeaveHp, 50, 'Complete Build must preserve user Portal Leave HP');
+  assert.equal(bot.cfg.autoRestart, false, 'Complete Build tuning must NOT secretly flip autoRestart ON');
+
+  // Even when Stay at Portal started OFF, Complete Build enables it (unless user manually toggled it OFF)
+  bot.state.stopAutoPlan?.();
+  bot.cfg.stayAtPortal = false;
+  bot.cfg.autoPlan = 'build';
+  bot.state.recomputeAutoPlan?.();
+  assert.equal(bot.cfg.stayAtPortal, true, 'Complete Build should enable Stay at Portal for build/dust farming');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
