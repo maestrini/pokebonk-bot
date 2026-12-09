@@ -28,11 +28,19 @@
   function fuseReady(run) {
     return getFusionPlan(run).canFuseNow;
   }
-  // Comprehensive fusion & linear pre-exit urgency analyzer (used by combat/exploration, level-up card scoring, and Live Build Guide)
+  // Comprehensive fusion & configurable urgency analyzer (used by combat/exploration, level-up card scoring, and Live Build Guide)
   function getFusionPlan(run) {
-    const empty = { slots: 5, moves: [], standalone: [], ready: [], under8: [], fused: [], maxAttacks: false, canFuseNow: false, needsLeveling: false, billOnMap: null, billUsedHere: false, urgency: 0, timeLeft: 600, topPairSlots: new Set() };
+    const empty = { slots: 5, moves: [], standalone: [], ready: [], under8: [], fused: [], maxAttacks: false, allMaxed: false, rushBillNow: false, fuseActive: false, curveMode: 'linear', rushMode: 'allMaxed', canFuseNow: false, needsLeveling: false, billOnMap: null, billCooling: false, billUsedHere: false, billCdMs: 10000, urgency: 0, timerUrgency: 0, timeLeft: 600, topPairSlots: new Set() };
     const pl = run?.player;
     if (!pl) return empty;
+    const now = performance.now();
+    const curSig = moveSig(run);
+    // If move lineup or levels changed since our last Bill attempt, clear stale skip/cooldown state so we retry immediately
+    if (state.billVisitedSig && state.billVisitedSig !== curSig) {
+      state.billVisitedSig = curSig;
+      if (state.billSkipSig && state.billSkipSig !== curSig) { state.billSkipSig = null; state.billSkipReason = null; }
+      for (const o of run.interactables?.list || []) if (o.kind === 'bill') state.visited.delete(o);
+    }
     const slots = pl.moveSlots ?? pl.moves?.length ?? 5;
     const rawMoves = pl.moves || [];
     const moves = [];
@@ -66,31 +74,58 @@
     const needSlots = Math.max(0, 2 - ready.length);
     for (const u of under8.slice(0, Math.max(2, needSlots))) topPairSlots.add(u.slot);
     const maxAttacks = moves.length >= slots;
-    const iaList = run.interactables?.list || [];
-    const billOnMap = iaList.find((o) => o.kind === 'bill' && !o.used && !((state.visited.get(o) || 0) && performance.now() - state.visited.get(o) < 60000)) || null;
-    const anyUsedBill = iaList.some((o) => o.kind === 'bill' && o.used);
-    const billUsedHere = state.billUsedStage === run.stage || (anyUsedBill && !iaList.some((o) => o.kind === 'bill' && !o.used));
-    const billSkipped = !!(state.billSkipSig && state.billSkipSig === moveSig(run))
-      && !(cfg.allowMissingNoSoftlock && maxAttacks && (under8.length === 0 || run.stageCleared) && state.billSoftlockTriedSig !== moveSig(run));
-    const canFuseNow = ready.length >= 2 && !billSkipped && !billUsedHere;
-    const needsLeveling = standalone.length >= 2 && ready.length < 2 && !billSkipped && !billUsedHere;
+    const allMaxed = maxAttacks && ready.length >= 2 && under8.length === 0;
+    const curveMode = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear');
+    const rushMode = cfg.billRushMode ?? 'allMaxed';
+    const rushBillNow = rushMode === 'anyReady' ? ready.length >= 2
+      : rushMode === 'fullSlots' ? (maxAttacks && ready.length >= 2)
+      : rushMode === 'allMaxed' ? allMaxed
+      : false;
+    const fuseActive = curveMode !== 'off' || rushBillNow;
     const timedZone = !isEndless(run) && !run.tower && !run.expedition;
     const timeLeft = timedZone ? Math.max(0, 600 - (run.stageTime || 0)) : 600;
-    const linear = timedZone ? Math.max(0, Math.min(1, (run.stageTime || 0) / 600)) : 0;
-    let urgency = 0;
-    if (cfg.fuseBeforeLeave && cfg.useNpc && timedZone && (canFuseNow || needsLeveling)) {
-      urgency = run.stageCleared ? Math.max(linear, canFuseNow ? 1.0 : 0.85) : linear;
-      // When all attack slots are full and ready to fuse, elevate urgency floor so we seek Bill promptly
-      if (maxAttacks && canFuseNow) urgency = Math.max(urgency, 0.75);
+    const t = timedZone ? Math.max(0, Math.min(1, (run.stageTime || 0) / 600)) : 0;
+    const timerCurve = curveMode === 'linear' ? t
+      : curveMode === 'late' ? (t * t)
+      : curveMode === 'early' ? Math.sqrt(t)
+      : curveMode === 'endOnly' ? (run.stageCleared ? 1.0 : Math.max(0, (t - 0.75) / 0.25))
+      : curveMode === 'always' ? 0.95
+      : 0;
+    const iaList = run.interactables?.list || [];
+    const anyUsedBill = iaList.some((o) => o.kind === 'bill' && o.used);
+    const billUsedHere = state.billUsedStage === run.stage || (anyUsedBill && !iaList.some((o) => o.kind === 'bill' && !o.used));
+    // Only skip Bill when all rows genuinely produced MissingNo. on this exact stage & move lineup — never permanently lock out on transient failures!
+    const missingNoSame = state.billSkipReason === 'missingno' && state.billSkipSig === curSig && state.billSkipStage === run.stage;
+    const softlockRetryOk = !!(cfg.allowMissingNoSoftlock && maxAttacks && (allMaxed || run.stageCleared || (curveMode !== 'off' && timerCurve >= 0.75))
+      && now - (state.billSoftlockTriedAt || 0) >= 8000);
+    // When Rush Bill is active (or fuse urgency is ON) and all attacks are maxed, periodically re-check Bill even if an earlier check only saw MissingNo.
+    const maxedRecheckOk = !!(fuseActive && allMaxed && now - (state.billSkipAt || 0) >= 25000);
+    const billSkipped = missingNoSame && !softlockRetryOk && !maxedRecheckOk;
+    const billCdMs = missingNoSame
+      ? (rushBillNow ? 18000 : 30000)
+      : (rushBillNow ? 4500 : 10000);
+    const unusedBill = iaList.find((o) => o.kind === 'bill' && !o.used) || null;
+    const billOnMap = iaList.find((o) => o.kind === 'bill' && !o.used && !((state.visited.get(o) || 0) && now - state.visited.get(o) < billCdMs)) || null;
+    const billCooling = !!(unusedBill && !billOnMap && !billUsedHere);
+    const canFuseNow = ready.length >= 2 && !billSkipped && !billUsedHere;
+    const needsLeveling = standalone.length >= 2 && ready.length < 2 && !billSkipped && !billUsedHere;
+    let timerUrgency = 0;
+    if (curveMode !== 'off' && cfg.useNpc && timedZone && (canFuseNow || needsLeveling)) {
+      timerUrgency = run.stageCleared ? Math.max(timerCurve, canFuseNow ? 1.0 : 0.85) : timerCurve;
     }
-    return { slots, moves, standalone, ready, under8, fused, maxAttacks, canFuseNow, needsLeveling, billOnMap, billUsedHere, urgency, timeLeft, topPairSlots };
+    const rushUrgency = (rushBillNow && cfg.useNpc && canFuseNow)
+      ? (allMaxed ? 0.92 : (maxAttacks ? 0.82 : 0.75))
+      : 0;
+    const urgency = Math.max(timerUrgency, rushUrgency);
+    return { slots, moves, standalone, ready, under8, fused, maxAttacks, allMaxed, rushBillNow, fuseActive, curveMode, rushMode, canFuseNow, needsLeveling, billOnMap, billCooling, billUsedHere, billCdMs, urgency, timerUrgency, timeLeft, topPairSlots };
   }
   const isPurple = (o) => o && ((o.kind === 'altar' && (o.data?.tier === 2 || o.data?.tier === 3)) || o.kind === 'greed'); // Purple (Epic/Gengar) and Golden altars
   const purpleOk = (run) => !!cfg.usePurpleAltars && !isFinal(run); // Golden & purple altars: controlled by usePurpleAltars toggle
   function objectWeight(run, o) {                // Weight for map interactables (0 = ignore)
     if (!o || (o.used && o.kind !== 'portal')) return 0;      // Skip already-used objects (except portals)
-    const seen = state.visited.get(o);                        // Cooldown for interacted objects: NPCs once per stage; Bill 60s; portals 1.5s (0.5s when escaping); others 4s
-    if (seen && performance.now() - seen < (o.kind === 'bill' ? 60000 : NPC_KINDS.has(o.kind) ? Infinity : o.kind === 'portal' ? (state.portalEscape ? 500 : 1500) : 4000)) return 0; // Chests retry after 4s (1.7s open cooldown); portals retry fast when escaping (requires 2 presses if unopened Great Balls are nearby)
+    const seen = state.visited.get(o);                        // Cooldown for interacted objects: NPCs once per stage; Bill dynamic retry cd; portals 1.5s (0.5s when escaping); others 4s
+    const billCd = o.kind === 'bill' ? (getFusionPlan(run).billCdMs || 10000) : 0;
+    if (seen && performance.now() - seen < (o.kind === 'bill' ? billCd : NPC_KINDS.has(o.kind) ? Infinity : o.kind === 'portal' ? (state.portalEscape ? 500 : 1500) : 4000)) return 0; // Chests retry after 4s (1.7s open cooldown); portals retry fast when escaping (requires 2 presses if unopened Great Balls are nearby)
     const ia = run.interactables, gold = run.gold || 0, hp = run.player.hp / run.player.maxHp;
     if (o.kind === 'bonk' || o.data?.lead) return cfg.getMeta ? 16 : 0;         // Meta resources: Bonk tokens, quest leads
     switch (o.kind) {
@@ -125,7 +160,7 @@
       case 'bill': {
         if (!cfg.useNpc || !fuseReady(run)) return 0;
         const fp = getFusionPlan(run);
-        return 25 + (cfg.fuseBeforeLeave ? Math.round(fp.urgency * 45) + (fp.maxAttacks ? 30 : 0) : 0);
+        return 25 + Math.round(fp.urgency * 45) + (fp.rushBillNow ? 30 : 0);
       }
       case 'porygon': case 'nest': return cfg.useNpc ? 14 : 0;                  // Porygon, Nest: pick best option
       case 'slots': return cfg.useNpc && cfg.slotsMode !== 'off' && cfg.goalMode !== 'gold' ? 6 : 0; // Slot machine: controlled by slotsMode
@@ -174,6 +209,12 @@
       state.exploredCells = new Set();
       state.exploredSeen = new Set();
       state.exploredAllStage = -1;
+      // Fresh zone -> always clear previous zone's Bill skip/retry state
+      state.billSkipSig = null;
+      state.billSkipReason = null;
+      state.billSkipAt = 0;
+      state.billSkipStage = -1;
+      state.billSoftlockTriedAt = 0;
     }
     const limExp = run.terrain?.walkLim || 90;
     const expSpan = Math.min(limExp * 0.76, 115);
@@ -342,7 +383,7 @@
 
     // Priority 2: Summon boss at bossAtMin / fuse moves before leaving / enter portal after boss -> skip ult dive and altars
     const fp = getFusionPlan(run);
-    const billMaxTime = cfg.fuseBeforeLeave ? 588 : 560;
+    const billMaxTime = fp.fuseActive ? 588 : 560;
     const billObj = cfg.useNpc && (run.stageTime || 0) < billMaxTime && fp.canFuseNow ?
       (run.interactables?.list || []).find((o) => o.kind === 'bill' && objectWeight(run, o) > 0) : null; // Moves ready to fuse and Bill's Machine is on the map
     // Basic Boss-Convergence Path Planner:
@@ -374,14 +415,14 @@
       }
       return bestS;
     };
-    const nextSector = (cfg.exploreMap || (cfg.fuseBeforeLeave && fp.canFuseNow && !billObj && !fp.billUsedHere)) ? findNextSector() : null;
+    const nextSector = (cfg.exploreMap || (fp.fuseActive && fp.canFuseNow && !billObj && !fp.billCooling && !fp.billUsedHere)) ? findNextSector() : null;
     if (cfg.exploreMap && !nextSector && state.exploredAllStage !== run.stage) {
       state.exploredAllStage = run.stage;
       log(`Explored whole map (Stage ${run.stage || 1})`);
     }
     const wantExploreMap = !!(cfg.exploreMap && nextSector && state.exploredAllStage !== run.stage && (run.stageTime || 0) < 560);
-    const wantExploreForBill = !!(cfg.fuseBeforeLeave && fp.canFuseNow && !billObj && !fp.billUsedHere && (run.stageTime || 0) < 575 && (fp.maxAttacks || fp.urgency >= 0.45));
-    const urgent = !!billObj || (wantExploreForBill && (fp.maxAttacks || fp.urgency >= 0.65)) || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned) || state.portalCamp || state.portalEscape ||
+    const wantExploreForBill = !!(cfg.useNpc && fp.canFuseNow && !billObj && !fp.billCooling && !fp.billUsedHere && (run.stageTime || 0) < 580 && (fp.rushBillNow || (fp.curveMode !== 'off' && fp.urgency >= 0.45)));
+    const urgent = !!billObj || (wantExploreForBill && (fp.rushBillNow || fp.urgency >= 0.65)) || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned) || state.portalCamp || state.portalEscape ||
       (cfg.portal && !cfg.stayAtPortal && !wantExploreMap && run.stageCleared && state.clearedAt && performance.now() - state.clearedAt > 15000);
 
     // ---- Priority 3: Ultimate dive: when Ult is ready and HP is healthy -> dive into densest cluster (fired in frame()), then retreat ----
@@ -479,8 +520,9 @@
       if (!state.clearedAt) state.clearedAt = performance.now();         // After boss dies: spend 15s collecting its drops
       if (performance.now() - state.clearedAt > 15000) {
         if (cfg.stayAtPortal && !state.portalEscape) {
-          // Stay as long as possible: finish remaining map interactables & full-map exploration first (before 570s), then camp right at the portal until HP <= portalLeaveHp%
-          const hasOtherWork = wantExploreMap || ((run.stageTime || 0) < 570 && (ia?.list || []).some((o) => o.kind !== 'portal' && objectWeight(run, o) > 0));
+          // Stay as long as possible: finish remaining map interactables, fusion, & full-map exploration first (before 570s), then camp right at the portal until HP <= portalLeaveHp%
+          const hasOtherWork = wantExploreMap || wantExploreForBill || !!billObj || (fp.fuseActive && fp.canFuseNow && fp.billCooling && (run.stageTime || 0) < 580)
+            || ((run.stageTime || 0) < 570 && (ia?.list || []).some((o) => o.kind !== 'portal' && objectWeight(run, o) > 0));
           if (!hasOtherWork && portalObj) {
             if (!state.portalCamp) { state.portalCamp = true; log(`Everything done — camping at portal (leave <= ${cfg.portalLeaveHp}% HP)`); }
             const pd = Math.hypot(portalObj.x - p.x, portalObj.z - p.z);
@@ -491,8 +533,8 @@
             state.portalCamp = false;
           }
         } else {
-          // Normal exit: delay portal if fuseBeforeLeave needs Bill OR exploreMap still has unvisited sectors (while HP is safe & time permits)
-          const delayForFuse = !!(cfg.fuseBeforeLeave && fp.canFuseNow && (billObj || wantExploreForBill) && hp * 100 > (cfg.portalLeaveHp || 35) && (run.stageTime || 0) < 585);
+          // Normal exit: delay portal if fusion needs Bill (including brief retry cooldown) OR exploreMap still has unvisited sectors (while HP is safe & time permits)
+          const delayForFuse = !!(fp.fuseActive && fp.canFuseNow && (billObj || wantExploreForBill || fp.billCooling) && hp * 100 > (cfg.portalLeaveHp || 35) && (run.stageTime || 0) < 585);
           const delayForExplore = !!(wantExploreMap && hp * 100 > Math.max(40, cfg.portalLeaveHp || 35) && (run.stageTime || 0) < 555);
           if (!delayForFuse && !delayForExplore) {
             // Open nearby free Poké Balls within 45m before entering portal (game prompts otherwise); ignore after 570s to exit before 600s
@@ -548,10 +590,10 @@
     } else if (wantExploreForBill && bossIdx < 0 && !bossWindowNow && !capturing) {
       let exBest = nextSector;
       if (!exBest && state.exploredCells) { state.exploredCells.clear(); exBest = findNextSector(); }
-      if (exBest && (fp.maxAttacks || fp.urgency >= 0.65 || run.stageCleared)) {
+      if (exBest && (fp.rushBillNow || fp.urgency >= 0.65 || run.stageCleared)) {
         forced = { x: exBest.x, z: exBest.z, label: `Explore for Bill (${Math.round(fp.urgency * 100)}%)` };
       } else if (exBest) {
-        consider(exBest.x, exBest.z, 12 + fp.urgency * 40 + (fp.maxAttacks ? 28 : 0), 'Explore for Bill', false, 0, 0.3, Infinity);
+        consider(exBest.x, exBest.z, 12 + fp.urgency * 40 + (fp.rushBillNow ? 28 : 0), 'Explore for Bill', false, 0, 0.3, Infinity);
       }
     }
     if (capturing) {                             // Catching Pokémon: overrides all other targets
@@ -665,7 +707,11 @@
       if (state.run !== run) {                   // Started a new run
         state.run = run;                         // Track current run (for auto-restart and panel)
         state.billSkipSig = null;                // Reset per-run transient state so nothing leaks from previous run
-        state.billSoftlockTriedSig = null;
+        state.billSkipReason = null;
+        state.billSkipAt = 0;
+        state.billSkipStage = -1;
+        state.billSoftlockTriedAt = 0;
+        state.billVisitedSig = null;
         state.billModal = null;
         state.billUsedStage = -1;
         state.exploredStage = -1;
@@ -849,6 +895,7 @@
       if (!throwingNow && near && !NEEDS_STAY.has(near.kind) && !WALK_ONLY.has(near.kind) && !(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0 && now - state.lastUse > useCd) {
         state.lastUse = now;
         state.visited.set(near, now);            // Remember to avoid repeating the same object
+        if (near.kind === 'bill') state.billVisitedSig = moveSig(run);
         state.session = { kind: near.kind, start: now, acted: false }; // Track who opened the modal and whether we acted
         if (near.kind === 'boss' || near.kind === 'shrine') state.escapeFrom = { x: near.x, z: near.z, until: now + 4000 }; // Retreat after summoning boss
         let okUse = false;

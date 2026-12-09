@@ -65,7 +65,9 @@
     bossAt3: true,        // Auto-summon stage boss when remaining time reaches bossAtMin
     bossAtMin: 4,         // Minutes remaining in zone when boss summoning begins (10 = immediately, 4 = default)
     bossSeals: 3,         // Number of Challenge Seals to awaken boss with (0, 1, 2, or 3)
-    fuseBeforeLeave: true, // Make sure to fuse moves before leaving zone (linear urgency as timer nears 0; explores for Bill; never overrides Boss/Catch)
+    fuseBeforeLeave: true, // Legacy toggle synced with fuseUrgency !== 'off'
+    fuseUrgency: 'linear', // Zone fusion urgency curve: off | linear | late | early | endOnly | always
+    billRushMode: 'allMaxed', // Separate urgent-to-Bill trigger: off | allMaxed | fullSlots | anyReady
     allowMissingNoSoftlock: false, // Allow fusing into MissingNo. at Bill's Machine ONLY when softlocked (max attacks + no valid fusion left)
     dittoMode: 'smart',   // Ditto copy priority: smart | plan | rarity | damage | econ | survival | manual
     fossilMode: 'smart',  // Fossil (Aerodactyl) choice: smart | option1 | option2 | skip
@@ -120,6 +122,8 @@
     const savedCfg = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
     Object.assign(cfg, savedCfg);
     if (!savedCfg.runDifficulty && savedCfg.autoDifficulty === false) cfg.runDifficulty = 'current';
+    if (!savedCfg.fuseUrgency && savedCfg.fuseBeforeLeave === false) cfg.fuseUrgency = 'off';
+    cfg.fuseBeforeLeave = cfg.fuseUrgency !== 'off';
   } catch {} // Load saved settings over defaults
   cfg.autoPlan = null;                           // Must be explicitly reactivated on startup (never auto-launches or auto-scans on launch)
   cfg.autoRestart = false;                       // Must be explicitly reactivated on startup

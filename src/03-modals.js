@@ -108,23 +108,23 @@
       if (gm === 'fusion' && o?.kind === 'newMove' && (b.nearFuseSlots.size + b.fusibleReadyCount) >= 2) g -= 1500;
       if (b.needSustain && (st.some((x) => LIVE.has(x)) || /max\s*hp|armor|regen|lifesteal|shield|vida|armadura|血量|护甲/i.test(txt))) g += 600;
     }
-    // 1b) Linear Pre-Exit Move Fusion Urgency (cfg.fuseBeforeLeave): scales linearly 0 -> +9000 as zone time nears 0
-    if (run && cfg.fuseBeforeLeave) {
+    // 1b) Configurable Pre-Exit Move Fusion Urgency (cfg.fuseUrgency): scales 0 -> +9000 according to selected curve
+    if (run) {
       const fp = getFusionPlan(run);
-      if (fp.needsLeveling && fp.urgency > 0) {
+      if (fp.needsLeveling && fp.timerUrgency > 0) {
         if (o?.kind === 'upMove') {
           const mv = run.player?.moves?.[o.slot];
           const isSt = mv && !mv.def?.fusion && !mv.link && !(mv.parents?.length) && !['random', 'weather', 'fusion'].includes(mv.def?.arch) && (mv.level || 0) < 8;
           if (isSt) {
             const pairMul = fp.topPairSlots.has(o.slot) ? 1.0 : 0.72;
-            g += Math.round(fp.urgency * 9000 * pairMul);
+            g += Math.round(fp.timerUrgency * 9000 * pairMul);
           }
-        } else if (o?.kind === 'newMove' && fp.urgency > 0.3 && fp.standalone.length >= 2) {
-          g -= Math.round(fp.urgency * 2200);    // Prefer upgrading existing moves to Lv 8 over diluting slots when urgent
+        } else if (o?.kind === 'newMove' && fp.timerUrgency > 0.3 && fp.standalone.length >= 2) {
+          g -= Math.round(fp.timerUrgency * 2200);    // Prefer upgrading existing moves to Lv 8 over diluting slots when urgent
         }
       }
       // Boost planned fusion ingredient moves when cfg.usePlan is on so we assemble combinable pairs first
-      if (cfg.usePlan && state.activeBuildFusionMoveNames?.size && (o?.kind === 'newMove' || o?.kind === 'upMove')) {
+      if (fp.fuseActive && cfg.usePlan && state.activeBuildFusionMoveNames?.size && (o?.kind === 'newMove' || o?.kind === 'upMove')) {
         const mvNm = o.kind === 'newMove' ? String(o.name || o.id || '') : String(run.player?.moves?.[o.slot]?.def?.name || run.player?.moves?.[o.slot]?.def?.id || '');
         const mvK = mvNm.toLowerCase().replace(/[^a-z0-9]/g, '');
         if (mvK && state.activeBuildFusionMoveNames.has(mvK)) g += 3000;
@@ -595,6 +595,7 @@
       if (state.modalEl !== m) { state.modalEl = m; state.modalSeen = now; return; }
       if (now - state.modalSeen < 1200) return;
       state.billModal = m;
+      const startSig = state.run ? moveSig(state.run) : '';
       const rawRows = [...m.querySelectorAll('.bm-row:not(.off)')];  // All fusible move pairs
       // Prioritize rows marked in Build Plan (.bp-on / .bp-badge / .planned), scanned Build Plan fusions, or matching planSnap moves
       const plan = cfg.usePlan ? getPlan(run) : null;
@@ -618,49 +619,97 @@
       const isMissingNo = () => /missing\s*no/i.test(m.querySelector('.bm-detail')?.textContent || ''); // Skip pairs that produce MissingNo.
       const isPlannedDetail = () => cfg.usePlan && !!m.querySelector('.bm-detail .bp-on, .bm-detail .bp-badge, .bm-detail .planned');
       const close = (why) => { [...m.querySelectorAll('button.btn.ghost')].pop()?.click(); log(why); };
+      const alreadySpent = /already\s+(?:used|fused)|one\s+fusion\s+per|used\s+this\s+(?:zone|stage)|no\s+uses?\s+left/i.test(m.textContent || '');
       if (!rows.length) {
-        if (fuseReady(run)) state.billUsedStage = run.stage; // Bill already spent on this stage
-        close('Fusion Machine: no fusible moves yet');
+        if (alreadySpent && state.run) {
+          state.billUsedStage = state.run.stage;
+          close('Fusion Machine: already used in this zone');
+        } else {
+          // Do NOT permanently mark Bill used if rows simply weren't ready/clickable yet — allow retry!
+          state.billSkipReason = 'failed';
+          state.billSkipAt = performance.now();
+          close('Fusion Machine: no fusible rows ready yet — will retry');
+        }
         return;
       }
-      const tryRow = (k) => {                    // Test each pair (planned first): select -> verify not MissingNo. -> fuse
+      let sawMissingNo = false;
+      const markFused = () => {
+        if (state.run) state.billUsedStage = state.run.stage;
+        state.billSkipSig = null;
+        state.billSkipReason = null;
+        state.billSkipAt = 0;
+        state.billSkipStage = -1;
+        state.billSoftlockTriedAt = 0;
+      };
+      const tryRow = (k) => {                    // Test each pair (planned first): select -> verify not MissingNo. -> fuse -> verify result
         if (!m.isConnected) return;
         if (k >= rows.length) {
           const fp = state.run ? getFusionPlan(state.run) : null;
-          const isSoftlocked = !!(fp && fp.maxAttacks && (fp.under8.length === 0 || state.run?.stageCleared || (cfg.fuseBeforeLeave && fp.urgency >= 0.85)));
-          if (cfg.allowMissingNoSoftlock && isSoftlocked && rows.length) {
+          const isSoftlocked = !!(fp && fp.maxAttacks && (fp.allMaxed || fp.under8.length === 0 || state.run?.stageCleared || (fp.fuseActive && fp.urgency >= 0.85)));
+          if (sawMissingNo && cfg.allowMissingNoSoftlock && isSoftlocked && rows.length) {
             // Softlock break: all slots full and no valid non-MissingNo. fusion exists -> fuse least-planned pair to free a slot!
             const fallbackRow = rows[rows.length - 1];
-            state.billSoftlockTriedSig = state.run ? moveSig(state.run) : null;
+            state.billSoftlockTriedAt = performance.now();
             fallbackRow.r.click();
             setTimeout(() => {
               if (!m.isConnected) return;
               m.querySelector('.bm-tab:not([disabled])')?.click();
               setTimeout(() => {
+                if (!m.isConnected) return;
                 const go = m.querySelector('.bm-go');
                 if (go && !go.disabled) {
                   go.click();
-                  state.billSkipSig = null;
-                  log('Fusion Machine: fused MissingNo. (softlock break — freed move slot)');
+                  log('Fusion Machine: fusing MissingNo. (softlock break — freeing move slot)');
+                  setTimeout(() => {
+                    const fusedOk = !m.isConnected || (state.run && moveSig(state.run) !== startSig);
+                    if (fusedOk) markFused();
+                    else {
+                      state.billSkipReason = 'failed';
+                      state.billSkipAt = performance.now();
+                      close('Fusion Machine: MissingNo. fuse did not trigger — will retry');
+                    }
+                  }, 900);
                 } else {
-                  state.billSkipSig = state.run ? moveSig(state.run) : null;
-                  close('Fusion Machine: could not fuse MissingNo.');
+                  state.billSkipReason = 'failed';
+                  state.billSkipAt = performance.now();
+                  close('Fusion Machine: could not fuse MissingNo. — will retry');
                 }
               }, 350);
             }, 350);
             return;
           }
-          state.billSkipSig = state.run ? moveSig(state.run) : null;
-          close('Fusion Machine: only produces MissingNo., skipping');
+          if (sawMissingNo) {
+            state.billSkipSig = startSig || null;
+            state.billSkipReason = 'missingno';
+            state.billSkipAt = performance.now();
+            state.billSkipStage = state.run ? state.run.stage : -1;
+            close('Fusion Machine: only produces MissingNo., skipping for now');
+          } else {
+            state.billSkipReason = 'failed';
+            state.billSkipAt = performance.now();
+            close('Fusion Machine: fusion button unavailable — will retry');
+          }
           return;
         }
         rows[k].r.click();
         setTimeout(() => {
+          if (!m.isConnected) return;
           m.querySelector('.bm-tab:not([disabled])')?.click();    // First tab = Fuse (not Merge)
           setTimeout(() => {
-            if (isMissingNo()) { tryRow(k + 1); return; }
+            if (!m.isConnected) return;
+            if (isMissingNo()) { sawMissingNo = true; tryRow(k + 1); return; }
             const go = m.querySelector('.bm-go');
-            if (go && !go.disabled) { go.click(); log(rows[k].s > 0 || isPlannedDetail() ? 'Fused planned moves' : 'Fused moves'); }
+            if (go && !go.disabled) {
+              go.click();
+              log(rows[k].s > 0 || isPlannedDetail() ? 'Fused planned moves' : 'Fused moves');
+              setTimeout(() => {
+                const fusedOk = !m.isConnected || (state.run && moveSig(state.run) !== startSig);
+                if (fusedOk) markFused();
+                else tryRow(k + 1);              // Click didn't trigger fusion -> try next pair instead of giving up!
+              }, 900);
+            } else {
+              tryRow(k + 1);                     // Button disabled/missing -> try next pair instead of hanging!
+            }
           }, 400);
         }, 400);
       };

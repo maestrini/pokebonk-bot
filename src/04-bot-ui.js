@@ -182,6 +182,13 @@
           <label class="row">Dojo / Porygon / Nest <select id="pb-dojo">
             <option value="smart">Smart (HP-aware)</option><option value="safe">Safe (avoid risk)</option>
             <option value="risky">Risky (max reward)</option></select></label>
+          <label class="row">Fusion urgency <select id="pb-furg">
+            <option value="off">Off</option><option value="linear">Linear (0→100%)</option>
+            <option value="late">Late / Back-loaded</option><option value="early">Early / Front-loaded</option>
+            <option value="endOnly">End / Portal only</option><option value="always">Always high</option></select></label>
+          <label class="row">Rush Bill at max <select id="pb-brush">
+            <option value="off">Off</option><option value="allMaxed">All attacks maxed</option>
+            <option value="fullSlots">Slots full + pair ready</option><option value="anyReady">Any Lv 8 pair ready</option></select></label>
           <label class="row">Summon boss at <select id="pb-bmin">
             <option value="10">Immediately</option><option value="5">5 min left</option>
             <option value="4">4 min left</option><option value="3">3 min left</option>
@@ -225,6 +232,14 @@
           if (key === 'autoDifficulty') {
             cfg.runDifficulty = cfg.autoDifficulty ? 'highest' : 'current';
             try { document.querySelectorAll('#pbl-rdiff .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.d === cfg.runDifficulty)); } catch {}
+          }
+          if (key === 'fuseBeforeLeave') {
+            if (cfg.fuseBeforeLeave) {
+              if (!cfg.fuseUrgency || cfg.fuseUrgency === 'off') cfg.fuseUrgency = cfg.lastFuseUrgency || 'linear';
+            } else {
+              if (cfg.fuseUrgency && cfg.fuseUrgency !== 'off') cfg.lastFuseUrgency = cfg.fuseUrgency;
+              cfg.fuseUrgency = 'off';
+            }
           }
           save(); sync();
         };  // Toggle and save on click
@@ -287,7 +302,7 @@
       chips[def.key] = c;
       $('pb-prio').appendChild(c);
     }
-    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo'), rdiffSel = $('pb-rdiff'), rmapSel = $('pb-rmap');
+    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo'), furgSel = $('pb-furg'), brushSel = $('pb-brush'), rdiffSel = $('pb-rdiff'), rmapSel = $('pb-rmap');
     jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
     seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); save(); sync(); }; // Update boss seal count
     bmin.onchange = () => { cfg.bossAtMin = Math.max(1, Math.min(10, Math.round(+bmin.value))); save(); sync(); };   // Update boss summon time
@@ -296,6 +311,13 @@
     dittoSel.onchange = () => { cfg.dittoMode = dittoSel.value; save(); sync(); }; // Update Ditto copy ranking mode
     fossilSel.onchange = () => { cfg.fossilMode = fossilSel.value; save(); sync(); }; // Update Fossil choice mode
     dojoSel.onchange = () => { cfg.dojoMode = dojoSel.value; save(); sync(); };    // Update Dojo / Porygon / Nest choice mode
+    furgSel.onchange = () => {
+      cfg.fuseUrgency = furgSel.value;
+      if (furgSel.value !== 'off') cfg.lastFuseUrgency = furgSel.value;
+      cfg.fuseBeforeLeave = furgSel.value !== 'off';
+      save(); sync();
+    };
+    brushSel.onchange = () => { cfg.billRushMode = brushSel.value; save(); sync(); };
     rdiffSel.onchange = () => {
       cfg.runDifficulty = rdiffSel.value;
       cfg.autoDifficulty = rdiffSel.value === 'highest';
@@ -323,7 +345,7 @@
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
-      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; ult.value = cfg.ultMin;
+      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';
@@ -694,7 +716,7 @@
               actMsg = `➕ Pick Move (${emptySlots} open): ${topPicks}`;
             } else if (fp.needsLeveling && fp.under8.length) {
               const needTxt = fp.under8.slice(0, 2).map((x) => `${x.name} (${x.level}/8)`).join(' & ');
-              const urgTxt = cfg.fuseBeforeLeave ? ` · Urgency ${Math.round(fp.urgency * 100)}% (${fmtT(fp.timeLeft)})` : '';
+              const urgTxt = fp.fuseActive && fp.urgency > 0 ? ` · Urgency ${Math.round(fp.urgency * 100)}% (${fmtT(fp.timeLeft)})` : '';
               actMsg = `🔼 Level for Fusion: ${needTxt}${urgTxt}`;
             } else if (fp.fused.length) {
               const dom = state.lastBuild?.dominant || 'mixed';
@@ -716,8 +738,8 @@
             const gearHtml = planGear.length
               ? `<div class="bg-lbl">Plan Gear (${planGear.length}):</div><div class="bg-row">${planGear.slice(0, 6).map((x) => `<span class="bg-pill">${escB(x.name)}</span>`).join('')}${planGear.length > 6 ? `<span class="bg-pill">+${planGear.length - 6}</span>` : ''}</div>`
               : '';
-            const urgBar = (cfg.fuseBeforeLeave && fp.urgency > 0)
-              ? `<div class="bg-bar" title="Pre-exit fusion urgency: ${Math.round(fp.urgency * 100)}%"><i style="width:${Math.round(fp.urgency * 100)}%"></i></div>`
+            const urgBar = (fp.fuseActive && fp.urgency > 0)
+              ? `<div class="bg-bar" title="Fusion urgency: ${Math.round(fp.urgency * 100)}%"><i style="width:${Math.round(fp.urgency * 100)}%"></i></div>`
               : '';
             const timedZone = !isEndless(run) && !run.tower && !run.expedition;
             let metaHtml = '';
@@ -726,14 +748,14 @@
               const bossTxt = run.boss?.alive
                 ? '⚔ Boss Active'
                 : run.stageCleared
-                  ? (fp.canFuseNow && cfg.fuseBeforeLeave ? '🚪 Portal Open · Fuse First' : '🚪 Portal Open')
+                  ? (fp.canFuseNow && fp.fuseActive ? '🚪 Portal Open · Fuse First' : '🚪 Portal Open')
                   : (cfg.bossAt3 && !run.bossSpawned ? (bossSecLeft > 0 ? `⚔ Boss in ${fmtT(bossSecLeft)}` : '⚔ Boss Summon Ready') : `Stage ${run.stage || 1}`);
-              const rightTxt = cfg.fuseBeforeLeave && (fp.canFuseNow || fp.needsLeveling)
+              const rightTxt = fp.fuseActive && (fp.canFuseNow || fp.needsLeveling)
                 ? `⚡ Fuse ${Math.round(fp.urgency * 100)}% · ${fmtT(fp.timeLeft)}`
                 : `⏱ ${fmtT(fp.timeLeft)} left`;
               metaHtml = `<div class="bg-meta"><span>${escB(bossTxt)}</span><span>${escB(rightTxt)}</span></div>`;
             }
-            const missingNoWarn = (state.billSkipSig && state.billSkipSig === moveSig(run))
+            const missingNoWarn = (state.billSkipReason === 'missingno' && state.billSkipSig === moveSig(run) && state.billSkipStage === run.stage)
               ? `<div class="bg-warn">⚠ Current Lv8 pair only makes MissingNo.${cfg.allowMissingNoSoftlock ? ' — will fuse if softlocked at max moves' : ' — level another move'}</div>`
               : '';
             const open = cfg.buildGuideOpen !== false;
