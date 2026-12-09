@@ -2269,6 +2269,118 @@
     }
     return c;
   }
+  // ==================== PokéAPI Dex Number -> Name Resolver (cached once in localStorage) ====================
+  // Dynamically fetches the National Dex species list from PokéAPI (single request, cached 30 days)
+  // so locked "??? #144" League cards automatically resolve to their real Pokémon names (e.g. "Articuno").
+  const POKEAPI_DEX_KEY = 'pbBot.pokeApiDex.v1';
+  let pokeApiDexMap = {};
+  let pokeApiDexState = 'idle';                  // idle | loading | ready | failed
+  const pokeApiWaiters = [];
+
+  function formatPokeApiSlug(slug) {
+    const s = String(slug || '').toLowerCase().trim();
+    if (!s) return '';
+    if (s === 'nidoran-f') return 'Nidoran♀';
+    if (s === 'nidoran-m') return 'Nidoran♂';
+    if (s === 'mr-mime') return 'Mr. Mime';
+    if (s === 'mime-jr') return 'Mime Jr.';
+    if (s === 'mr-rime') return 'Mr. Rime';
+    if (s === 'farfetchd') return "Farfetch'd";
+    if (s === 'sirfetchd') return "Sirfetch'd";
+    if (s === 'type-null') return 'Type: Null';
+    if (s === 'flabebe') return 'Flabébé';
+    if (/^(?:ho-oh|porygon-z|jangmo-o|hakamo-o|kommo-o|wo-chien|chien-pao|ting-lu|chi-yu)$/.test(s)) {
+      return s.split('-').map((p, i) => (i > 0 && p === 'o') ? 'o' : (p[0].toUpperCase() + p.slice(1))).join('-');
+    }
+    return s.split('-').map((p) => p ? (p[0].toUpperCase() + p.slice(1)) : '').join(' ').trim();
+  }
+
+  function loadPokeApiDexCache() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(POKEAPI_DEX_KEY) || '{}');
+      if (raw && raw.map && typeof raw.map === 'object' && Object.keys(raw.map).length >= 150) {
+        pokeApiDexMap = raw.map;
+        if (Date.now() - (raw.updatedAt || 0) < 30 * 86400 * 1000) pokeApiDexState = 'ready';
+      }
+    } catch {}
+  }
+  loadPokeApiDexCache();
+
+  function lookupPokeApiName(dexNum) {
+    const n = parseInt(String(dexNum || '').replace(/^#/, ''), 10);
+    if (!Number.isFinite(n) || n < 1 || n > 2000) return '';
+    return pokeApiDexMap[String(n)] || '';
+  }
+
+  function ensurePokeApiDex(onReady) {
+    if (typeof onReady === 'function') {
+      if (pokeApiDexState === 'ready') { try { onReady(pokeApiDexMap); } catch {} return; }
+      pokeApiWaiters.push(onReady);
+    }
+    if (pokeApiDexState === 'loading' || pokeApiDexState === 'ready') return;
+    pokeApiDexState = 'loading';
+    try {
+      fetch('https://pokeapi.co/api/v2/pokemon-species?limit=1500')
+        .then((res) => (res && res.ok ? res.json() : null))
+        .then((data) => {
+          const results = Array.isArray(data?.results) ? data.results : [];
+          if (results.length < 150) { pokeApiDexState = 'failed'; return; }
+          const map = {};
+          for (const item of results) {
+            const m = /\/(\d+)\/?$/.exec(String(item?.url || ''));
+            if (!m) continue;
+            const num = String(parseInt(m[1], 10));
+            const nm = formatPokeApiSlug(item.name);
+            if (num && nm) map[num] = nm;
+          }
+          pokeApiDexMap = map;
+          pokeApiDexState = 'ready';
+          try { localStorage.setItem(POKEAPI_DEX_KEY, JSON.stringify({ updatedAt: Date.now(), map })); } catch {}
+          while (pokeApiWaiters.length) {
+            const cb = pokeApiWaiters.shift();
+            try { cb(pokeApiDexMap); } catch {}
+          }
+        })
+        .catch(() => { pokeApiDexState = 'failed'; pokeApiWaiters.length = 0; });
+    } catch {
+      pokeApiDexState = 'failed';
+      pokeApiWaiters.length = 0;
+    }
+  }
+
+  function resolveMysteryMonsFromDex(cache) {
+    if (!cache?.mons || !Object.keys(pokeApiDexMap).length) return 0;
+    let resolved = 0;
+    for (const [mk, m] of Object.entries({ ...cache.mons })) {
+      if (!m) continue;
+      const isMystery = mk.startsWith('mystery') || /^\?{2,}/.test(String(m.name || '')) || mk.startsWith('monslot');
+      if (!isMystery) continue;
+      // Only resolve from an explicit National Dex # (never guess from grid slot position!)
+      let dex = m.dexNum || '';
+      if (!dex) {
+        const dm = /^mysterydex0*(\d+)$/i.exec(mk);
+        if (dm) dex = String(parseInt(dm[1], 10));
+      }
+      if (!dex) continue;
+      const realName = lookupPokeApiName(dex);
+      if (!realName) continue;
+      const nk = normId(realName);
+      if (!nk) continue;
+      if (cache.mons[nk] && nk !== mk) {
+        const ex = cache.mons[nk];
+        if (!ex.dexNum) ex.dexNum = dex;
+        if (!ex.reqText && m.reqText) ex.reqText = m.reqText;
+        if (!ex.max && m.max) { ex.cur = m.cur; ex.max = m.max; }
+        delete cache.mons[mk];
+      } else {
+        cache.mons[nk] = { ...m, id: nk, name: realName, dexNum: dex, fromPokeApi: true };
+        if (nk !== mk) delete cache.mons[mk];
+      }
+      resolved++;
+    }
+    return resolved;
+  }
+
   function saveLeagueCache(c) { c.updatedAt = Date.now(); try { localStorage.setItem(LEAGUE_KEY, JSON.stringify(c)); } catch {} }
   function upsertMon(cache, patch) {
     const k = normId(patch.id || patch.name);
@@ -2279,6 +2391,8 @@
     let diff = !existed;
     const isMysteryKey = k.startsWith('mystery');
     if (patch.name && (!prev.name || isMysteryKey || patch.name.length > prev.name.length)) { if (next.name !== patch.name) { next.name = patch.name; diff = true; } }
+    if (patch.dexNum && next.dexNum !== String(patch.dexNum)) { next.dexNum = String(patch.dexNum); diff = true; }
+    if (patch.fromPokeApi && !next.fromPokeApi) { next.fromPokeApi = true; diff = true; }
     if (patch.types?.length) {
       const merged = [...new Set([...(prev.types || []), ...patch.types.map((t) => String(t).toLowerCase())])];
       if (merged.length !== (prev.types || []).length) { next.types = merged; diff = true; }
@@ -2607,15 +2721,35 @@
       const src = el?.querySelector?.('img')?.getAttribute?.('src') || el?.querySelector?.('img')?.src || '';
       return (src.split('/').pop() || '').split('?')[0].replace(/\.[a-z0-9]+$/i, '').trim();
     };
-    const extractDexNum = (txt) => {
-      const m = /#(\d{1,4})\b/.exec(String(txt || ''));
-      return m ? m[1] : '';
+    const extractDexNum = (txt, domEl = null) => {
+      const validDex = (v) => {
+        const n = parseInt(String(v || ''), 10);
+        return (Number.isFinite(n) && n >= 1 && n <= 1200) ? String(n) : '';
+      };
+      // 1) Explicit #025 / No. 025 / Dex #025 in text
+      const m = /(?:^|[\s(])(?:#|no\.?\s*|dex\s*#?\s*)0*(\d{1,4})\b/i.exec(String(txt || ''));
+      if (m && validDex(m[1])) return validDex(m[1]);
+      if (domEl) {
+        // 2) Dataset attributes (data-dex, data-dex-no, data-num, data-species-id)
+        for (const attr of ['dex', 'dexNo', 'dexNum', 'pokedex', 'num', 'speciesId', 'pokemonId']) {
+          const dv = validDex(domEl.dataset?.[attr]);
+          if (dv) return dv;
+        }
+        // 3) Numeric sprite filename (e.g. .../sprites/pokemon/144.png or .../0144_silhouette.webp)
+        const imgs = domEl.tagName === 'IMG' ? [domEl] : [...(domEl.querySelectorAll?.('img') || [])];
+        for (const im of imgs) {
+          const src = im.getAttribute('src') || im.src || '';
+          const sm = /(?:^|[\/_-])0*([1-9]\d{0,3})(?:[_-](?:shiny|front|back|icon|sprite|silhouette|s|f|m))?\.(?:png|webp|gif|svg|jpe?g)(?:\?|$)/i.exec(src);
+          if (sm && validDex(sm[1])) return validDex(sm[1]);
+        }
+      }
+      return '';
     };
     const isValidMonName = (s) => !!s && s.length >= 2 && s.length <= 30 && !/^\d/.test(s) && !MYSTERY_RE.test(s) && !LEAGUE_UI_SKIP.test(s) && !CARD_BADGE_RE.test(s) && s.split(/\s+/).length <= 3;
     const parseCardEl = (el, idxNum = 0) => {
       const cls = String(el.className || '').toLowerCase();
       const raw = (el.innerText || '').trim();
-      const dexNum = extractDexNum(raw);
+      const dexNum = extractDexNum(raw, el);
       // 1) First look for an explicit leaf name element inside the card (skipping buttons/badges/rarity/favorite controls)
       let explicitName = '';
       try {
@@ -2754,19 +2888,27 @@
       const isUnlockedDet = !isLockedDet && !eligible;
       const isShinyDet = /shiny\s*(?:unlocked|owned|caught)|✨/i.test(det) || !!clickedInfo?.shiny;
 
-      // Give EVERY "???" mystery card its own guaranteed-unique entry (keyed by Dex # or grid slot so multiple "???" cards NEVER collapse into one!)
-      const dexNum = extractDexNum(det) || clickedInfo?.dexNum || '';
+      // Resolve "???" mystery cards via PokéAPI when a National Dex # is present; otherwise give each its own guaranteed-unique slot/Dex entry!
+      const dexNum = extractDexNum(det, detEl) || clickedInfo?.dexNum || '';
       let monId = clickedInfo?.datasetId || head || clickedInfo?.id;
+      let fromPokeApi = false;
       if (!head && (detIsMystery || clickedInfo?.isMystery || isLockedDet || clickedIdx > 0)) {
-        const slotTag = dexNum ? `#${dexNum}` : (clickedIdx ? `#${clickedIdx}` : '');
-        if (isUnlockedDet && clickedIdx > 0) {
-          // Unlocked card whose name wasn't read: preserve its unlocked count instead of dropping or locking it!
-          monId = `monSlot${clickedIdx}`;
-          head = clickedInfo?.imgFile ? titleCase(clickedInfo.imgFile) : `Mon ${slotTag}`;
-          if (scanStats) scanStats.dropped++;
+        const apiName = dexNum ? lookupPokeApiName(dexNum) : '';
+        if (apiName) {
+          head = apiName;
+          monId = apiName;
+          fromPokeApi = true;
         } else {
-          monId = dexNum ? `mysterydex${dexNum}` : (clickedIdx ? `mysteryslot${clickedIdx}` : '');
-          head = slotTag ? `??? ${slotTag}` : '???';
+          const slotTag = dexNum ? `#${dexNum}` : (clickedIdx ? `#${clickedIdx}` : '');
+          if (isUnlockedDet && clickedIdx > 0) {
+            // Unlocked card whose name wasn't read: preserve its unlocked count instead of dropping or locking it!
+            monId = `monSlot${clickedIdx}`;
+            head = clickedInfo?.imgFile ? titleCase(clickedInfo.imgFile) : `Mon ${slotTag}`;
+            if (scanStats) scanStats.dropped++;
+          } else {
+            monId = dexNum ? `mysterydex${dexNum}` : (clickedIdx ? `mysteryslot${clickedIdx}` : '');
+            head = slotTag ? `??? ${slotTag}` : '???';
+          }
         }
       }
 
@@ -2789,6 +2931,8 @@
         const patch = {
           id: monId,
           name: head,
+          dexNum: dexNum || undefined,
+          fromPokeApi: fromPokeApi || undefined,
           unlocked: isUnlockedDet,
           forceLock: isLockedDet,
           eligible,
@@ -5147,7 +5291,17 @@
     let cache = loadLeagueCache();
     harvestSaveAndBundle(cache);
     harvestAchSaveAndBundle(cache);
+    resolveMysteryMonsFromDex(cache);
     saveLeagueCache(cache);
+    // Warm up the cached PokéAPI Dex list once (single tiny request, cached 30 days) and retroactively resolve any "??? #N" entries
+    ensurePokeApiDex(() => {
+      const n = resolveMysteryMonsFromDex(cache);
+      if (n > 0) {
+        saveLeagueCache(cache);
+        try { render(); } catch {}
+        log(`Resolved ${n} "???" Pokémon via PokéAPI`);
+      }
+    });
     let scanning = null;                         // null | 'league' | 'ach' | 'builds' | 'all'
     let scanStage = '';                          // Current stage label during Scan All Screens
     let scanRunId = 0;
@@ -6320,11 +6474,13 @@
                 for (const k of Object.keys(cache.mons || {})) { if (!scannedKeys.has(k)) delete cache.mons[k]; }
                 cache.leagueExact = true;
               }
+              resolveMysteryMonsFromDex(cache);
               if (origSelected && origSelected.isConnected) { try { origSelected.click(); } catch {} }
               saveLeagueCache(cache); render();
               const allM = Object.values(cache.mons || {});
               const unlM = allM.filter((m) => m.unlocked).length;
-              log(`League scan: ${unlM}/${allM.length} unlocked (${queue.length} cards${scanStats.dupes.length ? ` · ${scanStats.dupes.length} forms` : ''}${scanStats.dropped ? ` · ${scanStats.dropped} fallback` : ''})`);
+              const apiCnt = allM.filter((m) => m.fromPokeApi).length;
+              log(`League scan: ${unlM}/${allM.length} unlocked (${queue.length} cards${apiCnt ? ` · ${apiCnt} via PokéAPI` : ''}${scanStats.dupes.length ? ` · ${scanStats.dupes.length} forms` : ''}${scanStats.dropped ? ` · ${scanStats.dropped} fallback` : ''})`);
               afterLeague();
               return;
             }
@@ -6541,12 +6697,14 @@
               for (const k of Object.keys(cache.mons || {})) { if (!scannedKeys.has(k)) delete cache.mons[k]; }
               cache.leagueExact = true;
             }
+            resolveMysteryMonsFromDex(cache);
             if (origSelected && origSelected.isConnected) { try { origSelected.click(); } catch {} }
             saveLeagueCache(cache);
             render();
             const allM = Object.values(cache.mons || {});
             const unlM = allM.filter((m) => m.unlocked).length;
-            log(`League Auto-Scan done (${unlM}/${allM.length} unlocked · ${idx}/${queue.length} cards${scanStats.dupes.length ? ` · ${scanStats.dupes.length} forms` : ''}${scanStats.dropped ? ` · ${scanStats.dropped} fallback` : ''})`);
+            const apiCnt = allM.filter((m) => m.fromPokeApi).length;
+            log(`League Auto-Scan done (${unlM}/${allM.length} unlocked · ${idx}/${queue.length} cards${apiCnt ? ` · ${apiCnt} via PokéAPI` : ''}${scanStats.dupes.length ? ` · ${scanStats.dupes.length} forms` : ''}${scanStats.dropped ? ` · ${scanStats.dropped} fallback` : ''})`);
             return;
           }
           const card = queue[idx++];
