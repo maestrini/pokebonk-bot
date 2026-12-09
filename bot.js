@@ -76,7 +76,11 @@
     leagueOpen: false,    // Whether the separate menu-only League Planner dropdown is expanded
     leagueTab: 'league', // Active top tab: league | dust | builds | lab
     leagueView: 'roadmap', // Active sub-view in League tab: roadmap | recommend | byMon | doable | catches | blocked
-    dustSort: 'value',    // Active sort in Dust tab: value | dust | progress | byMon
+    dustSort: 'value',    // Active sort in Dust tab: value | dust | progress | byMon | muted
+    dustStrategy: 'value', // Stardust Auto-Run priority: value | dust | progress | combo
+    dustSkipOneRun: false, // Exclude tough One-Run achievements from Stardust Grind & Auto-Run
+    dustOnlyDoable: false, // Hide blocked achievements in Dust browser
+    mutedAchs: [],        // Normalized keys of muted achievements (ignored by Dust Grind & Auto-Run)
     labFilter: 'all',     // Active filter in Lab tab: all | build | avail | maxed
     leagueMon: '',        // Selected unlocked Pokémon in "By Pokémon" view
     leagueGoal: { kind: 'all_league', key: '', label: 'Complete The League' }, // Active long-term target (unlock_mon | shiny_mon | all_league | all_shinies | custom)
@@ -3154,13 +3158,18 @@
   function analyzeAchievements(cache, leagueData) {
     const all = Object.values(cache.achs || {});
     const ownedSet = new Set((leagueData?.owned || []).map((m) => normId(m.id || m.name)));
+    const mutedSet = new Set(Array.isArray(cfg.mutedAchs) ? cfg.mutedAchs : []);
+    const skipOneRun = !!cfg.dustSkipOneRun;
+    const strat = cfg.dustStrategy || 'value';
+
     const items = all.map((a) => {
+      const key = normId(a.id || a.name);
       const fakeMon = { id: a.id, name: a.name, reqText: `${a.name} ${a.desc || ''}`, types: [] };
       const p = parseChallenge(fakeMon, leagueData?.allMons || []);
       const missingPartners = p.reqPartners.filter((pk) => !ownedSet.has(pk));
       const pct = a.done || a.claimed ? 1 : (a.max > 0 ? Math.min(1, (a.cur || 0) / a.max) : 0);
       const status = a.claimed ? 'claimed' : (a.claimable || (a.done && !a.claimed)) ? 'claimable' : missingPartners.length ? 'blocked' : 'doable';
-      // Best-value score: high Stardust reward weighted by how close to completion it already is
+      const muted = mutedSet.has(key);
       const baseDust = a.dust || 100;
       const valueScore = Math.round(baseDust * (1 + pct * 1.6) * (status === 'blocked' ? 0.15 : 1) + (p.oneRun ? 0 : 15));
       let bestMon = null, bestPts = 0;
@@ -3168,18 +3177,23 @@
         const f = leagueData.monFit(avail, { p, mon: fakeMon });
         if (f.pts > bestPts) { bestPts = f.pts; bestMon = avail; }
       }
-      return { ach: a, key: normId(a.id || a.name), p, missingPartners, pct, status, valueScore, bestMon };
+      return { ach: a, key, p, missingPartners, pct, status, valueScore, bestMon, muted };
     });
+
     const claimable = items.filter((x) => x.status === 'claimable').sort((a, b) => (b.ach.dust || 0) - (a.ach.dust || 0));
-    const incomplete = items.filter((x) => x.status === 'doable' || x.status === 'blocked');
-    const doable = items.filter((x) => x.status === 'doable').sort((a, b) => (b.valueScore - a.valueScore) || ((b.ach.dust || 0) - (a.ach.dust || 0)));
-    const totalAvailDust = incomplete.reduce((s, x) => s + (x.ach.dust || 0), 0);
-    const totalClaimDust = claimable.reduce((s, x) => s + (x.ach.dust || 0), 0);
-    // Best Stardust yield per unlocked Pokémon (sum of doable overlapping achievements' Stardust)
+    const mutedItems = items.filter((x) => x.muted && x.status !== 'claimed').sort((a, b) => (b.ach.dust || 0) - (a.ach.dust || 0));
+    const incomplete = items.filter((x) => !x.muted && (x.status === 'doable' || x.status === 'blocked'));
+    const rawDoable = items.filter((x) => !x.muted && x.status === 'doable' && !(skipOneRun && x.p.oneRun));
+
+    const byValue = [...rawDoable].sort((a, b) => (b.valueScore - a.valueScore) || ((b.ach.dust || 0) - (a.ach.dust || 0)));
+    const byDust = [...rawDoable].sort((a, b) => ((b.ach.dust || 0) - (a.ach.dust || 0)) || (b.pct - a.pct));
+    const byProg = [...rawDoable].sort((a, b) => (b.pct - a.pct) || ((b.ach.dust || 0) - (a.ach.dust || 0)));
+
+    // Best Stardust yield per unlocked Pokémon (sum of non-muted doable overlapping achievements' Stardust)
     const dustRuns = (leagueData?.owned || []).map((avail) => {
       const matched = [];
       let totalDust = 0, totalVal = 0;
-      for (const it of doable) {
+      for (const it of rawDoable) {
         const f = leagueData.monFit(avail, { p: it.p, mon: { id: it.ach.id, name: it.ach.name, reqText: it.ach.desc } });
         if (f.pts > 0) {
           matched.push({ it, pts: f.pts + it.valueScore });
@@ -3189,8 +3203,87 @@
       }
       matched.sort((a, b) => b.pts - a.pts);
       return { mon: avail, matched, totalDust, totalVal };
-    }).sort((a, b) => (b.totalDust - a.totalDust) || (b.totalVal - a.totalVal));
-    return { all, items, claimable, incomplete, doable, totalAvailDust, totalClaimDust, dustRuns };
+    }).filter((r) => r.matched.length > 0).sort((a, b) => (b.totalDust - a.totalDust) || (b.totalVal - a.totalVal));
+
+    // Order `doable` by active dustStrategy so Auto-Run (#1) respects the user's chosen Dust Focus!
+    let doable = byValue;
+    if (strat === 'dust') doable = byDust;
+    else if (strat === 'progress') doable = byProg;
+    else if (strat === 'combo' && dustRuns[0]?.matched[0]?.it) {
+      const topComboIt = dustRuns[0].matched[0].it;
+      doable = [topComboIt, ...byValue.filter((x) => x.key !== topComboIt.key)];
+    }
+
+    // Build Top 3 distinct Stardust Grind Choices (#1 matches active dustStrategy; #2 & #3 offer complementary angles!)
+    const choices = [];
+    const seenKeys = new Set();
+    const pushAchChoice = (it, reasonTag) => {
+      if (!it || choices.length >= 3 || seenKeys.has(it.key)) return;
+      seenKeys.add(it.key);
+      choices.push({
+        item: it,
+        key: it.key,
+        title: it.ach.name,
+        sub: it.ach.desc || 'Complete achievement for Stardust',
+        playMon: it.bestMon?.name || dustRuns[0]?.mon?.name || 'Any partner',
+        dust: it.ach.dust || 0,
+        pct: it.pct,
+        ach: it.ach,
+        reason: reasonTag,
+        tags: [reasonTag, ...(it.p.oneRun ? ['One-Run'] : []), ...(it.p.reqMap ? [it.p.reqMap] : []), ...(it.p.reqDiff ? [it.p.reqDiff] : [])],
+      });
+    };
+    const pushComboChoice = (runObj, reasonTag) => {
+      if (!runObj?.matched?.length || choices.length >= 3) return;
+      const primary = runObj.matched[0].it;
+      const sig = `combo::${normId(runObj.mon.name)}`;
+      if (seenKeys.has(sig)) return;
+      seenKeys.add(sig);
+      if (!seenKeys.has(primary.key)) seenKeys.add(primary.key);
+      const topNames = runObj.matched.slice(0, 3).map((x) => x.it.ach.name).join(', ');
+      choices.push({
+        item: primary,
+        key: primary.key,
+        title: `${runObj.mon.name} (${runObj.matched.length} Ach. Combo)`,
+        sub: `Stacks: ${topNames}${runObj.matched.length > 3 ? ` +${runObj.matched.length - 3}` : ''}`,
+        playMon: runObj.mon.name,
+        dust: runObj.totalDust || primary.ach.dust || 0,
+        pct: primary.pct,
+        ach: primary.ach,
+        reason: reasonTag,
+        isCombo: true,
+        tags: [reasonTag, `${runObj.matched.length} stacked`],
+      });
+    };
+
+    if (strat === 'dust') {
+      pushAchChoice(byDust[0], 'Most Dust');
+      pushAchChoice(byProg.find((x) => x.pct > 0) || byValue[0], 'Almost Done');
+      pushComboChoice(dustRuns[0], 'Partner Combo');
+    } else if (strat === 'progress') {
+      pushAchChoice(byProg[0], 'Closest Done');
+      pushAchChoice(byDust[0], 'Most Dust');
+      pushComboChoice(dustRuns[0], 'Partner Combo');
+    } else if (strat === 'combo') {
+      pushComboChoice(dustRuns[0], 'Best Combo');
+      pushAchChoice(byValue[0], 'Best Value');
+      pushAchChoice(byDust[0], 'Most Dust');
+    } else {
+      pushAchChoice(byValue[0], 'Best Value');
+      pushAchChoice(byDust[0], 'Most Dust');
+      const near = byProg.find((x) => x.pct >= 0.25 && !seenKeys.has(x.key));
+      if (near) pushAchChoice(near, `${Math.round(near.pct * 100)}% Done`);
+      else pushComboChoice(dustRuns[0], 'Partner Combo');
+    }
+    // Fill any remaining choice slots with next best doable achievements
+    for (const it of byValue) {
+      if (choices.length >= 3) break;
+      pushAchChoice(it, 'Alt Pick');
+    }
+
+    const totalAvailDust = incomplete.reduce((s, x) => s + (x.ach.dust || 0), 0);
+    const totalClaimDust = claimable.reduce((s, x) => s + (x.ach.dust || 0), 0);
+    return { all, items, claimable, incomplete, doable, mutedItems, choices, totalAvailDust, totalClaimDust, dustRuns };
   }
 
   // ==================== Lab Upgrader & Builds Screen Scanners (Zero Hardcoding) ====================
@@ -6644,9 +6737,28 @@
         }
         pane.appendChild(wrap);
 
-      // ==================== TAB 2: ⭐ DUST (Achievements + Auto-Claim + Stardust Auto-Run) ====================
+      // ==================== TAB 2: ⭐ DUST (Options + Top 3 Choices + Mutable Achievements + Auto-Claim) ====================
       } else if (tab === 'dust') {
         const wrap = document.createElement('div'); wrap.className = 'llist';
+        const toggleMuteAch = (achKey, achName = '') => {
+          if (!achKey) return;
+          const cur = Array.isArray(cfg.mutedAchs) ? [...cfg.mutedAchs] : [];
+          const idx = cur.indexOf(achKey);
+          if (idx >= 0) {
+            cur.splice(idx, 1);
+            log(`Unmuted achievement: ${achName || achKey}`);
+          } else {
+            cur.push(achKey);
+            if (cfg.leagueTarget?.achKey === achKey) applyLeagueTune(null, syncBot);
+            log(`Muted achievement: ${achName || achKey}`);
+          }
+          cfg.mutedAchs = cur;
+          save();
+          if (cfg.autoPlan === 'stardust' || cfg.autoPlan === 'build') recomputeAutoPlan();
+          else render();
+        };
+
+        // 1) Scan + Auto-Claim bar
         const aScanBar = document.createElement('div'); aScanBar.className = 'lbar';
         aScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'ach' ? 'stop' : ''}" title="While on Achievements screen, scrolls through All to capture Stardust rewards">${scanning === 'ach' ? '⏹ Stop Achievement Scan' : '🔍 Auto-Scan Achievements'}</button>` +
           `<button type="button" class="lbtn sm ${cfg.autoClaimAch ? 'pri' : ''}" id="pbl-ac-tog" title="Automatically claim completed achievements when Achievements opens or between Auto-Runs">Auto-Claim: ${cfg.autoClaimAch ? 'ON' : 'OFF'}</button>`;
@@ -6654,26 +6766,32 @@
         aScanBar.querySelector('#pbl-ac-tog').onclick = () => { cfg.autoClaimAch = !cfg.autoClaimAch; save(); render(); };
         wrap.appendChild(aScanBar);
 
-        const grindActive = cfg.goalMode === 'stardust';
+        // 2) Stardust Grind Options & Auto-Run Header Banner (matches League visual style!)
         const dustAutoOn = cfg.autoPlan === 'stardust';
-        const topItem = achData.doable[0] || null;
-        const topRun = achData.dustRuns[0] || null;
-        const gCard = document.createElement('div'); gCard.className = 'lcard ' + (dustAutoOn || grindActive ? 'tuned' : 'hi');
-        gCard.innerHTML = `<div class="lcard-top"><b>⭐ Stardust Grind</b><span class="lacts">` +
-          `<button type="button" class="lbtn sm ${grindActive ? 'act' : 'pri'}" id="pbl-dust-tune">${grindActive ? 'Tuned ✓' : 'Grind'}</button>` +
-          `${dustAutoOn ? '<span class="ltag ok">Running</span>' : `<button type="button" class="lbtn sm run" id="pbl-dust-auto" title="Play Classic match for top Stardust achievement, return to menu, recompute, and repeat">▶ Auto-Run</button>`}</span></div>` +
-          `<div class="ltags"><span class="ltag dust">+${achData.totalAvailDust.toLocaleString()} Dust Left</span><span class="ltag ok">${achData.doable.length} doable</span>` +
-          `${topItem?.bestMon ? `<span class="ltag ok">Play: ${escHtml(topItem.bestMon.name)}</span>` : topRun?.mon ? `<span class="ltag ok">Play: ${escHtml(topRun.mon.name)}</span>` : ''}</div>` +
-          `<div class="lsub">${topItem ? `Next target: <b>${escHtml(topItem.ach.name)}</b> (+${(topItem.ach.dust || 0).toLocaleString()} Dust) · Hard/Nightmare + 3 Seals + Fused Rifts` : 'Maximizes Stardust/hr: Hard/Nightmare + 3 Seals + Fused Rifts + auto-rotates top Dust achievements.'}</div>`;
-        gCard.querySelector('#pbl-dust-tune').onclick = () => {
-          if (grindActive) { cfg.autoPlan = null; applyLeagueTune(null, syncBot); }
-          else startStardustGrind(data, achData, syncBot);
-          render();
-        };
+        const gCard = document.createElement('div'); gCard.className = 'lgoal-hd';
+        gCard.innerHTML = `<div class="lgoal-top"><b>⭐ Stardust Grind</b><span class="lacts">` +
+          `<span class="ltag dust">+${achData.totalAvailDust.toLocaleString()} Dust</span>` +
+          `${dustAutoOn ? '<span class="ltag ok">Running</span>' : `<button type="button" class="lbtn sm run" id="pbl-dust-auto" title="Auto-Run Classic matches always picking the #1 optimal Dust target (ignoring muted achievements)">▶ Auto-Run #1</button>`}</span></div>` +
+          `<div class="lrow"><span>Focus</span><select id="pbl-dust-strat">` +
+          `<option value="value">Best Value (Dust × Progress)</option>` +
+          `<option value="dust">Most Dust First</option>` +
+          `<option value="progress">Almost Done First</option>` +
+          `<option value="combo">Best Partner Combo</option></select></div>` +
+          `<div class="lpills">` +
+          `<button type="button" class="lpill ${cfg.dustSkipOneRun ? 'on' : ''}" id="pbl-skip-1r" title="Exclude tough single-run achievements from Top 3 & Auto-Run">${cfg.dustSkipOneRun ? '✓ ' : ''}Skip One-Run</button>` +
+          `<button type="button" class="lpill ${cfg.dustOnlyDoable ? 'on' : ''}" id="pbl-only-do" title="Hide achievements that require locked Pokémon">${cfg.dustOnlyDoable ? '✓ ' : ''}Doable Only</button>` +
+          `<button type="button" class="lpill ${cfg.dustSort === 'muted' ? 'on' : ''}" id="pbl-show-muted" title="View & restore muted achievements">🔇 Muted (${achData.mutedItems.length})</button></div>`;
         const daBtn = gCard.querySelector('#pbl-dust-auto');
         if (daBtn) daBtn.onclick = () => toggleAutoPlan('stardust');
+        const stSel = gCard.querySelector('#pbl-dust-strat');
+        stSel.value = cfg.dustStrategy || 'value';
+        stSel.onchange = () => { cfg.dustStrategy = stSel.value; save(); if (cfg.autoPlan === 'stardust') recomputeAutoPlan(); else render(); };
+        gCard.querySelector('#pbl-skip-1r').onclick = () => { cfg.dustSkipOneRun = !cfg.dustSkipOneRun; save(); if (cfg.autoPlan === 'stardust') recomputeAutoPlan(); else render(); };
+        gCard.querySelector('#pbl-only-do').onclick = () => { cfg.dustOnlyDoable = !cfg.dustOnlyDoable; save(); render(); };
+        gCard.querySelector('#pbl-show-muted').onclick = () => { cfg.dustSort = cfg.dustSort === 'muted' ? 'value' : 'muted'; save(); render(); };
         wrap.appendChild(gCard);
 
+        // 3) Claimable Now Quick Bar
         const claimBtns = findClaimableAchButtons();
         if (achData.claimable.length || claimBtns.length) {
           const cc = document.createElement('div'); cc.className = 'lcard tuned';
@@ -6690,7 +6808,40 @@
           wrap.appendChild(cc);
         }
 
-        const dSorts = [['value', 'Best Value'], ['dust', 'Most Dust'], ['progress', 'Almost Done'], ['byMon', 'By Pokémon']];
+        // 4) Top 3 Stardust Choices (#1 Auto-Run Pick + #2 & #3 Alternatives + 1-click Mute!)
+        if (achData.choices.length && cfg.dustSort !== 'muted') {
+          const cHdr = document.createElement('div'); cHdr.className = 'bsec';
+          cHdr.innerHTML = `<span>⚡ Top ${achData.choices.length} Dust Choice${achData.choices.length > 1 ? 's' : ''}</span><span>Auto-Run uses #1</span>`;
+          wrap.appendChild(cHdr);
+
+          const cList = document.createElement('div'); cList.className = 'lchoices';
+          const rankLabels = ['★ #1 Best', '🥈 #2 Alt', '🥉 #3 Alt'];
+          achData.choices.forEach((ch, idx) => {
+            const act = cfg.goalMode === 'stardust' && cfg.leagueTarget?.achKey === ch.key;
+            const card = document.createElement('div');
+            card.className = 'lchoice' + (idx === 0 ? ' top1' : '') + (act ? ' tuned' : '');
+            card.innerHTML = `<div class="lchoice-hd"><span class="lrank">${rankLabels[idx] || `#${idx + 1}`}</span>` +
+              `<b title="${escHtml(ch.title)}">${escHtml(ch.title)}</b>` +
+              `<button type="button" class="lbtn sm ${act ? 'act' : idx === 0 ? 'pri' : ''}" data-act="grind">${act ? 'Active ✓' : '🎯 Grind'}</button>` +
+              `${!ch.isCombo ? `<button type="button" class="lbtn sm" data-act="mute" title="Mute this achievement (exclude from Top 3 & Auto-Run)">🔇</button>` : ''}</div>` +
+              `<div class="ltags">${ch.dust ? `<span class="ltag dust">+${ch.dust.toLocaleString()} Dust</span>` : ''}` +
+              `<span class="ltag ok">Play: ${escHtml(ch.playMon)}</span>` +
+              `${(ch.tags || []).slice(0, 2).map((t) => `<span class="ltag">${escHtml(t)}</span>`).join('')}</div>` +
+              `<div class="lsub">${escHtml(ch.sub)}</div>${ch.ach ? progBar(ch.ach) : ''}`;
+            card.querySelector('[data-act="grind"]').onclick = () => {
+              if (act) applyLeagueTune(null, syncBot);
+              else startStardustGrind(data, achData, syncBot, ch.item);
+              render();
+            };
+            const mBtn = card.querySelector('[data-act="mute"]');
+            if (mBtn) mBtn.onclick = () => toggleMuteAch(ch.key, ch.title);
+            cList.appendChild(card);
+          });
+          wrap.appendChild(cList);
+        }
+
+        // 5) Sort / View Pills + Searchable Achievement Browser (with Mute / Unmute on every row)
+        const dSorts = [['value', 'Best Value'], ['dust', 'Most Dust'], ['progress', 'Almost Done'], ['byMon', 'By Pokémon'], ['muted', `🔇 Muted (${achData.mutedItems.length})`]];
         const dBar = document.createElement('div'); dBar.className = 'lpills';
         const dSort = cfg.dustSort || 'value';
         dSorts.forEach(([k, lbl]) => {
@@ -6702,7 +6853,8 @@
         wrap.appendChild(dBar);
 
         const dqInp = document.createElement('input'); dqInp.type = 'text'; dqInp.className = 'lsearch';
-        dqInp.placeholder = 'Filter achievements, Pokémon, or reward…'; dqInp.value = dustQuery;
+        dqInp.placeholder = dSort === 'muted' ? 'Filter muted achievements…' : 'Filter achievements, Pokémon, or reward…';
+        dqInp.value = dustQuery;
         wrap.appendChild(dqInp);
 
         const dList = document.createElement('div'); dList.className = 'llist';
@@ -6713,9 +6865,35 @@
             dList.innerHTML = '<div class="lcard"><div class="lsub">No achievements scanned yet. Click <b>Scan All Screens</b> above or open <b>Achievements</b> and click <b>Auto-Scan Achievements</b>.</div></div>';
             return;
           }
+          if (dSort === 'muted') {
+            if (achData.mutedItems.length) {
+              const bar = document.createElement('div'); bar.className = 'lbar';
+              bar.innerHTML = `<span class="lsub" style="flex:1">${achData.mutedItems.length} muted achievement(s) — skipped by Top 3 & Auto-Run.</span><button type="button" class="lbtn sm" id="pbl-unmute-all">🔊 Unmute All</button>`;
+              bar.querySelector('#pbl-unmute-all').onclick = () => { cfg.mutedAchs = []; save(); render(); log('Unmuted all achievements'); };
+              dList.appendChild(bar);
+            }
+            const mRows = achData.mutedItems.filter((it) => dq(`${it.ach.name} ${it.ach.desc} ${it.ach.dust}`));
+            if (!mRows.length) {
+              const emptyC = document.createElement('div'); emptyC.className = 'lcard';
+              emptyC.innerHTML = '<div class="lsub">No muted achievements match. Click 🔇 on any achievement that feels too hard or misleading to hide it from Dust Grind & Auto-Run.</div>';
+              dList.appendChild(emptyC);
+              return;
+            }
+            for (const it of mRows) {
+              const a = it.ach;
+              const c = document.createElement('div'); c.className = 'lcard';
+              c.style.opacity = '0.78';
+              c.innerHTML = `<div class="lcard-top"><b>🔇 ${escHtml(a.name)}</b><button type="button" class="lbtn sm pri">🔊 Unmute</button></div>` +
+                `<div class="lsub">${escHtml(a.desc || '')}</div>` +
+                `<div class="ltags">${a.dust ? `<span class="ltag dust">+${a.dust.toLocaleString()} Dust</span>` : ''}${it.p.oneRun ? '<span class="ltag warn">One-Run</span>' : ''}</div>`;
+              c.querySelector('button').onclick = () => toggleMuteAch(it.key, a.name);
+              dList.appendChild(c);
+            }
+            return;
+          }
           if (dSort === 'byMon') {
             const runs = achData.dustRuns.filter((r) => r.matched.length && dq(r.mon.name + ' ' + r.matched.map((x) => x.it.ach.name + ' ' + x.it.ach.desc).join(' ')));
-            if (!runs.length) dList.innerHTML = '<div class="lcard"><div class="lsub">No unlocked Pokémon matched doable achievements. Scan both League & Achievements screens.</div></div>';
+            if (!runs.length) dList.innerHTML = '<div class="lcard"><div class="lsub">No unlocked Pokémon matched active doable achievements.</div></div>';
             for (const r of runs.slice(0, 30)) {
               const topA = r.matched[0]?.it;
               const c = document.createElement('div'); c.className = 'lcard hi';
@@ -6727,7 +6905,11 @@
             }
             return;
           }
-          let items = achData.incomplete.filter((it) => dq(`${it.ach.name} ${it.ach.desc} ${it.bestMon?.name || ''} ${it.ach.dust}`));
+          let items = achData.incomplete.filter((it) => {
+            if (cfg.dustOnlyDoable && it.status !== 'doable') return false;
+            if (cfg.dustSkipOneRun && it.p.oneRun) return false;
+            return dq(`${it.ach.name} ${it.ach.desc} ${it.bestMon?.name || ''} ${it.ach.dust}`);
+          });
           if (dSort === 'dust') items = [...items].sort((a, b) => ((b.ach.dust || 0) - (a.ach.dust || 0)) || (b.pct - a.pct));
           else if (dSort === 'progress') items = [...items].sort((a, b) => (b.pct - a.pct) || ((b.ach.dust || 0) - (a.ach.dust || 0)));
           else items = [...items].sort((a, b) => (b.valueScore - a.valueScore) || ((b.ach.dust || 0) - (a.ach.dust || 0)));
@@ -6735,18 +6917,21 @@
           for (const it of items.slice(0, 50)) {
             const a = it.ach, act = cfg.goalMode === 'stardust' && cfg.leagueTarget?.achKey === it.key;
             const c = document.createElement('div'); c.className = 'lcard' + (act ? ' tuned' : '');
-            c.innerHTML = `<div class="lcard-top"><b>${escHtml(a.name)}</b><button type="button" class="lbtn sm ${act ? 'act' : 'pri'}">${act ? 'Active ✓' : 'Grind'}</button></div>` +
+            c.innerHTML = `<div class="lcard-top"><b>${escHtml(a.name)}</b><span class="lacts">` +
+              `<button type="button" class="lbtn sm ${act ? 'act' : 'pri'}" data-act="grind">${act ? 'Active ✓' : 'Grind'}</button>` +
+              `<button type="button" class="lbtn sm" data-act="mute" title="Mute achievement (skip in Dust Grind & Auto-Run)">🔇</button></span></div>` +
               `<div class="lsub">${escHtml(a.desc || 'Complete achievement for Stardust')}</div>` + progBar(a) +
               `<div class="ltags">${a.dust ? `<span class="ltag dust">+${a.dust.toLocaleString()} Dust</span>` : ''}` +
               `${a.max > 0 ? `<span class="ltag">${a.cur.toLocaleString()}/${a.max.toLocaleString()} (${Math.round(it.pct * 100)}%)</span>` : ''}` +
               `${it.bestMon ? `<span class="ltag ok">Play: ${escHtml(it.bestMon.name)}</span>` : ''}` +
               `${it.missingPartners.length ? `<span class="ltag blk">Needs ${escHtml(it.missingPartners.map(titleCase).join(', '))}</span>` : ''}` +
               `${it.p.oneRun ? '<span class="ltag warn">One-Run</span>' : ''}</div>`;
-            c.querySelector('button').onclick = () => {
+            c.querySelector('[data-act="grind"]').onclick = () => {
               if (act) applyLeagueTune(null, syncBot);
               else startStardustGrind(data, achData, syncBot, it);
               render();
             };
+            c.querySelector('[data-act="mute"]').onclick = () => toggleMuteAch(it.key, a.name);
             dList.appendChild(c);
           }
         };
