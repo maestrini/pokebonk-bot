@@ -2197,6 +2197,19 @@
   }
 
   const STARTS_CAP_RE = /^\p{Lu}/u;
+  // Detect ALL-CAPS UI headers / section labels (e.g. "UNLOCK REQUIREMENT", "CHALLENGE", "PASSIVE", "LOCKED") while leaving normal mixed-case sentences & CJK intact
+  function isAllCapsText(s) {
+    const letters = String(s || '').replace(/[^\p{L}]/gu, '');
+    return letters.length >= 2 && letters === letters.toUpperCase() && letters !== letters.toLowerCase();
+  }
+  function cleanChallengeText(raw) {
+    return String(raw || '')
+      .split(/\s*(?:·|•|\r?\n)\s*/g)
+      .map((seg) => seg.trim())
+      .filter((seg) => seg.length >= 3 && !isAllCapsText(seg))
+      .join(' · ')
+      .trim();
+  }
 
   function dedupeBuildItems(items) {
     if (!Array.isArray(items)) return [];
@@ -2249,7 +2262,11 @@
       const JUNK_MON_RE = /^(?:common|uncommon|rare|epic|legendary|mythical|mythic|ultra|exotic|secret|special|physical|mixed|favorite|favorited|favorites|unfavorite|fav|pinned|pin|starter|starters|owned|unowned|caught|uncaught|locked|unlocked|shiny|shinies|all|new|max|active|selected|equipped|in\s*your\s*league|not\s*in\s*your\s*league)$/i;
       for (const [mk, m] of Object.entries(c.mons)) {
         const cleanNm = String(m?.name || '').replace(/[\r\n]+/g, ' ').replace(/\b(?:un)?favorit(?:e|ed|es)\b/gi, '').replace(/[★☆⭐♥❤✓✔🔒✨]/g, '').replace(/\s+/g, ' ').trim();
-        if (!m || !cleanNm || JUNK_MON_RE.test(cleanNm) || JUNK_MON_RE.test(mk)) { delete c.mons[mk]; continue; }
+        if (!m || !cleanNm || JUNK_MON_RE.test(cleanNm) || JUNK_MON_RE.test(mk) || isAllCapsText(cleanNm)) { delete c.mons[mk]; continue; }
+        if (m.reqText) {
+          const cleanedReq = cleanChallengeText(m.reqText);
+          if (cleanedReq !== m.reqText) m.reqText = cleanedReq;
+        }
         if (cleanNm !== m.name) {
           m.name = cleanNm;
           const nk = normId(cleanNm);
@@ -2411,8 +2428,11 @@
       const merged = [...new Set([...(prev.types || []), ...patch.types.map((t) => String(t).toLowerCase())])];
       if (merged.length !== (prev.types || []).length) { next.types = merged; diff = true; }
     }
-    if (patch.reqText && patch.reqText !== prev.reqText && patch.reqText.length >= 4) {
-      next.reqText = patch.reqText; diff = true;
+    if (patch.reqText) {
+      const cleanedReq = cleanChallengeText(patch.reqText);
+      if (cleanedReq && cleanedReq !== prev.reqText && cleanedReq.length >= 4) {
+        next.reqText = cleanedReq; diff = true;
+      }
     }
     if (patch.unlocked != null) {
       const v = patch.forceLock ? !!patch.unlocked : (prev.unlocked || !!patch.unlocked);
@@ -2759,7 +2779,7 @@
       }
       return '';
     };
-    const isValidMonName = (s) => !!s && s.length >= 2 && s.length <= 30 && !/^\d/.test(s) && !MYSTERY_RE.test(s) && !LEAGUE_UI_SKIP.test(s) && !CARD_BADGE_RE.test(s) && s.split(/\s+/).length <= 3;
+    const isValidMonName = (s) => !!s && s.length >= 2 && s.length <= 30 && !/^\d/.test(s) && !isAllCapsText(s) && !MYSTERY_RE.test(s) && !LEAGUE_UI_SKIP.test(s) && !CARD_BADGE_RE.test(s) && s.split(/\s+/).length <= 3;
     const parseCardEl = (el, idxNum = 0) => {
       const cls = String(el.className || '').toLowerCase();
       const raw = (el.innerText || '').trim();
@@ -2872,11 +2892,12 @@
       const firstNonUi = !detIsMystery ? (cleanDetLines.map(cleanNameCand).find((l) => isValidMonName(l) && !isChallengeSentence(l) && STARTS_CAP_RE.test(l)) || '') : '';
       let head = headDom || clickedInfo?.name || firstNonUi;
       const reqLines = lines.filter((l) => {
+        if (isAllCapsText(l)) return false;
         const cl = cleanKeepQ(l);
         if (!cl || MYSTERY_RE.test(cl) || (head && cleanNameCand(l) === head)) return false;
         return /unlock|challenge|req|complete|clear|heal|recover|deal|damage|gold|coin|capture|catch|fuse|evolve|level|survive|run|partner|member|defeat|kill|win|burn|poison|crit|freeze|paraly|seal|rift|hard|nightmare|desbloqu|desafío|解锁|挑战/i.test(l);
       });
-      const reqLine = reqLines.join(' · ') || (detIsMystery ? lines.slice(1, 3).filter((l) => l.length >= 6 && !MYSTERY_RE.test(cleanKeepQ(l))).join(' · ') : '');
+      const reqLine = reqLines.join(' · ') || (detIsMystery ? lines.slice(1, 4).filter((l) => l.length >= 6 && !isAllCapsText(l) && !MYSTERY_RE.test(cleanKeepQ(l))).join(' · ') : '');
       const pm = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)/.exec(det);
       const cur = pm ? +pm[1].replace(/,/g, '') : clickedInfo?.cur;
       const max = pm ? +pm[2].replace(/,/g, '') : clickedInfo?.max;
@@ -2999,7 +3020,7 @@
           .split(/\s*(?:·|•|;|\||\r?\n|\s+\/\s+)\s*/g)
           .flatMap((seg) => seg.split(/(?:\s+and\s+|\s*&\s*|,\s+(?:and\s+)?)(?=(?:deal|heal|recover|defeat|kill|win|clear|complete|survive|catch|capture|fuse|evolve|level|reach|collect|spend|earn|play|use|burn|poison|freeze|paralyze|crit|inflict|trigger|take|avoid|stay|open|seal|enter|have|get|obtain|unlock|equip|buy|hold|score|land|hit|with|in|on)\b)/i))
           .map((s) => s.replace(/^\s*(?:\d+[\.\)]\s*|[-–—*]\s*)/, '').replace(/^(?:to\s*unlock|unlock(?:\s*by)?|challenge)\s*:\s*/i, '').trim())
-          .filter((s) => s.length >= 3)
+          .filter((s) => s.length >= 3 && !isAllCapsText(s))
       : [];
     const uniqParts = [];
     const seenParts = new Set();
