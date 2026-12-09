@@ -301,12 +301,14 @@
       const achMapK = normId(p.reqMap || '');
       const mapAdj = forcedMapK ? (achMapK === forcedMapK ? 260 : (achMapK ? -900 : 0)) : 0;
       const valueScore = Math.round(baseDust * (1 + pct * 1.6) * (status === 'blocked' ? 0.15 : 1) + (p.oneRun ? 0 : 15) + mapAdj);
-      let bestMon = null, bestPts = 0;
+      let bestPts = 0, tiedMons = [];
       for (const avail of (leagueData?.owned || [])) {
         const f = leagueData.monFit(avail, { p, mon: fakeMon });
-        if (f.pts > bestPts) { bestPts = f.pts; bestMon = avail; }
+        if (f.pts > bestPts) { bestPts = f.pts; tiedMons = [avail]; }
+        else if (f.pts > 0 && f.pts === bestPts) tiedMons.push(avail);
       }
-      return { ach: a, key, p, missingPartners, pct, status, valueScore, bestMon, muted };
+      const bestMon = tiedMons[0] || null;
+      return { ach: a, key, p, missingPartners, pct, status, valueScore, bestMon, bestMons: tiedMons, muted };
     });
 
     const claimable = items.filter((x) => x.status === 'claimable').sort((a, b) => (b.ach.dust || 0) - (a.ach.dust || 0));
@@ -385,6 +387,29 @@
       return { mon: avail, key: ak, matched: bestPool, totalDust: bestDust, totalVal: bestVal, bestMap, bestDiff, sharedCriteria: bestShared, bonusLeague, buildInfo: bReady };
     }).filter((r) => r.matched.length > 0).sort((a, b) => (b.totalVal - a.totalVal) || (b.totalDust - a.totalDust));
 
+    // Merge / group Dust runs handled equally by multiple Pokémon (same matched achievements, map, & diff)
+    const eqDustGroups = new Map();
+    const mergedDustRuns = [];
+    for (const r of dustRuns) {
+      const mSig = r.matched.map((x) => x.it.key).sort().join(',');
+      const eqKey = `${normId(r.bestMap || '')}|${r.bestDiff || ''}|${r.totalDust}|${mSig}`;
+      if (!eqDustGroups.has(eqKey)) {
+        const grp = { ...r, eqKey, equalMons: [r.mon.name] };
+        eqDustGroups.set(eqKey, grp);
+        mergedDustRuns.push(grp);
+      } else {
+        const grp = eqDustGroups.get(eqKey);
+        if (!grp.equalMons.includes(r.mon.name)) grp.equalMons.push(r.mon.name);
+      }
+    }
+    for (const r of dustRuns) {
+      const mSig = r.matched.map((x) => x.it.key).sort().join(',');
+      const eqKey = `${normId(r.bestMap || '')}|${r.bestDiff || ''}|${r.totalDust}|${mSig}`;
+      const grp = eqDustGroups.get(eqKey);
+      r.equalMons = grp ? [...grp.equalMons] : [r.mon.name];
+      r.eqKey = eqKey;
+    }
+
     // Order `doable` by active dustStrategy so Auto-Run (#1) respects the user's chosen Dust Focus!
     let doable = byValue;
     if (strat === 'dust') doable = byDust;
@@ -400,7 +425,8 @@
     const pushAchChoice = (it, reasonTag) => {
       if (!it || choices.length >= 3 || seenKeys.has(it.key)) return;
       seenKeys.add(it.key);
-      const pMon = it.bestMon?.name || dustRuns[0]?.mon?.name || 'Any partner';
+      const eqMons = it.bestMons?.length ? it.bestMons.map((m) => m.name) : (it.bestMon?.name ? [it.bestMon.name] : (dustRuns[0]?.equalMons || [dustRuns[0]?.mon?.name].filter(Boolean)));
+      const pMon = eqMons[0] || 'Any partner';
       const dr = dustRuns.find((r) => r.mon.name === pMon);
       const lBonus = cfg.leagueDustCombo && dr?.bonusLeague ? dr.bonusLeague : null;
       choices.push({
@@ -409,34 +435,37 @@
         title: it.ach.name,
         sub: (it.ach.desc || 'Complete achievement for Stardust') + (lBonus ? ` · 🏆 Also advances: ${lBonus.names.slice(0, 2).join(', ')}` : ''),
         playMon: pMon,
+        equalMons: eqMons,
         dust: it.ach.dust || 0,
         pct: it.pct,
         ach: it.ach,
         reason: reasonTag,
-        tags: [reasonTag, ...(lBonus ? [`🏆 +${lBonus.count} League`] : []), ...(dr?.buildInfo?.complete ? ['🔧 Build ✓'] : []), ...(it.p.oneRun ? ['One-Run'] : []), ...(it.p.reqMap ? [it.p.reqMap] : []), ...(it.p.reqDiff ? [it.p.reqDiff] : [])],
+        tags: [reasonTag, ...(eqMons.length > 1 ? [`${eqMons.length} equal`] : []), ...(lBonus ? [`🏆 +${lBonus.count} League`] : []), ...(dr?.buildInfo?.complete ? ['🔧 Build ✓'] : []), ...(it.p.oneRun ? ['One-Run'] : []), ...(it.p.reqMap ? [it.p.reqMap] : []), ...(it.p.reqDiff ? [it.p.reqDiff] : [])],
       });
     };
     const pushComboChoice = (runObj, reasonTag) => {
       if (!runObj?.matched?.length || choices.length >= 3) return;
       const primary = runObj.matched[0].it;
-      const sig = `combo::${normId(runObj.mon.name)}`;
+      const sig = `combo::${runObj.eqKey || normId(runObj.mon.name)}`;
       if (seenKeys.has(sig)) return;
       seenKeys.add(sig);
       if (!seenKeys.has(primary.key)) seenKeys.add(primary.key);
       const topNames = runObj.matched.slice(0, 3).map((x) => x.it.ach.name).join(', ');
       const lBonus = cfg.leagueDustCombo && runObj.bonusLeague ? runObj.bonusLeague : null;
+      const eqMons = runObj.equalMons?.length ? runObj.equalMons : [runObj.mon.name];
       choices.push({
         item: primary,
         key: primary.key,
-        title: `${runObj.mon.name} (${runObj.matched.length} Ach. Combo)`,
+        title: `${runObj.mon.name}${eqMons.length > 1 ? ` (+${eqMons.length - 1})` : ''} (${runObj.matched.length} Ach. Combo)`,
         sub: `Stacks: ${topNames}${runObj.matched.length > 3 ? ` +${runObj.matched.length - 3}` : ''}${lBonus ? ` · 🏆 +${lBonus.count} League (${lBonus.names[0]})` : ''}`,
         playMon: runObj.mon.name,
+        equalMons: eqMons,
         dust: runObj.totalDust || primary.ach.dust || 0,
         pct: primary.pct,
         ach: primary.ach,
         reason: reasonTag,
         isCombo: true,
-        tags: [reasonTag, `${runObj.matched.length} stacked`, ...(runObj.bestMap ? [runObj.bestMap] : []), ...(runObj.bestDiff ? [runObj.bestDiff] : []), ...(lBonus ? [`🏆 +${lBonus.count} League`] : []), ...(runObj.sharedCriteria?.slice(0, 1) || [])],
+        tags: [reasonTag, `${runObj.matched.length} stacked`, ...(eqMons.length > 1 ? [`${eqMons.length} equal`] : []), ...(runObj.bestMap ? [runObj.bestMap] : []), ...(runObj.bestDiff ? [runObj.bestDiff] : []), ...(lBonus ? [`🏆 +${lBonus.count} League`] : []), ...(runObj.sharedCriteria?.slice(0, 1) || [])],
       });
     };
 
@@ -467,7 +496,7 @@
 
     const totalAvailDust = incomplete.reduce((s, x) => s + (x.ach.dust || 0), 0);
     const totalClaimDust = claimable.reduce((s, x) => s + (x.ach.dust || 0), 0);
-    return { all, items, claimable, incomplete, doable, mutedItems, choices, totalAvailDust, totalClaimDust, dustRuns };
+    return { all, items, claimable, incomplete, doable, mutedItems, choices, totalAvailDust, totalClaimDust, dustRuns, mergedDustRuns };
   }
 
   // ==================== Lab Upgrader & Builds Screen Scanners (Zero Hardcoding) ====================

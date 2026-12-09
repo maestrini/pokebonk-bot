@@ -1087,10 +1087,11 @@
           return;
         }
         const plan = cfg.autoPlan ? state.autoPlanTarget : null;
-        const wantStarter = plan?.partner && !/any\s*(unlocked\s*)?partner/i.test(plan.partner) ? plan.partner : '';
+        const keepPick = (cfg.runPickMode || 'auto') === 'keep';
+        const wantStarter = (!keepPick && plan?.partner && !/any\s*(unlocked\s*)?partner/i.test(plan.partner)) ? plan.partner : '';
         const wantStarterKey = wantStarter ? normId(wantStarter) : '';
         // Open The League the exact same way League Scan does, select the planner's Pokémon, then continue into Classic
-        if (cfg.autoPlan && wantStarterKey && state.autoPickedStarter !== wantStarterKey && state.selectPokemonInLeague) {
+        if (cfg.autoPlan && !keepPick && wantStarterKey && state.autoPickedStarter !== wantStarterKey && state.selectPokemonInLeague) {
           if (state.preRunPickBusy) return;
           state.preRunPickBusy = true;
           state.selectPokemonInLeague(wantStarter, () => {
@@ -1221,7 +1222,7 @@
           } },
           // 5) Select Suggested Starter Pokémon (when Auto-Run is active and starter selector is open)
           { action: () => {
-            if (!plan?.partner || /any\s*(unlocked\s*)?partner/i.test(plan.partner)) return false;
+            if (keepPick || !plan?.partner || /any\s*(unlocked\s*)?partner/i.test(plan.partner)) return false;
             const wantKey = normId(plan.partner);
             if (!wantKey || state.autoPickedStarter === wantKey) return false;
             // Only pick starter when Confirm Starter (ls-go) or Start button is present so we don't click random menu items

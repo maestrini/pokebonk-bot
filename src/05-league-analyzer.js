@@ -1433,16 +1433,47 @@
         }
       }
       const totalScore = Math.max(0, bestClusterScore) + (needsShiny ? 5 : 0) + dustBonusPts;
-      return { mon: avail, key: ak, matched, allCompatible: allCompat, bestMap, bestDiff, sharedCriteria: bestShared, buildInfo, bonusDust, totalScore, needsShiny };
+      return { mon: avail, key: ak, matched, allCompatible: allCompat, bestMap, bestDiff, sharedCriteria: bestShared, buildInfo, bonusDust, clusterScore: Math.max(0, bestClusterScore), totalScore, needsShiny };
     }).sort((a, b) => (b.totalScore - a.totalScore) || (b.matched.length - a.matched.length) || (a.mon.name || '').localeCompare(b.mon.name || ''));
 
+    // Merge / group recommendations that advance the exact same challenge set, map, & difficulty equally!
+    const recRank = new Map(recommendations.map((r, i) => [r.key, i]));
+    const eqRecGroups = new Map();
+    const mergedRecommendations = [];
+    for (const rec of recommendations) {
+      const mSig = rec.matched.map((x) => x.ch.key).sort().join(',');
+      const eqKey = `${normId(rec.bestMap || '')}|${rec.bestDiff || ''}|${rec.clusterScore}|${mSig}`;
+      if (!eqRecGroups.has(eqKey)) {
+        const grp = { ...rec, eqKey, equalMons: [rec.mon.name], equalRecs: [rec] };
+        eqRecGroups.set(eqKey, grp);
+        mergedRecommendations.push(grp);
+      } else {
+        const grp = eqRecGroups.get(eqKey);
+        if (!grp.equalMons.includes(rec.mon.name)) {
+          grp.equalMons.push(rec.mon.name);
+          grp.equalRecs.push(rec);
+        }
+      }
+    }
+    for (const rec of recommendations) {
+      const mSig = rec.matched.map((x) => x.ch.key).sort().join(',');
+      const eqKey = `${normId(rec.bestMap || '')}|${rec.bestDiff || ''}|${rec.clusterScore}|${mSig}`;
+      const grp = eqRecGroups.get(eqKey);
+      rec.equalMons = grp ? [...grp.equalMons] : [rec.mon.name];
+      rec.eqKey = eqKey;
+    }
+
     for (const ch of doable) {
-      let best = null, bestPts = 0;
+      let bestPts = 0;
+      let tied = [];
       for (const avail of owned) {
         const f = monFit(avail, ch);
-        if (f.pts > bestPts) { bestPts = f.pts; best = avail; }
+        if (f.pts > bestPts) { bestPts = f.pts; tied = [avail]; }
+        else if (f.pts > 0 && f.pts === bestPts) tied.push(avail);
       }
-      ch.bestMon = best;
+      tied.sort((a, b) => (recRank.get(normId(a.id || a.name)) ?? 9999) - (recRank.get(normId(b.id || b.name)) ?? 9999));
+      ch.bestMons = tied;
+      ch.bestMon = tied[0] || null;
     }
 
     // Group Ready-to-Catch (eligible) Pokémon by Habitat Map ("WHERE ITS LINE LIVES") so catch runs pick the highest-overlap map!
@@ -1495,7 +1526,7 @@
     for (const m of allMons) { for (const h of (m.habitats || [])) addKnownMap(h); }
     const knownMaps = [...mapByKey.values()].sort((a, b) => a.localeCompare(b));
 
-    return { allMons, owned, unlockedCount, shinyCount, entries, byKey, doable, eligible, missingShinies, blocked, recommendations, monFit, cross, catchMaps, shinyMaps, knownMaps, forcedMap, cIdx };
+    return { allMons, owned, unlockedCount, shinyCount, entries, byKey, doable, eligible, missingShinies, blocked, recommendations, mergedRecommendations, monFit, cross, catchMaps, shinyMaps, knownMaps, forcedMap, cIdx };
   }
 
   // Recursive dynamic roadmap builder for ANY user target (Unlock <Mon>, Shiny <Mon>, All League, All Shinies, or Custom)
@@ -1504,14 +1535,27 @@
     const g = goal || { kind: 'all_league', key: '', label: 'Complete The League' };
     const steps = [];
     const choices = [];
-    const nextAction = (playMon, title, sub, tunePayload, tags = [], meta = {}) => ({ playMon, title, sub, tunePayload, tags, ...meta });
+    const nextAction = (playMon, title, sub, tunePayload, tags = [], meta = {}) => {
+      const eq = Array.isArray(meta.equalMons) && meta.equalMons.length ? [...new Set(meta.equalMons.filter(Boolean))] : (playMon && !/any\s*(unlocked\s*)?partner/i.test(playMon) ? [playMon] : []);
+      const tp = tunePayload ? { ...tunePayload, equalPartners: (Array.isArray(tunePayload.equalPartners) && tunePayload.equalPartners.length ? tunePayload.equalPartners : eq) } : null;
+      return { playMon, title, sub, tunePayload: tp, tags, ...meta, equalMons: eq };
+    };
     const pushChoice = (act) => {
       if (!act) return;
       const playK = normId(act.playMon || '');
-      // Group strictly by "Play: <Pokémon>" so Top 3 Choices always offer 3 DISTINCT Pokémon options!
-      const existing = playK ? choices.find((c) => normId(c.playMon || '') === playK) : null;
+      const chSig = act.eqKey || (act.stacked?.length ? `${normId(act.tunePayload?.map || '')}|${act.tunePayload?.diff || ''}|${act.stacked.map((x) => x.key).sort().join(',')}` : '');
+      // Merge choices handled equally by multiple Pokémon (same challenge set, map, & difficulty) OR same Play Pokémon!
+      const existing = (chSig && choices.find((c) => {
+        const cs = c.eqKey || (c.stacked?.length ? `${normId(c.tunePayload?.map || '')}|${c.tunePayload?.diff || ''}|${c.stacked.map((x) => x.key).sort().join(',')}` : '');
+        return cs && cs === chSig;
+      })) || (playK ? choices.find((c) => normId(c.playMon || '') === playK) : null);
       if (existing) {
-        // Merge extra goals/overlaps into the existing Pokémon choice instead of repeating the same Play Pokémon
+        // Merge equal Pokémon names into the existing choice
+        const addMons = act.equalMons?.length ? act.equalMons : (act.playMon && !/any\s*(unlocked\s*)?partner/i.test(act.playMon) ? [act.playMon] : []);
+        if (!Array.isArray(existing.equalMons)) existing.equalMons = existing.playMon ? [existing.playMon] : [];
+        for (const mn of addMons) if (mn && !existing.equalMons.includes(mn)) existing.equalMons.push(mn);
+        if (existing.tunePayload) existing.tunePayload.equalPartners = [...existing.equalMons];
+        // Merge extra goals/overlaps into the existing choice
         if (!Array.isArray(existing.extraGoals)) existing.extraGoals = [];
         const addTitle = String(act.title || '').replace(/^Unlock\s+/i, '').trim();
         if (addTitle && !existing.title.toLowerCase().includes(addTitle.toLowerCase()) && !existing.extraGoals.includes(addTitle)) {
@@ -1523,13 +1567,14 @@
       if (choices.length >= 3) return;
       choices.push(act);
     };
-    // Group doable challenges by their recommended "Play: <Pokémon>" for clean, non-repetitive timeline rows (includes ALL following choices!)
+    // Group doable challenges by their equal-partner set (or recommended Play Pokémon) for clean, non-repetitive timeline rows!
     const groupDoableByPlay = (chList, maxGroups = Infinity) => {
       const byPlay = new Map();
       for (const ch of (chList || [])) {
-        const playName = ch.bestMon?.name || data.recommendations[0]?.mon.name || 'Any partner';
-        const pk = normId(playName) || 'any';
-        if (!byPlay.has(pk)) byPlay.set(pk, { playName, list: [], score: 0 });
+        const eqNames = (ch.bestMons?.length ? ch.bestMons.map((m) => m.name) : (ch.bestMon?.name ? [ch.bestMon.name] : [])).filter(Boolean);
+        const playName = eqNames[0] || data.recommendations[0]?.mon.name || 'Any partner';
+        const pk = eqNames.length > 1 ? `eq:${eqNames.map(normId).sort().join(',')}` : (normId(playName) || 'any');
+        if (!byPlay.has(pk)) byPlay.set(pk, { playName, equalMons: eqNames.length ? eqNames : [playName], list: [], score: 0 });
         const ent = byPlay.get(pk);
         ent.list.push(ch);
         ent.score += 10 + (ch.chainValue || 0) * 3 + (ch.mon.max > 0 ? Math.round((ch.mon.cur / ch.mon.max) * 5) : 0);
@@ -1537,18 +1582,21 @@
       return [...byPlay.values()]
         .sort((a, b) => (b.list.length - a.list.length) || (b.score - a.score) || a.playName.localeCompare(b.playName))
         .slice(0, maxGroups)
-        .map(({ playName, list }) => {
+        .map(({ playName, equalMons, list }) => {
           const primary = list[0];
           const names = list.map((x) => x.mon.name);
+          const playLbl = equalMons.length > 1 ? `${playName} (+${equalMons.length - 1} equal)` : playName;
           const titleTxt = names.length > 1
-            ? `Play ${playName} → ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}`
-            : `Play ${playName} → Unlock ${primary.mon.name}`;
-          const subTxt = list.length > 1
+            ? `Play ${playLbl} → ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}`
+            : `Play ${playLbl} → Unlock ${primary.mon.name}`;
+          const eqSub = equalMons.length > 1 ? `Equal Pokémon: ${equalMons.slice(0, 5).join(', ')}${equalMons.length > 5 ? ` +${equalMons.length - 5}` : ''} · ` : '';
+          const subTxt = eqSub + (list.length > 1
             ? `${list.length} unlocks in one run · All: ${names.join(', ')}`
-            : (primary.mon.reqText || 'Doable right now');
+            : (primary.mon.reqText || 'Doable right now'));
           const combinedCh = {
             ...primary,
             bestMon: primary.bestMon || { name: playName },
+            bestMons: primary.bestMons?.length ? primary.bestMons : [{ name: playName }],
             mon: { ...primary.mon, name: list.length > 1 ? `${playName} (${list.length} unlocks)` : primary.mon.name, reqText: subTxt },
             p: {
               ...primary.p,
@@ -1557,7 +1605,7 @@
               oneRun: list.some((x) => x.p.oneRun),
             },
           };
-          return { state: 'now', phase: list.length > 1 ? `${list.length}× NOW` : 'NOW', title: titleTxt, sub: subTxt, mon: primary.mon, ch: combinedCh, groupedList: list };
+          return { state: 'now', phase: list.length > 1 ? `${list.length}× NOW` : 'NOW', title: titleTxt, sub: subTxt, mon: primary.mon, ch: combinedCh, groupedList: list, equalMons };
         });
     };
     const makeRecChoice = (rec, reasonTag = '') => {
@@ -1593,18 +1641,20 @@
           cur: 0, max: 0, tags: [], types: [], goalMode: 'stardust',
         });
       }
+      const eqMons = Array.isArray(rec.equalMons) && rec.equalMons.length ? rec.equalMons : [rec.mon.name];
       return nextAction(
         rec.mon.name,
         overlaps.length > 1 ? `Unlock ${overlaps.slice(0, 2).join(', ')}${overlaps.length > 2 ? ` +${overlaps.length - 2}` : ''}` : `Unlock ${primary.mon.name}`,
         (sharedLine || primary.mon.reqText || 'Advance top stacked challenges') + dustLine,
-        { name: `${rec.mon.name} (${rec.matched.length} unlocks)`, partner: rec.mon.name, map: mapTag, diff: diffTag, reqText: [mapTag, diffTag, primary.mon.reqText].filter(Boolean).join(' · '), tags: [...new Set(top.flatMap((x) => x.ch.p.tags))], types: [...new Set([...(rec.mon.types || []), ...top.flatMap((x) => x.ch.p.reqTypes)])], oneRun: top.some((x) => x.ch.p.oneRun), goalMode: primary.p.goalMode, targets: hudTargets, totalStacked: rec.matched.length },
-        [reasonTag || `${rec.matched.length} stacked`, ...(diffTag ? [diffTag] : []), ...(mapTag ? [mapTag] : []), ...(rec.bonusDust ? [`⭐ +${rec.bonusDust.totalDust || rec.bonusDust.count} Dust`] : []), ...(buildNeedHit ? [`🔧 Build Teacher`] : []), ...(rec.buildInfo?.complete ? ['🔧 Build ✓'] : []), ...(rec.sharedCriteria?.slice(0, 2) || []), ...(rec.needsShiny ? ['No Shiny'] : [])].filter(Boolean),
-        { mon: primary.mon, rec, stacked: rec.matched.map((x) => x.ch), sharedCriteria: rec.sharedCriteria || [], buildInfo: rec.buildInfo, bonusDust: rec.bonusDust, reason: reasonTag || `${rec.matched.length} goals in 1 run` }
+        { name: `${rec.mon.name} (${rec.matched.length} unlocks)`, partner: rec.mon.name, equalPartners: eqMons, map: mapTag, diff: diffTag, reqText: [mapTag, diffTag, primary.mon.reqText].filter(Boolean).join(' · '), tags: [...new Set(top.flatMap((x) => x.ch.p.tags))], types: [...new Set([...(rec.mon.types || []), ...top.flatMap((x) => x.ch.p.reqTypes)])], oneRun: top.some((x) => x.ch.p.oneRun), goalMode: primary.p.goalMode, targets: hudTargets, totalStacked: rec.matched.length },
+        [reasonTag || `${rec.matched.length} stacked`, ...(eqMons.length > 1 ? [`${eqMons.length} equal`] : []), ...(diffTag ? [diffTag] : []), ...(mapTag ? [mapTag] : []), ...(rec.bonusDust ? [`⭐ +${rec.bonusDust.totalDust || rec.bonusDust.count} Dust`] : []), ...(buildNeedHit ? [`🔧 Build Teacher`] : []), ...(rec.buildInfo?.complete ? ['🔧 Build ✓'] : []), ...(rec.sharedCriteria?.slice(0, 2) || []), ...(rec.needsShiny ? ['No Shiny'] : [])].filter(Boolean),
+        { mon: primary.mon, rec, eqKey: rec.eqKey || '', equalMons: eqMons, stacked: rec.matched.map((x) => x.ch), sharedCriteria: rec.sharedCriteria || [], buildInfo: rec.buildInfo, bonusDust: rec.bonusDust, reason: reasonTag || `${rec.matched.length} goals in 1 run` }
       );
     };
     const makeChChoice = (ch, suffix = '', reasonTag = '') => {
       if (!ch) return null;
-      const bestP = ch.bestMon?.name || data.recommendations[0]?.mon.name || 'Any partner';
+      const eqMons = ch.bestMons?.length ? ch.bestMons.map((m) => m.name) : (ch.bestMon?.name ? [ch.bestMon.name] : (data.recommendations[0]?.equalMons || [data.recommendations[0]?.mon.name].filter(Boolean)));
+      const bestP = eqMons[0] || 'Any partner';
       const rec = data.recommendations.find((r) => r.mon.name === bestP);
       const bonus = ch.synergies?.length
         ? ch.synergies.slice(0, 2).map((s) => `${s.name} (${s.shared.slice(0, 2).join('/')})`)
@@ -1630,9 +1680,9 @@
         bestP,
         `Unlock ${ch.mon.name}${suffix}`,
         (ch.mon.reqText || 'Complete unlock challenge') + (bonus.length ? ` · Stacks: ${bonus.join(', ')}` : ''),
-        { name: `${ch.mon.name}${suffix}`, partner: bestP, map: ch.p.reqMap || '', diff: ch.p.reqDiff || '', reqText: ch.mon.reqText, tags: ch.p.tags, types: ch.p.reqTypes, oneRun: ch.p.oneRun, goalMode: ch.p.goalMode, targets: hudTargets },
-        [reasonTag, ...(ch.buildNeed ? [`🔧 For ${ch.buildNeed.usedBy[0]}`] : []), ...(ch.p.reqMap ? [ch.p.reqMap] : []), ...(ch.p.reqDiff ? [ch.p.reqDiff] : []), ...(ch.p.oneRun ? ['One-Run'] : []), ...(ch.synergies?.length ? [`Stacks +${ch.synergies.length}`] : []), ...(ch.chainValue > 1 ? [`Unblocks +${ch.chainValue}`] : [])].filter(Boolean),
-        { mon: ch.mon, ch, stacked: [ch], sharedCriteria: ch.synergies?.[0]?.shared || [], buildInfo: rec?.buildInfo || null, reason: reasonTag || (ch.chainValue > 1 ? `Chain +${ch.chainValue}` : 'Direct unlock') }
+        { name: `${ch.mon.name}${suffix}`, partner: bestP, equalPartners: eqMons, map: ch.p.reqMap || '', diff: ch.p.reqDiff || '', reqText: ch.mon.reqText, tags: ch.p.tags, types: ch.p.reqTypes, oneRun: ch.p.oneRun, goalMode: ch.p.goalMode, targets: hudTargets },
+        [reasonTag, ...(eqMons.length > 1 ? [`${eqMons.length} equal`] : []), ...(ch.buildNeed ? [`🔧 For ${ch.buildNeed.usedBy[0]}`] : []), ...(ch.p.reqMap ? [ch.p.reqMap] : []), ...(ch.p.reqDiff ? [ch.p.reqDiff] : []), ...(ch.p.oneRun ? ['One-Run'] : []), ...(ch.synergies?.length ? [`Stacks +${ch.synergies.length}`] : []), ...(ch.chainValue > 1 ? [`Unblocks +${ch.chainValue}`] : [])].filter(Boolean),
+        { mon: ch.mon, ch, equalMons: eqMons, stacked: [ch], sharedCriteria: ch.synergies?.[0]?.shared || [], buildInfo: rec?.buildInfo || null, reason: reasonTag || (ch.chainValue > 1 ? `Chain +${ch.chainValue}` : 'Direct unlock') }
       );
     };
 
@@ -1650,15 +1700,16 @@
         ...(data.eligible.slice(0, 4).map((x) => ({ id: `catch:${x.key}`, kind: 'catch', name: x.mon.name, reqText: `Ready to catch${x.mon.habitats?.length ? ` (${x.mon.habitats.slice(0, 2).join(', ')})` : ''}`, cur: 1, max: 1, tags: ['catch'], types: x.mon.types || [], goalMode: 'catch' }))),
         ...((bestShinyMap ? bestShinyMap.mons : data.missingShinies).slice(0, 8).map((m) => ({ id: `shiny:${normId(m.name)}`, kind: 'shiny', name: `Shiny ${m.name}`, reqText: shinyMapName ? `Hunt on ${shinyMapName} (Luck + Stay at Portal)` : 'Maximize Luck + Rifts + Catch', cur: 0, max: 1, tags: ['shiny', 'catch'], types: m.types || [], goalMode: 'catch' }))),
       ].slice(0, 12);
+      const shinyEq = shinyRecs.length ? shinyRecs.map((r) => r.mon.name) : (topRec?.equalMons || data.owned.map((m) => m.name));
       pushChoice(nextAction(
         topRec?.mon.name || 'Any unlocked partner',
         data.eligible.length
           ? `Catch ${data.eligible[0].mon.name} & Hunt Shinies${shinyMapName ? ` on ${shinyMapName}` : ''}`
           : (shinyMapName ? `Shiny Hunt on ${shinyMapName} (${bestShinyMap.mons.length} missing)` : `Shiny Hunt (${data.missingShinies.length} missing)`),
         `Maximize Luck + Stay at Portal + Rifts.${shinyMapName ? ` Top Shiny map: ${shinyMapName} (${shinyMapList}${bestShinyMap.mons.length > 3 ? ` +${bestShinyMap.mons.length - 3}` : ''}).` : ''}${topRec?.matched.length ? ` Bonus: advances ${topRec.matched.length} unlock(s).` : ''}`,
-        { name: shinyMapName ? `Shiny Hunt (${shinyMapName})` : 'All Shinies Hunt', partner: topRec?.mon.name || '', map: shinyMapName, wantedMon: shinyWanted, reqText: shinyMapName ? `Luck + Capture on ${shinyMapName} (${shinyMapList})` : 'Luck + Capture + Stay at Portal', tags: ['catch', 'shiny'], types: [], oneRun: false, goalMode: 'catch', targets: shinyHudTargets },
-        [...(shinyMapName ? [`Map: ${shinyMapName}`] : []), 'Luck + Catch', 'Stay at Portal'],
-        { catchMap: shinyMapName, wantedMon: shinyWanted }
+        { name: shinyMapName ? `Shiny Hunt (${shinyMapName})` : 'All Shinies Hunt', partner: topRec?.mon.name || '', equalPartners: shinyEq, map: shinyMapName, wantedMon: shinyWanted, reqText: shinyMapName ? `Luck + Capture on ${shinyMapName} (${shinyMapList})` : 'Luck + Capture + Stay at Portal', tags: ['catch', 'shiny'], types: [], oneRun: false, goalMode: 'catch', targets: shinyHudTargets },
+        [...(shinyMapName ? [`Map: ${shinyMapName}`] : []), ...(shinyEq.length > 1 ? [`${shinyEq.length} equal`] : []), 'Luck + Catch', 'Stay at Portal'],
+        { catchMap: shinyMapName, wantedMon: shinyWanted, equalMons: shinyEq }
       ));
       for (const altRec of shinyRecs.slice(1, 3)) {
         const altMap = altRec.mon.habitats?.[0] || data.shinyMaps?.[1]?.map || shinyMapName;
@@ -1700,16 +1751,17 @@
           reqText: x.mon.habitats?.length ? `Ready to catch · Lives in ${x.mon.habitats.join(', ')}` : 'Challenge 100% done — encounter & catch in solo run',
           cur: 1, max: 1, tags: ['catch'], types: x.mon.types || [], goalMode: 'catch',
         }));
+        const catchEq = topRec?.equalMons?.length ? topRec.equalMons : data.owned.map((m) => m.name);
         pushChoice(nextAction(
           topRec?.mon.name || 'Any partner',
           catchMapName ? `Catch ${el0.mon.name}${catchCountOnMap > 1 ? ` +${catchCountOnMap - 1}` : ''} on ${catchMapName}` : `Catch ${el0.mon.name} (Ready Now!)`,
           `${data.eligible.length} ready to catch${catchMapName ? ` · Best map: ${catchMapName} (${catchNamesOnMap})` : ' — encounter & catch in a solo run.'}`,
-          { name: `Catch ${el0.mon.name}`, partner: topRec?.mon.name || '', map: catchMapName, wantedMon: el0.mon.name, reqText: catchMapName ? `Ready to catch on ${catchMapName}` : 'Ready to catch in solo run', tags: ['catch'], types: el0.mon.types || [], oneRun: false, goalMode: 'catch', targets: catchTargets },
-          ['Ready to Catch', ...(catchMapName ? [`Map: ${catchMapName}`] : []), 'Luck'],
-          { mon: el0.mon, wantedMon: el0.mon.name, catchMap: catchMapName }
+          { name: `Catch ${el0.mon.name}`, partner: topRec?.mon.name || '', equalPartners: catchEq, map: catchMapName, wantedMon: el0.mon.name, reqText: catchMapName ? `Ready to catch on ${catchMapName}` : 'Ready to catch in solo run', tags: ['catch'], types: el0.mon.types || [], oneRun: false, goalMode: 'catch', targets: catchTargets },
+          ['Ready to Catch', ...(catchMapName ? [`Map: ${catchMapName}`] : []), ...(catchEq.length > 1 ? [`${catchEq.length} equal`] : []), 'Luck'],
+          { mon: el0.mon, wantedMon: el0.mon.name, catchMap: catchMapName, equalMons: catchEq }
         ));
       }
-      for (const rec of data.recommendations.slice(0, 8)) {
+      for (const rec of (data.mergedRecommendations || data.recommendations).slice(0, 12)) {
         if (choices.length >= 3) break;
         pushChoice(makeRecChoice(rec));
       }
@@ -1730,11 +1782,20 @@
       const fakeMon = { id: 'custom', name: g.label || 'Custom Target', reqText: g.label || '', types: [] };
       const p = parseChallenge(fakeMon, data.allMons);
       const ranked = data.owned.map((m) => ({ m, f: data.monFit(m, { p, mon: fakeMon }) })).sort((a, b) => b.f.pts - a.f.pts);
-      for (const [idx, cand] of ranked.slice(0, 3).entries()) {
-        pushChoice(nextAction(cand.m.name, g.label || 'Custom Goal',
+      // Group equally-scoring Pokémon for custom goals into a single choice
+      const customGroups = [];
+      for (const cand of ranked) {
+        const last = customGroups[customGroups.length - 1];
+        if (last && last.pts === cand.f.pts) last.mons.push(cand.m);
+        else customGroups.push({ pts: cand.f.pts, mons: [cand.m] });
+      }
+      for (const [idx, grp] of customGroups.slice(0, 3).entries()) {
+        const eqNames = grp.mons.map((m) => m.name);
+        pushChoice(nextAction(eqNames[0], g.label || 'Custom Goal',
           `Mode: ${p.goalMode}${p.reqTypes.length ? ' · Types: ' + p.reqTypes.map(titleCase).join('/') : ''}${p.reqMap ? ' · Map: ' + p.reqMap : ''}`,
-          { name: `${g.label || 'Custom Goal'} (${cand.m.name})`, partner: cand.m.name, reqText: g.label || '', tags: p.tags, types: p.reqTypes, oneRun: p.oneRun, goalMode: p.goalMode },
-          [idx === 0 ? 'Best Fit' : 'Alt Fit', p.goalMode, ...(p.oneRun ? ['One-Run'] : [])]));
+          { name: `${g.label || 'Custom Goal'} (${eqNames[0]})`, partner: eqNames[0], equalPartners: eqNames, map: p.reqMap || '', diff: p.reqDiff || '', reqText: g.label || '', tags: p.tags, types: p.reqTypes, oneRun: p.oneRun, goalMode: p.goalMode },
+          [idx === 0 ? 'Best Fit' : 'Alt Fit', ...(eqNames.length > 1 ? [`${eqNames.length} equal`] : []), p.goalMode, ...(p.oneRun ? ['One-Run'] : [])],
+          { equalMons: eqNames }));
       }
       if (!choices.length) {
         pushChoice(nextAction('Any unlocked partner', g.label || 'Custom Goal', `Auto-parsed goal mode: ${p.goalMode}`,

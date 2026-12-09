@@ -127,7 +127,7 @@
         #pb-league .ltl-item.now .ltl-ph{background:rgba(47,129,247,.25);color:#b7d7ff}
         #pb-league .ltl-item.done .ltl-ph{background:rgba(46,160,67,.25);color:#98f2a7}
         #pb-league .ldiff-bar{display:flex;align-items:center;gap:6px;padding:3px 4px;border-radius:7px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07)}
-        #pb-league .ldiff-lbl{font-size:9.5px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:#8f96b0;padding-left:3px;flex:0 0 auto}
+        #pb-league .ldiff-lbl{font-size:9.5px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:#8f96b0;padding-left:3px;flex:0 0 50px}
         #pb-league .ldiff-seg{display:flex;flex:1;gap:2px;background:rgba(0,0,0,.22);padding:2px;border-radius:6px}
         #pb-league .ldiff-btn{flex:1;border:0;border-radius:4px;padding:3px 2px;background:transparent;color:#9aa1b8;font:600 10px/1.15 system-ui;cursor:pointer;transition:all .12s;text-align:center}
         #pb-league .ldiff-btn:hover{color:#e8eaf2;background:rgba(255,255,255,.06)}
@@ -136,12 +136,17 @@
         #pb-league .ldiff-btn.on[data-d="hard"]{background:#c27803;box-shadow:0 1px 4px rgba(194,120,3,.35)}
         #pb-league .ldiff-btn.on[data-d="nightmare"]{background:#a8324c;box-shadow:0 1px 4px rgba(168,50,76,.35)}
         #pb-league .ldiff-btn.on[data-d="current"]{background:#4a5268;box-shadow:none}
-        #pb-league .ldiff-btn.on[data-m="random"]{background:#7c4dff;box-shadow:0 1px 4px rgba(124,77,255,.35)}
-        #pb-league .ldiff-btn.on[data-m="cycle"]{background:#0d9488;box-shadow:0 1px 4px rgba(13,148,136,.35)}
-        #pb-league .ldiff-btn.on[data-m="specific"]{background:#2a8a52;box-shadow:0 1px 4px rgba(42,138,82,.35)}
-        #pb-league .ldiff-btn.on[data-m="keep"]{background:#4a5268;box-shadow:none}
-        #pb-league .lmap-pick{display:none;flex-wrap:wrap;gap:3px;padding:4px 5px;border-radius:6px;background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.07)}
+        #pb-league .ldiff-btn.on[data-m="random"],#pb-league .ldiff-btn.on[data-p="random"]{background:#7c4dff;box-shadow:0 1px 4px rgba(124,77,255,.35)}
+        #pb-league .ldiff-btn.on[data-m="cycle"],#pb-league .ldiff-btn.on[data-p="cycle"]{background:#0d9488;box-shadow:0 1px 4px rgba(13,148,136,.35)}
+        #pb-league .ldiff-btn.on[data-m="specific"],#pb-league .ldiff-btn.on[data-p="specific"]{background:#2a8a52;box-shadow:0 1px 4px rgba(42,138,82,.35)}
+        #pb-league .ldiff-btn.on[data-m="keep"],#pb-league .ldiff-btn.on[data-p="keep"]{background:#4a5268;box-shadow:none}
+        #pb-league .lmap-pick{display:none;flex-wrap:wrap;gap:3px;padding:4px 5px;border-radius:6px;background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.07);max-height:110px;overflow-y:auto}
         #pb-league .lmap-pick.show{display:flex}
+        #pb-league .leq-row{display:flex;flex-wrap:wrap;gap:3px;margin-top:2px;align-items:center}
+        #pb-league .leq-lbl{font-size:9.5px;color:#8fa6d4;font-weight:600}
+        #pb-league .leq-chip{font-size:9.5px;padding:1px 5px;border-radius:9px;background:rgba(110,168,255,.12);border:1px solid rgba(110,168,255,.28);color:#cfe4ff;cursor:pointer}
+        #pb-league .leq-chip:hover{background:rgba(110,168,255,.28);color:#fff}
+        #pb-league .leq-chip.on{background:rgba(47,158,90,.3);border-color:rgba(82,224,116,.6);color:#d7ffdf;font-weight:600}
       </style>
       <div class="lhd"><b>🏆 Planner</b><span class="lbadge" id="pbl-badge">Menu Only</span><button type="button" class="lbtn sm stop" id="pbl-hd-stop" style="display:none" title="Stop Auto-Run">⏹ Stop</button><button id="pbl-tog" title="Expand / Collapse (F1)">▸</button></div>
       <div class="lbody">
@@ -160,7 +165,7 @@
             <button type="button" class="ldiff-btn" data-d="current" title="Leave difficulty unchanged">Keep</button>
           </div>
         </div>
-        <div class="ldiff-bar" title="Map selected when Auto-Run starts Classic matches (Specific also filters League/Dust recommendations to that map)">
+        <div class="ldiff-bar" title="Map selected when Auto-Run starts Classic matches (Pick also filters League/Dust recommendations to that map)">
           <span class="ldiff-lbl">Run Map</span>
           <div class="ldiff-seg" id="pbl-rmap">
             <button type="button" class="ldiff-btn" data-m="auto" title="Auto-pick optimal map from active League/Catch/Shiny/Dust challenge">Auto</button>
@@ -171,6 +176,17 @@
           </div>
         </div>
         <div class="lmap-pick" id="pbl-rmap-list"></div>
+        <div class="ldiff-bar" title="Which Pokémon to select when a challenge can be handled equally by multiple suggested Pokémon">
+          <span class="ldiff-lbl">Run Pick</span>
+          <div class="ldiff-seg" id="pbl-rpick">
+            <button type="button" class="ldiff-btn" data-p="auto" title="Auto-pick the #1 suggested challenge Pokémon">Auto</button>
+            <button type="button" class="ldiff-btn" data-p="random" title="Randomly pick from equally capable suggested challenge Pokémon each run">Random</button>
+            <button type="button" class="ldiff-btn" data-p="cycle" title="Cycle through equally capable suggested challenge Pokémon in order each run">Cycle</button>
+            <button type="button" class="ldiff-btn" data-p="specific" title="Pick a specific Pokémon from the suggested equal challenge Pokémon">Pick</button>
+            <button type="button" class="ldiff-btn" data-p="keep" title="Keep your currently selected Pokémon unchanged">Keep</button>
+          </div>
+        </div>
+        <div class="lmap-pick" id="pbl-rpick-list"></div>
         <div class="ltabs" id="pbl-tabs">
           <button type="button" class="ltab" data-tab="league">🏆 League</button>
           <button type="button" class="ltab" data-tab="dust">⭐ Dust</button>
@@ -210,6 +226,7 @@
     let clearArmUntil = 0;                       // 2-click confirmation timestamp for Clear button
     let tlExpanded = false;                      // Whether League Roadmap timeline shows all steps
     let mapPickOpen = false;                     // Whether the specific map picker list is currently expanded
+    let pickMonOpen = false;                     // Whether the specific Pokémon picker list is currently expanded
 
     // Shared Builds subscreen scanner: stays on "My Builds", opens each Pokémon's build popup, scans its plans/items, closes the popup (Esc / Close), and moves to the next Pokémon.
     const scanBuildsSubscreenCore = ({ targetMonKey = '', activeOnly = false, alive, onProgress, onDone }) => {
@@ -2249,12 +2266,41 @@
       return '';
     };
 
+    // Resolve which Pokémon Auto-Run should play when a challenge has multiple equally capable suggested Pokémon
+    const resolveRunPick = (equalMons, fallbackPartner = '', advanceCycle = false) => {
+      const mode = cfg.runPickMode || 'auto';
+      if (mode === 'keep') return '';
+      const pool = [...new Set((Array.isArray(equalMons) ? equalMons : []).filter((n) => n && !/any\s*(unlocked\s*)?partner/i.test(n)))];
+      const def = pool[0] || (fallbackPartner && !/any\s*(unlocked\s*)?partner/i.test(fallbackPartner) ? fallbackPartner : '');
+      if (pool.length <= 1) return def;
+      if (mode === 'random') {
+        const prevK = normId(state.lastRandomPickMon || '');
+        const varied = pool.length >= 2 ? pool.filter((n) => normId(n) !== prevK) : pool;
+        const chosen = varied[Math.floor(Math.random() * varied.length)] || pool[0];
+        if (advanceCycle) state.lastRandomPickMon = chosen;
+        return chosen;
+      }
+      if (mode === 'cycle') {
+        const idx = Math.max(0, Math.floor(+cfg.runPickCycleIdx || 0));
+        const chosen = pool[idx % pool.length] || pool[0];
+        if (advanceCycle) { cfg.runPickCycleIdx = (idx + 1) % pool.length; save(); }
+        return chosen;
+      }
+      if (mode === 'specific' && cfg.runPickMon) {
+        const wantK = normId(cfg.runPickMon);
+        const match = pool.find((n) => normId(n) === wantK);
+        if (match) return match;
+      }
+      return def;
+    };
+
     const recomputeAutoPlan = () => {
       harvestSaveAndBundle(cache);
       harvestAchSaveAndBundle(cache);
       harvestAchDOM(cache);
       saveLeagueCache(cache);
       const ld = analyzeLeague(cache);
+      state.autoPickedStarter = null;            // Re-evaluate starter selection cleanly for the newly computed run
       if (cfg.autoPlan === 'league') {
         const rm = buildRoadmap(cfg.leagueGoal, ld);
         if (rm.done) {
@@ -2274,11 +2320,13 @@
         const tgtMap = nx?.tunePayload?.map || nx?.catchMap || nx?.rec?.bestMap || nx?.ch?.p?.reqMap || parsed?.reqMap || '';
         const tgtDiff = nx?.tunePayload?.diff || nx?.rec?.bestDiff || nx?.ch?.p?.reqDiff || parsed?.reqDiff || '';
         const wantMon = nx?.tunePayload?.wantedMon || nx?.wantedMon || '';
-        const partnerName = nx?.playMon || ld.recommendations[0]?.mon.name || '';
-        if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, map: tgtMap, diff: tgtDiff, goalLabel: rm.title, goalPct: rm.pct }, syncBot);
+        const eqPool = nx?.equalMons?.length ? nx.equalMons : (nx?.tunePayload?.equalPartners?.length ? nx.tunePayload.equalPartners : (nx?.playMon ? [nx.playMon] : (ld.recommendations[0]?.equalMons || [])));
+        const partnerName = resolveRunPick(eqPool, nx?.playMon || ld.recommendations[0]?.mon.name || '', true);
+        if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, partner: partnerName || nx.tunePayload.partner, equalPartners: eqPool, map: tgtMap, diff: tgtDiff, goalLabel: rm.title, goalPct: rm.pct }, syncBot);
         state.autoPlanTarget = {
           mode: 'league',
           partner: partnerName,
+          equalPartners: eqPool,
           map: tgtMap,
           diff: tgtDiff,
           wantedMon: wantMon,
@@ -2289,7 +2337,7 @@
         };
         syncActiveBuildItems(partnerName);
         if (cfg.autoWanted && wantMon && !cache.mons?.[normId(wantMon)]?.wanted) state.preRunWantedPending = wantMon;
-        log(`Auto-Run (League): Play ${state.autoPlanTarget.partner || 'Current'}${tgtMap ? ` on ${tgtMap}` : ''} → ${state.autoPlanTarget.title}`);
+        log(`Auto-Run (League): Play ${state.autoPlanTarget.partner || 'Current'}${eqPool.length > 1 ? ` (${cfg.runPickMode || 'auto'} of ${eqPool.length})` : ''}${tgtMap ? ` on ${tgtMap}` : ''} → ${state.autoPlanTarget.title}`);
       } else if (cfg.autoPlan === 'stardust') {
         const ad = analyzeAchievements(cache, ld);
         if (ad.all.length > 0 && ad.doable.length === 0 && Array.isArray(cfg.goalQueue) && cfg.goalQueue.length > 0) {
@@ -2300,17 +2348,20 @@
           : (ad.doable[0] || null);
         const topRun = ad.dustRuns[0] || null;
         startStardustGrind(ld, ad, syncBot, topItem);
-        const partnerName = topItem?.bestMon?.name || topRun?.mon?.name || ld.owned[0]?.name || '';
+        const eqPool = topItem?.bestMons?.length ? topItem.bestMons.map((m) => m.name) : (topRun?.equalMons?.length ? topRun.equalMons : [topItem?.bestMon?.name || topRun?.mon?.name || ld.owned[0]?.name].filter(Boolean));
+        const partnerName = resolveRunPick(eqPool, topItem?.bestMon?.name || topRun?.mon?.name || ld.owned[0]?.name || '', true);
+        if (cfg.leagueTarget && partnerName) { cfg.leagueTarget.partner = partnerName; cfg.leagueTarget.equalPartners = eqPool; save(); }
         state.autoPlanTarget = {
           mode: 'stardust',
           partner: partnerName,
+          equalPartners: eqPool,
           map: topItem?.p.reqMap || '',
           diff: topItem?.p.reqDiff || '',
           buildPlanName: pickBuildPlanNameFor(partnerName),
           title: topItem ? `${topItem.ach.name}${topItem.ach.dust ? ` (+${topItem.ach.dust})` : ''}` : 'Boss + Rift Stardust',
         };
         syncActiveBuildItems(partnerName);
-        log(`Auto-Run (Dust): Play ${state.autoPlanTarget.partner || 'Current'} → ${state.autoPlanTarget.title}`);
+        log(`Auto-Run (Dust): Play ${state.autoPlanTarget.partner || 'Current'}${eqPool.length > 1 ? ` (${cfg.runPickMode || 'auto'} of ${eqPool.length})` : ''} → ${state.autoPlanTarget.title}`);
       } else if (cfg.autoPlan === 'build') {
         const res = resolveTargetBuild(cache);
         const bld = res.build;
@@ -2345,11 +2396,13 @@
           const parsed = nx?.tunePayload ? parseChallenge({ id: 'tmp', name: nx.title, reqText: nx.tunePayload.reqText || nx.sub || '' }, ld.allMons, ld.cIdx) : null;
           const bMap = nx?.tunePayload?.map || nx?.catchMap || nx?.rec?.bestMap || nx?.ch?.p?.reqMap || parsed?.reqMap || '';
           const bDiff = nx?.tunePayload?.diff || nx?.rec?.bestDiff || nx?.ch?.p?.reqDiff || parsed?.reqDiff || '';
-          if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, map: bMap, diff: bDiff, goalLabel: bldGoalLabel, goalPct: bldPct, targets: bTargets }, syncBot);
-          const partnerName = nx?.playMon || ld.recommendations[0]?.mon.name || '';
+          const eqPool = nx?.equalMons?.length ? nx.equalMons : [nx?.playMon || ld.recommendations[0]?.mon.name].filter(Boolean);
+          const partnerName = resolveRunPick(eqPool, nx?.playMon || ld.recommendations[0]?.mon.name || '', true);
+          if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, partner: partnerName || nx.tunePayload.partner, equalPartners: eqPool, map: bMap, diff: bDiff, goalLabel: bldGoalLabel, goalPct: bldPct, targets: bTargets }, syncBot);
           state.autoPlanTarget = {
             mode: 'build',
             partner: partnerName,
+            equalPartners: eqPool,
             map: bMap,
             diff: bDiff,
             buildPlanName: pickBuildPlanNameFor(partnerName),
@@ -2365,9 +2418,12 @@
           const topItem = ad.doable[0] || null;
           const topRun = ad.dustRuns[0] || null;
           startStardustGrind(ld, ad, syncBot, topItem);
+          const eqPool = topItem?.bestMons?.length ? topItem.bestMons.map((m) => m.name) : (topRun?.equalMons?.length ? topRun.equalMons : [topItem?.bestMon?.name || topRun?.mon?.name || res.monName || ld.owned[0]?.name].filter(Boolean));
+          const partnerName = resolveRunPick(eqPool, topItem?.bestMon?.name || topRun?.mon?.name || res.monName || ld.owned[0]?.name || '', true);
           if (cfg.leagueTarget) {
             cfg.leagueTarget.goalLabel = bldGoalLabel;
             cfg.leagueTarget.goalPct = bldPct;
+            if (partnerName) { cfg.leagueTarget.partner = partnerName; cfg.leagueTarget.equalPartners = eqPool; }
             const labNeed = blk.labBlockers.slice(0, 2).map((lb) => ({
               kind: 'build',
               name: lb.item.name,
@@ -2377,10 +2433,10 @@
             cfg.leagueTarget.targets = [...(cfg.leagueTarget.targets || []).slice(0, 2), ...labNeed].slice(0, 4);
             save();
           }
-          const partnerName = topItem?.bestMon?.name || topRun?.mon?.name || res.monName || ld.owned[0]?.name || '';
           state.autoPlanTarget = {
             mode: 'build',
             partner: partnerName,
+            equalPartners: eqPool,
             map: topItem?.p.reqMap || '',
             diff: topItem?.p.reqDiff || '',
             buildPlanName: (normId(partnerName) === (res.monKey || normId(bld.partner || ''))) ? (bld.name || '') : pickBuildPlanNameFor(partnerName),
@@ -2934,29 +2990,52 @@
 
             const cList = document.createElement('div'); cList.className = 'lchoices';
             const rankLabels = ['★ #1 Best', '🥈 #2 Alt', '🥉 #3 Alt'];
+            const pickedMonK = (cfg.runPickMode === 'specific' && cfg.runPickMon) ? normId(cfg.runPickMon) : '';
             topChoices.forEach((ch, idx) => {
               const act = ch.tunePayload && isTuned(ch.tunePayload.name);
-              const playKey = normId(ch.playMon || '');
+              const eqMons = Array.isArray(ch.equalMons) && ch.equalMons.length ? ch.equalMons : (ch.playMon ? [ch.playMon] : []);
+              const shownPlay = (idx === 0 && pickedMonK && eqMons.find((n) => normId(n) === pickedMonK)) || ch.playMon;
+              const playKey = normId(shownPlay || '');
               const hasBld = playKey && data.cross?.monReadiness?.get(playKey);
               const card = document.createElement('div');
               card.className = 'lchoice' + (idx === 0 ? ' top1' : '') + (act ? ' tuned' : '');
               const tagSlice = fullDet ? (ch.tags || []) : (ch.tags || []).slice(0, 4);
+              const eqHtml = eqMons.length > 1
+                ? `<div class="leq-row"><span class="leq-lbl">Equal (${eqMons.length}):</span>`
+                  + eqMons.slice(0, fullDet ? 14 : 5).map((nm) => `<button type="button" class="leq-chip${normId(nm) === pickedMonK ? ' on' : ''}" data-eq="${escHtml(nm)}" title="Click to set Run Pick → ${escHtml(nm)}">${escHtml(nm)}</button>`).join('')
+                  + (eqMons.length > (fullDet ? 14 : 5) ? `<span class="leq-lbl">+${eqMons.length - (fullDet ? 14 : 5)}</span>` : '')
+                  + `</div>`
+                : '';
               const detHtml = fullDet
                 ? (ch.stacked?.length > 1 ? renderStackedDetails(ch.stacked) : (ch.ch ? renderCriteriaBlock(ch.ch) : (ch.stacked?.[0] ? renderCriteriaBlock(ch.stacked[0]) : '')))
                 : '';
+              const playTitle = eqMons.length > 1 ? `${shownPlay} (+${eqMons.length - 1} equal)` : shownPlay;
               card.innerHTML = `<div class="lchoice-hd"><span class="lrank">${rankLabels[idx] || `#${idx + 1}`}</span>` +
-                `<b title="${escHtml(ch.playMon)} — ${escHtml(ch.title)}">Play: ${escHtml(ch.playMon)}</b>` +
-                `${hasBld ? `<button type="button" class="lbtn sm" data-act="bld" title="Inspect ${escHtml(ch.playMon)}'s scanned Build (${hasBld.pct}%)">🔧</button>` : ''}` +
+                `<b title="${escHtml(eqMons.join(', '))} — ${escHtml(ch.title)}">Play: ${escHtml(playTitle)}</b>` +
+                `${hasBld ? `<button type="button" class="lbtn sm" data-act="bld" title="Inspect ${escHtml(shownPlay)}'s scanned Build (${hasBld.pct}%)">🔧</button>` : ''}` +
                 `${ch.tunePayload ? `<button type="button" class="lbtn sm ${act ? 'act' : idx === 0 ? 'pri' : ''}" data-act="tune">${act ? 'Tuned ✓' : '🎯 Tune'}</button>` : ''}</div>` +
                 `<div class="ltags"><span class="ltag ok">${escHtml(ch.title)}</span>${tagSlice.map((t) => `<span class="ltag">${escHtml(t)}</span>`).join('')}</div>` +
-                `<div class="lsub">${escHtml(ch.sub)}</div>${ch.mon ? progBar(ch.mon) : ''}${detHtml}`;
+                eqHtml + `<div class="lsub">${escHtml(ch.sub)}</div>${ch.mon ? progBar(ch.mon) : ''}${detHtml}`;
+              card.querySelectorAll('.leq-chip').forEach((eqb) => {
+                eqb.onclick = () => {
+                  cfg.runPickMode = 'specific';
+                  cfg.runPickMon = eqb.dataset.eq || '';
+                  pickMonOpen = false;
+                  state.autoPickedStarter = null;
+                  save();
+                  if (typeof syncBot === 'function') syncBot();
+                  if (cfg.autoPlan) recomputeAutoPlan();
+                  else render();
+                  log(`Auto-Run pick: ${cfg.runPickMon}`);
+                };
+              });
               const bBtn = card.querySelector('button[data-act="bld"]');
               if (bBtn && hasBld) {
                 bBtn.onclick = () => { cfg.leagueTab = 'builds'; cfg.targetBuildMon = playKey; cfg.targetBuildPlan = ''; buildSheetCat = 'all'; save(); render(); };
               }
               const tBtn = card.querySelector('button[data-act="tune"]');
               if (tBtn && ch.tunePayload) {
-                tBtn.onclick = () => { applyLeagueTune(act ? null : ch.tunePayload, syncBot); render(); };
+                tBtn.onclick = () => { applyLeagueTune(act ? null : { ...ch.tunePayload, partner: shownPlay || ch.tunePayload.partner, equalPartners: eqMons }, syncBot); render(); };
               }
               cList.appendChild(card);
             });
@@ -3029,24 +3108,46 @@
             if (!data.allMons.length) {
               listEl.innerHTML = '<div class="lcard"><div class="lsub">No Pokémon scanned yet. Click <b>Scan All Screens</b> above or open <b>The League</b> and click <b>Auto-Scan League</b>.</div></div>';
             } else if (view === 'recommend') {
-              const recs = data.recommendations.filter((r) => matchesQ(r.mon.name, ...(r.mon.types || []), r.bestMap || '', r.bestDiff || '', ...(r.sharedCriteria || []), ...r.matched.map((x) => x.ch.mon.name + ' ' + x.ch.mon.reqText)));
+              const recSource = data.mergedRecommendations || data.recommendations;
+              const recs = recSource.filter((r) => matchesQ(r.mon.name, ...(r.equalMons || []), ...(r.mon.types || []), r.bestMap || '', r.bestDiff || '', ...(r.sharedCriteria || []), ...r.matched.map((x) => x.ch.mon.name + ' ' + x.ch.mon.reqText)));
               if (!recs.length) listEl.innerHTML = '<div class="lcard"><div class="lsub">No unlocked Pokémon match this filter.</div></div>';
+              const pickedMonK = (cfg.runPickMode === 'specific' && cfg.runPickMon) ? normId(cfg.runPickMon) : '';
               for (const rec of recs.slice(0, 30)) {
                 const top = rec.matched.slice(0, 4), primary = top[0]?.ch;
+                const eqMons = Array.isArray(rec.equalMons) && rec.equalMons.length ? rec.equalMons : [rec.mon.name];
                 const tgtName = `${rec.mon.name} (${rec.matched.length} goals)`, act = isTuned(tgtName);
                 const c = document.createElement('div'); c.className = 'lcard' + (act ? ' tuned' : top.length >= 2 ? ' hi' : '');
                 const names = top.slice(0, 3).map((x) => x.ch.mon.name).join(', ') + (rec.matched.length > 3 ? ` +${rec.matched.length - 3}` : '');
                 const sharedTags = (rec.sharedCriteria || []).slice(0, fullDet ? 5 : 2).map((s) => `<span class="ltag dust">${escHtml(s)}</span>`).join('');
                 const bInfo = rec.buildInfo;
-                c.innerHTML = `<div class="lcard-top"><b>${escHtml(rec.mon.name)}${rec.mon.shiny ? ' ✨' : ''}</b><span class="lacts">${bInfo ? `<button type="button" class="lbtn sm" data-act="bld" title="Open ${escHtml(rec.mon.name)}'s Build (${bInfo.pct}%)">🔧</button>` : ''}<button type="button" class="lbtn sm ${act ? 'act' : 'pri'}" data-act="tune">${act ? 'Active ✓' : 'Tune'}</button></span></div>` +
-                  `<div class="ltags"><span class="ltag ok">${rec.matched.length} stacked</span>${rec.bonusDust ? `<span class="ltag dust">⭐ +${rec.bonusDust.totalDust || rec.bonusDust.count} Dust</span>` : ''}${bInfo ? `<span class="ltag ${bInfo.complete ? 'ok' : 'warn'}">🔧 ${bInfo.complete ? 'Build ✓' : `${bInfo.pct}%`}</span>` : ''}${rec.bestMap ? `<span class="ltag">${escHtml(rec.bestMap)}</span>` : ''}${rec.bestDiff ? `<span class="ltag warn">${escHtml(rec.bestDiff)}</span>` : ''}${sharedTags}${rec.needsShiny ? '<span class="ltag warn">No Shiny</span>' : ''}${(rec.mon.types || []).map((t) => `<span class="ltag">${escHtml(titleCase(t))}</span>`).join('')}</div>` +
-                  `<div class="lsub">${names ? 'Stacks in 1 run: ' + escHtml(names) : 'No overlapping challenges yet.'}</div>` +
+                const eqHtml = eqMons.length > 1
+                  ? `<div class="leq-row"><span class="leq-lbl">Equal (${eqMons.length}):</span>`
+                    + eqMons.slice(0, fullDet ? 14 : 6).map((nm) => `<button type="button" class="leq-chip${normId(nm) === pickedMonK ? ' on' : ''}" data-eq="${escHtml(nm)}" title="Click to set Run Pick → ${escHtml(nm)}">${escHtml(nm)}</button>`).join('')
+                    + (eqMons.length > (fullDet ? 14 : 6) ? `<span class="leq-lbl">+${eqMons.length - (fullDet ? 14 : 6)}</span>` : '')
+                    + `</div>`
+                  : '';
+                c.innerHTML = `<div class="lcard-top"><b title="${escHtml(eqMons.join(', '))}">${escHtml(rec.mon.name)}${eqMons.length > 1 ? ` (+${eqMons.length - 1} equal)` : ''}${rec.mon.shiny ? ' ✨' : ''}</b><span class="lacts">${bInfo ? `<button type="button" class="lbtn sm" data-act="bld" title="Open ${escHtml(rec.mon.name)}'s Build (${bInfo.pct}%)">🔧</button>` : ''}<button type="button" class="lbtn sm ${act ? 'act' : 'pri'}" data-act="tune">${act ? 'Active ✓' : 'Tune'}</button></span></div>` +
+                  `<div class="ltags"><span class="ltag ok">${rec.matched.length} stacked</span>${eqMons.length > 1 ? `<span class="ltag ok">${eqMons.length} equal</span>` : ''}${rec.bonusDust ? `<span class="ltag dust">⭐ +${rec.bonusDust.totalDust || rec.bonusDust.count} Dust</span>` : ''}${bInfo ? `<span class="ltag ${bInfo.complete ? 'ok' : 'warn'}">🔧 ${bInfo.complete ? 'Build ✓' : `${bInfo.pct}%`}</span>` : ''}${rec.bestMap ? `<span class="ltag">${escHtml(rec.bestMap)}</span>` : ''}${rec.bestDiff ? `<span class="ltag warn">${escHtml(rec.bestDiff)}</span>` : ''}${sharedTags}${rec.needsShiny ? '<span class="ltag warn">No Shiny</span>' : ''}${(rec.mon.types || []).map((t) => `<span class="ltag">${escHtml(titleCase(t))}</span>`).join('')}</div>` +
+                  eqHtml + `<div class="lsub">${names ? 'Stacks in 1 run: ' + escHtml(names) : 'No overlapping challenges yet.'}</div>` +
                   (fullDet ? renderStackedDetails(rec.matched.map((x) => x.ch)) : '');
+                c.querySelectorAll('.leq-chip').forEach((eqb) => {
+                  eqb.onclick = () => {
+                    cfg.runPickMode = 'specific';
+                    cfg.runPickMon = eqb.dataset.eq || '';
+                    pickMonOpen = false;
+                    state.autoPickedStarter = null;
+                    save();
+                    if (typeof syncBot === 'function') syncBot();
+                    if (cfg.autoPlan) recomputeAutoPlan();
+                    else render();
+                    log(`Auto-Run pick: ${cfg.runPickMon}`);
+                  };
+                });
                 const bJump = c.querySelector('button[data-act="bld"]');
                 if (bJump && bInfo) bJump.onclick = () => { cfg.leagueTab = 'builds'; cfg.targetBuildMon = rec.key; cfg.targetBuildPlan = ''; buildSheetCat = 'all'; save(); render(); };
                 c.querySelector('button[data-act="tune"]').onclick = () => {
                   const tList = rec.matched.slice(0, 12).map((x) => ({ id: `league:${x.ch.key}`, kind: 'league', name: x.ch.mon.name, reqText: x.ch.mon.reqText || '', cur: x.ch.mon.cur || 0, max: x.ch.mon.max || 0, oneRun: !!x.ch.p.oneRun, tags: x.ch.p.tags || [], types: x.ch.p.reqTypes || [], goalMode: x.ch.p.goalMode || 'auto', map: x.ch.p.reqMap || '' }));
-                  applyLeagueTune(act ? null : { name: tgtName, partner: rec.mon.name, map: rec.bestMap || '', diff: rec.bestDiff || '', reqText: [rec.bestMap, rec.bestDiff, primary?.mon.reqText || names].filter(Boolean).join(' · '), tags: [...new Set(top.flatMap((x) => x.ch.p.tags))], types: [...new Set([...(rec.mon.types || []), ...top.flatMap((x) => x.ch.p.reqTypes)])], oneRun: top.some((x) => x.ch.p.oneRun), goalMode: primary?.p.goalMode || 'auto', targets: tList }, syncBot);
+                  applyLeagueTune(act ? null : { name: tgtName, partner: rec.mon.name, equalPartners: eqMons, map: rec.bestMap || '', diff: rec.bestDiff || '', reqText: [rec.bestMap, rec.bestDiff, primary?.mon.reqText || names].filter(Boolean).join(' · '), tags: [...new Set(top.flatMap((x) => x.ch.p.tags))], types: [...new Set([...(rec.mon.types || []), ...top.flatMap((x) => x.ch.p.reqTypes)])], oneRun: top.some((x) => x.ch.p.oneRun), goalMode: primary?.p.goalMode || 'auto', targets: tList }, syncBot);
                   render();
                 };
                 listEl.appendChild(c);
@@ -3075,7 +3176,7 @@
                 const c = document.createElement('div'); c.className = 'lcard' + (act ? ' tuned' : '');
                 c.innerHTML = `<div class="lcard-top"><b>${escHtml(m.name)}</b><button type="button" class="lbtn sm ${act ? 'act' : 'pri'}">${act ? 'Active ✓' : 'Tune'}</button></div>` +
                   (fullDet ? renderCriteriaBlock(ch) : `<div class="lsub">${escHtml(m.reqText || 'Scan card in League for requirement')}</div>`) + progBar(m) +
-                  `<div class="ltags">${ch.bestMon ? `<span class="ltag ok">Play: ${escHtml(ch.bestMon.name)}</span>` : ''}${ch.buildNeed ? `<span class="ltag warn">🔧 For ${escHtml(ch.buildNeed.usedBy[0])}</span>` : ''}${critCnt > 1 ? `<span class="ltag dust">${critCnt} criteria</span>` : ''}${ch.synergies?.length ? `<span class="ltag dust">🔗 +${ch.synergies.length}</span>` : ''}${p.oneRun ? '<span class="ltag warn">One-Run</span>' : ''}${p.reqMap ? `<span class="ltag">${escHtml(p.reqMap)}</span>` : ''}${p.reqDiff ? `<span class="ltag warn">${escHtml(p.reqDiff)}</span>` : ''}${m.max > 0 ? `<span class="ltag">${m.cur}/${m.max}</span>` : ''}${ch.chainValue > 1 ? `<span class="ltag ok">Chain +${ch.chainValue}</span>` : ''}</div>`;
+                  `<div class="ltags">${ch.bestMon ? `<span class="ltag ok" title="${escHtml((ch.bestMons || [ch.bestMon]).map((x) => x.name).join(', '))}">Play: ${escHtml(ch.bestMon.name)}${(ch.bestMons?.length || 0) > 1 ? ` (+${ch.bestMons.length - 1} equal)` : ''}</span>` : ''}${ch.buildNeed ? `<span class="ltag warn">🔧 For ${escHtml(ch.buildNeed.usedBy[0])}</span>` : ''}${critCnt > 1 ? `<span class="ltag dust">${critCnt} criteria</span>` : ''}${ch.synergies?.length ? `<span class="ltag dust">🔗 +${ch.synergies.length}</span>` : ''}${p.oneRun ? '<span class="ltag warn">One-Run</span>' : ''}${p.reqMap ? `<span class="ltag">${escHtml(p.reqMap)}</span>` : ''}${p.reqDiff ? `<span class="ltag warn">${escHtml(p.reqDiff)}</span>` : ''}${m.max > 0 ? `<span class="ltag">${m.cur}/${m.max}</span>` : ''}${ch.chainValue > 1 ? `<span class="ltag ok">Chain +${ch.chainValue}</span>` : ''}</div>`;
                 c.querySelector('button').onclick = () => { applyLeagueTune(act ? null : { name: m.name, partner: ch.bestMon?.name || '', map: p.reqMap || '', diff: p.reqDiff || '', reqText: m.reqText, tags: p.tags, types: p.reqTypes, oneRun: p.oneRun, goalMode: p.goalMode, targets: [{ id: `league:${ch.key}`, kind: 'league', name: m.name, reqText: m.reqText || '', cur: m.cur || 0, max: m.max || 0, oneRun: !!p.oneRun, tags: p.tags || [], types: p.reqTypes || [], goalMode: p.goalMode || 'auto', map: p.reqMap || '' }] }, syncBot); render(); };
                 listEl.appendChild(c);
               }
@@ -3241,18 +3342,39 @@
 
           const cList = document.createElement('div'); cList.className = 'lchoices';
           const rankLabels = ['★ #1 Best', '🥈 #2 Alt', '🥉 #3 Alt'];
+          const pickedDustK = (cfg.runPickMode === 'specific' && cfg.runPickMon) ? normId(cfg.runPickMon) : '';
           achData.choices.forEach((ch, idx) => {
             const act = cfg.goalMode === 'stardust' && cfg.leagueTarget?.achKey === ch.key;
+            const eqMons = Array.isArray(ch.equalMons) && ch.equalMons.length ? ch.equalMons : (ch.playMon ? [ch.playMon] : []);
             const card = document.createElement('div');
             card.className = 'lchoice' + (idx === 0 ? ' top1' : '') + (act ? ' tuned' : '');
+            const eqHtml = eqMons.length > 1
+              ? `<div class="leq-row"><span class="leq-lbl">Equal (${eqMons.length}):</span>`
+                + eqMons.slice(0, 5).map((nm) => `<button type="button" class="leq-chip${normId(nm) === pickedDustK ? ' on' : ''}" data-eq="${escHtml(nm)}" title="Click to set Run Pick → ${escHtml(nm)}">${escHtml(nm)}</button>`).join('')
+                + (eqMons.length > 5 ? `<span class="leq-lbl">+${eqMons.length - 5}</span>` : '')
+                + `</div>`
+              : '';
             card.innerHTML = `<div class="lchoice-hd"><span class="lrank">${rankLabels[idx] || `#${idx + 1}`}</span>` +
               `<b title="${escHtml(ch.title)}">${escHtml(ch.title)}</b>` +
               `<button type="button" class="lbtn sm ${act ? 'act' : idx === 0 ? 'pri' : ''}" data-act="grind">${act ? 'Active ✓' : '🎯 Grind'}</button>` +
               `${!ch.isCombo ? `<button type="button" class="lbtn sm" data-act="mute" title="Mute this achievement (exclude from Top 3 & Auto-Run)">🔇</button>` : ''}</div>` +
               `<div class="ltags">${ch.dust ? `<span class="ltag dust">+${ch.dust.toLocaleString()} Dust</span>` : ''}` +
-              `<span class="ltag ok">Play: ${escHtml(ch.playMon)}</span>` +
+              `<span class="ltag ok" title="${escHtml(eqMons.join(', '))}">Play: ${escHtml(ch.playMon)}${eqMons.length > 1 ? ` (+${eqMons.length - 1})` : ''}</span>` +
               `${(ch.tags || []).slice(0, 2).map((t) => `<span class="ltag">${escHtml(t)}</span>`).join('')}</div>` +
-              `<div class="lsub">${escHtml(ch.sub)}</div>${ch.ach ? progBar(ch.ach) : ''}`;
+              eqHtml + `<div class="lsub">${escHtml(ch.sub)}</div>${ch.ach ? progBar(ch.ach) : ''}`;
+            card.querySelectorAll('.leq-chip').forEach((eqb) => {
+              eqb.onclick = () => {
+                cfg.runPickMode = 'specific';
+                cfg.runPickMon = eqb.dataset.eq || '';
+                pickMonOpen = false;
+                state.autoPickedStarter = null;
+                save();
+                if (typeof syncBot === 'function') syncBot();
+                if (cfg.autoPlan) recomputeAutoPlan();
+                else render();
+                log(`Auto-Run pick: ${cfg.runPickMon}`);
+              };
+            });
             card.querySelector('[data-act="grind"]').onclick = () => {
               if (act) applyLeagueTune(null, syncBot);
               else startStardustGrind(data, achData, syncBot, ch.item);
@@ -3317,13 +3439,16 @@
             return;
           }
           if (dSort === 'byMon') {
-            const runs = achData.dustRuns.filter((r) => r.matched.length && dq(r.mon.name + ' ' + r.matched.map((x) => x.it.ach.name + ' ' + x.it.ach.desc).join(' ')));
+            const dustSrc = achData.mergedDustRuns || achData.dustRuns;
+            const runs = dustSrc.filter((r) => r.matched.length && dq(r.mon.name + ' ' + (r.equalMons || []).join(' ') + ' ' + r.matched.map((x) => x.it.ach.name + ' ' + x.it.ach.desc).join(' ')));
             if (!runs.length) dList.innerHTML = '<div class="lcard"><div class="lsub">No unlocked Pokémon matched active doable achievements.</div></div>';
             for (const r of runs.slice(0, 30)) {
               const topA = r.matched[0]?.it;
+              const eqMons = Array.isArray(r.equalMons) && r.equalMons.length ? r.equalMons : [r.mon.name];
               const c = document.createElement('div'); c.className = 'lcard hi';
-              c.innerHTML = `<div class="lcard-top"><b>${escHtml(r.mon.name)}</b><button type="button" class="lbtn sm pri">Grind</button></div>` +
-                `<div class="ltags"><span class="ltag dust">+${r.totalDust.toLocaleString()} Dust potential</span><span class="ltag ok">${r.matched.length} achievements</span></div>` +
+              c.innerHTML = `<div class="lcard-top"><b title="${escHtml(eqMons.join(', '))}">${escHtml(r.mon.name)}${eqMons.length > 1 ? ` (+${eqMons.length - 1} equal)` : ''}</b><button type="button" class="lbtn sm pri">Grind</button></div>` +
+                `<div class="ltags"><span class="ltag dust">+${r.totalDust.toLocaleString()} Dust potential</span><span class="ltag ok">${r.matched.length} achievements</span>${eqMons.length > 1 ? `<span class="ltag ok">${eqMons.length} equal</span>` : ''}</div>` +
+                (eqMons.length > 1 ? `<div class="lsub">Equal Pokémon: ${escHtml(eqMons.slice(0, 6).join(', '))}${eqMons.length > 6 ? ` +${eqMons.length - 6}` : ''}</div>` : '') +
                 `<div class="lsub">Top: ${escHtml(r.matched.slice(0, 3).map((x) => `${x.it.ach.name}${x.it.ach.dust ? ` (+${x.it.ach.dust})` : ''}`).join(', '))}</div>`;
               c.querySelector('button').onclick = () => { startStardustGrind(data, achData, syncBot, topA); render(); };
               dList.appendChild(c);
@@ -3854,6 +3979,55 @@
           }
         }
       }
+      const curPickMode = cfg.runPickMode || 'auto';
+      el.querySelectorAll('#pbl-rpick .ldiff-btn').forEach((b) => {
+        b.classList.toggle('on', b.dataset.p === curPickMode);
+        if (b.dataset.p === 'specific') {
+          const picked = curPickMode === 'specific' && cfg.runPickMon ? cfg.runPickMon : '';
+          b.textContent = picked ? (picked.length > 9 ? picked.slice(0, 8) + '…' : picked) : 'Pick';
+          b.title = picked ? `Picked: ${picked} — click to change Pokémon` : 'Pick a specific Pokémon from the suggested equal challenge Pokémon';
+        }
+      });
+      const pickMonEl = L('pbl-rpick-list');
+      if (pickMonEl) {
+        const showPickMon = curPickMode === 'specific' && pickMonOpen;
+        pickMonEl.classList.toggle('show', showPickMon);
+        if (showPickMon) {
+          // Gather the equal suggested challenge Pokémon for the active plan / tab first
+          let eqPool = [];
+          if (state.autoPlanTarget?.equalPartners?.length) eqPool = state.autoPlanTarget.equalPartners;
+          else if (cfg.leagueTarget?.equalPartners?.length) eqPool = cfg.leagueTarget.equalPartners;
+          else if (tab === 'dust' && achData?.choices?.[0]?.equalMons?.length) eqPool = achData.choices[0].equalMons;
+          else {
+            const rmNow = buildRoadmap(cfg.leagueGoal, data);
+            if (rmNow.next?.equalMons?.length) eqPool = rmNow.next.equalMons;
+            else if (data.mergedRecommendations?.[0]?.equalMons?.length) eqPool = data.mergedRecommendations[0].equalMons;
+          }
+          const allOwnedNames = (data.owned || []).map((m) => m.name).filter(Boolean);
+          const displayPool = eqPool.length > 1 ? eqPool : (allOwnedNames.length ? allOwnedNames : eqPool);
+          if (!displayPool.length) {
+            pickMonEl.innerHTML = `<span class="lsub">Scan League to discover unlocked Pokémon.</span>`;
+          } else {
+            const curPickK = normId(cfg.runPickMon || '');
+            const hdrTxt = eqPool.length > 1
+              ? `<span class="lsub" style="width:100%">Equal for current challenge (${eqPool.length}):</span>`
+              : `<span class="lsub" style="width:100%">Current challenge has 1 top pick — choose preferred Pokémon when multiple qualify:</span>`;
+            pickMonEl.innerHTML = hdrTxt + displayPool.map((nm) => `<button type="button" class="lpill${normId(nm) === curPickK ? ' on' : ''}" data-pname="${escHtml(nm)}">${escHtml(nm)}</button>`).join('');
+            pickMonEl.querySelectorAll('.lpill').forEach((pb) => {
+              pb.onclick = () => {
+                cfg.runPickMon = pb.dataset.pname || '';
+                pickMonOpen = false;             // Collapse Pokémon list immediately after picking
+                state.autoPickedStarter = null;
+                save();
+                if (typeof syncBot === 'function') syncBot();
+                if (cfg.autoPlan) recomputeAutoPlan();
+                else render();
+                log(`Auto-Run pick: ${cfg.runPickMon}`);
+              };
+            });
+          }
+        }
+      }
       const clrBtn = L('pbl-clear');
       if (clrBtn) {
         const armed = Date.now() < clearArmUntil;
@@ -3937,6 +4111,30 @@
         if (cfg.autoPlan) recomputeAutoPlan();
         else render();
         log(`Auto-Run map mode: ${nextMode}${nextMode === 'specific' && cfg.runMapName ? ` (${cfg.runMapName})` : ''}`);
+      };
+    });
+    el.querySelectorAll('#pbl-rpick .ldiff-btn').forEach((b) => {
+      b.onclick = () => {
+        const nextMode = b.dataset.p;
+        const wasSpecific = cfg.runPickMode === 'specific';
+        cfg.runPickMode = nextMode;
+        state.autoPickedStarter = null;
+        if (nextMode === 'specific') {
+          pickMonOpen = wasSpecific ? !pickMonOpen : true; // Open list on Pick; clicking Pick again toggles it
+          if (!cfg.runPickMon) {
+            const ldNow = getLeagueData();
+            const rmNow = buildRoadmap(cfg.leagueGoal, ldNow);
+            const firstEq = rmNow.next?.equalMons?.[0] || ldNow.owned?.[0]?.name || '';
+            if (firstEq) cfg.runPickMon = firstEq;
+          }
+        } else {
+          pickMonOpen = false;
+        }
+        save();
+        if (typeof syncBot === 'function') syncBot();
+        if (cfg.autoPlan) recomputeAutoPlan();
+        else render();
+        log(`Auto-Run pick mode: ${nextMode}${nextMode === 'specific' && cfg.runPickMon ? ` (${cfg.runPickMon})` : ''}`);
       };
     });
     L('pbl-clear').onclick = () => {

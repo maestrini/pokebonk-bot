@@ -85,6 +85,9 @@
     runMapMode: 'auto',   // Auto-Run / Auto-Start map mode: auto | random | cycle | specific | keep
     runMapName: '',       // Specific map name when runMapMode === 'specific'
     runMapCycleIdx: 0,    // Round-robin map index for runMapMode === 'cycle'
+    runPickMode: 'auto',  // Auto-Run Pokémon pick mode when multiple equal challenge Pokémon exist: auto | random | cycle | specific | keep
+    runPickMon: '',       // Specific Pokémon name when runPickMode === 'specific'
+    runPickCycleIdx: 0,   // Round-robin index for runPickMode === 'cycle'
     restartDelay: 5,      // Seconds to wait before auto-restarting
     maxRuns: 0,           // Max auto-runs (0 = unlimited)
     collapsed: false,     // Whether panel is collapsed
