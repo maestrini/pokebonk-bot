@@ -2269,16 +2269,17 @@
         const nx = (cfg.autoRotateStuck && stuckTracker.skippedSigs.size)
           ? (candList.find((c) => !stuckTracker.skippedSigs.has(`league::${c.playMon || ''}::${c.title || ''}`)) || candList[0] || rm.next)
           : (candList[0] || rm.next);
-        if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, goalLabel: rm.title, goalPct: rm.pct }, syncBot);
-        const parsed = nx?.tunePayload ? parseChallenge({ id: 'tmp', name: nx.title, reqText: nx.tunePayload.reqText || nx.sub || '' }, ld.allMons) : null;
-        const tgtMap = nx?.tunePayload?.map || nx?.catchMap || parsed?.reqMap || '';
+        const parsed = nx?.tunePayload ? parseChallenge({ id: 'tmp', name: nx.title, reqText: nx.tunePayload.reqText || nx.sub || '' }, ld.allMons, ld.cIdx) : null;
+        const tgtMap = nx?.tunePayload?.map || nx?.catchMap || nx?.rec?.bestMap || nx?.ch?.p?.reqMap || parsed?.reqMap || '';
+        const tgtDiff = nx?.tunePayload?.diff || nx?.rec?.bestDiff || nx?.ch?.p?.reqDiff || parsed?.reqDiff || '';
         const wantMon = nx?.tunePayload?.wantedMon || nx?.wantedMon || '';
         const partnerName = nx?.playMon || ld.recommendations[0]?.mon.name || '';
+        if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, map: tgtMap, diff: tgtDiff, goalLabel: rm.title, goalPct: rm.pct }, syncBot);
         state.autoPlanTarget = {
           mode: 'league',
           partner: partnerName,
           map: tgtMap,
-          diff: parsed?.reqDiff || '',
+          diff: tgtDiff,
           wantedMon: wantMon,
           buildPlanName: pickBuildPlanNameFor(partnerName),
           goalLabel: rm.title,
@@ -2340,14 +2341,16 @@
             ...(nx?.tunePayload?.targets || []),
             { kind: 'build', name: `Unlock ${nextLeagueBlk.name}`, reqText: nextLeagueBlk.items.length ? `Teaches for build: ${nextLeagueBlk.items.join(', ')}` : 'Required League teacher for this build', cur: 0, max: 1, tags: [] },
           ].slice(0, 4);
-          if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, goalLabel: bldGoalLabel, goalPct: bldPct, targets: bTargets }, syncBot);
-          const parsed = nx?.tunePayload ? parseChallenge({ id: 'tmp', name: nx.title, reqText: nx.tunePayload.reqText || nx.sub || '' }, ld.allMons) : null;
+          const parsed = nx?.tunePayload ? parseChallenge({ id: 'tmp', name: nx.title, reqText: nx.tunePayload.reqText || nx.sub || '' }, ld.allMons, ld.cIdx) : null;
+          const bMap = nx?.tunePayload?.map || nx?.catchMap || nx?.rec?.bestMap || nx?.ch?.p?.reqMap || parsed?.reqMap || '';
+          const bDiff = nx?.tunePayload?.diff || nx?.rec?.bestDiff || nx?.ch?.p?.reqDiff || parsed?.reqDiff || '';
+          if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, map: bMap, diff: bDiff, goalLabel: bldGoalLabel, goalPct: bldPct, targets: bTargets }, syncBot);
           const partnerName = nx?.playMon || ld.recommendations[0]?.mon.name || '';
           state.autoPlanTarget = {
             mode: 'build',
             partner: partnerName,
-            map: nx?.tunePayload?.map || parsed?.reqMap || '',
-            diff: parsed?.reqDiff || '',
+            map: bMap,
+            diff: bDiff,
             buildPlanName: pickBuildPlanNameFor(partnerName),
             goalLabel: bldGoalLabel,
             goalPct: bldPct,
@@ -2467,19 +2470,48 @@
       return memoAchData;
     };
 
-    // Cached full-roster snapshot for the in-game Challenge Visualization HUD (returns ALL applicable challenges for the current run's Pokémon + active map + allows live mid-run focus switching!)
+    // Cached snapshot for the in-game Challenge Visualization HUD: strictly shows ONLY challenges genuinely related to
+    // the current run's Pokémon, active map, and selected Planner goal (no unrelated generic spam!).
     let snapSig = '', snapVal = null;
     state.getRunChallengeSnapshot = (speciesName = '') => {
       const spKey = normId(speciesName || state.runStarterSpecies || '');
-      const activeMap = state.actualRunMap || (cfg.runMapMode === 'specific' ? (cfg.runMapName || '') : '');
+      const activeMap = state.actualRunMap || (cfg.runMapMode === 'specific' ? (cfg.runMapName || '') : '') || cfg.leagueTarget?.map || '';
       const activeMapK = normId(activeMap);
-      const sig = `${cache.__rev || 0}|${spKey}|${activeMapK}|${cfg.runMapMode || 'auto'}|${cfg.autoPlan || ''}|${cfg.leagueGoal?.kind || ''}:${cfg.leagueGoal?.key || ''}|${cfg.leagueTarget?.name || ''}|${cfg.leagueTarget?.focusedId || ''}`;
+      const sig = `${cache.__rev || 0}|${spKey}|${activeMapK}|${cfg.runMapMode || 'auto'}|${cfg.autoPlan || ''}|${cfg.goalMode || ''}|${cfg.leagueGoal?.kind || ''}:${cfg.leagueGoal?.key || ''}|${cfg.leagueTarget?.name || ''}|${cfg.leagueTarget?.focusedId || ''}`;
       if (snapVal && snapSig === sig) return snapVal;
       snapSig = sig;
       const ld = getLeagueData();
       if (!ld.allMons.length && !cfg.leagueTarget) { snapVal = null; return null; }
       const rm = buildRoadmap(cfg.leagueGoal, ld);
       const spRec = spKey ? ld.recommendations.find((r) => r.key === spKey) : null;
+      const playMonObj = spKey ? (ld.owned.find((m) => normId(m.name || m.id) === spKey) || null) : null;
+      const playTypes = new Set((playMonObj?.types || []).map((t) => t.toLowerCase()));
+      const focusTags = new Set((cfg.leagueTarget?.tags || []).filter((t) => !['clear', 'damage', 'kills'].includes(t)));
+      const goalKind = cfg.leagueGoal?.kind || 'all_league';
+      const isBuildMode = cfg.autoPlan === 'build';
+      const isDustMode = cfg.autoPlan === 'stardust' || cfg.goalMode === 'stardust';
+      const isFocusedSingleMon = !isBuildMode && !isDustMode && (goalKind === 'unlock_mon' || goalKind === 'shiny_mon');
+      const isShinyMode = !isBuildMode && !isDustMode && (goalKind === 'all_shinies' || cfg.goalMode === 'catch');
+
+      // Strictly check if a challenge is actually relevant to the current Pokémon & map (never dump unrelated generic challenges!)
+      const isChallengeRelated = (p, monObj = null) => {
+        if (!p) return false;
+        if (activeMapK && p.reqMap && normId(p.reqMap) !== activeMapK) return false;
+        if (spKey && p.reqPartners?.length && !p.reqPartners.includes(spKey)) return false;
+        if (playTypes.size && p.reqTypes?.length && !p.reqTypes.some((t) => playTypes.has(t))) return false;
+        if (playMonObj?.region && p.reqRegions?.length && !p.reqRegions.includes(String(playMonObj.region).toLowerCase())) return false;
+        if (playMonObj?.className && p.reqClasses?.length && !p.reqClasses.some((c) => normId(c) === normId(playMonObj.className))) return false;
+        // Must have a concrete connection: matches this Pokémon/type/region/class/hint, OR matches the active map, OR shares a focused criterion tag!
+        const directMonMatch = (spKey && (p.reqPartners?.includes(spKey) || p.hintPartners?.includes(spKey)))
+          || (playTypes.size && p.reqTypes?.some((t) => playTypes.has(t)))
+          || (playMonObj?.region && p.reqRegions?.includes(String(playMonObj.region).toLowerCase()))
+          || (playMonObj?.className && p.reqClasses?.some((c) => normId(c) === normId(playMonObj.className)));
+        const directMapMatch = !!(activeMapK && p.reqMap && normId(p.reqMap) === activeMapK);
+        const sharedTagMatch = !!(focusTags.size && (p.tags || []).some((t) => focusTags.has(t)));
+        const habitatMatch = !!(activeMapK && monObj?.habitats?.some((h) => normId(h) === activeMapK));
+        return directMonMatch || directMapMatch || sharedTagMatch || habitatMatch;
+      };
+
       const seenIds = new Set();
       const mergedTargets = [];
       const pushT = (it) => {
@@ -2489,73 +2521,83 @@
         seenIds.add(id);
         mergedTargets.push({ ...it, id });
       };
-      // 1) Primary tuned/Auto-Run targets first
-      for (const t of (cfg.leagueTarget?.targets || [])) pushT(t);
-      // 2) ALL League challenges compatible with the currently played Pokémon (and active map if known!)
-      if (spRec) {
-        const monMatches = spRec.matched.filter((m) => !activeMapK || !m.ch.p.reqMap || normId(m.ch.p.reqMap) === activeMapK);
-        for (const m of monMatches.slice(0, 15)) {
-          pushT({
-            id: `league:${m.ch.key}`,
-            kind: 'league',
-            name: m.ch.mon.name,
-            reqText: m.ch.mon.reqText || 'Unlock challenge',
-            cur: m.ch.mon.cur || 0,
-            max: m.ch.mon.max || 0,
-            oneRun: !!m.ch.p.oneRun,
-            tags: m.ch.p.tags || [],
-            types: m.ch.p.reqTypes || [],
-            goalMode: m.ch.p.goalMode || 'auto',
-          });
-        }
+
+      // 1) Always include the explicitly selected / tuned targets first (filtering out conflicting maps if a different map was entered)
+      for (const t of (cfg.leagueTarget?.targets || [])) {
+        if (activeMapK && t.map && normId(t.map) !== activeMapK) continue;
+        pushT(t);
       }
-      // 3) ALL compatible Stardust Achievements applicable to the currently played Pokémon & active map!
-      if (spKey && Object.keys(cache.achs || {}).length) {
-        const ad = getAchData(ld);
-        const playMonObj = ld.owned.find((m) => normId(m.name || m.id) === spKey) || null;
-        if (playMonObj) {
+
+      // 2) Only pull related extras that fit the active Planner goal + current Pokémon + current map:
+      if (isBuildMode) {
+        // Build mode: keep strictly to the build's blockers & tuned targets already added above!
+      } else if (isFocusedSingleMon) {
+        // Specific Pokémon goal (Unlock <Mon> / Shiny <Mon>): include ONLY roadmap steps for that goal!
+        for (const t of (rm.next?.tunePayload?.targets || [])) pushT(t);
+      } else if (isDustMode) {
+        // Stardust mode: include ONLY Stardust achievements directly related to this Pokémon/map/criteria (+ League combo if enabled)
+        if (playMonObj && Object.keys(cache.achs || {}).length) {
+          const ad = getAchData(ld);
           for (const a of ad.doable) {
-            if (mergedTargets.length >= 22) break;
-            if (activeMapK && a.p.reqMap && normId(a.p.reqMap) !== activeMapK) continue;
-            const fit = ld.monFit(playMonObj, { p: a.p, mon: { id: a.ach.id, name: a.ach.name, reqText: a.ach.desc } });
-            if (!fit.ok) continue;
-            pushT({
-              id: `dust:${a.key}`,
-              kind: 'dust',
-              name: a.ach.name,
-              reqText: a.ach.desc || a.ach.name,
-              cur: a.ach.cur || 0,
-              max: a.ach.max || 0,
-              dust: a.ach.dust || 0,
-              oneRun: !!a.p.oneRun,
-              tags: a.p.tags || [],
-              types: a.p.reqTypes || [],
-              goalMode: a.p.goalMode || 'stardust',
-            });
+            if (mergedTargets.length >= 10) break;
+            if (!isChallengeRelated(a.p)) continue;
+            pushT({ id: `dust:${a.key}`, kind: 'dust', name: a.ach.name, reqText: a.ach.desc || a.ach.name, cur: a.ach.cur || 0, max: a.ach.max || 0, dust: a.ach.dust || 0, oneRun: !!a.p.oneRun, tags: a.p.tags || [], types: a.p.reqTypes || [], goalMode: a.p.goalMode || 'stardust' });
+          }
+        }
+        if (cfg.leagueDustCombo && spRec) {
+          for (const m of spRec.matched) {
+            if (mergedTargets.length >= 12) break;
+            if (!isChallengeRelated(m.ch.p, m.ch.mon)) continue;
+            pushT({ id: `league:${m.ch.key}`, kind: 'league', name: m.ch.mon.name, reqText: m.ch.mon.reqText || '', cur: m.ch.mon.cur || 0, max: m.ch.mon.max || 0, oneRun: !!m.ch.p.oneRun, tags: m.ch.p.tags || [], types: m.ch.p.reqTypes || [], goalMode: m.ch.p.goalMode || 'auto' });
+          }
+        }
+      } else if (isShinyMode) {
+        // Catch / All Shinies: show ONLY catchables & missing shinies living on THIS map (or matching current Pokémon)
+        for (const elM of ld.eligible) {
+          if (mergedTargets.length >= 10) break;
+          const onThisMap = activeMapK && (elM.mon.habitats || []).some((h) => normId(h) === activeMapK);
+          if (activeMapK && !onThisMap) continue;
+          pushT({ id: `catch:${elM.key}`, kind: 'catch', name: elM.mon.name, reqText: onThisMap ? `Ready to catch here (${activeMap})!` : 'Ready to catch in solo run', cur: 1, max: 1, tags: ['catch'], types: elM.mon.types || [], goalMode: 'catch' });
+        }
+        if (activeMapK) {
+          const shOnMap = ld.shinyMaps?.find((s) => normId(s.map) === activeMapK);
+          for (const m of (shOnMap?.mons || []).slice(0, 6)) {
+            pushT({ id: `shiny:${normId(m.name)}`, kind: 'shiny', name: `Shiny ${m.name}`, reqText: `Missing Shiny on ${activeMap}`, cur: 0, max: 1, tags: ['shiny', 'catch'], types: m.types || [], goalMode: 'catch' });
+          }
+        } else if (playMonObj && !playMonObj.shiny) {
+          pushT({ id: `shiny:${spKey}`, kind: 'shiny', name: `Shiny ${playMonObj.name}`, reqText: 'Currently playing — missing Shiny ✨', cur: 0, max: 1, tags: ['shiny', 'catch'], types: playMonObj.types || [], goalMode: 'catch' });
+        }
+      } else {
+        // 100% League / Custom / Manual run: show ONLY challenges truly related to this Pokémon, map, or focused criteria!
+        if (spRec) {
+          for (const m of spRec.matched) {
+            if (mergedTargets.length >= 12) break;
+            if (!isChallengeRelated(m.ch.p, m.ch.mon)) continue;
+            pushT({ id: `league:${m.ch.key}`, kind: 'league', name: m.ch.mon.name, reqText: m.ch.mon.reqText || 'Unlock challenge', cur: m.ch.mon.cur || 0, max: m.ch.mon.max || 0, oneRun: !!m.ch.p.oneRun, tags: m.ch.p.tags || [], types: m.ch.p.reqTypes || [], goalMode: m.ch.p.goalMode || 'auto' });
+          }
+        }
+        // Only show Ready-to-Catch Pokémon that actually live on the current map!
+        if (activeMapK) {
+          for (const elM of ld.eligible) {
+            if (mergedTargets.length >= 14) break;
+            if (!(elM.mon.habitats || []).some((h) => normId(h) === activeMapK)) continue;
+            pushT({ id: `catch:${elM.key}`, kind: 'catch', name: elM.mon.name, reqText: `Ready to catch here (${activeMap})!`, cur: 1, max: 1, tags: ['catch'], types: elM.mon.types || [], goalMode: 'catch' });
+          }
+        }
+        // Only show Dust achievements if League↔Dust Combo is enabled AND they are directly related to this Pokémon/map/criteria
+        if (cfg.leagueDustCombo && playMonObj && Object.keys(cache.achs || {}).length) {
+          const ad = getAchData(ld);
+          for (const a of ad.doable) {
+            if (mergedTargets.length >= 15) break;
+            if (!isChallengeRelated(a.p)) continue;
+            pushT({ id: `dust:${a.key}`, kind: 'dust', name: a.ach.name, reqText: a.ach.desc || a.ach.name, cur: a.ach.cur || 0, max: a.ach.max || 0, dust: a.ach.dust || 0, oneRun: !!a.p.oneRun, tags: a.p.tags || [], types: a.p.reqTypes || [], goalMode: a.p.goalMode || 'stardust' });
           }
         }
       }
-      // 4) Ready-to-catch Pokémon (prioritize ones whose habitat matches the current run's map!)
-      const eligibleSorted = [...ld.eligible].sort((a, b) => {
-        if (!activeMapK) return 0;
-        const am = (a.mon.habitats || []).some((h) => normId(h) === activeMapK) ? 1 : 0;
-        const bm = (b.mon.habitats || []).some((h) => normId(h) === activeMapK) ? 1 : 0;
-        return bm - am;
-      });
-      for (const elM of eligibleSorted.slice(0, 6)) {
-        const onThisMap = activeMapK && (elM.mon.habitats || []).some((h) => normId(h) === activeMapK);
-        if (activeMapK && elM.mon.habitats?.length && !onThisMap) continue;
-        pushT({
-          id: `catch:${elM.key}`,
-          kind: 'catch',
-          name: elM.mon.name,
-          reqText: onThisMap ? `Ready to catch here (${activeMap})!` : (elM.mon.habitats?.length ? `Ready to catch · ${elM.mon.habitats.slice(0, 3).join(', ')}` : 'Ready to catch in solo run'),
-          cur: 1, max: 1, tags: ['catch'], types: elM.mon.types || [], goalMode: 'catch',
-        });
-      }
-      // Fallback to roadmap #1 if nothing matched yet
+
+      // Fallback to roadmap #1 only if nothing at all was added
       if (!mergedTargets.length && rm.next) {
-        for (const t of (rm.next.tunePayload?.targets || [])) pushT(t);
+        for (const t of (rm.next.tunePayload?.targets || []).slice(0, 3)) pushT(t);
         if (!mergedTargets.length) pushT({ id: `league:${normId(rm.next.title)}`, kind: 'league', name: rm.next.title, reqText: rm.next.sub || '', cur: 0, max: 0, tags: rm.next.tunePayload?.tags || [], types: rm.next.tunePayload?.types || [], goalMode: rm.next.tunePayload?.goalMode || 'auto' });
       }
       snapVal = {
@@ -2954,7 +2996,8 @@
               if (btn && btn.dataset.act === 'tune' && st.ch) {
                 btn.onclick = () => {
                   const ch = st.ch;
-                  applyLeagueTune(act ? null : { name: ch.mon.name, partner: ch.bestMon?.name || '', reqText: ch.mon.reqText, tags: ch.p.tags, types: ch.p.reqTypes, oneRun: ch.p.oneRun, goalMode: ch.p.goalMode }, syncBot);
+                  const tList = (st.groupedList || [ch]).map((x) => ({ id: `league:${x.key}`, kind: 'league', name: x.mon.name, reqText: x.mon.reqText || '', cur: x.mon.cur || 0, max: x.mon.max || 0, oneRun: !!x.p.oneRun, tags: x.p.tags || [], types: x.p.reqTypes || [], goalMode: x.p.goalMode || 'auto', map: x.p.reqMap || '' }));
+                  applyLeagueTune(act ? null : { name: ch.mon.name, partner: ch.bestMon?.name || '', map: ch.p.reqMap || '', diff: ch.p.reqDiff || '', reqText: ch.mon.reqText, tags: ch.p.tags, types: ch.p.reqTypes, oneRun: ch.p.oneRun, goalMode: ch.p.goalMode, targets: tList }, syncBot);
                   render();
                 };
               } else if (btn && btn.dataset.act === 'focus' && st.targetKey) {
@@ -3001,7 +3044,8 @@
                 const bJump = c.querySelector('button[data-act="bld"]');
                 if (bJump && bInfo) bJump.onclick = () => { cfg.leagueTab = 'builds'; cfg.targetBuildMon = rec.key; cfg.targetBuildPlan = ''; buildSheetCat = 'all'; save(); render(); };
                 c.querySelector('button[data-act="tune"]').onclick = () => {
-                  applyLeagueTune(act ? null : { name: tgtName, partner: rec.mon.name, reqText: [rec.bestMap, rec.bestDiff, primary?.mon.reqText || names].filter(Boolean).join(' · '), tags: [...new Set(top.flatMap((x) => x.ch.p.tags))], types: [...new Set([...(rec.mon.types || []), ...top.flatMap((x) => x.ch.p.reqTypes)])], oneRun: top.some((x) => x.ch.p.oneRun), goalMode: primary?.p.goalMode || 'auto' }, syncBot);
+                  const tList = rec.matched.slice(0, 12).map((x) => ({ id: `league:${x.ch.key}`, kind: 'league', name: x.ch.mon.name, reqText: x.ch.mon.reqText || '', cur: x.ch.mon.cur || 0, max: x.ch.mon.max || 0, oneRun: !!x.ch.p.oneRun, tags: x.ch.p.tags || [], types: x.ch.p.reqTypes || [], goalMode: x.ch.p.goalMode || 'auto', map: x.ch.p.reqMap || '' }));
+                  applyLeagueTune(act ? null : { name: tgtName, partner: rec.mon.name, map: rec.bestMap || '', diff: rec.bestDiff || '', reqText: [rec.bestMap, rec.bestDiff, primary?.mon.reqText || names].filter(Boolean).join(' · '), tags: [...new Set(top.flatMap((x) => x.ch.p.tags))], types: [...new Set([...(rec.mon.types || []), ...top.flatMap((x) => x.ch.p.reqTypes)])], oneRun: top.some((x) => x.ch.p.oneRun), goalMode: primary?.p.goalMode || 'auto', targets: tList }, syncBot);
                   render();
                 };
                 listEl.appendChild(c);
@@ -3031,7 +3075,7 @@
                 c.innerHTML = `<div class="lcard-top"><b>${escHtml(m.name)}</b><button type="button" class="lbtn sm ${act ? 'act' : 'pri'}">${act ? 'Active ✓' : 'Tune'}</button></div>` +
                   (fullDet ? renderCriteriaBlock(ch) : `<div class="lsub">${escHtml(m.reqText || 'Scan card in League for requirement')}</div>`) + progBar(m) +
                   `<div class="ltags">${ch.bestMon ? `<span class="ltag ok">Play: ${escHtml(ch.bestMon.name)}</span>` : ''}${ch.buildNeed ? `<span class="ltag warn">🔧 For ${escHtml(ch.buildNeed.usedBy[0])}</span>` : ''}${critCnt > 1 ? `<span class="ltag dust">${critCnt} criteria</span>` : ''}${ch.synergies?.length ? `<span class="ltag dust">🔗 +${ch.synergies.length}</span>` : ''}${p.oneRun ? '<span class="ltag warn">One-Run</span>' : ''}${p.reqMap ? `<span class="ltag">${escHtml(p.reqMap)}</span>` : ''}${p.reqDiff ? `<span class="ltag warn">${escHtml(p.reqDiff)}</span>` : ''}${m.max > 0 ? `<span class="ltag">${m.cur}/${m.max}</span>` : ''}${ch.chainValue > 1 ? `<span class="ltag ok">Chain +${ch.chainValue}</span>` : ''}</div>`;
-                c.querySelector('button').onclick = () => { applyLeagueTune(act ? null : { name: m.name, partner: ch.bestMon?.name || '', reqText: m.reqText, tags: p.tags, types: p.reqTypes, oneRun: p.oneRun, goalMode: p.goalMode }, syncBot); render(); };
+                c.querySelector('button').onclick = () => { applyLeagueTune(act ? null : { name: m.name, partner: ch.bestMon?.name || '', map: p.reqMap || '', diff: p.reqDiff || '', reqText: m.reqText, tags: p.tags, types: p.reqTypes, oneRun: p.oneRun, goalMode: p.goalMode, targets: [{ id: `league:${ch.key}`, kind: 'league', name: m.name, reqText: m.reqText || '', cur: m.cur || 0, max: m.max || 0, oneRun: !!p.oneRun, tags: p.tags || [], types: p.reqTypes || [], goalMode: p.goalMode || 'auto', map: p.reqMap || '' }] }, syncBot); render(); };
                 listEl.appendChild(c);
               }
             } else if (view === 'catches') {

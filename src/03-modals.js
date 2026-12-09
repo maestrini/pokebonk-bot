@@ -1051,7 +1051,11 @@
               const raw = (h?.innerText || (m.innerText || '').split(/\n/)[0] || m.dataset?.name || m.dataset?.id || '').replace(/\s+/g, ' ').trim();
               return raw.replace(/^(?:stage|zone|map)\s*\d+\s*[:·-]?\s*/i, '').trim();
             };
-            const mapList = maps.map((el) => ({ el, name: getMapLabel(el), key: normId(getMapLabel(el) || el.dataset?.id || '') })).filter((x) => x.name && x.key);
+            const mapList = maps.map((el) => {
+              const nm = getMapLabel(el);
+              const fullK = normId(`${nm} ${el.innerText || ''} ${el.dataset?.id || ''} ${el.dataset?.name || ''} ${el.dataset?.map || ''} ${el.dataset?.biome || ''} ${el.dataset?.region || ''}`);
+              return { el, name: nm, key: normId(nm || el.dataset?.id || ''), fullK };
+            }).filter((x) => x.name && x.key);
             if (mapList.length) {
               const names = mapList.map((x) => x.name);
               state.discoveredMaps = names;
@@ -1062,15 +1066,23 @@
             if (activeMap && !state.actualRunMap) state.actualRunMap = activeMap.name;
             if (state.autoPickedMap) return false;
             const mode = cfg.runMapMode || 'auto';
+            const matchMapByName = (wantName) => {
+              const wantK = normId(wantName);
+              if (!wantK) return null;
+              return mapList.find((x) => x.key === wantK)
+                || mapList.find((x) => x.key.includes(wantK) || wantK.includes(x.key))
+                || mapList.find((x) => x.fullK.includes(wantK))
+                || null;
+            };
             if (mode === 'keep') {
               state.autoPickedMap = activeMap?.name || 'keep';
               state.actualRunMap = activeMap?.name || '';
               return false;
             }
             let chosen = null;
+            const challengeMap = plan?.map || cfg.leagueTarget?.map || '';
             if (mode === 'specific' && cfg.runMapName) {
-              const wantK = normId(cfg.runMapName);
-              chosen = mapList.find((x) => x.key === wantK || x.key.includes(wantK) || wantK.includes(x.key)) || null;
+              chosen = matchMapByName(cfg.runMapName);
             } else if (mode === 'random' && mapList.length) {
               const lastK = normId(state.lastPlayedMap || '');
               const pool = (mapList.length >= 2 && lastK) ? mapList.filter((x) => x.key !== lastK) : mapList;
@@ -1080,9 +1092,8 @@
               chosen = mapList[idx];
               cfg.runMapCycleIdx = (idx + 1) % mapList.length;
               save();
-            } else if (mode === 'auto' && plan?.map) {
-              const wantK = normId(plan.map);
-              chosen = mapList.find((x) => x.key === wantK || x.key.includes(wantK) || wantK.includes(x.key)) || null;
+            } else if (mode === 'auto' && challengeMap) {
+              chosen = matchMapByName(challengeMap);
             }
             if (!chosen) {
               state.autoPickedMap = activeMap?.name || 'default';
