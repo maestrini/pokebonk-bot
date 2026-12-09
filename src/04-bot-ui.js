@@ -29,6 +29,13 @@
         #pb-bot .hd{display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:move;background:rgba(255,255,255,.04);border-radius:10px 10px 0 0}
         #pb-bot .hd b{flex:1;font-size:13px}
         #pb-bot .hd button{background:none;border:0;color:#aab;font-size:15px;cursor:pointer;padding:0 4px}
+        #pb-bot .hd button.live-btn{font-size:12px;padding:1px 5px;border-radius:5px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:#9aa1b8}
+        #pb-bot .hd button.live-btn.on{background:rgba(47,158,90,.28);border-color:rgba(82,224,116,.5);color:#d7ffdf}
+        #pb-bot .hd button.live-btn:hover{border-color:rgba(255,255,255,.35);color:#fff}
+        #pb-bot .live-stats{display:none;margin:4px 10px 4px;padding:4px 6px;border-radius:6px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);font-size:10.5px;color:#cfd5ec;grid-template-columns:repeat(3,1fr);gap:2px 6px;text-align:center}
+        #pb-bot .live-stats span{color:#8f96b0;display:block;font-size:9.5px}
+        #pb-bot .live-stats b{color:#fff;font-weight:600}
+        #pb-bot.live-off .live-wrap{display:none}
         #pb-bot .st{margin:8px 10px 2px;padding:4px 8px;border-radius:6px;font-weight:600;text-align:center}
         #pb-bot .on{background:#1d5e36;color:#c9f7d8}#pb-bot .off{background:#6b2525;color:#ffd6d6}
         #pb-bot .tg{margin:2px 10px 4px;font-size:11.5px;color:#9aa1b8;text-align:center;min-height:16px}
@@ -75,14 +82,19 @@
         #pb-bot .bguide .bg-pill.fus{background:rgba(155,114,242,.32);color:#e6d8ff}
         #pb-bot .bguide .bg-pill.plan{background:rgba(255,193,7,.24);color:#ffe7a0;border:1px solid rgba(255,193,7,.4)}
         #pb-bot .bguide .bg-lbl{margin-top:4px;font-size:10px;color:#93a8b8;font-weight:600}
+        #pb-bot .bguide .bg-meta{margin-top:3px;font-size:10px;color:#a8c4b8;display:flex;justify-content:space-between;gap:6px}
+        #pb-bot .bguide .bg-warn{margin-top:4px;padding:3px 6px;border-radius:4px;background:rgba(220,76,76,.18);border:1px solid rgba(224,96,96,.42);color:#ffc4c4;font-size:10px;font-weight:600}
         #pb-bot.min .body{display:none}
       </style>
-      <div class="hd"><b>PokéBonk Bot</b><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
+      <div class="hd"><b>PokéBonk Bot</b><button type="button" id="pb-live-tog" class="live-btn" title="Show / Hide Live Run Details">📊</button><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
       <div class="st off" id="pb-st">Waiting for run to start...</div>
       <button type="button" class="ap-stop" id="pb-stop-ap">⏹ Stop Auto-Run</button>
-      <div class="goal-hud" id="pb-goal-hud"></div>
-      <div class="bguide" id="pb-build-guide"></div>
-      <div class="tg" id="pb-tg"></div>
+      <div class="live-wrap" id="pb-live-wrap">
+        <div class="live-stats" id="pb-live-stats"></div>
+        <div class="goal-hud" id="pb-goal-hud"></div>
+        <div class="bguide" id="pb-build-guide"></div>
+        <div class="tg" id="pb-tg"></div>
+      </div>
       <div class="body">
         <div class="sec" data-sec="Presets"><h4><span>Presets</span><i>▾</i></h4><div class="sec-b">
           <div class="presets">
@@ -238,11 +250,19 @@
       fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';
+      const liveOn = cfg.liveDetailsOpen !== false;
+      el.classList.toggle('live-off', !liveOn);
+      const liveBtn = $('pb-live-tog');
+      if (liveBtn) {
+        liveBtn.classList.toggle('on', liveOn);
+        liveBtn.title = liveOn ? 'Hide Live Run Details' : 'Show Live Run Details';
+      }
     }
     sync();
     pref.onchange = () => { cfg.prefer = pref.value; save(); };
     delay.onchange = () => { cfg.restartDelay = Math.max(0, Math.min(60, +delay.value || 0)); save(); sync(); };
     max.onchange = () => { cfg.maxRuns = Math.max(0, Math.floor(+max.value || 0)); save(); sync(); };
+    $('pb-live-tog').onclick = () => { cfg.liveDetailsOpen = !(cfg.liveDetailsOpen !== false); save(); sync(); };
     $('pb-min').onclick = () => { cfg.collapsed = !cfg.collapsed; save(); sync(); };
 
     // Dragging: drag the header to reposition the panel; position is persisted
@@ -424,11 +444,28 @@
             const urgBar = (cfg.fuseBeforeLeave && fp.urgency > 0)
               ? `<div class="bg-bar" title="Pre-exit fusion urgency: ${Math.round(fp.urgency * 100)}%"><i style="width:${Math.round(fp.urgency * 100)}%"></i></div>`
               : '';
+            const timedZone = !isEndless(run) && !run.tower && !run.expedition;
+            let metaHtml = '';
+            if (timedZone) {
+              const bossSecLeft = Math.max(0, bossStartSec() - (run.stageTime || 0));
+              const bossTxt = run.boss?.alive
+                ? '⚔ Boss Active'
+                : run.stageCleared
+                  ? (fp.canFuseNow && cfg.fuseBeforeLeave ? '🚪 Portal Open · Fuse First' : '🚪 Portal Open')
+                  : (cfg.bossAt3 && !run.bossSpawned ? (bossSecLeft > 0 ? `⚔ Boss in ${fmtT(bossSecLeft)}` : '⚔ Boss Summon Ready') : `Stage ${run.stage || 1}`);
+              const rightTxt = cfg.fuseBeforeLeave && (fp.canFuseNow || fp.needsLeveling)
+                ? `⚡ Fuse ${Math.round(fp.urgency * 100)}% · ${fmtT(fp.timeLeft)}`
+                : `⏱ ${fmtT(fp.timeLeft)} left`;
+              metaHtml = `<div class="bg-meta"><span>${escB(bossTxt)}</span><span>${escB(rightTxt)}</span></div>`;
+            }
+            const missingNoWarn = (state.billSkipSig && state.billSkipSig === moveSig(run))
+              ? `<div class="bg-warn">⚠ Current Lv8 pair only makes MissingNo. — level another move</div>`
+              : '';
             const open = cfg.buildGuideOpen !== false;
             bGuide.className = 'bguide' + (open ? '' : ' closed');
             const ttl = `🧭 ${escB(bld.partner || sp)} · ${escB(bld.name)}`;
             const nextGuideHtml = `<div class="bg-hd" id="pb-bg-tog"><span>${ttl}</span><i>${open ? '▾' : '▸'}</i></div>`
-              + `<div class="bg-body"><div class="${actCls}">${escB(actMsg)}</div>${urgBar}`
+              + `<div class="bg-body"><div class="${actCls}">${escB(actMsg)}</div>${urgBar}${metaHtml}${missingNoWarn}`
               + (eqPills ? `<div class="bg-lbl">Equipped Moves (${fp.moves.length}/${fp.slots}):</div><div class="bg-row">${eqPills}</div>` : '')
               + pickNextHtml + fusionsHtml + gearHtml + `</div>`;
             if (bGuide.__lastHtml !== nextGuideHtml) {
@@ -454,6 +491,22 @@
       $('pb-tg').textContent = inRun && state.allowed && state.target ? 'Target: ' + cn(state.target) : '';
       const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
       const left = run && !isEndless(run) && !run.tower && !run.expedition ? fmt(Math.max(0, 600 - (run.stageTime || 0))) : '-';
+      const liveStatsEl = $('pb-live-stats');
+      if (liveStatsEl) {
+        if (inRun && run) {
+          const hpPct = run.player?.maxHp ? `${Math.round((run.player.hp / run.player.maxHp) * 100)}%` : '-';
+          const lsHtml = `<div><span>Stage / Lv</span><b>S${run.stage || 1} · ${run.player?.level ?? '-'}</b></div>`
+            + `<div><span>Zone Left</span><b>${left}</b></div>`
+            + `<div><span>HP</span><b>${hpPct}</b></div>`
+            + `<div><span>Time</span><b>${fmt(run.time || 0)}</b></div>`
+            + `<div><span>Gold</span><b>${Math.floor(run.gold || 0)}</b></div>`
+            + `<div><span>Kills</span><b>${run.stats?.kills ?? 0}</b></div>`;
+          if (liveStatsEl.__lastHtml !== lsHtml) { liveStatsEl.__lastHtml = lsHtml; liveStatsEl.innerHTML = lsHtml; }
+          liveStatsEl.style.display = 'grid';
+        } else {
+          liveStatsEl.style.display = 'none';
+        }
+      }
       const cell = (k, v) => `<div><span>${k}</span><b>${v}</b></div>`;
       $('pb-stats').innerHTML =
         cell('Run Time', run ? fmt(run.time || 0) : '-') + cell('Zone Left', left) +

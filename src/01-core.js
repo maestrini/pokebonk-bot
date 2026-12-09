@@ -69,6 +69,7 @@
     fossilMode: 'smart',  // Fossil (Aerodactyl) choice: smart | option1 | option2 | skip
     dojoMode: 'smart',    // Dojo / Porygon / Nest choice: smart | safe | risky
     buildGuideOpen: true, // Live Build-Guided View inside #pb-bot showing best next moves & fusion combos
+    liveDetailsOpen: true, // Toggleable Live Run Details drawer (button next to Collapse/Expand in #pb-bot header)
     portal: true,         // Enter portal once available
     stayAtPortal: false,  // Stay in the map as long as possible: camp at portal after clearing until HP <= portalLeaveHp%
     portalLeaveHp: 40,    // HP % threshold to stop camping and immediately enter the portal

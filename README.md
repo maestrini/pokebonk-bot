@@ -46,17 +46,23 @@ In addition to in-run combat, movement, looting, catching, Rift automation, Casi
 - Automatically syncs newly unlocked League Pokémon and newly purchased Lab upgrades back into your cached Builds immediately without needing a manual rescan.
 - **Optional Auto-Buy Lab Upgrades**: Toggleable between Auto-Runs (`Build Only` / `Build → Best ROI` / `Best ROI` / `Cheapest`) so your Stardust is spent only when you want it to be.
 
-### 6. Smarter In-Run Automation, Multi-Goal Queue & Telemetry
-- **Smart Meowth Shop & Build-Plan Relic Priority**: Scores shop offers and Rift relics against both live `.bp-on` DOM badges and your scanned active Build Plan items (`+14,000` priority), plus active challenge criteria tags. Automatically skips spending in Meowth Shop when in **`Gold Hoarder`** mode (`goalMode === 'gold'`).
+### 6. Smarter In-Run Automation, Pre-Exit Fusion, Live Build Guide & Telemetry
+- **Pre-Exit Move Fusion (`Fuse moves before leaving zone`)**: Linearly ramps fusion urgency from `0% → 100%` as zone time approaches `0:00` (and elevates at max attacks or portal open): progressively boosts move power-ups up to `+9,000` on the top standalone pair approaching Lv 8, targets Bill's Fusion Machine with high priority, delays portal exit until fused (at safe HP), and explores unvisited map sectors to locate Bill — while strictly yielding to **Bosses**, **Catching Pokémon**, and **Low-HP Flee**.
+- **Configurable Modal Choices (`Ditto`, `Fossil`, `Dojo / Porygon / Nest`, `Bill`, `Blessings`)**:
+  - **Ditto Copy**: `Smart (Plan > Prio > Rarity)`, `Build Plan First`, `Highest Rarity`, `Damage / Crit / Spd`, `Gold / XP / Luck`, `HP / Armor / Sustain`, or `Manual (let me pick)`.
+  - **Fossil (Aerodactyl)**: `Smart (HP-aware)`, `Always Option #1`, `Always Option #2`, or `Skip (save HP)`.
+  - **Dojo / Porygon / Nest**: `Smart (HP-aware)`, `Safe (avoid risk)`, or `Risky (max reward)`.
+  - **Smart Meowth Shop, Relics, Poké Balls & Blessings**: Cross-checks your matched active Build Plan (`+14,000` for items, `+10` tier for relics, planned fusion priority at Bill's Machine), skips Meowth Shop in **`Gold Hoarder`** mode, and feeds active challenge criteria into Altar Blessings.
+- **Live Build-Guided View (`🧭 Build Guide`)**: Collapsible live HUD inside `PokéBonk Bot` that appears strictly when a scanned Build Plan matches your run's selected Pokémon (and stays hidden otherwise). Shows your **Next Best Action** (e.g. `⚡ Fuse Now` with Bill distance/compass, `➕ Pick Move` highlighting `★` fusion ingredients, or `🔼 Level for Fusion`), a **Boss Summon vs. Fusion countdown**, a **MissingNo. warning** if current Lv 8 moves only fuse into MissingNo., equipped move levels, target fusions, and remaining plan gear.
 - **Goal-Tailored Run Pacing**: Tuning or Auto-Running dynamically adapts run pacing — **`Catch / Shiny`** extends runs (`bossAtMin = 2`, `stayAtPortal = true`, `portalLeaveHp = 30`, `freeCage = true`, `rifts = true`), **`Fast Runs`** rushes exits (`bossAtMin = 10`, `stayAtPortal = false`, `rifts = false`), and **`Heal / Survive / Gold / One-Run`** maximizes survival time — and cleanly snapshots/restores all settings when cleared.
-- **Live Active-Challenge HUD (`#pb-goal-hud`)**: Compact banner inside the main `PokéBonk Bot` panel that stays visible during runs (while `🏆 Planner` hides), showing your active goal, partner/map/plan, criteria tags, and queue count.
-- **Pre-Match Build Plan Auto-Selector**: When a specific scanned Build Plan is selected for your partner, Classic pre-match Auto-Start automatically selects that plan pill/dropdown before clicking Start.
+- **Live Active-Challenge HUD (`#pb-goal-hud`)**: Compact banner inside `PokéBonk Bot` that stays visible during runs (while `🏆 Planner` hides), showing your active goal, partner/map/plan, criteria tags, and queue count.
+- **Auto-Run League Pokémon & Build Plan Auto-Selector**: Before launching Classic, Auto-Run opens **The League** using the same navigation as League Scan to select the planner's Pokémon (and selects any configured Build Plan pill/dropdown). League DOM scanning is strictly manual (never runs passively in the background) to avoid false positives.
 - **Multi-Goal Playlist (`📋 Goal Queue`)**: Append milestones via **`+Queue`** across **League**, **Dust**, and **Builds** (e.g. *Complete Charmander Build → 100% League → All Shinies*), reorder or remove items, and launch with **`▶ Run Queue`** — when one milestone finishes, Auto-Run seamlessly advances to the next.
 - **Rolling Run History & Real Stardust/Hour Telemetry (`📈 Run History`)**: Located in the **🧪 Lab** tab, records your last 25 completed runs (Pokémon, map, duration, kills, Stardust gained, unlocks, shinies) and calculates real **Dust/hr** and average run duration.
 - **Startup Safety & Controls**: Both `Auto-Run` and `Auto-Restart` reset to **OFF** on every launch; dedicated **`⏹ Stop`** buttons sit in the Planner banner, collapsed header, and main Bot panel (and `F10` off stops Auto-Run). Includes **`📊 Last Run`** delta summary, optional **`🔁 Auto-Rotate`** (rotates after 3 zero-progress runs), and optional **`Boost cards for active challenge criteria`**.
 
-### 7. Zero-Dependency Modular Architecture & Web Userscript Parity
-- **`src/` Modules + `build.mjs`**: The bot is organized into 8 focused zero-dependency modules under `src/` (`01-core.js` through `08-bootstrap.js`). `launcher.mjs` assembles them live in memory on launch, and `node build.mjs` regenerates the single-file `bot.js` bundle for drop-in compatibility.
+### 7. Zero-Dependency Modular Architecture, Live Hot-Reload & Web Userscript Parity
+- **`src/` Modules + `build.mjs` + Live Hot-Reload**: Organized into 8 focused zero-dependency modules under `src/` (`01-core.js` through `08-bootstrap.js`). `launcher.mjs` assembles them live in memory on launch, watches `src/` for edits (or press **`R`** in the console) to **hot-reload the bot live inside the running game** with syntax validation, and automatically tears down both overlay panels if the launcher console is closed (instant on `Ctrl+C`, ~7.5s heartbeat timeout on hard close).
 - **Web Userscript Parity (`web-userscript/pokebonk-afk.user.js` v2.8.6)**: Updated with Goal Mode card/shop scoring, Gold Hoarder Meowth Shop skip, Build-Plan-aware Rift Relic priority, and `F2` panel collapse/expand alongside `F8` / `F9`.
 
 ---
@@ -66,7 +72,7 @@ In addition to in-run combat, movement, looting, catching, Rift automation, Casi
 1. **Close PokéBonk** completely if it is already running.
 2. Double-click **`start.bat`** (or run `node launcher.mjs` with Node.js ≥ 22).
 3. On first run, `start.bat` will offer to install Node.js LTS if missing and auto-locate `PokeBonk.exe` (or prompt you to drag it into the console).
-4. Keep the console window open — closing it stops the bot cleanly without modifying any game files.
+4. Keep the console window open — closing it stops the bot and automatically closes the in-game UI without modifying any game files (press **`R`** in the console to hot-reload `src/` live).
 
 ### Hotkeys
 

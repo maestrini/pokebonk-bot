@@ -2,7 +2,8 @@
 // Usage: node launcher.mjs ["path/to/PokeBonk.exe"] (auto-detects if omitted and saves to game-path.txt)
 // Does not modify game files: uses conditional breakpoints that always return false at game function entry points to call bot.js and obtain the run and input objects.
 import { spawn, execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, readdirSync, watch } from 'node:fs';
+import { Script } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, basename } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -269,11 +270,21 @@ async function main() {
     }
   };
   let beatTimer = null;
+  let srcWatcher = null;
+  let reloadTimer = null;
+  let docScriptId = null;
+  let reloading = false;
   let closing = false;
+  const cleanupWatchers = () => {
+    if (beatTimer) { clearInterval(beatTimer); beatTimer = null; }
+    if (reloadTimer) { clearTimeout(reloadTimer); reloadTimer = null; }
+    if (srcWatcher) { try { srcWatcher.close(); } catch {} srcWatcher = null; }
+    try { if (process.stdin.isTTY && process.stdin.isRaw) process.stdin.setRawMode(false); } catch {}
+  };
   const shutdown = async () => {
     if (closing) return;
     closing = true;
-    if (beatTimer) { clearInterval(beatTimer); beatTimer = null; }
+    cleanupWatchers();
     try {
       if (ws.readyState === 1) {
         await Promise.race([
@@ -290,7 +301,7 @@ async function main() {
   }
 
   ws.onclose = () => {
-    if (beatTimer) { clearInterval(beatTimer); beatTimer = null; }
+    cleanupWatchers();
     if (!closing) console.log('Game closed. Launcher exiting.');
     process.exit(0);
   };
@@ -298,16 +309,61 @@ async function main() {
 
   const bootSrc = 'window.__pbLauncherBeat=Date.now();\n' + BOT;
   await send('Page.enable');
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: bootSrc });
+  const reg0 = await send('Page.addScriptToEvaluateOnNewDocument', { source: bootSrc }).catch(() => null);
+  docScriptId = reg0?.identifier || null;
   await send('Runtime.evaluate', { expression: bootSrc });
   beatTimer = setInterval(() => {
     if (ws.readyState === 1) send('Runtime.evaluate', { expression: 'window.__pbLauncherBeat=Date.now()' }).catch(() => {});
   }, 2000);
+
+  // Live Hot-Reload: re-assemble src/ in memory, syntax-check, and re-inject cleanly without restarting PokéBonk
+  const hotReload = async (reason = 'src/') => {
+    if (closing || reloading || ws.readyState !== 1) return;
+    reloading = true;
+    try {
+      const nextBot = assembleBot(here);
+      new Script(nextBot, { filename: 'bot.js' }); // Syntax-check before touching the running game
+      const nextBoot = 'window.__pbLauncherBeat=Date.now();\n' + nextBot;
+      if (docScriptId) {
+        await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: docScriptId }).catch(() => {});
+      }
+      const reg = await send('Page.addScriptToEvaluateOnNewDocument', { source: nextBoot }).catch(() => null);
+      docScriptId = reg?.identifier || null;
+      await send('Runtime.evaluate', { expression: 'window.__pbReload=true;\n' + nextBoot });
+      console.log(`  🔄 Hot-reloaded bot (${nextBot.split(/\r?\n/).length} lines) [${reason}]`);
+    } catch (e) {
+      console.log(`  ✗ Hot-reload skipped (${reason}): ${e.message}`);
+    } finally {
+      reloading = false;
+    }
+  };
+  const srcDir = join(here, 'src');
+  if (existsSync(srcDir)) {
+    try {
+      srcWatcher = watch(srcDir, { persistent: false }, (_ev, fname) => {
+        if (fname && !/\.js$/i.test(String(fname))) return;
+        if (reloadTimer) clearTimeout(reloadTimer);
+        reloadTimer = setTimeout(() => { reloadTimer = null; hotReload(fname ? `src/${fname}` : 'src/'); }, 260);
+      });
+    } catch {}
+  }
+  if (process.stdin.isTTY) {
+    try {
+      process.stdin.setRawMode(true);
+      process.stdin.resume();
+      process.stdin.on('data', (buf) => {
+        const s = buf.toString('utf8');
+        if (s === '\u0003') { shutdown(); return; } // Ctrl+C
+        if (s === 'r' || s === 'R') hotReload('manual R');
+      });
+    } catch {}
+  }
+
   await send('Debugger.enable');
   await sleep(4000);
   const missing = HOOKS.filter((h) => !done.has(h.name)).map((h) => h.name);
   if (missing.length) console.log(`Warning: hook point(s) not found: ${missing.join(', ')} (the game may have updated). Corresponding features will not work.`);
-  console.log('Panel is in the top-right corner of the game. Keep this window open; closing it stops the bot and closes the UI.');
+  console.log('Panel is in the top-right corner of the game. Press R to hot-reload (src/ auto-watches). Closing this window stops the bot and closes the UI.');
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
