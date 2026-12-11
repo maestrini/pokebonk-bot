@@ -1360,6 +1360,24 @@ test('Sanctuary starts Overtime before Portal Camping when enterOvertime and sta
   bot.frame(runSanctPreOT, input);
   assert.equal(bot.state.portalEscape, true, 'low HP during Sanctuary Overtime should trigger portal escape');
   assert.equal(bot.state.target, 'portal', 'should rush into portal to leave Overtime at low HP');
+
+  // 4) noExploreSanctuary=true (default) skips Explore map inside Sanctuary even when exploreMap=true
+  bot.cfg.exploreMap = true;
+  bot.cfg.noExploreSanctuary = true;
+  const runSanctIdle = {
+    state: 'play', stage: 4, sanctuary: true, stageCleared: false, stageTime: 60, time: 1500, gold: 500,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 55, grounded: true, species: 'Charmander', moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.frame(runSanctIdle, input);
+  assert.doesNotMatch(bot.state.target, /^Explore map/i, 'noExploreSanctuary=true must not explore Sanctuary');
+
+  bot.cfg.noExploreSanctuary = false;
+  bot.frame(runSanctIdle, input);
+  assert.match(bot.state.target, /^Explore map/i, 'noExploreSanctuary=false allows exploring Sanctuary');
   bot.stop();
 });
 

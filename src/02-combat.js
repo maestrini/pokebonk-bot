@@ -930,13 +930,14 @@
       }
       return bestS;
     };
-    const nextSector = (cfg.exploreMap || (fp.fuseActive && fp.canFuseNow && !billObj && !fp.billCooling && !fp.billUsedHere)) ? findNextSector() : null;
-    if (cfg.exploreMap && !nextSector && state.exploredAllStage !== run.stage) {
+    const exploreAllowed = !!(cfg.exploreMap && !(cfg.noExploreSanctuary && isSanctuary(run)));
+    const nextSector = (exploreAllowed || (fp.fuseActive && fp.canFuseNow && !billObj && !fp.billCooling && !fp.billUsedHere && !(cfg.noExploreSanctuary && isSanctuary(run)))) ? findNextSector() : null;
+    if (exploreAllowed && !nextSector && state.exploredAllStage !== run.stage) {
       state.exploredAllStage = run.stage;
       log(`Explored whole map (Stage ${run.stage || 1})`);
     }
-    const wantExploreMap = !!(cfg.exploreMap && nextSector && state.exploredAllStage !== run.stage && (run.stageTime || 0) < 560);
-    const wantExploreForBill = !!(cfg.useNpc && fp.canFuseNow && !billObj && !fp.billCooling && !fp.billUsedHere && (run.stageTime || 0) < 580 && (fp.rushBillNow || (fp.curveMode !== 'off' && fp.urgency >= 0.45)));
+    const wantExploreMap = !!(exploreAllowed && nextSector && state.exploredAllStage !== run.stage && (run.stageTime || 0) < 560);
+    const wantExploreForBill = !!(cfg.useNpc && !(cfg.noExploreSanctuary && isSanctuary(run)) && fp.canFuseNow && !billObj && !fp.billCooling && !fp.billUsedHere && (run.stageTime || 0) < 580 && (fp.rushBillNow || (fp.curveMode !== 'off' && fp.urgency >= 0.45)));
     const urgent = !!billObj || (wantExploreForBill && (fp.rushBillNow || fp.urgency >= 0.65)) || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned && !run.stageCleared) || state.portalCamp || state.portalEscape ||
       (cfg.portal && !cfg.stayAtPortal && !wantExploreMap && run.stageCleared && state.clearedAt && performance.now() - state.clearedAt > 15000);
 

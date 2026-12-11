@@ -15,6 +15,7 @@
     autoDodge: true,      // Auto-dash (Shift) to escape when surrounded
     autoJump: true,       // Auto-jump (Space) to avoid getting stuck on ledges/walls
     exploreMap: false,    // Systematically explore all 25 sectors of the map in every zone before leaving
+    noExploreSanctuary: true, // Skip map exploration while inside Sanctuary (Stage 4)
     secondaryGoal: true,  // Secondary priority goal: loot/open safe items during fleeing, portal camping, Ult retreat, & on the way to main goals
     dodgeHazards: true,   // Dodge enemy projectiles & boss AoE telegraph circles
     safeDash: true,       // Verify clear dash vector (away from boss/walls) & adapt combat/boss kiting distance
