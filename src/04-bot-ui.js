@@ -151,7 +151,7 @@
         #pb-bot .bguide .bg-warn{margin-top:4px;padding:3px 6px;border-radius:4px;background:rgba(220,76,76,.18);border:1px solid rgba(224,96,96,.42);color:#ffc4c4;font-size:10px;font-weight:600}
         #pb-bot.min .body{display:none}
       </style>
-      <div class="hd"><b>PokéBonk Bot</b><button type="button" id="pb-live-tog" class="live-btn" title="Show / Hide Live Run Details">📊</button><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
+      <div class="hd"><b>PokéBonk Bot</b><button type="button" id="pb-live-tog" class="live-btn" title="Show / Hide Live Run Details (F3)">📊</button><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
       <div class="st off" id="pb-st">Waiting for run to start...</div>
       <button type="button" class="ap-stop" id="pb-stop-ap">⏹ Stop Auto-Run</button>
       <div class="live-wrap" id="pb-live-wrap">
@@ -397,7 +397,7 @@
             <input type="file" id="pb-import-file" accept=".json,application/json" style="display:none">
           </div>
         </div></div>
-        <div class="sec" style="color:#8f96b0;font-size:11px">F1 Planner · F2 Bot · WASD/Arrows override anytime · Auto-pauses in Ranked/Co-op/Duel</div>
+        <div class="sec" style="color:#8f96b0;font-size:11px">F1 Planner · F2 Bot · F3 Live · WASD/Arrows override anytime · Auto-pauses in Ranked/Co-op/Duel</div>
       </div>`;
     document.documentElement.appendChild(el);
     const $ = (id) => el.querySelector('#' + id);
@@ -843,7 +843,7 @@
       const liveBtn = $('pb-live-tog');
       if (liveBtn) {
         liveBtn.classList.toggle('on', liveOn);
-        liveBtn.title = liveOn ? 'Hide Live Run Details' : 'Show Live Run Details';
+        liveBtn.title = liveOn ? 'Hide Live Run Details (F3)' : 'Show Live Run Details (F3)';
       }
     }
     state.syncBotUI = sync;
@@ -980,6 +980,11 @@
         if (leagueApi?.toggleOpen) leagueApi.toggleOpen();
         else { cfg.leagueOpen = !cfg.leagueOpen; save(); }
         e.preventDefault();
+        return;
+      }
+      if (e.code === 'F3') {
+        cfg.liveDetailsOpen = !(cfg.liveDetailsOpen !== false);
+        save(); sync(); e.preventDefault();
         return;
       }
       const map = { F2: 'collapsed', F6: 'autoJump', F7: 'collapsed', F8: 'autoMove', F9: 'autoPick', F10: 'autoRestart' };
