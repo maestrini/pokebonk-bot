@@ -248,6 +248,9 @@
           <label class="row">Dojo / Porygon / Nest <select id="pb-dojo">
             <option value="smart">Smart (HP-aware)</option><option value="safe">Safe (avoid risk)</option>
             <option value="risky">Risky (max reward)</option></select></label>
+          <label class="row">Hypno (forget) <select id="pb-hypno">
+            <option value="smart">Smart (Plan &amp; Softlock)</option><option value="skip">Skip (never visit)</option>
+            <option value="manual">Manual (let me pick)</option></select></label>
           <label class="row">Rift affix <select id="pb-raffix">
             <option value="smart">Goal &amp; Safe</option><option value="stars">Highest Stars</option>
             <option value="safe">Safest</option></select></label>
@@ -394,7 +397,7 @@
       chips[def.key] = c;
       $('pb-prio').appendChild(c);
     }
-    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), adjSel = $('pb-adj'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), mstageSel = $('pb-mstage'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo'), raffixSel = $('pb-raffix'), furgSel = $('pb-furg'), brushSel = $('pb-brush'), rdiffSel = $('pb-rdiff'), rmapSel = $('pb-rmap'), rpickSel = $('pb-rpick');
+    const pref = $('pb-pref'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), adjSel = $('pb-adj'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), mstageSel = $('pb-mstage'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo'), hypnoSel = $('pb-hypno'), raffixSel = $('pb-raffix'), furgSel = $('pb-furg'), brushSel = $('pb-brush'), rdiffSel = $('pb-rdiff'), rmapSel = $('pb-rmap'), rpickSel = $('pb-rpick');
     jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
     seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); if (state.outcomeDiag) { state.outcomeDiag.count = 0; state.outcomeDiag.causes = []; } save(); sync(); }; // Update boss seal count
     adjSel.onchange = () => { cfg.autoAdjustStreak = Math.max(0, Math.min(10, Math.floor(+adjSel.value || 0))); save(); sync(); }; // Update auto-adjust N-streak threshold
@@ -405,6 +408,7 @@
     dittoSel.onchange = () => { cfg.dittoMode = dittoSel.value; save(); sync(); }; // Update Ditto copy ranking mode
     fossilSel.onchange = () => { cfg.fossilMode = fossilSel.value; save(); sync(); }; // Update Fossil choice mode
     dojoSel.onchange = () => { cfg.dojoMode = dojoSel.value; save(); sync(); };    // Update Dojo / Porygon / Nest choice mode
+    hypnoSel.onchange = () => { cfg.hypnoMode = hypnoSel.value; save(); sync(); }; // Update Hypno forget-move mode
     raffixSel.onchange = () => { cfg.riftAffixMode = raffixSel.value; save(); sync(); }; // Update Rift Card affix selection mode
     furgSel.onchange = () => {
       cfg.fuseUrgency = furgSel.value;
@@ -684,7 +688,7 @@
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
-      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); adjSel.value = String(cfg.autoAdjustStreak ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; mstageSel.value = String(cfg.megaMinStage ?? 1); dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; raffixSel.value = cfg.riftAffixMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
+      pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); adjSel.value = String(cfg.autoAdjustStreak ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; mstageSel.value = String(cfg.megaMinStage ?? 1); dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; hypnoSel.value = cfg.hypnoMode || 'smart'; raffixSel.value = cfg.riftAffixMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       if (nTogSw) nTogSw.classList.toggle('y', !!cfg.notifEnabled);
       if (nStoreSw) nStoreSw.classList.toggle('y', cfg.storeDecisions !== false);

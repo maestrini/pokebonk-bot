@@ -212,6 +212,66 @@
     rt.tier = sc <= -25 ? 'struggling' : sc >= 25 ? 'snowballing' : 'steady';
     return rt;
   }
+  // Smart Hypno evaluation: decide whether forgetting an off-plan/softlocked move is genuinely worthwhile (otherwise skip Hypno completely!)
+  function getHypnoCandidates(run) {
+    const mode = cfg.hypnoMode || 'smart';
+    if (!cfg.useNpc || mode === 'skip') return { visit: false, weight: 0, reason: '', removable: [] };
+    if (mode === 'manual') return { visit: true, weight: 6, reason: 'manual', removable: [] };
+    if (cfg.goalMode === 'gold') return { visit: false, weight: 0, reason: '', removable: [] };
+    const pl = run?.player;
+    const moves = Array.isArray(pl?.moves) ? pl.moves : [];
+    const fp = getFusionPlan(run);
+    if (fp.moves.length < 2) return { visit: false, weight: 0, reason: '', removable: [] }; // Never forget your last/only move!
+    const normK = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const planSnap = run?.planSnap || null;
+    const protectedKeys = new Set();
+    const addProt = (arr) => { if (Array.isArray(arr)) arr.forEach((x) => { const k = normK(x?.id ?? x?.name ?? x); if (k) protectedKeys.add(k); }); };
+    addProt(planSnap?.moves);
+    addProt(planSnap?.ingredients);
+    addProt(planSnap?.fusionMoves);
+    addProt(planSnap?.recipeMoves);
+    addProt(run?.favs);
+    if (cfg.usePlan && state.activeBuildMoveNames?.size) state.activeBuildMoveNames.forEach((k) => protectedKeys.add(k));
+    if (cfg.usePlan && state.activeBuildFusionMoveNames?.size) state.activeBuildFusionMoveNames.forEach((k) => protectedKeys.add(k));
+    const isProtected = (mv) => {
+      if (!mv || !mv.def) return true;
+      if (mv.def.fusion || mv.link || mv.parents?.length || mv.def.arch === 'fusion') return true; // Never forget a fused move!
+      const k1 = normK(mv.def.id), k2 = normK(mv.def.name);
+      if ((k1 && protectedKeys.has(k1)) || (k2 && protectedKeys.has(k2))) return true;
+      for (const pk of protectedKeys) {
+        if (pk.length >= 4 && ((k1 && (k1 === pk || k1.includes(pk) || pk.includes(k1))) || (k2 && (k2 === pk || k2.includes(pk) || pk.includes(k2))))) return true;
+      }
+      return false;
+    };
+    const removable = [];
+    for (let i = 0; i < moves.length; i++) {
+      const mv = moves[i];
+      if (!mv || !mv.def || isProtected(mv)) continue;
+      removable.push({ slot: i, id: normK(mv.def.id), key: normK(mv.def.name || mv.def.id), name: mv.def.name || mv.def.id || '', level: mv.level || 1 });
+    }
+    removable.sort((a, b) => a.level - b.level); // Prefer forgetting the lowest-level off-plan move first!
+    if (!removable.length) return { visit: false, weight: 0, reason: '', removable: [] };
+
+    // Trigger 1: Bill MissingNo. softlock -> forget weakest non-planned move to open a slot for a real fusible move!
+    const isMissingNoLock = state.billSkipReason === 'missingno' && state.billSkipStage === run.stage && fp.maxAttacks;
+    if (isMissingNoLock) {
+      return { visit: true, weight: 14, reason: 'missingno_softlock', removable };
+    }
+    // Trigger 2: Matched Build Plan still missing planned moves & move slots are full/nearly full
+    if (cfg.usePlan && state.activeBuildObj && state.activeBuildMoveNames?.size && fp.moves.length >= Math.max(2, fp.slots - 1)) {
+      const eqKeys = new Set(fp.moves.map((m) => m.key));
+      let missingPlanMoves = 0;
+      for (const pk of state.activeBuildMoveNames) {
+        if (![...eqKeys].some((ek) => ek === pk || (pk.length >= 4 && (ek.includes(pk) || pk.includes(ek))))) missingPlanMoves++;
+      }
+      if (missingPlanMoves > 0) {
+        return { visit: true, weight: fp.maxAttacks ? 13 : 9, reason: 'plan_slot', removable };
+      }
+    }
+    return { visit: false, weight: 0, reason: '', removable: [] };
+  }
+  state.getHypnoCandidates = getHypnoCandidates;
+
   function objectWeight(run, o) {                // Weight for map interactables (0 = ignore)
     if (!o || (o.used && o.kind !== 'portal')) return 0;      // Skip already-used objects (except portals)
     const seen = state.visited.get(o);                        // Cooldown for interacted objects: NPCs once per stage; Bill dynamic retry cd; portals 1.5s (0.5s when escaping); others 4s
@@ -292,7 +352,12 @@
       case 'porygon': case 'nest': return cfg.useNpc ? 14 : 0;                  // Porygon, Nest: pick best option
       case 'slots': return cfg.useNpc && cfg.slotsMode !== 'off' && cfg.goalMode !== 'gold' && !(goldFloor > 0 && gold <= goldFloor) ? 6 : 0;
       case 'fossil': return cfg.useNpc && !struggling && hp > 0.6 ? 15 : 0;     // Fossil: skipped when struggling
-      case 'hypno': return cfg.useNpc ? 6 : 0;                                  // Hypno: open and click "Done" without forgetting moves
+      case 'hypno': {                                                           // Hypno (forget move): only visit when Smart trigger fires (or Manual) & gold is safe
+        const hc = getHypnoCandidates(run);
+        if (!hc.visit) return 0;
+        if (hc.reason !== 'manual' && gold < Math.max(40, goldFloor + 40)) return 0;
+        return hc.weight;
+      }
       default: return 0;                         // Ignore tower/expedition-only objects
     }
   }

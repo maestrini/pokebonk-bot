@@ -880,11 +880,75 @@
     }
     const ours = state.modalOurs;
     const age = now - state.modalSeen;
-    // Meowth Shop multi-buy: skip spending in Gold Hoarder mode; otherwise buy best affordable planned/synergy/non-curse items up to cap
-    if (isShop) {
-      if (!ours) return;                         // Never touch user-opened shops
-      if (ses?.kind === 'hypno') {               // Hypno uses .price too -> never buy/forget moves
-        if (age > 2500) state.modalStep = 1;
+    // Meowth Shop & Hypno (Forget Move) handling
+    const modalHeadShop = (m.querySelector('h1, h2, .title')?.textContent || m.textContent || '').slice(0, 220);
+    const isHypnoModal = ses?.kind === 'hypno' || /hypno|forget\s*(?:a\s*)?move|olvidar|遗忘|忘却|引梦/i.test(modalHeadShop);
+    if (isShop || isHypnoModal) {
+      if (!ours) return;                         // Never touch user-opened shops/Hypno
+      if (isHypnoModal) {
+        const hMode = cfg.hypnoMode || 'smart';
+        if (hMode === 'manual') {
+          state.modalOurs = false;               // Leave open for user to choose
+          log('Hypno: manual mode (waiting for your pick)');
+          return;
+        }
+        if (hMode === 'skip' || ses?.acted) {
+          if (age > 900) { state.modalStep = 1; state.modalSeen = now - 4000; }
+          return;
+        }
+        if (age > 1200) {
+          const hc = state.getHypnoCandidates?.(run) || { visit: false, removable: [], reason: '' };
+          const goldFloorH = state.activeGoldTarget > 0 ? state.activeGoldTarget : 0;
+          const curGoldH = Math.floor(state.run?.gold || 0);
+          const parseHPrice = (c) => {
+            const pm = /(\d[\d,]*)/.exec((c.querySelector('.price')?.textContent || ''));
+            return pm ? +pm[1].replace(/,/g, '') : 0;
+          };
+          const hCards = [...m.querySelectorAll('.price.ok')]
+            .map((p) => p.closest('button.card, .card'))
+            .filter((c) => c && visible(c) && !isCardMaxed(c) && !(goldFloorH > 0 && curGoldH - parseHPrice(c) < goldFloorH));
+          const normH = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          let pickH = null, pickWhy = '';
+          if (hc.visit && hc.removable.length && hCards.length) {
+            // Strictly match ONLY safe removable off-plan non-fused non-favorite moves (sorted lowest level first)
+            for (const rem of hc.removable) {
+              const hit = hCards.find((c) => {
+                if (c.classList.contains('bp-on') || c.querySelector('.bp-badge, .fh-line.planned') || matchesScannedBuildPlan(c)) return false;
+                const rawNm = (c.querySelector('.bd h3, h3, .name, .title')?.textContent || (c.textContent || '').split(/\n/)[0] || '').trim();
+                const ck = normH(rawNm);
+                if (!ck || ck.length < 3) return false;
+                return ck === rem.key || ck === rem.id || (rem.key.length >= 4 && (ck.includes(rem.key) || rem.key.includes(ck)));
+              });
+              if (hit) {
+                pickH = hit;
+                pickWhy = hc.reason === 'missingno_softlock' ? `Breaking MissingNo. softlock (Lv ${rem.level})` : `Freeing Build Plan slot (Lv ${rem.level})`;
+                break;
+              }
+            }
+          }
+          // Secondary safe option: forget an unwanted Curse vitamin if Hypno offers one and curses are disallowed
+          if (!pickH && !curseAllowed() && hCards.length) {
+            const curseHit = hCards.find((c) => {
+              if (c.classList.contains('bp-on') || c.querySelector('.bp-badge, .fh-line.planned') || matchesScannedBuildPlan(c)) return false;
+              return /difficulty|curse|elite\s*spawn|enemy\s*amount|dificultad|maldición|难度|诅咒/i.test(c.textContent || '');
+            });
+            if (curseHit) { pickH = curseHit; pickWhy = 'Removing unwanted curse'; }
+          }
+          if (ses) ses.acted = true;
+          if (pickH) {
+            const nm = (pickH.querySelector('.bd h3, h3, .name, .title')?.textContent || '').trim().slice(0, 26);
+            state.notifyDecision?.({ cat: 'Hypno', title: `Forgot ${nm || 'Move'}`, sub: pickWhy, el: pickH, fallback: '🌀', accent: '#f0883e' });
+            pickH.click();
+            if (hc.reason === 'missingno_softlock') { state.billSkipReason = null; state.billSkipSig = null; }
+            log(`Hypno: forgot ${nm || 'off-plan move'} (${pickWhy})`);
+            state.modalSeen = now - 3500;        // Close cleanly after forgetting
+          } else {
+            state.modalStep = 1;
+            state.modalSeen = now - 4000;
+            log('Hypno: no safe removable move affordable, leaving');
+          }
+        }
+        return;
       } else if (!ses?.acted) {
         if (cfg.goalMode === 'gold') {
           if (age > 900) {

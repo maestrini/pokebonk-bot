@@ -919,4 +919,73 @@ test('Menu Watchdog recovers stalled menu states, full run log stays complete, a
   bot.stop();
 });
 
+test('Smart Hypno skips useless detours, frees Build Plan slots, breaks MissingNo. softlocks, and protects planned/fused/fav moves', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  // 1) Normal run with no Build Plan conflict or MissingNo. softlock -> skip Hypno (weight = 0, no wasted trip!)
+  bot.cfg.hypnoMode = 'smart';
+  const runIdle = {
+    state: 'play', stage: 1, stageCleared: false, stageTime: 80, time: 80, gold: 200,
+    terrain: { walkLim: 90 },
+    player: {
+      pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 10, grounded: true, species: 'Charmander', moveSlots: 4,
+      moves: [
+        { def: { id: 'ember', name: 'Ember' }, level: 5 },
+        { def: { id: 'firespin', name: 'Fire Spin' }, level: 4 },
+      ],
+    },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: { list: [{ kind: 'hypno', x: 8, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  assert.equal(bot.state.getHypnoCandidates(runIdle).visit, false, 'should not visit Hypno when nothing needs forgetting');
+  bot.frame(runIdle, input);
+  assert.notEqual(bot.state.target, 'hypno', 'bot must not walk to Hypno when idle');
+
+  // 2) Matched Build Plan missing 'magmastorm' & 4/4 slots full -> visits Hypno & targets ONLY lowest-level off-plan move ('splash'), protecting planned, fused & fav moves!
+  const runPlan = {
+    ...runIdle,
+    favs: ['flamethrower'],
+    player: {
+      ...runIdle.player,
+      moves: [
+        { def: { id: 'fireblast', name: 'Fire Blast' }, level: 6 },                    // Planned (protected)
+        { def: { id: 'flamethrower', name: 'Flamethrower' }, level: 5 },               // Favorite (protected)
+        { def: { id: 'inferno', name: 'Inferno', fusion: true }, level: 4 },           // Fused (protected)
+        { def: { id: 'splash', name: 'Splash' }, level: 2 },                           // Off-plan filler (removable!)
+      ],
+    },
+  };
+  bot.frame(runPlan, input); // Initialize runPlan context first
+  bot.cfg.usePlan = true;
+  bot.state.activeBuildObj = { name: 'Main' };
+  bot.state.activeBuildMoveNames = new Set(['fireblast', 'magmastorm']);
+  const hcPlan = bot.state.getHypnoCandidates(runPlan);
+  assert.equal(hcPlan.visit, true, 'should visit Hypno to free Build Plan slot');
+  assert.equal(hcPlan.reason, 'plan_slot');
+  assert.equal(hcPlan.removable.length, 1, 'only 1 non-planned, non-fused, non-favorite move may be forgotten');
+  assert.equal(hcPlan.removable[0].id, 'splash', 'must select lowest-level off-plan move (splash)');
+  bot.frame(runPlan, input);
+  assert.equal(bot.state.target, 'hypno', 'bot should navigate to Hypno when plan_slot triggers');
+
+  // 3) Bill MissingNo. softlock -> visits Hypno with high priority to break softlock cleanly
+  bot.state.activeBuildObj = null;
+  bot.state.activeBuildMoveNames = new Set();
+  bot.state.billSkipReason = 'missingno';
+  bot.state.billSkipStage = 1;
+  const hcLock = bot.state.getHypnoCandidates(runPlan);
+  assert.equal(hcLock.visit, true);
+  assert.equal(hcLock.reason, 'missingno_softlock');
+  assert.equal(hcLock.weight, 14);
+
+  // 4) hypnoMode = 'skip' always skips Hypno
+  bot.cfg.hypnoMode = 'skip';
+  assert.equal(bot.state.getHypnoCandidates(runPlan).visit, false, 'skip mode must never visit Hypno');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

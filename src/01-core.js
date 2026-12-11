@@ -87,6 +87,7 @@
     dittoMode: 'smart',   // Ditto copy priority: smart | plan | rarity | damage | econ | survival | manual
     fossilMode: 'smart',  // Fossil (Aerodactyl) choice: smart | option1 | option2 | skip
     dojoMode: 'smart',    // Dojo / Porygon / Nest choice: smart | safe | risky
+    hypnoMode: 'smart',   // Hypno (forget move): smart (Plan & MissingNo. softlock) | skip (never visit) | manual (open & wait)
     riftAffixMode: 'smart', // Rift Card affix choice: smart (Goal & Safe) | stars (Highest Stars) | safe (Safest)
     replaceShinyAlly: true, // Still throw Friend Ball at Shiny Alphas when team is full & replace weakest non-shiny ally
     radarOpen: true,      // Collapsible Live Mini-Radar inside Live Run Details
