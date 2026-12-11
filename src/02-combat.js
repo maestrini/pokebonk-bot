@@ -1364,19 +1364,25 @@
       const ox = p.x - o.x, oz = p.z - o.z, od = Math.hypot(ox, oz) || 1, rr = (o.r || 4.5) + 1.5;
       if (od < rr) { gx += ox / od * 2; gz += oz / od * 2; }
     }
-    // Keep away from map edges
+    // Keep away from map edges during combat kiting / wandering — NEVER fight an explicit goal (Portal, Altar, Chest, NPC, Catch, Pickup) located near that wall!
     const lim = run.terrain?.walkLim;
+    const isExplicitPointGoal = !!(best && (!best.keep || best.noOrbit || capturing) && !/^Fight |^Clear mob/i.test(best.label || ''));
+    const goalDNow = best ? Math.hypot(best.x - p.x, best.z - p.z) : Infinity;
+    const edge = lim ? (bossIdx >= 0 ? 0.7 : 0.85) * lim : Infinity;
+    const goalNearWallX = !!(lim && isExplicitPointGoal && goalDNow < 28 && Math.sign(best.x) === Math.sign(p.x) && Math.abs(best.x) > edge * 0.9);
+    const goalNearWallZ = !!(lim && isExplicitPointGoal && goalDNow < 28 && Math.sign(best.z) === Math.sign(p.z) && Math.abs(best.z) > edge * 0.9);
     if (lim) {
-      const edge = (bossIdx >= 0 ? 0.7 : 0.85) * lim; // Stay farther from edges during boss fights to avoid getting cornered
-      if (Math.abs(p.x) > edge) gx -= Math.sign(p.x) * (Math.abs(p.x) - edge) / (lim - edge) * 2;
-      if (Math.abs(p.z) > edge) gz -= Math.sign(p.z) * (Math.abs(p.z) - edge) / (lim - edge) * 2;
+      if (Math.abs(p.x) > edge && !goalNearWallX) gx -= Math.sign(p.x) * (Math.abs(p.x) - edge) / (lim - edge) * 2;
+      if (Math.abs(p.z) > edge && !goalNearWallZ) gz -= Math.sign(p.z) * (Math.abs(p.z) - edge) / (lim - edge) * 2;
     }
     // Dodging: always blend enemy repulsion with target attraction; stronger when low HP
     const k = lowHp ? 3 : capturing ? 0.4 : bossIdx >= 0 ? 1.8 : hurt ? 1.8 : best ? 1.2 : 1.6;
     let dx = gx + rx * k, dz = gz + rz * k;      // Final vector = attraction + repulsion
-    if (lim) {                                   // Hugging boundary: remove outward component (slide along wall) and nudge inward
-      if (Math.abs(p.x) > 0.93 * lim && Math.sign(dx) === Math.sign(p.x)) dx = -Math.sign(p.x) * 0.3;
-      if (Math.abs(p.z) > 0.93 * lim && Math.sign(dz) === Math.sign(p.z)) dz = -Math.sign(p.z) * 0.3;
+    if (lim) {                                   // Hugging boundary: remove outward component unless reaching an explicit goal inside walkLim
+      const clampX = goalNearWallX ? 0.985 * lim : 0.93 * lim;
+      const clampZ = goalNearWallZ ? 0.985 * lim : 0.93 * lim;
+      if (Math.abs(p.x) > clampX && Math.sign(dx) === Math.sign(p.x)) dx = -Math.sign(p.x) * 0.3;
+      if (Math.abs(p.z) > clampZ && Math.sign(dz) === Math.sign(p.z)) dz = -Math.sign(p.z) * 0.3;
     }
     const len = Math.hypot(dx, dz);
     if (!(len > 1e-3)) return null;              // Near-zero (or NaN): stand still
@@ -1700,7 +1706,8 @@
         state.stuckX = pos.x; state.stuckZ = pos.z; state.stuckAt = now;
         const limE = run.terrain?.walkLim || 1e9;
         const atEdge = Math.abs(pos.x) > 0.88 * limE || Math.abs(pos.z) > 0.88 * limE;   // At map edge
-        if (atEdge && state.stuckFor >= 1 && dir) {  // Stuck at map edge for 1s: break out inward
+        const atExplicitEdgeTarget = !!(state.curTarget && !/^Fight |^Clear mob/i.test(state.curTarget.label || '') && Math.hypot(state.curTarget.x - pos.x, state.curTarget.z - pos.z) < 4.5);
+        if (atEdge && !atExplicitEdgeTarget && state.stuckFor >= 1 && dir) { // Stuck at map edge for 1s (and not standing at an explicit goal): break out inward
           const b = breakoutDir(run);
           state.sidestep = { x: b[0], z: b[1], until: now + 2500 };
           state.stuckFor = 0; log('Trapped at edge, breaking out');

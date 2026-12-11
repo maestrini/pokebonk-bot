@@ -1069,4 +1069,39 @@ test('Smart Ditto holds early when inventory is weak, triggers for Build Plan / 
   bot.stop();
 });
 
+test('Wall kiting / edge avoidance never blocks explicit goals located near the map boundary', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  // Great Ball sitting at x=87 inside walkLim=90 (0.967 * lim), player at x=84.5 (0.939 * lim):
+  // Old 0.85 edge push + 0.93 clamp reversed stickX negative and blocked reaching the Great Ball!
+  const runEdgeGoal = {
+    state: 'play', stage: 1, stageCleared: false, stageTime: 60, time: 60, gold: 0, camYaw: 0,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 84.5, z: 0 }, hp: 100, maxHp: 100, level: 8, grounded: true, species: 'Charmander', moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: { list: [{ kind: 'freechest', x: 87, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.frame(runEdgeGoal, input);
+  assert.equal(bot.state.target, 'freechest');
+  assert.ok(input.stickX > 0.7, `should steer directly toward edge Great Ball (+X), got stickX=${input.stickX}`);
+
+  // Portal sitting at x=86 near map wall -> must walk straight into +X portal!
+  input.stickX = 0; input.stickY = 0;
+  bot.cfg.stayAtPortal = false;
+  const runEdgePortal = {
+    ...runEdgeGoal,
+    stageCleared: true, stageTime: 480, time: 480,
+    interactables: { list: [{ kind: 'portal', x: 86, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+  };
+  bot.frame(runEdgePortal, input);
+  assert.equal(bot.state.target, 'portal');
+  assert.ok(input.stickX > 0.7, `should steer directly into edge Portal (+X), got stickX=${input.stickX}`);
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
