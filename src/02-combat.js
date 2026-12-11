@@ -505,9 +505,20 @@
     }
     // 2026-12-04: Don't chase catches while boss is active — capturing previously overrode the forced "Fight Boss" target.
     //   Boss dust/run is 2.5-4x higher than catching, so prioritize boss. Rift alphas are fought naturally in the field.
-    const bossInField = run.boss?.alive && run.boss.bossIndex >= 0;
-    const capturing = cfg.getMons && !bossInField && (capIdx >= 0 || capFight >= 0 || !!amigoPos || alphaIdx >= 0) && (run.stageTime || 0) < 565;
-    const bossIdx = run.boss?.alive ? run.boss.bossIndex : -1;
+    let bossIdx = (run.boss?.alive && run.boss.bossIndex >= 0 && en.alive[run.boss.bossIndex]) ? run.boss.bossIndex : -1;
+    if (bossIdx < 0) {
+      // Fallback: detect any alive Boss-flagged enemy (flag bit 4 — e.g. Sanctuary Legendary or Overtime bosses)
+      let bd0 = Infinity;
+      for (let i = 0; i < en.n; i++) {
+        if (!en.alive[i] || en.dying?.[i] > 0 || en.charm?.[i] > 0 || !((en.flags?.[i] || 0) & 4)) continue;
+        const d = Math.hypot(en.x[i] - p.x, en.z[i] - p.z);
+        if (d < bd0) { bd0 = d; bossIdx = i; }
+      }
+    }
+    const bossInField = bossIdx >= 0;
+    const capturing = cfg.getMons && !bossInField && (capIdx >= 0 || capFight >= 0 || !!amigoPos || alphaIdx >= 0) && (isInOvertime(run) || isEndless(run) || (run.stageTime || 0) < 565);
+    info.bossIdx = bossIdx;
+    info.bossAlive = bossInField;
     if (bossIdx >= 0 && en.alive[bossIdx]) {
       state.bossDeathPos = { x: en.x[bossIdx], z: en.z[bossIdx], stage: run.stage };
     }                      // Active boss on field
@@ -543,7 +554,7 @@
         rx += dx * w; rz += dz * w; danger += w;
       }
     }
-    info.danger = danger; info.close = close;
+    info.danger = danger; info.close = close; info.nearD = nearD;
     const hp = run.player.hp / run.player.maxHp;
     const nowDmg = performance.now();
     if (state.dmgTrackStage !== run.stage || !state.lastDmgAt) {
@@ -945,13 +956,13 @@
     }
     const wantExploreMap = !!(exploreAllowed && nextSector && state.exploredAllStage !== run.stage && (run.stageTime || 0) < 560);
     const wantExploreForBill = !!(cfg.useNpc && !(cfg.noExploreSanctuary && isSanctuary(run)) && fp.canFuseNow && !billObj && !fp.billCooling && !fp.billUsedHere && (run.stageTime || 0) < 580 && (fp.rushBillNow || (fp.curveMode !== 'off' && fp.urgency >= 0.45)));
-    const urgent = !!billObj || (wantExploreForBill && (fp.rushBillNow || fp.urgency >= 0.65)) || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned && !run.stageCleared) || state.portalCamp || state.portalEscape ||
+    const urgent = !!billObj || (wantExploreForBill && (fp.rushBillNow || fp.urgency >= 0.65)) || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned && !run.stageCleared && !isInOvertime(run)) || state.portalCamp || state.portalEscape ||
       (cfg.portal && !cfg.stayAtPortal && !wantExploreMap && run.stageCleared && state.clearedAt && performance.now() - state.clearedAt > 15000);
 
     // ---- Priority 3: Ultimate dive: when Ult is ready and HP is healthy -> dive into densest cluster (fired in frame()), then retreat ----
     const u0 = run.ult, nowD = performance.now();
-    if (!capturing && !urgent && bossIdx < 0 && cfg.autoUlt && cfg.ultDive && u0?.ready && u0.active <= 0 && hp >= 0.5 && nowD > (state.diveBanUntil || 0) &&
-        !(info.bossD != null && info.bossD < 16) && (run.stageTime || 0) < 570) {
+    if (!capturing && !urgent && bossIdx < 0 && !isSanctuary(run) && cfg.autoUlt && cfg.ultDive && u0?.ready && u0.active <= 0 && hp >= 0.5 && nowD > (state.diveBanUntil || 0) &&
+        !(info.bossD != null && info.bossD < 16) && (isEndless(run) || isInOvertime(run) || (run.stageTime || 0) < 570)) {
       let bx = 0, bz = 0, bc = 0;                // Find enemy within 30m that has the most neighbors within 8m
       for (let a = 0; a < foes.length; a += 2) {
         if (Math.hypot(foes[a] - p.x, foes[a + 1] - p.z) > 30) continue;
@@ -1677,8 +1688,8 @@
 
       // --- Boss Burst Alignment: ONLY active while planning to summon the Boss until the Boss is dead ---
       const u = run.ult, hpR = run.player.hp / run.player.maxHp;
-      const formBossIdx = run.boss?.alive ? run.boss.bossIndex : -1;
-      const formBossAlive = formBossIdx >= 0 && run.enemies?.alive?.[formBossIdx];
+      const formBossIdx = info.bossAlive ? info.bossIdx : (run.boss?.alive ? run.boss.bossIndex : -1);
+      const formBossAlive = !!(info.bossAlive || (formBossIdx >= 0 && run.enemies?.alive?.[formBossIdx]));
       const burstAlign = cfg.bossBurstAlign !== false;
       const hasUnusedBossShrine = !!(run.interactables?.list || []).some((o) => o && !o.used && (o.kind === 'boss' || o.kind === 'shrine'));
       const bossSummonPlanned = !!(burstAlign && cfg.bossAt3 && !isEndless(run) && !run.tower && !run.expedition && !isFinal(run) &&
@@ -1687,29 +1698,36 @@
       state.bossBurstHeld = !!(bossSummonPlanned && ((u?.ready && hpR >= 0.35) || (run.forms?.charges > 0 && hpR >= 0.45)));
 
       // --- Auto Ultimate (R): normal general usage outside Boss summon/fight; Boss Burst Alignment applies strictly from Boss summon plan until Boss death ---
-      const bossUltMaxD = burstAlign ? Math.min(15, Math.max(12, (info.bossKeep || 11) + 1.5)) : 15;
+      // In Sanctuary (Legendary fight & Overtime), treat the entire arena like a boss fight: spam Ult & Mega on cooldown whenever any enemy is within 26m!
+      const inSanct = isSanctuary(run);
+      const sanctHasFoe = !!(inSanct && (formBossAlive || info.near10 >= 1 || (info.nearD != null && info.nearD < 26)));
+      const bossUltMaxD = inSanct
+        ? Math.max(16, (info.bossKeep || 11) + 5)
+        : (burstAlign ? Math.min(15, Math.max(12.5, (info.bossKeep || 11) + 2)) : 15);
       const bossInUltRange = formBossAlive && info.bossD != null && info.bossD <= bossUltMaxD;
       const generalUltTrig = info.near10 >= cfg.ultMin || info.bossNear || (hpR < 0.3 && info.near10 >= 5) ||
         (info.diving && info.near10 >= 5 && (info.diveD < 4 || now - state.diveSince > 3500));
-      const ultReadyTrig = formBossAlive
-        ? (bossInUltRange || (hpR < 0.3 && info.near10 >= 5))
-        : bossSummonPlanned
-          ? (hpR < 0.35 && generalUltTrig)
-          : generalUltTrig;
+      const ultReadyTrig = sanctHasFoe
+        ? true
+        : formBossAlive
+          ? (bossInUltRange || info.near10 >= cfg.ultMin || (hpR < 0.3 && info.near10 >= 5))
+          : bossSummonPlanned
+            ? (hpR < 0.35 && generalUltTrig)
+            : generalUltTrig;
       if (cfg.autoUlt && u && u.ready && u.active <= 0 && now - state.lastUlt > 1000 && ultReadyTrig) {
         state.lastUlt = now;
         let fired = false;
         if (typeof u.fire === 'function') { try { u.fire(); fired = true; } catch {} }
         if (!fired) tapKey(input, 'r', 'KeyR', 82);
-        log(`Cast Ultimate (${info.near10} nearby${formBossAlive ? `, boss ${Math.round(info.bossD || 0)}m` : info.bossNear ? ', boss nearby' : ''})`);
-        if (cfg.ultDive && !info.bossNear && !formBossAlive) { // After casting Ult: retreat away from cluster for 3s
+        log(`Cast Ultimate (${info.near10} nearby${formBossAlive ? `, boss ${Math.round(info.bossD || 0)}m` : inSanct ? ', sanctuary' : info.bossNear ? ', boss nearby' : ''})`);
+        if (cfg.ultDive && info.diving && !info.bossNear && !formBossAlive) { // Only retreat after an actual Ult dive (never interrupt normal/Sanctuary camping!)
           const pp = run.player.pos, nb = info.diveFrom || [pp.x - (dir?.[0] || 0), pp.z - (dir?.[1] || 0)];
           state.escapeFrom = { x: nb[0], z: nb[1], until: now + 3000, label: 'Retreating after Ult' };
         }
         state.diveSince = 0;
       }
 
-      // --- Mega Evolution / Forma Máxima (F): transform based on cfg.formMode & cfg.megaMinStage (aligned with Boss burst!) ---
+      // --- Mega Evolution / Forma Máxima (F): transform based on cfg.formMode & cfg.megaMinStage (aligned with Boss burst; spams on cooldown in Sanctuary!) ---
       const fm = run.forms;
       const fmReady = !!fm && (typeof fm.ready === 'boolean' ? fm.ready : (fm.charges > 0 && !fm.on && !fm.active && !run.player?.dead && !fm.locked));
       const inRiftField = !!(run.rifts?.inField || run.rifts?.active);
@@ -1720,7 +1738,8 @@
       const curBossStage = (run.sanctuary || isEndless(run)) ? 4 : (run.stage || 1);
       const megaBossStageOk = curBossStage >= megaMinStg;
       const holdFormForBoss = bossSummonPlanned && megaBossStageOk && hpR >= 0.45 && formMode !== 'always';
-      const formReason = (formBossAlive && (megaBossStageOk || hpR < 0.35)) ? (megaBossStageOk ? 'boss fight' : 'boss low HP')
+      const formReason = sanctHasFoe ? (formBossAlive ? 'sanctuary boss' : 'sanctuary')
+        : (formBossAlive && (megaBossStageOk || hpR < 0.35)) ? (megaBossStageOk ? 'boss fight' : 'boss low HP')
         : holdFormForBoss ? ''
         : formMode === 'always' && info.near10 >= 1 ? 'ready'
         : formMode === 'smart' && inRiftField && info.near10 >= 1 ? 'rift field'

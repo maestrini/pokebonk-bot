@@ -1457,6 +1457,46 @@ test('Sanctuary starts Overtime before Portal Camping when enterOvertime and sta
   assert.equal(bot.cfg.planWeight, '2', 'custom preset should restore planWeight');
   assert.equal(bot.cfg.overtimeMaxMin, 8, 'custom preset should restore overtimeMaxMin');
   assert.equal(bot.state.buildExportBundle().customPreset.portalCampLeash, 28, 'JSON export bundle should include customPreset');
+
+  // 8) Sanctuary boss-fight spam mode: spams BOTH Ult & Mega on cooldown whenever any enemy/boss is within 26m (even below ultMin or in formMode='boss'), and never fires on empty arena
+  let sUltFired = 0, sFormFired = 0;
+  bot.cfg.autoUlt = true;
+  bot.cfg.autoForm = true;
+  bot.cfg.formMode = 'boss';
+  bot.cfg.ultDive = true;
+  bot.cfg.ultMin = 12;
+  bot.cfg.overtimeMaxMin = 0;
+  bot.state.lastUlt = 0;
+  bot.state.lastForm = 0;
+  const runSanctEmpty = {
+    state: 'play', stage: 4, sanctuary: true, stageCleared: false, stageTime: 90, time: 1500, gold: 500,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 55, grounded: true, species: 'Charmander', moves: [] },
+    ult: { ready: true, active: 0, fire: () => { sUltFired++; } },
+    forms: { ready: true, charges: 1, fire: () => { sFormFired++; } },
+    boss: { alive: false, bossIndex: -1 },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  input.stickX = 0; input.stickY = 0;
+  bot.frame(runSanctEmpty, input);
+  assert.equal(sUltFired, 0, 'empty Sanctuary arena must not waste Ult on thin air');
+  assert.equal(sFormFired, 0, 'empty Sanctuary arena must not waste Mega on thin air');
+
+  // Single enemy at 14m in Sanctuary Overtime (below ultMin=12, even with formMode='boss') -> spams BOTH Ult & Mega on cooldown, without 3s Ult retreat!
+  bot.state.escapeFrom = null;
+  const runSanctOtSingle = {
+    ...runSanctEmpty,
+    overtime: true, stageCleared: true, stageTime: 700, time: 2100,
+    enemies: { n: 1, alive: [1], x: [14], z: [0], radius: [0.6], flags: [0], dying: [0], charm: [0] },
+    interactables: { list: [{ kind: 'portal', x: 5, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+  };
+  input.stickX = 0; input.stickY = 0;
+  bot.frame(runSanctOtSingle, input);
+  assert.equal(sUltFired, 1, 'Sanctuary should spam Ult on cooldown when any enemy is within 26m (even below ultMin)');
+  assert.equal(sFormFired, 1, 'Sanctuary should spam Mega Form on cooldown when any enemy is within 26m');
+  assert.equal(bot.state.escapeFrom, null, 'Sanctuary Ult spam must not trigger 3s Retreating after Ult');
   bot.stop();
 });
 
