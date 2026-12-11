@@ -1433,6 +1433,30 @@ test('Sanctuary starts Overtime before Portal Camping when enterOvertime and sta
   assert.equal(bot.cfg.overtimeTierMode, 'soft', 'default overtimeTierMode should be soft');
   assert.equal(bot.state.pickOvertimeTierIndex(otCards, 'soft'), 1, 'soft mode must pick Soft Tier 1');
   assert.equal(bot.state.pickOvertimeTierIndex(otCards, 'hard'), 0, 'hard mode must pick Hard Tier 3');
+
+  // 6) Overtime Cash-Out Timer (overtimeMaxMin) triggers portal escape even at 100% HP once cap elapses
+  bot.cfg.overtimeMaxMin = 5;
+  runSanctPreOT.player.hp = 100;
+  runSanctPreOT.overtime = true;
+  runSanctPreOT.overtimeTime = 310; // 5m 10s in Overtime
+  input.stickX = 0; input.stickY = 0;
+  bot.frame(runSanctPreOT, input);
+  assert.equal(bot.state.portalEscape, true, 'overtimeMaxMin=5 must trigger portal cash-out after 5+ minutes even at 100% HP');
+  assert.equal(bot.state.target, 'portal', 'should rush into portal once Overtime cash-out timer expires');
+
+  // 7) Custom Preset Slot saves & restores user settings cleanly (and exports in JSON bundle)
+  bot.cfg.portalCampLeash = 28;
+  bot.cfg.planWeight = '2';
+  bot.cfg.overtimeMaxMin = 8;
+  bot.state.saveCustomPreset();
+  bot.cfg.portalCampLeash = 11;
+  bot.cfg.planWeight = '0';
+  bot.cfg.overtimeMaxMin = 0;
+  assert.equal(bot.state.loadCustomPreset(), true, 'loadCustomPreset should return true when saved');
+  assert.equal(bot.cfg.portalCampLeash, 28, 'custom preset should restore portalCampLeash');
+  assert.equal(bot.cfg.planWeight, '2', 'custom preset should restore planWeight');
+  assert.equal(bot.cfg.overtimeMaxMin, 8, 'custom preset should restore overtimeMaxMin');
+  assert.equal(bot.state.buildExportBundle().customPreset.portalCampLeash, 28, 'JSON export bundle should include customPreset');
   bot.stop();
 });
 

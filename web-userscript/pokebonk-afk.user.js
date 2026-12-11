@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PokéBonk Background AFK Helper (AFK Auto-Player)
 // @namespace    pokebonk-afk
-// @version 2.9.0
-// @description  Prevents auto-pause on tab switch, runs continuously in background, auto WASD circling + main menu auto-start + auto modal handling + save 3 incense & press X for Fused Rift (goal/safe affix scoring) + N-consecutive Win/Loss diagnosis & adaptive Difficulty/Boss Seals adjuster; picks cards/relics/shop by Plan > Fav > Goal > Prio > Rarity (skips shop in Gold Hoarder mode); F8 toggle, F9 hide/show panel, F2 collapse/expand. Active only on pokebonk.com.
+// @version 2.10.0
+// @description  Prevents auto-pause on tab switch, runs continuously in background, auto WASD circling + main menu auto-start + auto modal handling + save 3 incense & press X for Fused Rift (goal/safe affix scoring) + N-consecutive Win/Loss diagnosis & adaptive Difficulty/Boss Seals adjuster + configurable Build Plan vs Rarity gap + Sanctuary Overtime & Tier priority (soft/hard first) + Boss Burst Alignment; F8 toggle, F9 hide/show panel, F2 collapse/expand. Active only on pokebonk.com.
 // @author       ZCode
 // @match        https://pokebonk.com/*
 // @match        https://*.pokebonk.com/*
@@ -22,7 +22,7 @@
  * ============================================================ */
 function PB_AFK_CORE() {
   'use strict';
-  var PB_AFK_VERSION = "2.9.0"; // Synced with userscript @version / extension manifest (verified by build.js)
+  var PB_AFK_VERSION = "2.10.0"; // Synced with userscript @version / extension manifest (verified by build.js)
   if (window.__pbg_run) return;
   window.__pbg_run = true;
 
@@ -39,6 +39,7 @@ function PB_AFK_CORE() {
     interactPick: 1,                                    // Modal item index to pick (1-4; falls back to 1 -> Esc)
     pickMode: 'quality',                                // Modal pick mode: quality = highest rarity / index = fixed slot
     usePlan: true,                                      // v2.7.4: pick cards & relics by Plan > Fav > Goal > Priority Stats > Rarity
+    planWeight: '1',                                    // v2.10.0: rarity tiers Build Plan can overcome: '0' (tie-break) | '1' (1 gap, default) | '2' | '3' | 'always'
     goalMode: 'auto',                                   // v2.8.6: In-run goal bias: auto | heal | gold | catch | fusion | clear | off (gold skips Meowth Shop)
     prioStats: [],                                      // Priority stats to boost in card/shop picking (e.g. ['luck', 'xpGain'])
     allowCurse: false,                                  // Allow Difficulty/Curse cards without penalty
@@ -59,6 +60,9 @@ function PB_AFK_CORE() {
     ultMin: 12,                                 // v2.7.6: minimum enemies within 10m to cast R
     smartForm: true,                            // v2.7.6: Auto Mega / Max Form (F) when charged
     formMode: 'smart',                          // smart (Boss + End/Swarm/Low HP) | boss (Boss only) | always (Whenever ready)
+    bossBurstAlign: true,                       // v2.10.0: Hold Ult (R) & Mega Form (F) strictly while planning to summon Boss until Boss dies
+    enterOvertime: false,                       // v2.10.0: Enter Overtime after Sanctuary boss instead of leaving
+    overtimeTierMode: 'soft',                   // v2.10.0: Overtime tier choice order: soft (softest first) | hard (hardest first)
     smartFlee: true,                            // v2.7.6: Low-HP Flee — when HP < fleeHp%, seek heal orb or flee safely
     fleeHp: 30,                                 // v2.7.6: low-HP threshold % (automatically raised to 45 during boss fights)
     autoReroll: true,                           // v2.7.6: auto-reroll when all 3 level-up cards are junk and rerolls > keepReroll
@@ -118,6 +122,47 @@ function PB_AFK_CORE() {
   ];
   var CURSE_TEXT_RE = /difficulty|curse|elite\s*spawn|enemy\s*amount|dificultad|maldición|难度|诅咒/i;
   function prioList() { return Array.isArray(settings.prioStats) ? settings.prioStats : []; }
+  function planRarityBonus(rarStep, alwaysVal) {
+    if (!settings.usePlan) return 0;
+    var pw = String(settings.planWeight != null ? settings.planWeight : '1');
+    if (pw === 'always') return alwaysVal != null ? alwaysVal : 20000;
+    var gap = Math.max(0, Math.min(3, parseInt(pw, 10) || 0));
+    return (gap + 0.35) * rarStep;
+  }
+  function overtimeTierHardness(c, idx) {
+    var txt = ((c && c.textContent) || '').toLowerCase();
+    var cls = (((c && c.className) || '') + ' ' + ((c && c.style && c.style.getPropertyValue) ? (c.style.getPropertyValue('--rc') || '') : '')).toLowerCase();
+    var h = 0;
+    var tierM = /\b(?:tier|level|lvl|lv|rank|grado|nivel|层|阶)\s*[:#]?\s*(\d+)\b/i.exec(txt);
+    if (tierM) h += (+tierM[1]) * 1000;
+    var symM = txt.match(/[★⭐💀🔥]/g);
+    if (symM && symM.length) h += symM.length * 600;
+    if (/\b(?:soft|mild|calm|gentle|easy|light|safe|low|chill|steady|suave|fácil|facil|leve|轻|柔和|简单)\b/i.test(txt)) h -= 1200;
+    else if (/\b(?:hard|harsh|tough|fierce|heavy|high|intense|difícil|dificil|duro|困难|强|高)\b/i.test(txt)) h += 1200;
+    if (/\b(?:brutal|extreme|nightmare|savage|hell|insane|chaos|cataclysm|deadly|extremo|brutal|pesadilla|噩梦|地狱|极限|狂暴)\b/i.test(txt)) h += 2400;
+    var pctSum = 0;
+    var rePct = /\+\s*(\d{1,4})\s*%/g, mp;
+    while ((mp = rePct.exec(txt))) pctSum += Math.min(2000, +mp[1]);
+    var reMul = /(?:[x×]\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*[x×])\b/gi, mx;
+    while ((mx = reMul.exec(txt))) {
+      var mv = parseFloat(mx[1] || mx[2]);
+      if (isFinite(mv) && mv > 1 && mv <= 50) pctSum += Math.round((mv - 1) * 100);
+    }
+    h += Math.min(3000, pctSum * 3);
+    var mR = /\b(?:--)?r([0-5])\b/.exec(cls);
+    if (mR) h += (+mR[1]) * 250;
+    return h + (idx || 0) * 10;
+  }
+  function pickOvertimeTierIndex(cards, mode) {
+    if (!cards || !cards.length) return 0;
+    var hardFirst = (mode || settings.overtimeTierMode || 'soft') === 'hard';
+    var bestIdx = 0, bestH = overtimeTierHardness(cards[0], 0);
+    for (var i = 1; i < cards.length; i++) {
+      var h = overtimeTierHardness(cards[i], i);
+      if (hardFirst ? (h > bestH) : (h < bestH)) { bestH = h; bestIdx = i; }
+    }
+    return bestIdx;
+  }
   function curseAllowed() { return !!settings.allowCurse || prioList().indexOf('curse') !== -1; }
   function prioTextMatch(text) {
     var active = prioList();
@@ -1130,7 +1175,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         function rlTierTop(el) {
           var mm = /\br([0-4])\b/.exec(el.className || '');
           var base = mm ? +mm[1] : -1;
-          var planBoost = (settings.usePlan && (el.classList.contains('bp-on') || !!el.querySelector('.bp-badge:not(.fav)'))) ? 10 : 0;
+          var planBoost = (settings.usePlan && (el.classList.contains('bp-on') || !!el.querySelector('.bp-badge:not(.fav)'))) ? planRarityBonus(1, 10) : 0;
           return base + planBoost;
         }
         var swapsTop = [].slice.call(rlTop.querySelectorAll('.rl-card.rl-swap'));
@@ -1202,7 +1247,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
                 if (settings.usePlan) {
                   var sFav = sc.querySelector('.bp-badge.fav');
                   var sPlan = sc.classList.contains('bp-on') || sc.querySelector('.bp-badge:not(.fav), .fh-line.planned');
-                  if (sPlan) scScore += 20000;
+                  if (sPlan) scScore += planRarityBonus(100, 20000);
                   if (sFav) scScore = Math.max(scScore, 10000) + 500;
                 }
                 if (prioTextMatch(scTxt)) scScore += 4500;
@@ -1342,7 +1387,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         function rlTier(el) {
           var m = /\br([0-4])\b/.exec(el.className || '');
           var base = m ? +m[1] : -1;
-          var planBoost = (settings.usePlan && (el.classList.contains('bp-on') || !!el.querySelector('.bp-badge:not(.fav)'))) ? 10 : 0;
+          var planBoost = (settings.usePlan && (el.classList.contains('bp-on') || !!el.querySelector('.bp-badge:not(.fav)'))) ? planRarityBonus(1, 10) : 0;
           return base + planBoost;
         }
         // Replace phase: .rl-swap shows equipped relics -> click lowest rarity to replace
@@ -1423,6 +1468,33 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     }
     if (settings.autoPick && modal.querySelector('.cards .card')) {
       var cards = modal.querySelectorAll('.cards .card');
+      // v2.10.0 Sanctuary Path / Leave Sanctuary & Overtime Tier selection
+      try {
+        var mList = [].slice.call(cards).filter(function (c) { return !cardFull(c); });
+        var mTitle = ((modal.querySelector('h1, h2') || {}).textContent || '');
+        var mHead = (mTitle + ' ' + ((modal.querySelector('.sub, p') || {}).textContent || '')).slice(0, 300);
+        var pathCards = mList.filter(function (c) { return (c.className || '').indexOf('path') !== -1; });
+        var pathTxts = pathCards.map(function (c) { return c.textContent || ''; });
+        var isSanctPath = pathCards.length === 2 && /sanctuary portal|the legendary|圣坛传送门|portal del santuario|el legendario/i.test(mTitle);
+        var hasLeaveOpt = pathTxts.some(function (x) { return /\bleave\b|end\s*run|retreat|exit\s*sanctuary|salir|terminar|离开|退出/i.test(x); });
+        var hasOtOpt = pathTxts.some(function (x) { return /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x); });
+        if (pathCards.length === 2 && (isSanctPath || (hasLeaveOpt && hasOtOpt))) {
+          var otIdx0 = pathTxts.findIndex(function (x) { return /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x); });
+          var sPick = isSanctPath ? 0 : (settings.enterOvertime ? (otIdx0 >= 0 ? otIdx0 : 0) : (otIdx0 === 0 ? 1 : 0));
+          pbToastOnce('sanctChoice', 5000, '🏛 Sanctuary: ' + (isSanctPath ? 'Entering Sanctuary' : (settings.enterOvertime ? 'Entering Overtime' : 'Leaving Sanctuary')), '#7ec8ff');
+          try { pathCards[sPick].click(); } catch (e) {}
+          return;
+        }
+        var isOtTierModal = mList.length >= 2 && !hasLeaveOpt &&
+          /overtime|prórroga|prorroga|加时|escalation|intensity|tier\s*select|next\s*tier/i.test(mHead);
+        if (isOtTierModal) {
+          var otMode = settings.overtimeTierMode === 'hard' ? 'hard' : 'soft';
+          var otPick = pickOvertimeTierIndex(mList, otMode);
+          pbToastOnce('otTier', 4000, '🔥 Overtime tier (' + otMode + ' first): #' + (otPick + 1), otMode === 'hard' ? '#ff6b6b' : '#3fd769');
+          try { mList[otPick].click(); } catch (e) {}
+          return;
+        }
+      } catch (e) {}
       pickRetry++;
       var pref = Math.min(4, Math.max(1, Math.round(+settings.interactPick || 1))) - 1;
       var qualityCapable = !!modal.querySelector('.cards .card.offer, .cards .card.mini');
@@ -1477,7 +1549,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
               try { favBadge = card.querySelector('.bp-badge.fav'); } catch (e) {}
               try { planBadge = card.querySelector('.bp-badge:not(.fav)'); } catch (e) {}
               try { plannedLine = card.querySelector('.fh-line.planned'); } catch (e) {}
-              if (card.classList.contains('bp-on') || planBadge || plannedLine) bonus = 20000;
+              if (card.classList.contains('bp-on') || planBadge || plannedLine) bonus = planRarityBonus(100, 20000);
               if (favBadge) bonus = Math.max(bonus, 10000) + 500; // Favorites also win ties among planned cards
             }
             if (prioTextMatch(cardTxt)) bonus += 4500;
@@ -1505,7 +1577,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
           var gTxt = gc.textContent || '';
           var gScore = 0;
           if (settings.usePlan) {
-            if (gc.classList.contains('bp-on') || gc.querySelector('.bp-badge:not(.fav), .fh-line.planned')) gScore += 20000;
+            if (gc.classList.contains('bp-on') || gc.querySelector('.bp-badge:not(.fav), .fh-line.planned')) gScore += planRarityBonus(100, 20000);
             if (gc.querySelector('.bp-badge.fav')) gScore = Math.max(gScore, 10000) + 500;
           }
           if (prioTextMatch(gTxt)) gScore += 4500;
@@ -1857,21 +1929,6 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         if (deep.a.heal) deep.fleeDir = worldToKeys(deep.g, deep.a.heal.x, deep.a.heal.z, now);
         else deep.fleeDir = worldToKeys(deep.g, deep.g.pos[0] * 2, deep.g.pos[1] * 2, now);
       }
-      var ultP = hudNum('.ult-ring', '--p', -1);
-      var ultReady = ultP < 0 ? !!(deep.g && deep.g.ultCharge >= 1) : (ultP >= 99 || ultP >= 0.99);
-      deep.ultOk = !!(ultReady && deep.a.near10 >= num(settings.ultMin, 12));
-      var fmP = hudNum('.fm-ring', '--p', 0);
-      var fmReady = hudVisible('.formm') && (fmP >= 99 || fmP >= 0.99 || (deep.g && deep.g.formsCharges > 0));
-      var fmMode = settings.formMode || 'smart';
-      var fmLate = (deep.g && deep.g.stageTime >= 540) || (deep.a && deep.a.near10 >= 20) || (deep.hpR < 0.45 && deep.a && deep.a.near10 >= 4);
-      deep.formOk = !!(fmReady && (deep.bossOn || fmMode === 'always' || (fmMode === 'smart' && fmLate)));
-      deep.huntDir = (settings.hunt && deep.saveFresh && deep.a.hunt) ? worldToKeys(deep.g, deep.a.hunt.x, deep.a.hunt.z, now) : null;
-      // v2.7.7 Smart Catch: when HUD compass is silent, chase active capture target from save
-      deep.catchDir = (!catchMode && settings.smartCatch && deep.saveFresh && deep.a.catchWorthy)
-        ? worldToKeys(deep.g, deep.a.catchWorthy.x, deep.a.catchWorthy.z, now) : null;
-      // v2.7.7 Smart Pickup: chase highest-value pickup from save (works off-screen); coins boosted when low on gold
-      deep.pickDir = (settings.smartPick && deep.saveFresh && deep.a.pick && deep.a.pick.d2 > 25)
-        ? worldToKeys(deep.g, deep.a.pick.x, deep.a.pick.z, now) : null;
       // v2.8.0 Boss Rush: when zone countdown <= bossAtMin (live .timer) or final stage, head to boss coordinates
       var ztm = /(\d+):(\d\d)/.exec(hudText('.timer'));
       var zRemain = ztm ? (+ztm[1] * 60 + +ztm[2]) : 9999;
@@ -1881,6 +1938,25 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       var bossRemain2 = bossMin2 >= 10 ? 9999 : Math.max(60, bossMin2 * 60);
       var bossStage2 = bossMin2 >= 10 ? 0 : Math.max(0, 600 - bossMin2 * 60);
       var zTimeUp = (zRemain > 0 && zRemain <= bossRemain2) || (zStage >= 0 && zStage >= bossStage2);
+      // v2.10.0 Boss Burst Alignment: hold Ult/Mega ONLY while actively planning to summon Boss until Boss dies
+      var bossSummonPlanned = !!(settings.bossBurstAlign !== false && settings.bossAt3 && deep.g && deep.g.bossItem && !deep.g.bossItem.used && !deep.bossOn && !zFinal && zTimeUp);
+      var ultP = hudNum('.ult-ring', '--p', -1);
+      var ultReady = ultP < 0 ? !!(deep.g && deep.g.ultCharge >= 1) : (ultP >= 99 || ultP >= 0.99);
+      var genUltOk = !!(ultReady && (deep.a.near10 >= num(settings.ultMin, 12) || (deep.hpR < 0.3 && deep.a.near10 >= 5)));
+      deep.ultOk = deep.bossOn ? ultReady : (bossSummonPlanned ? (deep.hpR < 0.35 && genUltOk) : genUltOk);
+      var fmP = hudNum('.fm-ring', '--p', 0);
+      var fmReady = hudVisible('.formm') && (fmP >= 99 || fmP >= 0.99 || (deep.g && deep.g.formsCharges > 0));
+      var fmMode = settings.formMode || 'smart';
+      var fmLate = (deep.g && deep.g.stageTime >= 540) || (deep.a && deep.a.near10 >= 20) || (deep.hpR < 0.45 && deep.a && deep.a.near10 >= 4);
+      var holdFm = bossSummonPlanned && deep.hpR >= 0.45 && fmMode !== 'always';
+      deep.formOk = !!(fmReady && !holdFm && (deep.bossOn || fmMode === 'always' || (fmMode === 'smart' && fmLate)));
+      deep.huntDir = (settings.hunt && deep.saveFresh && deep.a.hunt) ? worldToKeys(deep.g, deep.a.hunt.x, deep.a.hunt.z, now) : null;
+      // v2.7.7 Smart Catch: when HUD compass is silent, chase active capture target from save
+      deep.catchDir = (!catchMode && settings.smartCatch && deep.saveFresh && deep.a.catchWorthy)
+        ? worldToKeys(deep.g, deep.a.catchWorthy.x, deep.a.catchWorthy.z, now) : null;
+      // v2.7.7 Smart Pickup: chase highest-value pickup from save (works off-screen); coins boosted when low on gold
+      deep.pickDir = (settings.smartPick && deep.saveFresh && deep.a.pick && deep.a.pick.d2 > 25)
+        ? worldToKeys(deep.g, deep.a.pick.x, deep.a.pick.z, now) : null;
       // v2.8.4 Fix: boss coordinates are static per stage, so don't gate on saveFresh; check bossItem.used instead.
       deep.bossRush = !!(settings.bossRush && deep.g.bossItem && !deep.g.bossItem.used && (deep.bossOn || zTimeUp || zFinal));
       if (deep.bossRush) deep.bossDir = worldToKeys(deep.g, deep.g.bossItem.x, deep.g.bossItem.z, now);
@@ -2399,6 +2475,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         b.appendChild(numRow('Ult Min Enemies', 'ultMin', 1, 60, 1));
         b.appendChild(checkRow('Auto Mega / Max Form (F)', 'smartForm'));
         b.appendChild(selRow('Mega / Form Mode', 'formMode', [['smart', 'Boss + End/Swarm'], ['boss', 'Boss only'], ['always', 'Whenever ready']]));
+        b.appendChild(checkRow('Hold Ult & Mega for Boss burst', 'bossBurstAlign'));
         b.appendChild(checkRow('Low-HP Flee (save snapshot)', 'smartFlee'));
         b.appendChild(numRow('Flee HP %', 'fleeHp', 5, 80, 5));
       } },
@@ -2419,6 +2496,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         b.appendChild(selRow('Modal Pick', 'pickMode', [['quality', 'Highest Rarity'], ['index', 'By Index']]));
         b.appendChild(selRow('Goal Mode', 'goalMode', [['auto', 'Auto (Default)'], ['heal', 'Sustain / Heal'], ['gold', 'Gold Hoarder (No Shop)'], ['catch', 'Catch & Shiny'], ['fusion', 'Fusion / XP'], ['clear', 'Boss / DPS Clear'], ['off', 'Off']]));
         b.appendChild(checkRow('Cards & Relics: Plan > Fav > Goal > Prio', 'usePlan'));
+        b.appendChild(selRow('Build Plan vs Rarity', 'planWeight', [['0', 'Same rarity (tie-break)'], ['1', 'Up to 1 rarity gap'], ['2', 'Up to 2 rarity gaps'], ['3', 'Up to 3 rarity gaps'], ['always', 'Always Build Plan']]));
         var prioLb = document.createElement('div'); prioLb.className = 'pb-lb'; prioLb.style.fontSize = '11px'; prioLb.textContent = 'Priority Stats (boosted on cards & shop):';
         b.appendChild(prioLb);
         var chips = document.createElement('div'); chips.className = 'pb-chips';
@@ -2457,6 +2535,8 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         b.appendChild(selRow('Boss Seals', 'bossSeals', [['0', '0 seals'], ['1', '1 seal'], ['2', '2 seals'], ['3', '3 seals']]));
         b.appendChild(selRow('Auto-Adjust Diff/Seals', 'autoAdjustStreak', [['0', 'Off'], ['1', 'After 1 run'], ['2', 'After 2 same'], ['3', 'After 3 same'], ['4', 'After 4 same'], ['5', 'After 5 same']]));
         b.appendChild(checkRow('Chase Guardian at boss time', 'bossAt3'));
+        b.appendChild(checkRow('Enter Overtime after Sanctuary', 'enterOvertime'));
+        b.appendChild(selRow('Overtime Tiers', 'overtimeTierMode', [['soft', 'Soft first (safest)'], ['hard', 'Hard first (max reward)']]));
         b.appendChild(numRow('Max Runs (0=unlimited)', 'maxRuns', 0, 999, 10));
         b.appendChild(checkRow('Auto-resume pause menu', 'autoUnpause'));
         b.appendChild(checkRow('Auto-restart after run', 'autoRestart'));
