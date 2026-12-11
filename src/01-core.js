@@ -105,6 +105,7 @@
     portalLeaveHp: 40,    // HP % threshold to stop camping and immediately enter the portal
     portalCampLeash: 11,  // Max distance (m) from portal for secondary goals while Portal Camping (0 = strict hug, 0..60)
     sanctuaryStrictCamp: false, // In Sanctuary, ignore portalCampLeash / expansion and stay strictly at normal portal camping
+    sanctuaryCampCircle: false, // In Sanctuary Portal Camp, run in a smooth continuous circle around the portal to kite Overtime swarms
     enterOvertime: false, // Enter Overtime after Sanctuary boss instead of leaving/ending the run
     overtimeTierMode: 'soft', // Overtime tier selection order: soft (softest first) | hard (hardest first)
     autoRestart: false,   // Auto-start next run after run ends

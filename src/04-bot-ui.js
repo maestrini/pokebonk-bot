@@ -318,6 +318,7 @@
           ${swRow('campNoDmgExpand', 'Expand camp leash while taking no damage')}
           <label class="row">Portal camp max leash (m) <input type="number" id="pb-pleash" min="0" max="60" title="Max distance from portal for 2nd goals while camping (0 = strict; scales up while taking no damage if Expand camp leash is ON)"></label>
           ${swRow('sanctuaryStrictCamp', 'Sanctuary: ignore camp leash (stay at portal)')}
+          ${swRow('sanctuaryCampCircle', 'Sanctuary: portal camp run in circle')}
           ${swRow('enterOvertime', 'Enter Overtime after Sanctuary')}
           <label class="row">Overtime tiers <select id="pb-ottier" title="Which Overtime tier/escalation card to pick first">
             <option value="soft">Soft first (safest)</option>

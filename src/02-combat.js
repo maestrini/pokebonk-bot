@@ -1081,11 +1081,13 @@
             // Softened secondary goal while Portal Camping: uses cfg.portalCampLeash as max distance (0..60m, 0 = strict).
             // When cfg.campNoDmgExpand is ON, starts tight (<=5m) and ramps up to portalCampLeash over 25s of taking no damage, snapping back on any hit!
             const sanctStrict = !!(cfg.sanctuaryStrictCamp && isSanctuary(run));
-            const maxLeash = sanctStrict ? 0 : Math.max(0, Math.min(60, Math.round(cfg.portalCampLeash ?? 11)));
+            const rawMaxLeash = Math.max(0, Math.min(60, Math.round(cfg.portalCampLeash ?? 11)));
+            const maxLeash = sanctStrict ? 0 : rawMaxLeash;
             const noDmgSec = Math.max(0, (performance.now() - (state.lastDmgAt || performance.now())) / 1000);
+            const noDmgFrac = Math.min(1, noDmgSec / 25);
             const baseLeash = Math.min(maxLeash, 5);
             const campLeash = (cfg.campNoDmgExpand !== false && maxLeash > baseLeash)
-              ? Math.round((baseLeash + (maxLeash - baseLeash) * Math.min(1, noDmgSec / 25)) * 10) / 10
+              ? Math.round((baseLeash + (maxLeash - baseLeash) * noDmgFrac) * 10) / 10
               : maxLeash;
             state.campEffLeash = campLeash;
             const campSec = (campLeash > 0 && hpPctNow > leaveHp + 15 && pdPortal <= Math.max(campLeash, 4) && danger < 2.0)
@@ -1096,6 +1098,17 @@
               const tx = pdPortal > Math.max(5, campLeash * 0.88) ? (campSec.x * 0.72 + portalObj.x * 0.28) : campSec.x;
               const tz = pdPortal > Math.max(5, campLeash * 0.88) ? (campSec.z * 0.72 + portalObj.z * 0.28) : campSec.z;
               forced = { x: tx, z: tz, label: 'Portal Camp', subLabel: campSec.label, subRaw: { x: campSec.x, z: campSec.z }, isSecondary: true };
+            } else if (cfg.sanctuaryCampCircle && isSanctuary(run)) {
+              // Sanctuary circle radius scales identically with cfg.campNoDmgExpand (3m tight on hit -> up to portalCampLeash over 25s undamaged)
+              const circleMax = Math.max(3, Math.min(24, rawMaxLeash || 3));
+              const circleBase = Math.min(circleMax, 3);
+              const circleR = (cfg.campNoDmgExpand !== false && circleMax > circleBase)
+                ? Math.round((circleBase + (circleMax - circleBase) * noDmgFrac) * 10) / 10
+                : circleMax;
+              state.campCircleR = circleR;
+              forced = pdPortal > circleR + 4.5
+                ? { x: portalObj.x, z: portalObj.z, label: 'Portal Camp (returning)' }
+                : { x: portalObj.x, z: portalObj.z, label: `Portal Camp (circle ${Math.round(circleR)}m)`, keep: circleR, steadyCircle: true };
             } else {
               forced = pdPortal > 4.5
                 ? { x: portalObj.x, z: portalObj.z, label: 'Portal Camp (returning)' }
@@ -1410,33 +1423,39 @@
       const dx = best.x - p.x, dz = best.z - p.z, d = Math.hypot(dx, dz) || 1;
       if (best.keep) {                           // Combat target: orbit at kiting distance with adaptive clockwise/CCW anti-cornering
         const ux = dx / d, uz = dz / d;
-        const radial = d > best.keep + (best.noOrbit ? 0.5 : 1.5) ? 1.2 : d < best.keep - 1.5 ? -1 : 0; // Approach if too far, back off if too close
+        const radial = best.steadyCircle
+          ? Math.max(-1.0, Math.min(1.2, (d - best.keep) / 2.2)) // Smooth proportional spring onto circular kiting path
+          : (d > best.keep + (best.noOrbit ? 0.5 : 1.5) ? 1.2 : d < best.keep - 1.5 ? -1 : 0); // Approach if too far, back off if too close
         let orbitSign = state.orbitDir || 1;
         if (!best.noOrbit) {
           const limO = run.terrain?.walkLim || 0;
           const evalOrbit = (sgn) => {
             const tx = -uz * sgn, tz = ux * sgn;
             const pxO = p.x + tx * 5.5, pzO = p.z + tz * 5.5;
-            let pen = crowd(pxO, pzO) * 1.4;
+            let pen = best.steadyCircle ? 0 : crowd(pxO, pzO) * 1.4;
             if (limO > 0) {
               const ex = Math.max(0, Math.abs(pxO) - 0.78 * limO) / Math.max(1, 0.22 * limO);
               const ez = Math.max(0, Math.abs(pzO) - 0.78 * limO) / Math.max(1, 0.22 * limO);
               pen += (ex + ez) * 5.0;
             }
-            const hazDot = tx * rx + tz * rz;
-            if (hazDot < 0) pen += (-hazDot) * 0.9;
+            if (!best.steadyCircle) {
+              const hazDot = tx * rx + tz * rz;
+              if (hazDot < 0) pen += (-hazDot) * 0.9;
+            }
             return pen;
           };
           const penCur = evalOrbit(orbitSign);
           const penAlt = evalOrbit(-orbitSign);
           const nowO = performance.now();
-          if (penAlt + 1.2 < penCur && nowO - (state.orbitFlipAt || 0) > 900) {
+          const flipGap = best.steadyCircle ? 2.0 : 1.2;
+          const flipCd = best.steadyCircle ? 2200 : 900;
+          if (penAlt + flipGap < penCur && nowO - (state.orbitFlipAt || 0) > flipCd) {
             orbitSign = -orbitSign;
             state.orbitDir = orbitSign;
             state.orbitFlipAt = nowO;
           }
         }
-        const orbit = best.noOrbit ? 0 : 0.8 * orbitSign; // Capture target: stay close without orbiting
+        const orbit = best.noOrbit ? 0 : (best.steadyCircle ? 1.15 : 0.8) * orbitSign; // Capture target: stay close without orbiting
         gx += ux * radial - uz * orbit; gz += uz * radial + ux * orbit;           // Add adaptive tangential component to circle around target
       } else {
         const pull = best.stay && d < 2 ? 0 : 1.2; // Stand still once at altar center

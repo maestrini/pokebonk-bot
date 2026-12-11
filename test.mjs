@@ -1368,6 +1368,38 @@ test('Sanctuary starts Overtime before Portal Camping when enterOvertime and sta
   assert.equal(bot.state.subTarget, '', 'with sanctuaryStrictCamp=true, Sanctuary Portal Camp ignores leash and stays tight at portal');
   runSanctPreOT.pickups = { n: 0, alive: [], kind: [], x: [], z: [] };
 
+  // 2c) sanctuaryCampCircle=true scales circle radius with campNoDmgExpand (3m tight on hit -> portalCampLeash after 25s undamaged)
+  bot.cfg.sanctuaryCampCircle = true;
+  bot.cfg.portalCampLeash = 15;
+  bot.cfg.campNoDmgExpand = true;
+  bot.state.lastDmgAt = win.performance.now();
+  runSanctPreOT.player.pos = { x: 17, z: 0 }; // 3m west of portal at (20, 0)
+  input.stickX = 0; input.stickY = 0;
+  bot.frame(runSanctPreOT, input);
+  assert.equal(bot.state.campCircleR, 3, 'at 0s undamaged, Sanctuary circle should start tight at 3m');
+  assert.match(bot.state.target, /^Portal Camp \(circle 3m\)/i, 'should show 3m circle immediately after damage');
+
+  // After 26s undamaged -> circle expands to full 15m portalCampLeash and steers tangentially at 15m!
+  bot.state.lastDmgAt = win.performance.now() - 26000;
+  runSanctPreOT.player.pos = { x: 5, z: 0 }; // 15m west of portal at (20, 0) -> on expanded circle!
+  input.stickX = 0; input.stickY = 0;
+  bot.frame(runSanctPreOT, input);
+  assert.equal(bot.state.campCircleR, 15, 'after 26s undamaged, Sanctuary circle should expand to 15m');
+  assert.match(bot.state.target, /^Portal Camp \(circle 15m\)/i, 'should enter expanded 15m circular portal camp');
+  assert.ok(Math.abs(input.stickY) > 0.85, 'on the circle radius, steering should be predominantly tangential');
+
+  // Taking damage snaps circle right back to 3m and returns toward portal!
+  runSanctPreOT.player.hp = 92;
+  input.stickX = 0; input.stickY = 0;
+  bot.frame(runSanctPreOT, input);
+  assert.equal(bot.state.campCircleR, 3, 'taking damage should immediately snap Sanctuary circle back to 3m');
+  assert.equal(bot.state.target, 'Portal Camp (returning)', 'when snapped back to 3m while 15m out, should return to portal');
+
+  runSanctPreOT.player.hp = 100;
+  runSanctPreOT.player.pos = { x: 18, z: 0 };
+  bot.cfg.sanctuaryCampCircle = false;
+  input.stickX = 0; input.stickY = 0;
+
   // 3) HP drops <= portalLeaveHp% during Sanctuary Overtime -> emergency portal exit!
   runSanctPreOT.player.hp = 35;
   bot.frame(runSanctPreOT, input);
