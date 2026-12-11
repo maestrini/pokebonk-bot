@@ -1546,4 +1546,63 @@ test('Capture-requiring challenges and runs always queue Look-for Wanted selecti
   bot.stop();
 });
 
+test('Low-HP fleeing and healing preserve active Wild Catch / Shiny / Boss encounters as Goal #2', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  // 1) Low HP fleeing with a Wild Pokémon to weaken/catch + a nearby coin -> Wild Catch replaces generic secondary as Goal #2!
+  const runFleeCatch = {
+    state: 'play', stage: 1, stageCleared: false, stageTime: 100, time: 100, gold: 0,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 0, z: 0 }, hp: 20, maxHp: 100, level: 10, grounded: true, species: 'Charmander', moves: [] },
+    capture: { state: 'fight', index: 1 },
+    enemies: {
+      n: 2,
+      alive: [1, 1],
+      x: [6, 14],
+      z: [0, 2],
+      radius: [0.6, 0.6],
+      flags: [0, 128], // Enemy 1 is Wild Catch Pokémon (flag 128)
+      dying: [0, 0],
+      charm: [0, 0],
+    },
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 1, alive: [1], kind: [1], x: [-8], z: [0] }, // Safe coin in escape direction
+  };
+  bot.frame(runFleeCatch, input);
+  assert.equal(bot.state.target, 'Low HP: fleeing', 'low HP must still flee as Goal #1');
+  assert.match(bot.state.subTarget, /^Catch Pokémon/i, 'Wild Catch Pokémon must be preserved as Goal #2 while fleeing');
+  assert.equal(bot.state.subPos.x, 14, 'subPos must track the Wild Catch Pokémon coordinates');
+
+  // 2) Low HP seeking heal with a Shiny + Treasure Pokémon present -> highest-priority Shiny stays preserved as Goal #2 while grabbing heal!
+  const runHealShiny = {
+    ...runFleeCatch,
+    capture: null,
+    enemies: { n: 3, alive: [1, 1, 1], x: [5, 12, 16], z: [0, 0, 0], radius: [0.6, 0.6, 0.6], flags: [0, 16384, 2048], dying: [0, 0, 0], charm: [0, 0, 0] },
+    pickups: { n: 1, alive: [1], kind: [2], x: [-10], z: [0] }, // Safe heal orb
+  };
+  input.stickX = 0; input.stickY = 0;
+  bot.frame(runHealShiny, input);
+  assert.equal(bot.state.target, 'Low HP: seeking heal', 'safe heal orb should be Goal #1 at low HP');
+  assert.equal(bot.state.subTarget, 'Shiny Pokémon', 'highest-priority Shiny Pokémon must be preserved as Goal #2 while seeking heal');
+  assert.equal(bot.state.subPos.x, 16, 'subPos must track the Shiny Pokémon over lower-weight Treasure');
+
+  // 3) Active Boss fight at low HP -> fleeing keeps Fight Boss as Goal #2!
+  const runFleeBoss = {
+    ...runFleeCatch,
+    capture: null,
+    boss: { alive: true, bossIndex: 0 },
+    enemies: { n: 1, alive: [1], x: [8], z: [0], radius: [1.2], flags: [4], dying: [0], charm: [0] },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  input.stickX = 0; input.stickY = 0;
+  bot.frame(runFleeBoss, input);
+  assert.equal(bot.state.target, 'Low HP: fleeing', 'low HP during boss fight must flee as Goal #1');
+  assert.equal(bot.state.subTarget, 'Fight Boss (Stage Progress)', 'Active Boss must be preserved as Goal #2 while fleeing');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

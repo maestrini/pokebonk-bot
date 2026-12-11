@@ -816,6 +816,28 @@
       }
     }
 
+    // Preserve high-value live encounters (Wild Catch Pokémon, Friend Ball Alpha, Shiny, Treasure, Recruitable Alpha, Active Boss)
+    // so survival actions (Low-HP flee / heal / retreat) demote them to Goal #2 instead of dropping them completely!
+    const priorityEncounter = (() => {
+      if (capturing) {
+        if (capIdx >= 0 && en.alive[capIdx]) return { x: en.x[capIdx], z: en.z[capIdx], label: 'Catch Pokémon: throw Poké Ball', urgentCatch: true };
+        if (amigoPos) return { x: amigoPos.x, z: amigoPos.z, label: 'Catch Alpha: throw Friend Ball', urgentCatch: true };
+        if (capFight >= 0 && en.alive[capFight]) return { x: en.x[capFight], z: en.z[capFight], label: 'Catch Pokémon: weaken' };
+        if (alphaIdx >= 0 && en.alive[alphaIdx]) return { x: en.x[alphaIdx], z: en.z[alphaIdx], label: 'Catch Alpha: defeat' };
+      }
+      if (bossIdx >= 0 && en.alive[bossIdx]) return { x: en.x[bossIdx], z: en.z[bossIdx], label: 'Fight Boss (Stage Progress)' };
+      let bestH = null, bestW = 0, bestD = Infinity;
+      const wantAlpha = cfg.getMons && !teamFull(run);
+      for (const h of hunts) {
+        const isHigh = h[1] >= 8 || (wantAlpha && ((en.flags?.[h[0]] || 0) & 2));
+        if (!isHigh) continue;
+        const hd0 = Math.hypot(en.x[h[0]] - p.x, en.z[h[0]] - p.z);
+        if (h[1] > bestW || (h[1] === bestW && hd0 < bestD)) { bestW = h[1]; bestD = hd0; bestH = h; }
+      }
+      if (bestH) return { x: en.x[bestH[0]], z: en.z[bestH[0]], label: bestH[2] };
+      return null;
+    })();
+
     // ---- Just summoned boss / retreated from Ult: move away safely (when Portal Camping, Portal Camp stays Goal #1 and Ult retreat is Goal #2 tethered to portal!) ----
     if (state.escapeFrom && performance.now() < state.escapeFrom.until) {
       const ex = p.x - state.escapeFrom.x, ez = p.z - state.escapeFrom.z, ed = Math.hypot(ex, ez) || 1;
@@ -840,10 +862,17 @@
       if (sec) {
         state.subTarget = sec.label;
         state.subPos = { x: sec.x, z: sec.z };
+        if (priorityEncounter && (!state.nextTarget)) {
+          state.nextTarget = priorityEncounter.label;
+          state.nextPos = { x: priorityEncounter.x, z: priorityEncounter.z };
+        }
         const sx = (sec.x - p.x) / (sec.d || 1), sz = (sec.z - p.z) / (sec.d || 1);
         const bx = ux * 0.65 + sx * 0.55 + rx * 0.6, bz = uz * 0.65 + sz * 0.55 + rz * 0.6;
         const bl = Math.hypot(bx, bz);
         if (bl > 1e-3) return [bx / bl, bz / bl];
+      } else if (useSecGoal && priorityEncounter) {
+        state.subTarget = priorityEncounter.label;
+        state.subPos = { x: priorityEncounter.x, z: priorityEncounter.z };
       }
       return [ux, uz];
     }
@@ -863,16 +892,24 @@
       if (pk0) for (let i = 0; i < pk0.n; i++) if (pk0.alive[i] && PICKUP_KINDS[pk0.kind[i]] === 'heal') tryHeal(pk0.x[i], pk0.z[i]);
       for (const o of run.interactables?.list || []) if (o.kind === 'berry' && !o.used) tryHeal(o.x, o.z);
       let fx, fz;
-      if (hd < Infinity) { fx = (hx - p.x) / hd; fz = (hz - p.z) / hd; state.target = 'Low HP: seeking heal'; }
-      else {
-        // 2) No close heal -> evaluate 16 directions, softly guided toward known untouched Berry (Stage Memory), safe secondary target, or Portal
+      if (hd < Infinity) {
+        fx = (hx - p.x) / hd; fz = (hz - p.z) / hd;
+        state.target = 'Low HP: seeking heal';
+        state.primaryPos = { x: hx, z: hz };
+        if (useSecGoal && priorityEncounter) {
+          state.subTarget = priorityEncounter.label;
+          state.subPos = { x: priorityEncounter.x, z: priorityEncounter.z };
+        }
+      } else {
+        // 2) No close heal -> evaluate 16 directions, softly guided toward known untouched Berry (Stage Memory), live Wild Catch / Shiny / Boss (stay within range), safe secondary target, or Portal
         let memBerry = null, mbD = 75;
         for (const b of stageMem.berries || []) {
           const d = Math.hypot(b.x - p.x, b.z - p.z);
           if (d >= 20 && d < mbD && crowd(b.x, b.z) === 0) { mbD = d; memBerry = { x: b.x, z: b.z, d, label: 'Known Berry' }; }
         }
         const fleeSec = findSecondaryTarget({ mode: 'flee', maxDist: 30, maxCrowd: 0 });
-        const fleeGuide = memBerry || fleeSec || (portalObj && Math.hypot(portalObj.x - p.x, portalObj.z - p.z) > 10 ? { x: portalObj.x, z: portalObj.z, label: 'portal' } : null);
+        const encFar = priorityEncounter && Math.hypot(priorityEncounter.x - p.x, priorityEncounter.z - p.z) > 12 ? priorityEncounter : null;
+        const fleeGuide = memBerry || encFar || fleeSec || (portalObj && Math.hypot(portalObj.x - p.x, portalObj.z - p.z) > 10 ? { x: portalObj.x, z: portalObj.z, label: 'portal' } : null);
         let fgx = 0, fgz = 0;
         if (fleeGuide) {
           const gd = Math.hypot(fleeGuide.x - p.x, fleeGuide.z - p.z) || 1;
@@ -899,11 +936,16 @@
           if (t < bestT) { bestT = t; fx = ux; fz = uz; }
         }
         state.target = 'Low HP: fleeing';
-        // If a completely safe secondary target sits right inside our chosen safe escape cone, scoop/open it on the fly!
-        if (useSecGoal && fleeSec && (fgx * fx + fgz * fz) >= 0.45) {
+        // Preserve Wild Catch / Shiny / Boss as Goal #2 during flee (unless actively scooping a safe heal in the escape cone, in which case keep it as Next)
+        const fleeSecIsHeal = !!(fleeSec && (fleeSec.label === 'heal' || fleeSec.label === 'berry'));
+        if (useSecGoal && fleeSec && (fleeSecIsHeal || !priorityEncounter) && (fgx * fx + fgz * fz) >= 0.45) {
           state.subTarget = fleeSec.label;
           state.subPos = { x: fleeSec.x, z: fleeSec.z };
+          if (priorityEncounter) { state.nextTarget = priorityEncounter.label; state.nextPos = { x: priorityEncounter.x, z: priorityEncounter.z }; }
           if (fleeSec.d <= 14) { fx = fx * 0.55 + fgx * 0.45; fz = fz * 0.55 + fgz * 0.45; }
+        } else if (useSecGoal && priorityEncounter) {
+          state.subTarget = priorityEncounter.label;
+          state.subPos = { x: priorityEncounter.x, z: priorityEncounter.z };
         } else if (useSecGoal && fleeGuide && (fgx * fx + fgz * fz) >= 0.5) {
           state.subTarget = fleeGuide.label;
           state.subPos = { x: fleeGuide.x, z: fleeGuide.z };
