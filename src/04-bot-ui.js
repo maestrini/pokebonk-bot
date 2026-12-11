@@ -1269,7 +1269,7 @@
           } else if (state.nextTarget) {
             const nDist = ppA && state.nextPos && Number.isFinite(state.nextPos.x) ? `${Math.round(Math.hypot(state.nextPos.x - ppA.x, state.nextPos.z - ppA.z))}m` : '';
             htmlA += `<div class="tg-sec next"><span>⏭</span><span class="tg-lbl">Next</span><span class="tg-name">${escA(cn(state.nextTarget))}</span>${nDist ? `<span class="tg-dist">${nDist}</span>` : ''}</div>`;
-          } else {
+          } else if (cfg.secondaryGoal !== false) {
             htmlA += `<div class="tg-sec idle"><span>↳</span><span class="tg-lbl">2nd</span><span class="tg-name">None</span></div>`;
           }
           const routeA = state.stageMemory?.stage === run?.stage && state.stageMemory.route?.length >= 2 ? state.stageMemory.route : null;

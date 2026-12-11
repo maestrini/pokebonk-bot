@@ -693,10 +693,11 @@
         }
       }
     }
+    const useSecGoal = cfg.secondaryGoal !== false;
     const ia0 = run.interactables;
     const portalObj = cfg.portal && run.stageCleared ? (ia0?.list || []).find((o) => o.kind === 'portal' && !o.used) : null;
     const findSecondaryTarget = (opts) => {
-      if (cfg.secondaryGoal === false) return null;
+      if (!useSecGoal && !opts?.ignoreToggle) return null;
       const {
         mode = 'corridor',
         dirX = 0, dirZ = 0, minDot = 0.2,
@@ -795,7 +796,7 @@
         // Portal Camp remains Goal #1; Ult retreat is only a tethered Secondary Goal so we never leave the portal!
         state.target = 'Portal Camp';
         state.primaryPos = { x: portalObj.x, z: portalObj.z };
-        state.subTarget = state.escapeFrom.label || 'Retreating after Ult';
+        if (useSecGoal) state.subTarget = state.escapeFrom.label || 'Retreating after Ult';
         const px0 = portalObj.x - p.x, pz0 = portalObj.z - p.z, pd0 = Math.hypot(px0, pz0) || 1;
         const ptx = px0 / pd0, ptz = pz0 / pd0;
         const pW = pd0 > 8 ? 0.8 : 0.45;
@@ -869,11 +870,11 @@
         }
         state.target = 'Low HP: fleeing';
         // If a completely safe secondary target sits right inside our chosen safe escape cone, scoop/open it on the fly!
-        if (fleeSec && (fgx * fx + fgz * fz) >= 0.45) {
+        if (useSecGoal && fleeSec && (fgx * fx + fgz * fz) >= 0.45) {
           state.subTarget = fleeSec.label;
           state.subPos = { x: fleeSec.x, z: fleeSec.z };
           if (fleeSec.d <= 14) { fx = fx * 0.55 + fgx * 0.45; fz = fz * 0.55 + fgz * 0.45; }
-        } else if (fleeGuide && (fgx * fx + fgz * fz) >= 0.5) {
+        } else if (useSecGoal && fleeGuide && (fgx * fx + fgz * fz) >= 0.5) {
           state.subTarget = fleeGuide.label;
           state.subPos = { x: fleeGuide.x, z: fleeGuide.z };
         }
@@ -1053,6 +1054,7 @@
               maxDist: dropCenter ? 28 : 12.5,
               maxCrowd: hurt ? 1 : 3,
               highValueOnly: false,
+              ignoreToggle: true,
             });
             if (dropPick) {
               forced = { x: dropPick.x, z: dropPick.z, label: 'portal', subLabel: `Boss drop: ${cn(dropPick.label)}`, subRaw: { x: dropPick.x, z: dropPick.z }, isSecondary: true, isPortalPrimary: true };
@@ -1218,11 +1220,17 @@
     if (lockIdx >= 0) { run.lockTarget = lockIdx; state.lockSet = true; }           // Lock onto Pokémon being weakened to focus attacks
     else if (state.lockSet) { if (run.lockTarget >= 0) run.lockTarget = -1; state.lockSet = false; } // Release bot lock once done
     if (forced && (state.portalCamp || forced.isPortalPrimary || !(lowHp && danger > 0.15))) {   // Portal stays Goal #1 when present; otherwise yield to survival if low HP and in danger
-      best = forced;
-      state.primaryPos = (forced.isPortalPrimary || state.portalCamp) && portalObj ? { x: portalObj.x, z: portalObj.z } : { x: forced.x, z: forced.z };
-      if (forced.subLabel) {
-        state.subTarget = forced.subLabel;
-        state.subPos = forced.subRaw || { x: forced.x, z: forced.z };
+      if (!useSecGoal && forced.subLabel) {
+        // Secondary Goal is OFF: no Goal #1 / Goal #2 separation — promote the active hop directly to Goal #1
+        best = { x: forced.x, z: forced.z, label: forced.subLabel, stay: forced.stay, keep: forced.keep, noOrbit: forced.noOrbit };
+        state.primaryPos = { x: forced.x, z: forced.z };
+      } else {
+        best = forced;
+        state.primaryPos = (forced.isPortalPrimary || state.portalCamp) && portalObj ? { x: portalObj.x, z: portalObj.z } : { x: forced.x, z: forced.z };
+        if (forced.subLabel) {
+          state.subTarget = forced.subLabel;
+          state.subPos = forced.subRaw || { x: forced.x, z: forced.z };
+        }
       }
       // Secondary on-the-way corridor goal while traveling to a distant overarching goal (Boss Summon, Bill, Explore, Portal, Rift, Purple Altar, or long pre-exit hop)
       // Strictly never interrupts active Boss Fight, Catching Pokémon, Emergency Portal Escape, or Portal Camp itself.
@@ -1274,20 +1282,22 @@
         if (!PAID_KINDS.has(o.kind) || o.data?.gift) w *= 1 + 2 * Math.max(0, 1 - d / 30);
         consider(o.x, o.z, w, o.kind, NEEDS_STAY.has(o.kind), 0, 0.3, Infinity, nextHop(o)); // Map-wide range; factor in next hop to chain routes
       }
-      const pk = run.pickups;                    // High-value ground pickups only (coins, XP, bombs, repels, and non-urgent heals are strictly Goal #2!)
+      const pk = run.pickups;                    // Ground pickups (when 2nd Goal is ON, coins/XP/bombs/repels & healthy heals stay strictly Goal #2)
       if (cfg.getLoot && pk) {
         for (let i = 0; i < pk.n; i++) {
           if (!pk.alive[i]) continue;
           const kind = PICKUP_KINDS[pk.kind[i]];
-          if (SECONDARY_ONLY_PICKUPS.has(kind)) continue; // XP, Coin, Bomb, Repel can NEVER become Goal #1
-          if (kind === 'heal' && !lowHp && !state.wantHeal && !(cfg.goalMode === 'heal' && hp < 0.96)) continue; // Healthy heal orbs stay Goal #2
+          if (useSecGoal && SECONDARY_ONLY_PICKUPS.has(kind)) continue; // XP, Coin, Bomb, Repel can NEVER become Goal #1 when 2nd Goal is ON
+          if (useSecGoal && kind === 'heal' && !lowHp && !state.wantHeal && !(cfg.goalMode === 'heal' && hp < 0.96)) continue; // Healthy heal orbs stay Goal #2 when 2nd Goal is ON
           let w = PICKUP_W[kind] ?? 2;
-          if (kind === 'heal') w = lowHp ? 9 : cfg.goalMode === 'heal' && hp < 0.96 ? 11 : state.wantHeal && hp < 0.65 ? 8 : hurt ? 7 : 3;
+          if (kind === 'heal') w = lowHp ? 9 : cfg.goalMode === 'heal' && hp < 0.96 ? 11 : state.wantHeal && hp < 0.65 ? 8 : hurt ? 7 : hp < 0.8 ? 3 : 0.5;
           if (kind === 'magnet' && cfg.smartMagnet) {
             const magReady = run.stageCleared || (run.stageTime || 0) >= 510 || xpOnGround >= 18 || (fp.needsLeveling && fp.urgency >= 0.55);
             w = magReady ? (run.stageCleared ? 16 : 10) : 0; // Hold Magnet early when XP orb count is low; grab big sweeps later!
           }
-          consider(pk.x[i], pk.z[i], w, kind, false, 0, 0.5);
+          if (kind === 'coin' && cfg.goalMode === 'gold') w = 14;
+          if (kind === 'xp') w = cfg.xpW * ((fp.needsLeveling && fp.urgency > 0.1) ? (1 + fp.urgency * 0.9) : 1) * (xpClusterBonus.get(i) || 1);
+          consider(pk.x[i], pk.z[i], w, kind, false, 0, (kind === 'xp' || kind === 'coin') && !hurt ? 0.2 : 0.5);
         }
       }
       if (lowHp && best && best.label !== 'heal' && best.label !== 'berry' && danger > 0.15) best = null; // Only seek heals if low HP and in danger

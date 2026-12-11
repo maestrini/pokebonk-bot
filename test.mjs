@@ -1237,6 +1237,25 @@ test('Coins, XP orbs, bombs, repels, and healthy heals can never become Goal #1 
   };
   bot.frame(runCandy, input);
   assert.equal(bot.state.target, 'candy', 'high-value Rare Candy can still be Goal #1');
+
+  // 5) When secondaryGoal is OFF: no Goal #1 / Goal #2 separation happens (coins compete directly & Portal pre-exit hops promote directly to Goal #1)
+  bot.cfg.secondaryGoal = false;
+  bot.frame(runOnlyCoins, input);
+  assert.equal(bot.state.target, 'coin', 'with secondaryGoal=false, coins can be picked directly as Goal #1');
+  assert.equal(bot.state.subTarget, '', 'with secondaryGoal=false, subTarget must remain empty');
+
+  const runPortalSingle = {
+    ...runMinor,
+    stageCleared: true, stageTime: 400, time: 400,
+    interactables: {
+      list: [{ kind: 'portal', x: 50, z: 0, used: false }, { kind: 'freechest', x: 12, z: 0, used: false }],
+      chestCost: () => 50, cageCost: () => 60,
+    },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.frame(runPortalSingle, input);
+  assert.equal(bot.state.target, 'freechest', 'with secondaryGoal=false, pre-exit hop promotes directly to Goal #1 without portal/subTarget split');
+  assert.equal(bot.state.subTarget, '', 'with secondaryGoal=false, subTarget must remain empty on pre-exit hop');
   bot.stop();
 });
 
