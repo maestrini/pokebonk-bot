@@ -1605,4 +1605,81 @@ test('Low-HP fleeing and healing preserve active Wild Catch / Shiny / Boss encou
   bot.stop();
 });
 
+test('Stacked challenges appear in Progression Timeline and Stacked Auto-Run prioritizes multi-goal stacks', () => {
+  const { win } = createMockBrowser();
+  const cache = {
+    updatedAt: Date.now(),
+    mons: {
+      charmander: { id: 'charmander', name: 'Charmander', unlocked: true, habitats: ['Viridian Forest'], types: ['Fire'] },
+      squirtle: { id: 'squirtle', name: 'Squirtle', unlocked: true, habitats: ['Cerulean Cave'], types: ['Water'] },
+      // Eligible catchable mon (normal Auto-Run #1 catches this first; Stacked Auto-Run prioritizes 3x Fire stack!)
+      slugma: { id: 'slugma', name: 'Slugma', unlocked: false, eligible: true, cur: 100, max: 100, habitats: ['Rocky Desert'], reqText: 'Burn enemies', types: ['Fire'] },
+      // Three overlapping Fire challenges (with distinct criteria so old groupDoableByPlay wouldn't merge them!)
+      vulpix: { id: 'vulpix', name: 'Vulpix', unlocked: false, eligible: false, cur: 10, max: 100, reqText: 'Deal Fire damage with Charmander', types: ['Fire'] },
+      growlithe: { id: 'growlithe', name: 'Growlithe', unlocked: false, eligible: false, cur: 5, max: 100, reqText: 'Defeat 100 enemies with a Fire Pokémon', types: ['Fire'] },
+      ponyta: { id: 'ponyta', name: 'Ponyta', unlocked: false, eligible: false, cur: 0, max: 50, reqText: 'Deal Fire damage on Viridian Forest', types: ['Fire'] },
+      // Separate single Water challenge
+      psyduck: { id: 'psyduck', name: 'Psyduck', unlocked: false, eligible: false, cur: 0, max: 50, reqText: 'Defeat 50 enemies with a Water Pokémon', types: ['Water'] },
+    },
+    achs: {
+      ach_fire1: { id: 'ach_fire1', name: 'Fire Mastery', desc: 'Defeat 500 enemies with a Fire Pokémon', cur: 100, max: 500, dust: 400, done: false },
+      ach_fire2: { id: 'ach_fire2', name: 'Charmander Ace', desc: 'Win a run with Charmander on Viridian Forest', cur: 0, max: 1, dust: 500, done: false },
+      ach_water1: { id: 'ach_water1', name: 'Water Splash', desc: 'Win a run with Squirtle', cur: 0, max: 1, dust: 1200, done: false },
+    },
+    lab: {}, builds: {}, meta: { runs: 0, maps: ['Viridian Forest', 'Rocky Desert'], diffs: [], played: [] },
+  };
+  win.localStorage.setItem('pbBot.leagueCache.v2', JSON.stringify(cache));
+  const createdEls = [];
+  const origCreate = win.document.createElement;
+  win.document.createElement = (tag) => { const node = origCreate(tag); createdEls.push(node); return node; };
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  // 1) Normal League Auto-Run #1 picks eligible catch first (Slugma)
+  createdEls.length = 0;
+  bot.cfg.leagueGoal = { kind: 'all_league', key: '', label: '100% League' };
+  bot.state.toggleAutoPlan('league', { stacked: false });
+  assert.equal(bot.cfg.autoPlan, 'league');
+  assert.equal(bot.cfg.autoPlanStacked, false);
+  assert.match(bot.state.autoPlanTarget.title, /Catch Slugma/i, 'normal Auto-Run #1 picks eligible catch first');
+
+  // Verify each stacking challenge with its own condition/progress got its own .ltl-subcard in the Progression Timeline!
+  const kidsBoxes = createdEls.filter((n) => n.className === 'ltl-stack-kids');
+  assert.ok(kidsBoxes.length >= 1, 'stacked timeline step must create .ltl-stack-kids container');
+  const subCards = kidsBoxes[kidsBoxes.length - 1].children.filter((n) => typeof n.className === 'string' && n.className.includes('ltl-subcard'));
+  assert.equal(subCards.length, 3, 'all 3 stacking Fire challenges with own conditions/progress must each get their own timeline card');
+  assert.ok(subCards.some((n) => /Vulpix/.test(n.innerHTML) && /10\s*\/\s*100/.test(n.innerHTML)), 'Vulpix sub-card must show its own progress (10 / 100)');
+  assert.ok(subCards.some((n) => /Growlithe/.test(n.innerHTML) && /5\s*\/\s*100/.test(n.innerHTML)), 'Growlithe sub-card must show its own progress (5 / 100)');
+  assert.ok(subCards.some((n) => /Ponyta/.test(n.innerHTML) && /0\s*\/\s*50/.test(n.innerHTML)), 'Ponyta sub-card must show its own progress (0 / 50)');
+
+  // 2) Stacked League Auto-Run (icon button) switches smoothly to the 3x Fire stack with Charmander!
+  bot.state.toggleAutoPlan('league', { stacked: true });
+  assert.equal(bot.cfg.autoPlan, 'league');
+  assert.equal(bot.cfg.autoPlanStacked, true);
+  assert.equal(bot.state.autoPlanTarget.stacked, true);
+  assert.ok(bot.state.autoPlanTarget.stackCount >= 3, `expected >=3 stacked League unlocks, got ${bot.state.autoPlanTarget.stackCount}`);
+  assert.equal(bot.state.autoPlanTarget.partner, 'Charmander', 'stacked League Auto-Run must pick Charmander for the 3x Fire stack');
+  assert.ok((bot.cfg.leagueTarget?.targets?.length || 0) >= 3, 'in-game HUD targets must list all stacked unlocks');
+  const liveSnap = bot.state.getRunChallengeSnapshot('Charmander');
+  assert.ok(liveSnap && liveSnap.targets.length >= 3, 'live challenge view snapshot must include all stacked challenges');
+  const snapNames = liveSnap.targets.map((t) => t.name);
+  assert.ok(snapNames.includes('Vulpix') && snapNames.includes('Growlithe') && snapNames.includes('Ponyta'), 'live challenge view must include Vulpix, Growlithe, and Ponyta');
+
+  // 3) Stacked Dust Auto-Run prioritizes the 2x Charmander Fire Dust combo over higher-single-dust Squirtle!
+  bot.state.toggleAutoPlan('stardust', { stacked: true });
+  assert.equal(bot.cfg.autoPlan, 'stardust');
+  assert.equal(bot.cfg.autoPlanStacked, true);
+  assert.equal(bot.state.autoPlanTarget.stacked, true);
+  assert.ok(bot.state.autoPlanTarget.stackCount >= 2, `expected >=2 stacked Dust achievements, got ${bot.state.autoPlanTarget.stackCount}`);
+  assert.equal(bot.state.autoPlanTarget.partner, 'Charmander', 'stacked Dust Auto-Run must pick the multi-achievement Charmander combo');
+  assert.ok((bot.cfg.leagueTarget?.targets?.length || 0) >= 2, 'stacked Dust Auto-Run must populate all stacked achievements in leagueTarget.targets');
+
+  // 4) Toggling same mode + stacked flag stops Auto-Run cleanly and clears autoPlanStacked
+  bot.state.toggleAutoPlan('stardust', { stacked: true });
+  assert.equal(bot.cfg.autoPlan, null);
+  assert.equal(bot.cfg.autoPlanStacked, false);
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

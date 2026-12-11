@@ -142,6 +142,7 @@
     pinnedTargets: [],    // User-pinned quick-switch targets [{ kind, key, label }]
     goalQueue: [],        // Multi-goal playlist [{ mode: 'build'|'league'|'stardust', label, goal?, monKey?, planId? }]
     autoPlan: null,       // Autonomous planner loop: null | 'league' | 'stardust' | 'build' (play Classic -> menu -> recompute -> repeat)
+    autoPlanStacked: false, // Prioritize multi-challenge stacked runs (2+ goals in 1 run) during Auto-Run
     autoClaimAch: true,   // Auto-claim completed achievements (on Achievements screen & between Auto-Runs)
     autoLab: false,       // Optional: auto-buy Lab upgrades between Auto-Runs
     labMode: 'build_roi', // Lab buy strategy: build_only | build_roi | roi | cheapest
@@ -168,6 +169,7 @@
     cfg.fuseBeforeLeave = cfg.fuseUrgency !== 'off';
   } catch {} // Load saved settings over defaults
   cfg.autoPlan = null;                           // Must be explicitly reactivated on startup (never auto-launches or auto-scans on launch)
+  cfg.autoPlanStacked = false;                   // Must be explicitly reactivated on startup
   cfg.autoRestart = false;                       // Must be explicitly reactivated on startup
   if (cfg.xpW === 4 && !cfg.xpWSet) cfg.xpW = 2;
   if (cfg.fightW === 6 && !cfg.fightWSet) cfg.fightW = 3;  // Migrate old defaults (fightW 6->3, xpW 4->2) unless user customized them
@@ -224,6 +226,7 @@
     runDecisions: [],          // Structured pick/choice decisions recorded during the current run (when cfg.storeDecisions is ON)
     archivedRuns: [],          // Last 5 completed runs' full logs & stored decisions (included in JSON export)
     bossBurstHeld: false,      // Live flag: holding Ult / Mega for imminent Boss burst (shown in Action HUD)
+    autoPlanPinSig: '',        // Optional pinned stacked timeline signature to run first during Stacked Auto-Run
   };
   const MAX_RUN_LOG = 2000;
   const log = (msg) => {

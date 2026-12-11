@@ -494,6 +494,7 @@
         ach: primary.ach,
         reason: reasonTag,
         isCombo: true,
+        runObj,
         tags: [reasonTag, `${runObj.matched.length} stacked`, ...(eqMons.length > 1 ? [`${eqMons.length} equal`] : []), ...(runObj.bestMap ? [runObj.bestMap] : []), ...(runObj.bestDiff ? [runObj.bestDiff] : []), ...(lBonus ? [`🏆 +${lBonus.count} League`] : []), ...(runObj.sharedCriteria?.slice(0, 1) || [])],
       });
     };
@@ -2147,12 +2148,24 @@
   function startStardustGrind(leagueData, achData, syncBot, specificItem = null, opts = null) {
     snapshotPreTune();
     restorePreTuneBaseline();                    // Prevent stale overrides from an earlier target (e.g. 'runs') leaking in
-    const topItem = specificItem || achData.doable[0] || null;
-    const topRun = !specificItem ? achData.dustRuns[0] : null;
-    const tags = topItem ? [...topItem.p.tags] : [];
-    const types = topItem ? [...topItem.p.reqTypes] : [];
-    const partner = topItem?.bestMon?.name || topRun?.mon?.name || '';
-    const dustLbl = topItem?.ach.dust ? `+${topItem.ach.dust} Dust` : (topRun?.totalDust ? `+${topRun.totalDust} Dust` : 'Boss + Rift Dust');
+    const stackedRun = opts?.stackedRun || null;
+    const topItem = specificItem || stackedRun?.matched?.[0]?.it || achData.doable[0] || null;
+    const topRun = stackedRun || (!specificItem ? achData.dustRuns[0] : null);
+    const stackedIts = (topRun?.matched || []).map((x) => x?.it || x).filter(Boolean);
+    const isStackedCombo = !!(stackedRun && stackedIts.length >= 2);
+    const tags = isStackedCombo
+      ? [...new Set(stackedIts.flatMap((x) => x.p?.tags || []))]
+      : (topItem ? [...topItem.p.tags] : []);
+    const types = isStackedCombo
+      ? [...new Set([...(stackedRun.mon?.types || []), ...stackedIts.flatMap((x) => x.p?.reqTypes || [])])]
+      : (topItem ? [...topItem.p.reqTypes] : []);
+    const partner = (isStackedCombo ? stackedRun.mon?.name : '') || topItem?.bestMon?.name || topRun?.mon?.name || '';
+    const equalPartners = isStackedCombo && stackedRun.equalMons?.length
+      ? [...stackedRun.equalMons]
+      : (topItem?.bestMons?.length ? topItem.bestMons.map((m) => m.name) : (partner ? [partner] : []));
+    const dustLbl = isStackedCombo && stackedRun.totalDust
+      ? `+${stackedRun.totalDust.toLocaleString()} Dust`
+      : (topItem?.ach.dust ? `+${topItem.ach.dust} Dust` : (topRun?.totalDust ? `+${topRun.totalDust} Dust` : 'Boss + Rift Dust'));
     const isBuild = !!(opts?.forBuild || cfg.autoPlan === 'build');
     cfg.goalMode = 'stardust';
     // Never clobber user's Difficulty, Boss Seals, Portal Leave HP, or Auto-Restart!
@@ -2181,30 +2194,38 @@
         max: topItem.ach.max || 0,
         dust: topItem.ach.dust || 0,
         oneRun: !!topItem.p.oneRun,
-        tags, types,
+        tags: topItem.p.tags || [],
+        types: topItem.p.reqTypes || [],
         goalMode: topItem.p.goalMode || 'stardust',
       });
     }
-    if (topRun?.items?.length) {
-      for (const ex of topRun.items) {
+    if (stackedIts.length) {
+      for (const ex of stackedIts) {
         if (topItem && ex.key === topItem.key) continue;
-        if (dustTargets.length >= 10) break;
+        if (dustTargets.length >= 12) break;
         dustTargets.push({ id: `dust:${ex.key}`, kind: 'dust', name: ex.ach.name, reqText: ex.ach.desc || ex.ach.name, cur: ex.ach.cur || 0, max: ex.ach.max || 0, dust: ex.ach.dust || 0, oneRun: !!ex.p.oneRun, tags: ex.p.tags || [], types: ex.p.reqTypes || [], goalMode: ex.p.goalMode || 'stardust' });
       }
     }
+    const stackedNames = stackedIts.slice(0, 3).map((x) => x.ach.name).join(', ');
     cfg.leagueTarget = {
-      name: topItem ? `⭐ ${topItem.ach.name} (${dustLbl})` : `⭐ Stardust Grind (${dustLbl})`,
+      name: isStackedCombo
+        ? `⭐ ${partner || 'Combo'} (${stackedIts.length} Stacked · ${dustLbl})`
+        : (topItem ? `⭐ ${topItem.ach.name} (${dustLbl})` : `⭐ Stardust Grind (${dustLbl})`),
       goalLabel: `⭐ Stardust Grind (+${(achData.totalAvailDust || 0).toLocaleString()} Dust left)`,
       goalPct: achData.all.length ? Math.round(((achData.all.length - achData.doable.length) / achData.all.length) * 100) : 0,
-      achKey: topItem?.key || '',
+      achKey: isStackedCombo ? `combo:${stackedRun.key}` : (topItem?.key || ''),
       partner,
-      map: topItem?.p.reqMap || '',
-      diff: topItem?.p.reqDiff || '',
-      reqText: topItem ? (topItem.ach.desc || topItem.ach.name) : 'Fused Rifts + Portal Farm for max Stardust',
+      equalPartners,
+      map: (isStackedCombo ? stackedRun.bestMap : '') || topItem?.p.reqMap || '',
+      diff: (isStackedCombo ? stackedRun.bestDiff : '') || topItem?.p.reqDiff || '',
+      reqText: isStackedCombo
+        ? `Stacks ${stackedIts.length}: ${stackedNames}${stackedIts.length > 3 ? ` +${stackedIts.length - 3}` : ''}`
+        : (topItem ? (topItem.ach.desc || topItem.ach.name) : 'Fused Rifts + Portal Farm for max Stardust'),
       tags, types,
-      oneRun: !!topItem?.p.oneRun,
+      oneRun: isStackedCombo ? stackedIts.some((x) => x.p?.oneRun) : !!topItem?.p.oneRun,
       goalMode: 'stardust',
       targets: dustTargets,
+      totalStacked: dustTargets.length,
     };
     save();
     if (typeof syncBot === 'function') syncBot();

@@ -1022,7 +1022,10 @@
       st.className = 'st ' + ((inRun && state.allowed) || state.restartTimer ? 'on' : 'off');
       if (stopApBtn) {
         stopApBtn.style.display = cfg.autoPlan ? 'block' : 'none';
-        if (cfg.autoPlan) stopApBtn.textContent = cfg.autoPlan === 'stardust' ? '⏹ Stop Dust Auto-Run' : cfg.autoPlan === 'build' ? '⏹ Stop Build Auto-Run' : '⏹ Stop League Auto-Run';
+        if (cfg.autoPlan) {
+          const stkTag = cfg.autoPlanStacked ? 'Stacked ' : '';
+          stopApBtn.textContent = cfg.autoPlan === 'stardust' ? `⏹ Stop ${stkTag}Dust Auto-Run` : cfg.autoPlan === 'build' ? '⏹ Stop Build Auto-Run' : `⏹ Stop ${stkTag}League Auto-Run`;
+        }
       }
       const goalHud = $('pb-goal-hud');
       if (goalHud) {
@@ -1034,9 +1037,10 @@
         if (src) {
           const escH = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
           const normK = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const isStackedRun = !!(cfg.autoPlanStacked || ap?.stacked || (tgt?.totalStacked || 0) >= 2);
           const modeLbl = cfg.autoPlan
-            ? (cfg.autoPlan === 'stardust' ? '🔄 Dust' : cfg.autoPlan === 'build' ? '🔄 Build' : '🔄 Auto')
-            : (tgt ? '🎯 Tuned' : '🧭 Plan');
+            ? (cfg.autoPlan === 'stardust' ? (cfg.autoPlanStacked ? '📚 Dust Stack' : '🔄 Dust') : cfg.autoPlan === 'build' ? '🔄 Build' : (cfg.autoPlanStacked ? '📚 Stacked' : '🔄 Auto'))
+            : (tgt ? ((tgt.totalStacked || 0) >= 2 ? '📚 Stacked' : '🎯 Tuned') : '🧭 Plan');
           const modeCls = cfg.autoPlan ? 'gh-mode' : (tgt ? 'gh-mode tuned' : 'gh-mode plan');
           const goalLabel = ap?.goalLabel || tgt?.goalLabel || snap?.goalLabel || tgt?.name || ap?.title || 'Active Goal';
           const goalPct = ap?.goalPct ?? tgt?.goalPct ?? snap?.goalPct ?? null;
@@ -1051,8 +1055,12 @@
           const partK = normK(partner);
           const partMatch = inRun && curSpK && partK && (curSpK === partK || curSpK.includes(partK) || partK.includes(curSpK));
 
-          // Context chips (Partner, Map, Difficulty, Build Plan, Wanted)
+          // Context chips (Stacked badge, Partner, Map, Difficulty, Build Plan, Wanted)
           const chips = [];
+          const stackCnt = ap?.stackCount || tgt?.totalStacked || (tgt?.targets?.length || 0);
+          if (isStackedRun && stackCnt >= 2) {
+            chips.push(`<span class="gh-chip ok">📚 ${stackCnt}× Stacked</span>`);
+          }
           if (partner && !/any.*partner/i.test(partner)) {
             chips.push(`<span class="gh-chip ${partMatch ? 'ok' : (inRun && curSpK ? 'warn' : '')}">${partMatch ? '✓ ' : ''}Play: ${escH(partner)}</span>`);
           }
@@ -1189,7 +1197,8 @@
             state.activeGoldTarget = 0;
           }
           const showAll = !!state.goalHudExpanded;
-          const visibleItems = showAll ? filteredItems : filteredItems.slice(0, 3);
+          const defaultVis = isStackedRun ? Math.max(3, Math.min(6, stackCnt || 3)) : 3;
+          const visibleItems = showAll ? filteredItems : filteredItems.slice(0, defaultVis);
           const hiddenCount = Math.max(0, filteredItems.length - visibleItems.length);
           const iconFor = (k) => k === 'catch' ? '🟢' : k === 'shiny' ? '✨' : k === 'dust' ? '⭐' : k === 'build' ? '🔧' : '🔓';
           const listHtml = visibleItems.map((it) => {
@@ -1210,7 +1219,7 @@
               + (pct >= 0 ? `<div class="gh-pbar${lm?.met ? ' met' : ''}"><i style="width:${pct}%"></i></div>` : '')
               + `</div>`;
           }).join('');
-          const moreBtnHtml = (hiddenCount > 0 || (showAll && filteredItems.length > 3))
+          const moreBtnHtml = (hiddenCount > 0 || (showAll && filteredItems.length > defaultVis))
             ? `<button type="button" class="gh-more" id="pb-gh-more">${showAll ? 'Show fewer ▴' : `Show +${hiddenCount} more applicable challenge${hiddenCount === 1 ? '' : 's'} ▾`}</button>`
             : '';
 

@@ -26,6 +26,8 @@
         #pb-league .lbtn.stop{background:#8c2828;border-color:#e05252;color:#ffe6e6;font-weight:600}
         #pb-league .lbtn.stop:hover{background:#a83232}
         #pb-league .lbtn.sm{flex:0 0 auto;width:auto;padding:2px 8px;font-size:10.5px;border-radius:5px}
+        #pb-league .lbtn.icon{padding:2px 6px;min-width:24px;font-size:11px;line-height:1.2}
+        #pb-league .lbtn.run.stk-on{background:#7c3aed;border-color:#c4b5fd;color:#fff;box-shadow:0 0 8px rgba(167,139,250,.45)}
         #pb-league .lacts{display:inline-flex;gap:4px;align-items:center;flex:0 0 auto}
         #pb-league .ltabs{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;background:rgba(255,255,255,.04);padding:3px;border-radius:7px}
         #pb-league .ltab{padding:4px 2px;border-radius:5px;border:0;background:transparent;color:#9aa5c4;font-size:10.5px;font-weight:600;cursor:pointer}
@@ -117,9 +119,16 @@
         #pb-league .ltl-dot{position:absolute;left:-15px;top:8px;width:12px;height:12px;border-radius:50%;border:2px solid #2b3552;background:#141827;display:flex;align-items:center;justify-content:center;font-size:8px;color:#fff;z-index:1}
         #pb-league .ltl-item.done .ltl-dot{background:#2ea043;border-color:#7ce38b}
         #pb-league .ltl-item.now .ltl-dot{background:#2f81f7;border-color:#93c5fd;box-shadow:0 0 6px rgba(47,129,247,.75)}
+        #pb-league .ltl-item.stacked .ltl-dot{background:#7c3aed;border-color:#c4b5fd;box-shadow:0 0 6px rgba(139,92,246,.8)}
         #pb-league .ltl-item.later .ltl-dot{background:#1b2033;border-color:#5b678a}
         #pb-league .ltl-card{background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.08);border-radius:6px;padding:5px 7px;display:flex;flex-direction:column;gap:3px}
         #pb-league .ltl-item.now .ltl-card{border-color:rgba(92,166,255,.32);background:rgba(47,129,247,.07)}
+        #pb-league .ltl-item.stacked .ltl-card{border-color:rgba(167,139,250,.48);background:linear-gradient(135deg,rgba(124,58,237,.14),rgba(47,129,247,.08))}
+        #pb-league .ltl-stack-kids{position:relative;display:flex;flex-direction:column;gap:4px;margin:4px 0 0 8px;padding-left:8px;border-left:2px solid rgba(167,139,250,.38)}
+        #pb-league .ltl-subcard{background:rgba(255,255,255,.04);border:1px solid rgba(167,139,250,.26);border-radius:6px;padding:4px 6px;display:flex;flex-direction:column;gap:2px}
+        #pb-league .ltl-subcard.tuned{border-color:rgba(63,215,105,.55);background:rgba(47,158,90,.12)}
+        #pb-league .ltl-subcard .ltl-ph{font-size:8px;padding:1px 4px;background:rgba(139,92,246,.22);color:#d8b4fe}
+        #pb-league .ltl-subcard .ltl-ph.bonus{background:rgba(47,158,90,.24);color:#b9f6cd}
         #pb-league .lcrit{display:flex;flex-direction:column;gap:3px;margin-top:3px;padding-top:3px;border-top:1px solid rgba(255,255,255,.07)}
         #pb-league .lcrit-row{display:flex;align-items:flex-start;gap:4px;font-size:10px;color:#c9d6f2;line-height:1.35;min-width:0}
         #pb-league .lcrit-row > span:last-child{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;word-break:break-word}
@@ -128,6 +137,7 @@
         #pb-league .ltl-item.done .ltl-card{opacity:.72}
         #pb-league .ltl-ph{font-size:8.5px;font-weight:700;letter-spacing:.4px;padding:1px 4px;border-radius:4px;background:rgba(255,255,255,.09);color:#9fb0d8;text-transform:uppercase}
         #pb-league .ltl-item.now .ltl-ph{background:rgba(47,129,247,.25);color:#b7d7ff}
+        #pb-league .ltl-item.stacked .ltl-ph{background:rgba(139,92,246,.34);color:#e9d5ff}
         #pb-league .ltl-item.done .ltl-ph{background:rgba(46,160,67,.25);color:#98f2a7}
         #pb-league .lrun-sec{flex:0 0 auto;border-radius:7px;background:rgba(255,255,255,.035);border:1px solid rgba(110,168,255,.22);overflow:visible}
         #pb-league .lrun-hd{display:flex;align-items:center;gap:6px;padding:5px 7px;cursor:pointer;background:rgba(66,120,255,.1);border-radius:6px 6px 0 0;user-select:none}
@@ -242,6 +252,7 @@
     let pickerKind = cfg.leagueGoal?.kind ? normPickerKind(cfg.leagueGoal.kind) : 'all_league';
     let clearArmUntil = 0;                       // 2-click confirmation timestamp for Clear button
     let tlExpanded = false;                      // Whether League Roadmap timeline shows all steps
+    const expandedStacks = new Set();            // Stack signatures whose >5 child challenge cards are expanded
     let mapPickOpen = false;                     // Whether the specific map picker list is currently expanded
     let pickMonOpen = false;                     // Whether the specific Pokémon picker list is currently expanded
 
@@ -2699,9 +2710,23 @@
           return;
         }
         const candList = (Array.isArray(rm.choices) && rm.choices.length) ? rm.choices : (rm.next ? [rm.next] : []);
-        const nx = (cfg.autoRotateStuck && stuckTracker.skippedSigs.size)
-          ? (candList.find((c) => !stuckTracker.skippedSigs.has(`league::${c.playMon || ''}::${c.title || ''}`)) || candList[0] || rm.next)
-          : (candList[0] || rm.next);
+        const stackedPool = Array.isArray(rm.stackedChoices) && rm.stackedChoices.length
+          ? rm.stackedChoices
+          : candList.filter((c) => (c.stacked?.length || 0) >= 2);
+        const notSkipped = (c) => !(cfg.autoRotateStuck && stuckTracker.skippedSigs.size && stuckTracker.skippedSigs.has(`league::${c.playMon || ''}::${c.title || ''}`));
+        let nx = null;
+        if (cfg.autoPlanStacked) {
+          if (state.autoPlanPinSig) {
+            const pinned = (rm.steps || []).find((s) => s.isStacked && s.stackSig === state.autoPlanPinSig && s.choice)?.choice
+              || stackedPool.find((c) => c.stackSig === state.autoPlanPinSig)
+              || null;
+            if (pinned && notSkipped(pinned)) nx = pinned;
+            else state.autoPlanPinSig = '';
+          }
+          if (!nx) nx = stackedPool.find(notSkipped) || stackedPool[0] || candList.find(notSkipped) || candList[0] || rm.next;
+        } else {
+          nx = candList.find(notSkipped) || candList[0] || rm.next;
+        }
         const parsed = nx?.tunePayload ? parseChallenge({ id: 'tmp', name: nx.title, reqText: nx.tunePayload.reqText || nx.sub || '' }, ld.allMons, ld.cIdx) : null;
         const tgtMap = nx?.tunePayload?.map || nx?.catchMap || nx?.rec?.bestMap || nx?.ch?.p?.reqMap || parsed?.reqMap || '';
         const tgtDiff = nx?.tunePayload?.diff || nx?.rec?.bestDiff || nx?.ch?.p?.reqDiff || parsed?.reqDiff || '';
@@ -2721,6 +2746,8 @@
         if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, partner: partnerName || nx.tunePayload.partner, equalPartners: eqPool, map: wantMap, diff: tgtDiff, wantedMon: wantMon, goalLabel: rm.title, goalPct: rm.pct }, syncBot);
         state.autoPlanTarget = {
           mode: 'league',
+          stacked: !!cfg.autoPlanStacked,
+          stackCount: nx?.stacked?.length || nx?.tunePayload?.totalStacked || 0,
           partner: partnerName,
           equalPartners: eqPool,
           map: wantMap,
@@ -2736,49 +2763,66 @@
           state.preRunWantedPending = wantMon;
           state.preRunWantedForce = true;
         }
-        log(`Auto-Run (League): Play ${state.autoPlanTarget.partner || 'Current'}${eqPool.length > 1 ? ` (${cfg.runPickMode || 'auto'} of ${eqPool.length})` : ''}${wantMon && capInfo.requireWanted ? ` · Look for ${wantMon}` : ''}${wantMap ? ` on ${wantMap}` : ''} → ${state.autoPlanTarget.title}`);
+        log(`Auto-Run (${cfg.autoPlanStacked ? 'League Stacked' : 'League'}): Play ${state.autoPlanTarget.partner || 'Current'}${eqPool.length > 1 ? ` (${cfg.runPickMode || 'auto'} of ${eqPool.length})` : ''}${wantMon && capInfo.requireWanted ? ` · Look for ${wantMon}` : ''}${wantMap ? ` on ${wantMap}` : ''} → ${state.autoPlanTarget.title}`);
       } else if (cfg.autoPlan === 'stardust') {
         const ad = analyzeAchievements(cache, ld);
         if (ad.all.length > 0 && ad.doable.length === 0 && Array.isArray(cfg.goalQueue) && cfg.goalQueue.length > 0) {
           if (startNextQueuedGoal('Stardust Achievements')) return;
         }
-        const topItem = (cfg.autoRotateStuck && stuckTracker.skippedSigs.size)
-          ? (ad.doable.find((it) => !stuckTracker.skippedSigs.has(`stardust::${it.bestMon?.name || ''}::${it.ach.name}${it.ach.dust ? ` (+${it.ach.dust})` : ''}`)) || ad.doable[0] || null)
-          : (ad.doable[0] || null);
-        const topRun = ad.dustRuns[0] || null;
-        startStardustGrind(ld, ad, syncBot, topItem);
-        const eqPool = topItem?.bestMons?.length ? topItem.bestMons.map((m) => m.name) : (topRun?.equalMons?.length ? topRun.equalMons : [topItem?.bestMon?.name || topRun?.mon?.name || ld.owned[0]?.name].filter(Boolean));
-        const partnerName = resolveRunPick(eqPool, topItem?.bestMon?.name || topRun?.mon?.name || ld.owned[0]?.name || '', true);
+        const dustStackPool = [...(ad.mergedDustRuns || ad.dustRuns || [])]
+          .filter((r) => (r.matched?.length || 0) >= 2)
+          .sort((a, b) => (b.matched.length - a.matched.length) || (b.totalVal - a.totalVal) || (b.totalDust - a.totalDust));
+        const stackedDustRun = cfg.autoPlanStacked
+          ? (dustStackPool.find((r) => !(cfg.autoRotateStuck && stuckTracker.skippedSigs.size && stuckTracker.skippedSigs.has(`stardust::${r.mon?.name || ''}::${r.matched.length} Stacked (+${r.totalDust})`))) || dustStackPool[0] || null)
+          : null;
+        const topItem = stackedDustRun
+          ? (stackedDustRun.matched[0]?.it || null)
+          : ((cfg.autoRotateStuck && stuckTracker.skippedSigs.size)
+            ? (ad.doable.find((it) => !stuckTracker.skippedSigs.has(`stardust::${it.bestMon?.name || ''}::${it.ach.name}${it.ach.dust ? ` (+${it.ach.dust})` : ''}`)) || ad.doable[0] || null)
+            : (ad.doable[0] || null));
+        const topRun = stackedDustRun || ad.dustRuns[0] || null;
+        startStardustGrind(ld, ad, syncBot, topItem, stackedDustRun ? { stackedRun: stackedDustRun } : null);
+        const eqPool = stackedDustRun?.equalMons?.length
+          ? stackedDustRun.equalMons
+          : (topItem?.bestMons?.length ? topItem.bestMons.map((m) => m.name) : (topRun?.equalMons?.length ? topRun.equalMons : [topItem?.bestMon?.name || topRun?.mon?.name || ld.owned[0]?.name].filter(Boolean)));
+        const partnerName = resolveRunPick(eqPool, (stackedDustRun ? stackedDustRun.mon?.name : '') || topItem?.bestMon?.name || topRun?.mon?.name || ld.owned[0]?.name || '', true);
+        const stackedItems = stackedDustRun ? stackedDustRun.matched.map((x) => x.it) : (topItem ? [topItem] : []);
         const dustCap = resolveCaptureWantedMon({
           parsed: topItem?.p || null,
-          tags: topItem?.p?.tags,
+          tags: [...new Set(stackedItems.flatMap((x) => x.p?.tags || []))],
           goalMode: topItem?.p?.goalMode || '',
-          title: topItem?.ach?.name || '',
-          map: topItem?.p?.reqMap || '',
+          title: stackedDustRun ? stackedItems.map((x) => x.ach.name).join(' ') : (topItem?.ach?.name || ''),
+          map: (stackedDustRun ? stackedDustRun.bestMap : '') || topItem?.p?.reqMap || '',
         });
-        const dustMap = topItem?.p?.reqMap || (dustCap.wantMon ? (cache.mons?.[normId(dustCap.wantMon)]?.habitats?.[0] || '') : '');
+        const dustMap = (stackedDustRun ? stackedDustRun.bestMap : '') || topItem?.p?.reqMap || (dustCap.wantMon ? (cache.mons?.[normId(dustCap.wantMon)]?.habitats?.[0] || '') : '');
+        const dustDiff = (stackedDustRun ? stackedDustRun.bestDiff : '') || topItem?.p.reqDiff || '';
         if (cfg.leagueTarget) {
           if (partnerName) { cfg.leagueTarget.partner = partnerName; cfg.leagueTarget.equalPartners = eqPool; }
           if (dustCap.wantMon) cfg.leagueTarget.wantedMon = dustCap.wantMon;
           if (dustMap && !cfg.leagueTarget.map) cfg.leagueTarget.map = dustMap;
+          if (dustDiff && !cfg.leagueTarget.diff) cfg.leagueTarget.diff = dustDiff;
           save();
         }
         state.autoPlanTarget = {
           mode: 'stardust',
+          stacked: !!stackedDustRun,
+          stackCount: stackedDustRun ? stackedDustRun.matched.length : (topItem ? 1 : 0),
           partner: partnerName,
           equalPartners: eqPool,
           map: dustMap,
-          diff: topItem?.p.reqDiff || '',
+          diff: dustDiff,
           wantedMon: dustCap.wantMon || '',
           buildPlanName: pickBuildPlanNameFor(partnerName),
-          title: topItem ? `${topItem.ach.name}${topItem.ach.dust ? ` (+${topItem.ach.dust})` : ''}` : 'Boss + Rift Stardust',
+          title: stackedDustRun
+            ? `${stackedDustRun.matched.length} Stacked${stackedDustRun.totalDust ? ` (+${stackedDustRun.totalDust})` : ''}`
+            : (topItem ? `${topItem.ach.name}${topItem.ach.dust ? ` (+${topItem.ach.dust})` : ''}` : 'Boss + Rift Stardust'),
         };
         if (dustCap.requireWanted && dustCap.wantMon && state.wantedVerifiedKey !== normId(dustCap.wantMon)) {
           state.preRunWantedPending = dustCap.wantMon;
           state.preRunWantedForce = true;
         }
         syncActiveBuildItems(partnerName);
-        log(`Auto-Run (Dust): Play ${state.autoPlanTarget.partner || 'Current'}${eqPool.length > 1 ? ` (${cfg.runPickMode || 'auto'} of ${eqPool.length})` : ''}${dustCap.requireWanted && dustCap.wantMon ? ` · Look for ${dustCap.wantMon}` : ''} → ${state.autoPlanTarget.title}`);
+        log(`Auto-Run (${cfg.autoPlanStacked ? 'Dust Stacked' : 'Dust'}): Play ${state.autoPlanTarget.partner || 'Current'}${eqPool.length > 1 ? ` (${cfg.runPickMode || 'auto'} of ${eqPool.length})` : ''}${dustCap.requireWanted && dustCap.wantMon ? ` · Look for ${dustCap.wantMon}` : ''} → ${state.autoPlanTarget.title}`);
       } else if (cfg.autoPlan === 'build') {
         const res = resolveTargetBuild(cache);
         const bld = res.build;
@@ -2914,6 +2958,8 @@
 
     const stopAutoPlan = () => {
       cfg.autoPlan = null;
+      cfg.autoPlanStacked = false;
+      state.autoPlanPinSig = '';
       state.autoPlanTarget = null;
       state.autoPlanRecomputed = false;
       state.autoPickedStarter = null;
@@ -2951,9 +2997,13 @@
       }
     };
 
-    const toggleAutoPlan = (mode) => {
-      if (cfg.autoPlan === mode) { stopAutoPlan(); return; }
+    const toggleAutoPlan = (mode, opts = null) => {
+      const wantStacked = !!opts?.stacked;
+      const pinSig = opts?.pinSig || '';
+      if (cfg.autoPlan === mode && !!cfg.autoPlanStacked === wantStacked && !pinSig) { stopAutoPlan(); return; }
       cfg.autoPlan = mode;
+      cfg.autoPlanStacked = wantStacked;
+      state.autoPlanPinSig = pinSig;
       state.autoPickedStarter = null;
       state.autoPickedPlan = null;
       state.autoPickedMap = null;
@@ -2988,6 +3038,7 @@
       if (typeof syncBot === 'function') syncBot();
       render();
     };
+    state.toggleAutoPlan = toggleAutoPlan;
 
     // Memoized analysis cache: switching tabs/sub-views/Summary↔Detail does 0ms analysis unless cache or scoring settings actually changed!
     let memoLeagueKey = '', memoLeagueData = null;
@@ -3015,7 +3066,7 @@
       const spKey = normId(speciesName || state.runStarterSpecies || '');
       const activeMap = state.actualRunMap || (cfg.runMapMode === 'specific' ? (cfg.runMapName || '') : '') || cfg.leagueTarget?.map || '';
       const activeMapK = normId(activeMap);
-      const sig = `${cache.__rev || 0}|${spKey}|${activeMapK}|${cfg.runMapMode || 'auto'}|${cfg.autoPlan || ''}|${cfg.goalMode || ''}|${cfg.leagueGoal?.kind || ''}:${cfg.leagueGoal?.key || ''}|${cfg.leagueTarget?.name || ''}|${cfg.leagueTarget?.focusedId || ''}`;
+      const sig = `${cache.__rev || 0}|${spKey}|${activeMapK}|${cfg.runMapMode || 'auto'}|${cfg.autoPlan || ''}|${cfg.autoPlanStacked ? 1 : 0}|${state.autoPlanPinSig || ''}|${cfg.goalMode || ''}|${cfg.leagueGoal?.kind || ''}:${cfg.leagueGoal?.key || ''}|${cfg.leagueTarget?.name || ''}|${cfg.leagueTarget?.focusedId || ''}|${cfg.leagueTarget?.targets?.length || 0}`;
       if (snapVal && snapSig === sig) return snapVal;
       snapSig = sig;
       const ld = getLeagueData();
@@ -3070,8 +3121,9 @@
       if (isBuildMode) {
         // Build mode: keep strictly to the build's blockers & tuned targets already added above!
       } else if (isFocusedSingleMon) {
-        // Specific Pokémon goal (Unlock <Mon> / Shiny <Mon>): include ONLY roadmap steps for that goal!
-        for (const t of (rm.next?.tunePayload?.targets || [])) pushT(t);
+        // Specific Pokémon goal (Unlock <Mon> / Shiny <Mon>): include roadmap steps (or active stacked choice when Stacked Auto-Run is on)
+        const srcChoice = (cfg.autoPlanStacked && rm.stackedChoices?.[0]) ? rm.stackedChoices[0] : rm.next;
+        for (const t of (srcChoice?.tunePayload?.targets || [])) pushT(t);
       } else if (isDustMode) {
         // Stardust mode: include ONLY Stardust achievements directly related to this Pokémon/map/criteria (+ League combo if enabled)
         if (playMonObj && Object.keys(cache.achs || {}).length) {
@@ -3243,7 +3295,8 @@
       let tgtHtml = '';
       if (cfg.autoPlan) {
         const ap = state.autoPlanTarget;
-        const lbl = cfg.autoPlan === 'stardust' ? 'Stardust Auto-Run' : cfg.autoPlan === 'build' ? 'Complete Build Auto-Run' : 'League Auto-Run';
+        const stkLbl = cfg.autoPlanStacked ? '📚 Stacked ' : '';
+        const lbl = cfg.autoPlan === 'stardust' ? `${stkLbl}Stardust Auto-Run` : cfg.autoPlan === 'build' ? 'Complete Build Auto-Run' : `${stkLbl}League Auto-Run`;
         const sub = state.scanningAll ? `Scanning ${scanStage || 'screens'} before launching Classic match…` : (ap ? `Next: ${ap.partner || 'Current'}${ap.map ? ` · ${ap.map}` : ''}${ap.diff ? ` (${ap.diff})` : ''} → ${ap.title}` : 'Entering Classic match…');
         const stkBadge = (cfg.autoRotateStuck && stuckTracker.streak > 0) ? ` <span class="ltag warn" title="Consecutive runs without measurable progress (rotates at 3)">0-prog ${stuckTracker.streak}/3</span>` : '';
         tgtHtml += `<div class="ltgt" style="background:rgba(90,55,150,.22);border-color:rgba(155,114,242,.55)"><div><b>🔄 ${lbl} (Classic)</b>${stkBadge}<br>${escHtml(sub)}</div><button type="button" class="lbtn sm stop" id="pbl-stop-ap">⏹ Stop</button></div>`;
@@ -3438,20 +3491,24 @@
 
           const rm = buildRoadmap(cfg.leagueGoal, data);
           const leagueAutoOn = cfg.autoPlan === 'league';
+          const leagueStackedOn = leagueAutoOn && !!cfg.autoPlanStacked;
 
-          // 1) Visual Goal Progress Banner (+ Auto-Run CTA + Optional Cross-Tab Settings)
+          // 1) Visual Goal Progress Banner (+ Auto-Run CTA + Icon-only Stacked Auto-Run + Optional Cross-Tab Settings)
           const gHd = document.createElement('div'); gHd.className = 'lgoal-hd';
           gHd.innerHTML = `<div class="lgoal-top"><b>🎯 ${escHtml(rm.title)}</b><span class="lacts">` +
             `<span class="ltag ${rm.done ? 'ok' : 'dust'}">${rm.pct ?? 0}%</span>` +
             `<button type="button" class="lbtn sm" id="pbl-nx-q" title="Append this League goal to the Multi-Goal Queue">+Queue</button>` +
-            `${leagueAutoOn ? '<span class="ltag ok">Running</span>' : `<button type="button" class="lbtn sm run" id="pbl-nx-auto" title="Auto-Run Classic matches always picking the #1 optimal next run">▶ Auto-Run #1</button>`}</span></div>` +
+            `${leagueAutoOn && !leagueStackedOn ? '<span class="ltag ok">Running</span>' : `<button type="button" class="lbtn sm run" id="pbl-nx-auto" title="Auto-Run Classic matches always picking the #1 optimal next run">▶ Auto-Run #1</button>`}` +
+            `<button type="button" class="lbtn sm run icon${leagueStackedOn ? ' stk-on' : ''}" id="pbl-nx-auto-stack" title="${leagueStackedOn ? 'Stop Stacked Auto-Run' : 'Auto-Run Stacked: prioritize multi-challenge stacked runs (2+ goals in 1 run)'}">📚</button></span></div>` +
             `${rm.max > 0 ? `<div class="lprog-row"><div class="lprog"><i style="width:${rm.pct ?? 0}%"></i></div><span class="lprog-txt">${(rm.cur ?? 0).toLocaleString()} / ${rm.max.toLocaleString()}</span></div>` : `<div class="lprog"><i style="width:${rm.pct ?? 0}%"></i></div>`}` +
             `<div class="lpills" style="margin-top:2px">` +
             `<button type="button" class="lpill ${cfg.leagueDustCombo ? 'on' : ''}" id="pbl-ld-combo" title="Optional: cross-score League runs with compatible Stardust achievements">${cfg.leagueDustCombo ? '✓ ' : ''}🔗 Dust Combo</button>` +
             `<button type="button" class="lpill ${cfg.autoRotateStuck ? 'on' : ''}" id="pbl-stuck-rot" title="Optional: auto-rotate Auto-Run to #2 Alt after 3 zero-progress runs">${cfg.autoRotateStuck ? '✓ ' : ''}🔁 Auto-Rotate</button>` +
             `<button type="button" class="lpill ${cfg.autoWanted ? 'on' : ''}" id="pbl-auto-want" title="Optional: automatically click 'Look for it' (Wanted Pokémon) in League before Catch Auto-Runs">${cfg.autoWanted ? '✓ ' : ''}🏷 Auto-Wanted</button></div>`;
           const autoBtn = gHd.querySelector('#pbl-nx-auto');
-          if (autoBtn) autoBtn.onclick = () => toggleAutoPlan('league');
+          if (autoBtn) autoBtn.onclick = () => toggleAutoPlan('league', { stacked: false });
+          const autoStkBtn = gHd.querySelector('#pbl-nx-auto-stack');
+          if (autoStkBtn) autoStkBtn.onclick = () => toggleAutoPlan('league', { stacked: true });
           const nxQ = gHd.querySelector('#pbl-nx-q');
           if (nxQ) nxQ.onclick = () => {
             const gCopy = { ...(cfg.leagueGoal || { kind: 'all_league', key: '', label: '100% League' }) };
@@ -3527,12 +3584,17 @@
             wrap.appendChild(doneC);
           }
 
-          // 3) Connected Visual Progression Timeline (All following choices: DONE -> CATCH -> NOW -> NEXT -> LATER -> GOAL)
+          // 3) Connected Visual Progression Timeline (All following choices: DONE -> CATCH -> STACK -> NOW -> NEXT -> LATER -> GOAL)
           if (rm.steps.length) {
+            const stackedStepCnt = rm.steps.filter((s) => s.isStacked).length;
             const tlHdr = document.createElement('div'); tlHdr.className = 'bsec';
             const showCount = tlExpanded ? rm.steps.length : Math.min(rm.steps.length, 8);
-            tlHdr.innerHTML = `<span>📍 Progression Timeline (${rm.steps.length})</span>` +
-              `${rm.steps.length > 8 ? `<button type="button" class="lpill" id="pbl-tl-tog">${tlExpanded ? 'Collapse' : `Show all (${rm.steps.length})`}</button>` : '<span>Now → Goal</span>'}`;
+            tlHdr.innerHTML = `<span>📍 Progression Timeline (${rm.steps.length}${stackedStepCnt ? ` · ${stackedStepCnt} stacked` : ''})</span>` +
+              `<span class="lacts">` +
+              `${stackedStepCnt ? `<button type="button" class="lbtn sm run icon${leagueStackedOn ? ' stk-on' : ''}" id="pbl-tl-stack" title="${leagueStackedOn ? 'Stop Stacked Auto-Run' : 'Auto-Run Stacked challenges from this timeline'}">📚</button>` : ''}` +
+              `${rm.steps.length > 8 ? `<button type="button" class="lpill" id="pbl-tl-tog">${tlExpanded ? 'Collapse' : `Show all (${rm.steps.length})`}</button>` : '<span>Now → Goal</span>'}</span>`;
+            const tlStkBtn = tlHdr.querySelector('#pbl-tl-stack');
+            if (tlStkBtn) tlStkBtn.onclick = () => toggleAutoPlan('league', { stacked: true });
             const tlTog = tlHdr.querySelector('#pbl-tl-tog');
             if (tlTog) tlTog.onclick = () => { tlExpanded = !tlExpanded; render(); };
             wrap.appendChild(tlHdr);
@@ -3541,28 +3603,132 @@
             if (tlExpanded && rm.steps.length > 8) { tl.style.maxHeight = '360px'; tl.style.overflowY = 'auto'; tl.style.paddingRight = '3px'; }
             rm.steps.slice(0, showCount).forEach((st, idx) => {
               const stCls = st.state === 'done' ? 'done' : st.state === 'later' ? 'later' : 'now';
-              const act = st.ch && isTuned(st.ch.mon.name);
-              const row = document.createElement('div'); row.className = `ltl-item ${stCls}`;
+              const isStk = !!st.isStacked;
+              const tpName = st.tunePayload?.name || st.ch?.mon?.name || '';
+              const act = !!(tpName && isTuned(tpName));
+              const isPinnedRun = !!(leagueStackedOn && st.stackSig && state.autoPlanPinSig === st.stackSig);
+              const row = document.createElement('div'); row.className = `ltl-item ${stCls}${isStk ? ' stacked' : ''}`;
               const phaseLbl = st.phase || (stCls === 'done' ? 'DONE' : stCls === 'later' ? 'NEXT' : 'NOW');
-              const dotTxt = stCls === 'done' ? '✓' : (idx + 1);
+              const dotTxt = stCls === 'done' ? '✓' : (isStk ? `${st.stackCount || st.groupedList?.length || '×'}` : (idx + 1));
               const stEntry = st.targetKey ? data.byKey.get(st.targetKey) : (st.ch || null);
-              const stDetHtml = fullDet
+              // Stacking challenges with their own unlock condition or progress get their own dedicated sub-cards in the timeline!
+              const ownCards = isStk
+                ? (st.groupedList || []).filter((x) => x?.mon && ((x.mon.reqText && String(x.mon.reqText).trim()) || (x.mon.max > 0) || (x.p?.criteria?.length > 0)))
+                : [];
+              const ownCardKeys = new Set(ownCards.map((x) => x.key));
+              const plainStacked = isStk ? (st.groupedList || []).filter((x) => !ownCardKeys.has(x.key)) : [];
+              const bonusKeys = new Set((st.bonusStacked || []).map((x) => x.key));
+              const stkTagsHtml = isStk
+                ? (() => {
+                  const parts = [];
+                  for (const x of plainStacked.slice(0, 4)) parts.push(`<span class="ltag ok">${escHtml(x.mon.name)}</span>`);
+                  if (plainStacked.length > 4) parts.push(`<span class="ltag">+${plainStacked.length - 4}</span>`);
+                  if (st.map) parts.push(`<span class="ltag">${escHtml(st.map)}</span>`);
+                  if (st.diff) parts.push(`<span class="ltag warn">${escHtml(st.diff)}</span>`);
+                  if (st.bonusDust) parts.push(`<span class="ltag dust">⭐ +${st.bonusDust.totalDust || st.bonusDust.count} Dust</span>`);
+                  for (const sc of (st.sharedCriteria || []).slice(0, 2)) parts.push(`<span class="ltag">${escHtml(sc)}</span>`);
+                  return parts.length ? `<div class="ltags">${parts.join('')}</div>` : '';
+                })()
+                : '';
+              const stDetHtml = (fullDet && !ownCards.length)
                 ? (st.groupedList?.length > 1 ? renderStackedDetails(st.groupedList) : (stEntry ? renderCriteriaBlock(stEntry, { blockers: stEntry.blockers }) : ''))
                 : '';
+              const showParentProg = !!(st.mon && !ownCards.length);
+              const parentSub = ownCards.length
+                ? (st.equalMons?.length > 1 ? `Equal Pokémon: ${st.equalMons.slice(0, 5).join(', ')}${st.equalMons.length > 5 ? ` +${st.equalMons.length - 5}` : ''}` : `${ownCards.length} stacked challenges in 1 run`)
+                : st.sub;
               row.innerHTML = `<span class="ltl-dot">${dotTxt}</span><div class="ltl-card">` +
                 `<div class="lcard-top"><span style="display:flex;align-items:center;gap:4px;min-width:0"><span class="ltl-ph">${escHtml(phaseLbl)}</span><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(st.title)}</b></span>` +
-                `${st.ch ? `<button type="button" class="lbtn sm ${act ? 'act' : 'pri'}" data-act="tune">${act ? 'Active ✓' : 'Tune'}</button>` : (st.targetKey ? `<button type="button" class="lbtn sm" data-act="focus" title="Focus roadmap on ${escHtml(st.targetName || '')}">Focus</button>` : '')}</div>` +
-                `<div class="lsub">${escHtml(st.sub)}</div>${st.mon ? progBar(st.mon) : ''}${stDetHtml}</div>`;
-              const btn = row.querySelector('button');
-              if (btn && btn.dataset.act === 'tune' && st.ch) {
-                btn.onclick = () => {
-                  const ch = st.ch;
-                  const tList = (st.groupedList || [ch]).map((x) => ({ id: `league:${x.key}`, kind: 'league', name: x.mon.name, reqText: x.mon.reqText || '', cur: x.mon.cur || 0, max: x.mon.max || 0, oneRun: !!x.p.oneRun, tags: x.p.tags || [], types: x.p.reqTypes || [], goalMode: x.p.goalMode || 'auto', map: x.p.reqMap || '' }));
-                  applyLeagueTune(act ? null : { name: ch.mon.name, partner: ch.bestMon?.name || '', map: ch.p.reqMap || '', diff: ch.p.reqDiff || '', reqText: ch.mon.reqText, tags: ch.p.tags, types: ch.p.reqTypes, oneRun: ch.p.oneRun, goalMode: ch.p.goalMode, targets: tList }, syncBot);
+                `<span class="lacts">${(st.tunePayload || st.ch) ? `<button type="button" class="lbtn sm ${act ? 'act' : 'pri'}" data-act="tune">${act ? 'Active ✓' : 'Tune'}</button>` : (st.targetKey ? `<button type="button" class="lbtn sm" data-act="focus" title="Focus roadmap on ${escHtml(st.targetName || '')}">Focus</button>` : '')}` +
+                `${isStk && st.stackSig ? `<button type="button" class="lbtn sm run icon${isPinnedRun ? ' stk-on' : ''}" data-act="run-stack" title="Auto-Run this stacked run now (then continue Stacked Auto-Run)">▶</button>` : ''}</span></div>` +
+                stkTagsHtml +
+                `<div class="lsub">${escHtml(parentSub)}</div>${showParentProg ? progBar(st.mon) : ''}${stDetHtml}</div>`;
+              const tuneBtn = row.querySelector('button[data-act="tune"]');
+              const focusBtn = row.querySelector('button[data-act="focus"]');
+              const runStkBtn = row.querySelector('button[data-act="run-stack"]');
+              if (tuneBtn && (st.tunePayload || st.ch)) {
+                tuneBtn.onclick = () => {
+                  if (act) { applyLeagueTune(null, syncBot); render(); return; }
+                  if (st.tunePayload) {
+                    applyLeagueTune({ ...st.tunePayload, equalPartners: st.equalMons || st.tunePayload.equalPartners }, syncBot);
+                  } else {
+                    const ch = st.ch;
+                    const tList = (st.groupedList || [ch]).map((x) => ({ id: `league:${x.key}`, kind: 'league', name: x.mon.name, reqText: x.mon.reqText || '', cur: x.mon.cur || 0, max: x.mon.max || 0, oneRun: !!x.p.oneRun, tags: x.p.tags || [], types: x.p.reqTypes || [], goalMode: x.p.goalMode || 'auto', map: x.p.reqMap || '' }));
+                    applyLeagueTune({ name: ch.mon.name, partner: ch.bestMon?.name || '', map: ch.p.reqMap || '', diff: ch.p.reqDiff || '', reqText: ch.mon.reqText, tags: ch.p.tags, types: ch.p.reqTypes, oneRun: ch.p.oneRun, goalMode: ch.p.goalMode, targets: tList }, syncBot);
+                  }
                   render();
                 };
-              } else if (btn && btn.dataset.act === 'focus' && st.targetKey) {
-                btn.onclick = () => { setGoal({ kind: 'unlock_mon', key: st.targetKey, label: `🔓 ${st.targetName || titleCase(st.targetKey)}` }); };
+              } else if (focusBtn && st.targetKey) {
+                focusBtn.onclick = () => { setGoal({ kind: 'unlock_mon', key: st.targetKey, label: `🔓 ${st.targetName || titleCase(st.targetKey)}` }); };
+              }
+              if (runStkBtn && st.stackSig) {
+                runStkBtn.onclick = () => toggleAutoPlan('league', { stacked: true, pinSig: st.stackSig });
+              }
+              if (ownCards.length) {
+                const kidsBox = document.createElement('div');
+                kidsBox.className = 'ltl-stack-kids';
+                const sKey = st.stackSig || `${idx}`;
+                const kidsExp = fullDet || expandedStacks.has(sKey);
+                const maxKids = kidsExp ? ownCards.length : Math.min(ownCards.length, 5);
+                ownCards.slice(0, maxKids).forEach((subCh) => {
+                  const sm = subCh.mon;
+                  const subAct = isTuned(sm.name);
+                  const isBonus = bonusKeys.has(subCh.key);
+                  const sc = document.createElement('div');
+                  sc.className = `ltl-subcard${subAct ? ' tuned' : ''}`;
+                  const subTags = [
+                    subCh.p?.reqMap ? `<span class="ltag">${escHtml(subCh.p.reqMap)}</span>` : '',
+                    subCh.p?.reqDiff ? `<span class="ltag warn">${escHtml(subCh.p.reqDiff)}</span>` : '',
+                    subCh.p?.oneRun ? '<span class="ltag warn">One-Run</span>' : '',
+                  ].filter(Boolean).join('');
+                  const condHtml = fullDet
+                    ? renderCriteriaBlock(subCh)
+                    : `<div class="lsub">${escHtml(sm.reqText || 'Unlock challenge')}</div>`;
+                  sc.innerHTML = `<div class="lcard-top"><span style="display:flex;align-items:center;gap:4px;min-width:0">` +
+                    `<span class="ltl-ph${isBonus ? ' bonus' : ''}">${isBonus ? 'BONUS' : 'STACK'}</span>` +
+                    `<b style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(sm.name)}</b></span>` +
+                    `<span class="lacts">` +
+                    `<button type="button" class="lbtn sm" data-sub="focus" title="Focus roadmap on ${escHtml(sm.name)}">Focus</button>` +
+                    `<button type="button" class="lbtn sm ${subAct ? 'act' : ''}" data-sub="tune" title="Tune specifically for ${escHtml(sm.name)}">${subAct ? '✓' : 'Tune'}</button></span></div>` +
+                    `${subTags ? `<div class="ltags">${subTags}</div>` : ''}` +
+                    `${condHtml}${progBar(sm)}`;
+                  sc.querySelector('button[data-sub="focus"]').onclick = () => {
+                    setGoal({ kind: 'unlock_mon', key: subCh.key, label: `🔓 ${sm.name}` });
+                  };
+                  sc.querySelector('button[data-sub="tune"]').onclick = () => {
+                    const playNm = st.playMon || subCh.bestMon?.name || '';
+                    applyLeagueTune(subAct ? null : {
+                      name: sm.name,
+                      partner: playNm,
+                      equalPartners: st.equalMons || (playNm ? [playNm] : []),
+                      map: subCh.p?.reqMap || st.map || '',
+                      diff: subCh.p?.reqDiff || st.diff || '',
+                      wantedMon: subCh.p?.reqCaptureMonNames?.[0] || '',
+                      reqText: sm.reqText || '',
+                      tags: subCh.p?.tags || [],
+                      types: subCh.p?.reqTypes || [],
+                      oneRun: !!subCh.p?.oneRun,
+                      goalMode: subCh.p?.goalMode || 'auto',
+                      targets: [{ id: `league:${subCh.key}`, kind: 'league', name: sm.name, reqText: sm.reqText || '', cur: sm.cur || 0, max: sm.max || 0, oneRun: !!subCh.p?.oneRun, tags: subCh.p?.tags || [], types: subCh.p?.reqTypes || [], goalMode: subCh.p?.goalMode || 'auto', map: subCh.p?.reqMap || '' }],
+                    }, syncBot);
+                    render();
+                  };
+                  kidsBox.appendChild(sc);
+                });
+                if (!fullDet && ownCards.length > 5) {
+                  const moreBtn = document.createElement('button');
+                  moreBtn.type = 'button';
+                  moreBtn.className = 'lpill';
+                  moreBtn.style.alignSelf = 'flex-start';
+                  moreBtn.textContent = kidsExp ? 'Collapse stacked cards' : `Show +${ownCards.length - 5} more stacked cards`;
+                  moreBtn.onclick = () => {
+                    if (expandedStacks.has(sKey)) expandedStacks.delete(sKey);
+                    else expandedStacks.add(sKey);
+                    render();
+                  };
+                  kidsBox.appendChild(moreBtn);
+                }
+                row.appendChild(kidsBox);
               }
               tl.appendChild(row);
             });
@@ -3768,11 +3934,13 @@
 
         // 2) Stardust Grind Options & Auto-Run Header Banner (matches League visual style!)
         const dustAutoOn = cfg.autoPlan === 'stardust';
+        const dustStackedOn = dustAutoOn && !!cfg.autoPlanStacked;
         const gCard = document.createElement('div'); gCard.className = 'lgoal-hd';
         gCard.innerHTML = `<div class="lgoal-top"><b>⭐ Stardust Grind</b><span class="lacts">` +
           `<span class="ltag dust">+${achData.totalAvailDust.toLocaleString()} Dust</span>` +
           `<button type="button" class="lbtn sm" id="pbl-dust-q" title="Append Stardust Grind to the Multi-Goal Queue">+Queue</button>` +
-          `${dustAutoOn ? '<span class="ltag ok">Running</span>' : `<button type="button" class="lbtn sm run" id="pbl-dust-auto" title="Auto-Run Classic matches always picking the #1 optimal Dust target (ignoring muted achievements)">▶ Auto-Run #1</button>`}</span></div>` +
+          `${dustAutoOn && !dustStackedOn ? '<span class="ltag ok">Running</span>' : `<button type="button" class="lbtn sm run" id="pbl-dust-auto" title="Auto-Run Classic matches always picking the #1 optimal Dust target (ignoring muted achievements)">▶ Auto-Run #1</button>`}` +
+          `<button type="button" class="lbtn sm run icon${dustStackedOn ? ' stk-on' : ''}" id="pbl-dust-auto-stack" title="${dustStackedOn ? 'Stop Stacked Dust Auto-Run' : 'Auto-Run Stacked: prioritize multi-achievement Dust combos (2+ stacked achievements per run)'}">📚</button></span></div>` +
           `<div class="lrow"><span>Focus</span><select id="pbl-dust-strat">` +
           `<option value="value">Best Value (Dust × Progress)</option>` +
           `<option value="dust">Most Dust First</option>` +
@@ -3785,7 +3953,9 @@
           `<button type="button" class="lpill ${cfg.autoRotateStuck ? 'on' : ''}" id="pbl-d-rot" title="Optional: auto-rotate Auto-Run after 3 zero-progress runs">${cfg.autoRotateStuck ? '✓ ' : ''}🔁 Auto-Rotate</button>` +
           `<button type="button" class="lpill ${cfg.dustSort === 'muted' ? 'on' : ''}" id="pbl-show-muted" title="View & restore muted achievements">🔇 Muted (${achData.mutedItems.length})</button></div>`;
         const daBtn = gCard.querySelector('#pbl-dust-auto');
-        if (daBtn) daBtn.onclick = () => toggleAutoPlan('stardust');
+        if (daBtn) daBtn.onclick = () => toggleAutoPlan('stardust', { stacked: false });
+        const daStkBtn = gCard.querySelector('#pbl-dust-auto-stack');
+        if (daStkBtn) daStkBtn.onclick = () => toggleAutoPlan('stardust', { stacked: true });
         const dqBtn = gCard.querySelector('#pbl-dust-q');
         if (dqBtn) dqBtn.onclick = () => pushToGoalQueue({ mode: 'stardust', label: '⭐ Stardust Grind' });
         const stSel = gCard.querySelector('#pbl-dust-strat');
@@ -3858,7 +4028,7 @@
             });
             card.querySelector('[data-act="grind"]').onclick = () => {
               if (act) applyLeagueTune(null, syncBot);
-              else startStardustGrind(data, achData, syncBot, ch.item);
+              else startStardustGrind(data, achData, syncBot, ch.item, ch.isCombo && ch.runObj ? { stackedRun: ch.runObj } : null);
               render();
             };
             const mBtn = card.querySelector('[data-act="mute"]');

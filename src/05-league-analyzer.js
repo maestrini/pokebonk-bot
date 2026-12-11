@@ -1706,6 +1706,7 @@
         tags: x.ch.p.tags || [],
         types: x.ch.p.reqTypes || [],
         goalMode: x.ch.p.goalMode || 'auto',
+        map: x.ch.p.reqMap || '',
       }));
       if (rec.bonusDust?.topNames?.length) {
         hudTargets.push({
@@ -1763,6 +1764,178 @@
         { mon: ch.mon, ch, wantedMon: chCapWant, equalMons: eqMons, stacked: [ch], sharedCriteria: ch.synergies?.[0]?.shared || [], buildInfo: rec?.buildInfo || null, reason: reasonTag || (ch.chainValue > 1 ? `Chain +${ch.chainValue}` : 'Direct unlock') }
       );
     };
+    // Build Progression Timeline steps that surface true multi-challenge STACKED runs first, then remaining 1x steps!
+    const stackedChoices = [];
+    const pushStackedChoice = (act, stackSig = '') => {
+      if (!act || !((act.stacked?.length || 0) >= 2)) return;
+      const sig = stackSig || act.stackSig || act.eqKey || `${normId(act.playMon || '')}|${act.stacked.map((x) => x.key).sort().join(',')}`;
+      if (stackedChoices.some((c) => c.stackSig === sig)) return;
+      stackedChoices.push({ ...act, stackSig: sig });
+    };
+    const buildStackedTimelineSteps = (chList, opts = {}) => {
+      const { phaseOverride = '', allowExtraStack = false } = opts;
+      const list = Array.isArray(chList) ? chList.filter(Boolean) : [];
+      if (!list.length) return [];
+      const out = [];
+      const recSource = (data.mergedRecommendations && data.mergedRecommendations.length) ? data.mergedRecommendations : (data.recommendations || []);
+      if (!allowExtraStack) {
+        // Greedily extract multi-challenge stacked runs (>=2 challenges in 1 run) from real recommendation clusters
+        const remaining = new Map(list.map((c) => [c.key, c]));
+        const usedRecKeys = new Set();
+        while (remaining.size >= 2) {
+          let bestRec = null, bestCov = null, bestRank = 0;
+          for (const rec of recSource) {
+            const rk = rec.eqKey || rec.key;
+            if (usedRecKeys.has(rk)) continue;
+            const cov = (rec.matched || []).map((x) => x.ch).filter((ch) => remaining.has(ch.key));
+            if (cov.length < 2) continue;
+            const rank = cov.length * 1000 + (rec.matched?.length || 0) * 15 + (rec.totalScore || 0);
+            if (rank > bestRank) { bestRank = rank; bestRec = rec; bestCov = cov; }
+          }
+          if (!bestRec || !bestCov) break;
+          usedRecKeys.add(bestRec.eqKey || bestRec.key);
+          for (const ch of bestCov) remaining.delete(ch.key);
+          const recChoice = makeRecChoice(bestRec, `${bestCov.length}× Stacked`);
+          const eqMons = Array.isArray(bestRec.equalMons) && bestRec.equalMons.length ? bestRec.equalMons : [bestRec.mon.name];
+          const playLbl = eqMons.length > 1 ? `${bestRec.mon.name} (+${eqMons.length - 1} equal)` : bestRec.mon.name;
+          const names = bestCov.map((x) => x.mon.name);
+          const mapTag = bestRec.bestMap || bestCov.find((x) => x.p.reqMap)?.p.reqMap || '';
+          const diffTag = bestRec.bestDiff || bestCov.find((x) => x.p.reqDiff)?.p.reqDiff || '';
+          const stackSig = `stack:${normId(mapTag)}|${diffTag}|${bestCov.map((x) => x.key).sort().join(',')}`;
+          const sharedPart = bestRec.sharedCriteria?.length ? `${bestRec.sharedCriteria.slice(0, 2).join(' · ')} · ` : '';
+          const dustPart = bestRec.bonusDust ? ` · ⭐ +${bestRec.bonusDust.totalDust || bestRec.bonusDust.count} Dust` : '';
+          const primary = bestCov[0];
+          const covTargets = bestCov.slice(0, 12).map((x) => ({
+            id: `league:${x.key}`,
+            kind: 'league',
+            name: x.mon.name,
+            reqText: x.mon.reqText || 'Complete unlock challenge',
+            cur: x.mon.cur || 0,
+            max: x.mon.max || 0,
+            oneRun: !!x.p.oneRun,
+            tags: x.p.tags || [],
+            types: x.p.reqTypes || [],
+            goalMode: x.p.goalMode || 'auto',
+            map: x.p.reqMap || '',
+          }));
+          if (bestRec.bonusDust?.topNames?.length) {
+            covTargets.push({
+              id: `dust:${normId(bestRec.bonusDust.topNames[0])}`,
+              kind: 'dust',
+              name: bestRec.bonusDust.topNames[0] + (bestRec.bonusDust.count > 1 ? ` +${bestRec.bonusDust.count - 1}` : ''),
+              reqText: `Double-dip Stardust achievement${bestRec.bonusDust.count > 1 ? 's' : ''}`,
+              dust: bestRec.bonusDust.totalDust || 0,
+              cur: 0, max: 0, tags: [], types: [], goalMode: 'stardust',
+            });
+          }
+          const stepTp = recChoice?.tunePayload
+            ? {
+                ...recChoice.tunePayload,
+                name: `${bestRec.mon.name} (${bestCov.length} stacked)`,
+                map: mapTag || recChoice.tunePayload.map || '',
+                diff: diffTag || recChoice.tunePayload.diff || '',
+                targets: covTargets,
+                totalStacked: bestCov.length,
+              }
+            : null;
+          const stepChoice = recChoice ? { ...recChoice, tunePayload: stepTp, stackSig, stacked: bestCov } : null;
+          if (stepChoice) pushStackedChoice(stepChoice, stackSig);
+          const combinedCh = {
+            ...primary,
+            bestMon: bestRec.mon,
+            bestMons: eqMons.map((nm) => ({ name: nm })),
+            mon: { ...primary.mon, name: `${bestRec.mon.name} (${bestCov.length} stacked)`, reqText: `${sharedPart}Stacks ${bestCov.length} unlocks: ${names.join(', ')}${dustPart}` },
+            p: {
+              ...primary.p,
+              reqMap: mapTag || primary.p.reqMap || '',
+              reqDiff: diffTag || primary.p.reqDiff || '',
+              tags: [...new Set(bestCov.flatMap((x) => x.p.tags || []))],
+              reqTypes: [...new Set([...(bestRec.mon.types || []), ...bestCov.flatMap((x) => x.p.reqTypes || [])])],
+              oneRun: bestCov.some((x) => x.p.oneRun),
+            },
+          };
+          out.push({
+            state: 'now',
+            phase: phaseOverride || `${bestCov.length}× STACK`,
+            isStacked: true,
+            stackCount: bestCov.length,
+            stackSig,
+            playMon: bestRec.mon.name,
+            equalMons: eqMons,
+            map: mapTag,
+            diff: diffTag,
+            sharedCriteria: bestRec.sharedCriteria || [],
+            bonusDust: bestRec.bonusDust || null,
+            title: `Play ${playLbl} → ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}`,
+            sub: `${sharedPart}${bestCov.length} stacked in 1 run: ${names.join(', ')}${dustPart}`,
+            mon: primary.mon,
+            ch: combinedCh,
+            groupedList: bestCov,
+            tunePayload: stepChoice?.tunePayload || null,
+            choice: stepChoice,
+          });
+        }
+        for (const grpStep of groupDoableByPlay([...remaining.values()], Infinity)) {
+          const isGrpStack = (grpStep.groupedList?.length || 0) >= 2;
+          if (isGrpStack) {
+            const gSig = `stack:${normId(grpStep.ch?.p?.reqMap || '')}|${grpStep.ch?.p?.reqDiff || ''}|${grpStep.groupedList.map((x) => x.key).sort().join(',')}`;
+            const gPrimary = grpStep.groupedList[0];
+            const gPlay = grpStep.equalMons?.[0] || gPrimary.bestMon?.name || 'Any partner';
+            const gTargets = grpStep.groupedList.slice(0, 12).map((x) => ({ id: `league:${x.key}`, kind: 'league', name: x.mon.name, reqText: x.mon.reqText || '', cur: x.mon.cur || 0, max: x.mon.max || 0, oneRun: !!x.p.oneRun, tags: x.p.tags || [], types: x.p.reqTypes || [], goalMode: x.p.goalMode || 'auto', map: x.p.reqMap || '' }));
+            const gTp = { name: `${gPlay} (${grpStep.groupedList.length} unlocks)`, partner: gPlay, equalPartners: grpStep.equalMons || [gPlay], map: grpStep.ch?.p?.reqMap || '', diff: grpStep.ch?.p?.reqDiff || '', wantedMon: grpStep.groupedList.map((x) => x.p.reqCaptureMonNames?.[0]).find(Boolean) || '', reqText: grpStep.sub, tags: grpStep.ch?.p?.tags || [], types: grpStep.ch?.p?.reqTypes || [], oneRun: !!grpStep.ch?.p?.oneRun, goalMode: gPrimary.p.goalMode || 'auto', targets: gTargets, totalStacked: grpStep.groupedList.length };
+            const gChoice = nextAction(gPlay, grpStep.title.replace(/^Play\s+[^→]+→\s*/i, 'Unlock '), grpStep.sub, gTp, [`${grpStep.groupedList.length}× Stacked`], { mon: gPrimary.mon, equalMons: grpStep.equalMons, stacked: grpStep.groupedList, stackSig: gSig });
+            pushStackedChoice(gChoice, gSig);
+            out.push({ ...grpStep, phase: phaseOverride || `${grpStep.groupedList.length}× STACK`, isStacked: true, stackCount: grpStep.groupedList.length, stackSig: gSig, playMon: gPlay, map: gTp.map, diff: gTp.diff, tunePayload: gTp, choice: gChoice });
+          } else {
+            out.push(phaseOverride ? { ...grpStep, phase: phaseOverride } : grpStep);
+          }
+        }
+        return out;
+      }
+      // Specific Pokémon roadmap: keep prerequisites front-and-center AND surface bonus challenges that stack in the same run!
+      for (const grpStep of groupDoableByPlay(list, Infinity)) {
+        const gPlay = grpStep.equalMons?.[0] || grpStep.ch?.bestMon?.name || '';
+        const baseKeys = new Set((grpStep.groupedList || []).map((x) => x.key));
+        const baseMap = grpStep.ch?.p?.reqMap || '';
+        const baseDiff = grpStep.ch?.p?.reqDiff || '';
+        const rec = gPlay ? (data.recommendations || []).find((r) => normId(r.mon.name) === normId(gPlay)) : null;
+        const extras = rec
+          ? (rec.matched || []).map((x) => x.ch).filter((ch) => !baseKeys.has(ch.key)
+            && (!baseMap || !ch.p.reqMap || normId(ch.p.reqMap) === normId(baseMap))
+            && (!baseDiff || !ch.p.reqDiff || ch.p.reqDiff === baseDiff))
+          : [];
+        const fullList = [...(grpStep.groupedList || []), ...extras];
+        if (fullList.length >= 2) {
+          const mapTag = baseMap || rec?.bestMap || fullList.find((x) => x.p.reqMap)?.p.reqMap || '';
+          const diffTag = baseDiff || rec?.bestDiff || fullList.find((x) => x.p.reqDiff)?.p.reqDiff || '';
+          const sSig = `stack:${normId(mapTag)}|${diffTag}|${fullList.map((x) => x.key).sort().join(',')}`;
+          const tList = fullList.slice(0, 12).map((x) => ({ id: `league:${x.key}`, kind: 'league', name: x.mon.name, reqText: x.mon.reqText || '', cur: x.mon.cur || 0, max: x.mon.max || 0, oneRun: !!x.p.oneRun, tags: x.p.tags || [], types: x.p.reqTypes || [], goalMode: x.p.goalMode || 'auto', map: x.p.reqMap || '' }));
+          const gTp = { name: `${gPlay} (${fullList.length} stacked)`, partner: gPlay, equalPartners: grpStep.equalMons || [gPlay], map: mapTag, diff: diffTag, wantedMon: fullList.map((x) => x.p.reqCaptureMonNames?.[0]).find(Boolean) || '', reqText: grpStep.sub, tags: [...new Set(fullList.flatMap((x) => x.p.tags || []))], types: [...new Set(fullList.flatMap((x) => x.p.reqTypes || []))], oneRun: fullList.some((x) => x.p.oneRun), goalMode: fullList[0].p.goalMode || 'auto', targets: tList, totalStacked: fullList.length };
+          const extraNote = extras.length ? ` · Also stacks: ${extras.slice(0, 3).map((x) => x.mon.name).join(', ')}${extras.length > 3 ? ` +${extras.length - 3}` : ''}` : '';
+          const gChoice = nextAction(gPlay, grpStep.title.replace(/^Play\s+[^→]+→\s*/i, 'Unlock '), grpStep.sub + extraNote, gTp, [`${fullList.length}× Stacked`], { mon: fullList[0].mon, equalMons: grpStep.equalMons, stacked: fullList, stackSig: sSig });
+          pushStackedChoice(gChoice, sSig);
+          out.push({
+            ...grpStep,
+            phase: phaseOverride || `${fullList.length}× STACK`,
+            isStacked: true,
+            stackCount: fullList.length,
+            stackSig: sSig,
+            playMon: gPlay,
+            map: mapTag,
+            diff: diffTag,
+            bonusStacked: extras,
+            bonusDust: rec?.bonusDust || null,
+            sub: grpStep.sub + extraNote,
+            groupedList: fullList,
+            tunePayload: gTp,
+            choice: gChoice,
+          });
+        } else {
+          out.push(phaseOverride ? { ...grpStep, phase: phaseOverride } : grpStep);
+        }
+      }
+      return out;
+    };
 
     if (g.kind === 'all_shinies') {
       const pct = data.allMons.length ? Math.round((data.shinyCount / data.allMons.length) * 100) : 0;
@@ -1806,9 +1979,9 @@
         const bonus = sr.matched.slice(0, 3).map((x) => x.ch.mon.name).join(', ');
         steps.push({ state: 'now', phase: 'HUNT', title: `Play ${sr.mon.name} → Shiny ✨${sr.matched.length ? ` (+${sr.matched.length} unlocks)` : ''}`, sub: bonus ? `Also advances: ${bonus}` : 'Unlocked Pokémon still missing Shiny ✨.' });
       }
-      for (const grpStep of groupDoableByPlay(data.doable, Infinity)) steps.push({ ...grpStep, phase: 'UNLOCK' });
+      for (const grpStep of buildStackedTimelineSteps(data.doable)) steps.push(grpStep.isStacked ? grpStep : { ...grpStep, phase: 'UNLOCK' });
       for (const blk of data.blocked) steps.push({ state: 'later', phase: 'LATER', title: `🔒 ${blk.mon.name}`, sub: `${blk.mon.reqText || 'Locked'} · Needs: ${blk.blockers.join(', ')}`, mon: blk.mon, targetKey: blk.key, targetName: blk.mon.name });
-      return { done: false, title: `All Shinies (${data.shinyCount}/${data.allMons.length})`, pct, cur: data.shinyCount, max: data.allMons.length, next: choices[0] || null, choices, steps };
+      return { done: false, title: `All Shinies (${data.shinyCount}/${data.allMons.length})`, pct, cur: data.shinyCount, max: data.allMons.length, next: choices[0] || null, choices, stackedChoices, steps };
     }
 
     if (g.kind === 'all_league') {
@@ -1850,10 +2023,10 @@
         pushChoice(makeChChoice(ch, '', pctDone >= 50 ? `${pctDone}% Done` : ch.chainValue > 1 ? `Chain +${ch.chainValue}` : 'Alt Unlock'));
       }
       if (data.eligible.length) steps.push({ state: 'now', phase: 'CATCH', title: `Catch Ready Pokémon (${data.eligible.length})`, sub: data.eligible.map((x) => x.mon.name).join(', ') });
-      for (const grpStep of groupDoableByPlay(data.doable, Infinity)) steps.push(grpStep);
+      for (const grpStep of buildStackedTimelineSteps(data.doable)) steps.push(grpStep);
       const sortedBlocked = [...data.blocked].sort((a, b) => (a.blockers.length - b.blockers.length) || a.mon.name.localeCompare(b.mon.name));
       for (const blk of sortedBlocked) steps.push({ state: 'later', phase: 'LATER', title: `🔒 ${blk.mon.name}`, sub: `${blk.mon.reqText || 'Locked'} · Needs: ${blk.blockers.join(', ')}`, mon: blk.mon, targetKey: blk.key, targetName: blk.mon.name });
-      return { done: false, title: `Complete The League (${data.unlockedCount}/${data.allMons.length})`, pct, cur: data.unlockedCount, max: data.allMons.length, next: choices[0] || null, choices, steps };
+      return { done: false, title: `Complete The League (${data.unlockedCount}/${data.allMons.length})`, pct, cur: data.unlockedCount, max: data.allMons.length, next: choices[0] || null, choices, stackedChoices, steps };
     }
 
     if (g.kind === 'custom') {
@@ -1993,10 +2166,10 @@
     for (const el0 of [...leafEligible, ...eligibleHelpers]) {
       steps.push({ state: 'now', phase: 'CATCH', title: `Catch ${el0.mon.name} (Eligible now)`, sub: 'Challenge already complete — encounter & catch in a solo run.', mon: el0.mon });
     }
-    for (const grpStep of groupDoableByPlay(leafDoable, Infinity)) steps.push(grpStep);
+    for (const grpStep of buildStackedTimelineSteps(leafDoable, { allowExtraStack: true })) steps.push(grpStep);
     if (needMoreMembers > 0) {
       steps.push({ state: 'now', phase: 'COUNT', title: `Need ${needMoreMembers} more League member${needMoreMembers === 1 ? '' : 's'}`, sub: 'Any of the following runs below advance your League count:' });
-      for (const grpStep of groupDoableByPlay(countHelpers, Infinity)) steps.push({ ...grpStep, phase: 'NEXT' });
+      for (const grpStep of buildStackedTimelineSteps(countHelpers)) steps.push(grpStep.isStacked ? grpStep : { ...grpStep, phase: 'NEXT' });
     }
     for (const mid of [...midChain].reverse()) {
       const isGoalNode = mid.key === entry.key;
@@ -2008,6 +2181,6 @@
     const totalSteps = Math.max(1, steps.length);
     const doneSteps = steps.filter((s) => s.state === 'done').length;
     const directPct = entry.mon.max > 0 ? Math.round((entry.mon.cur / entry.mon.max) * 100) : Math.round((doneSteps / totalSteps) * 100);
-    return { done: false, title, pct: Math.min(99, directPct), cur: entry.mon.max > 0 ? entry.mon.cur : doneSteps, max: entry.mon.max > 0 ? entry.mon.max : totalSteps, next: choices[0] || null, choices, steps };
+    return { done: false, title, pct: Math.min(99, directPct), cur: entry.mon.max > 0 ? entry.mon.cur : doneSteps, max: entry.mon.max > 0 ? entry.mon.max : totalSteps, next: choices[0] || null, choices, stackedChoices, steps };
   }
 
