@@ -503,7 +503,10 @@
     //   Boss dust/run is 2.5-4x higher than catching, so prioritize boss. Rift alphas are fought naturally in the field.
     const bossInField = run.boss?.alive && run.boss.bossIndex >= 0;
     const capturing = cfg.getMons && !bossInField && (capIdx >= 0 || capFight >= 0 || !!amigoPos || alphaIdx >= 0) && (run.stageTime || 0) < 565;
-    const bossIdx = run.boss?.alive ? run.boss.bossIndex : -1;                      // Active boss on field
+    const bossIdx = run.boss?.alive ? run.boss.bossIndex : -1;
+    if (bossIdx >= 0 && en.alive[bossIdx]) {
+      state.bossDeathPos = { x: en.x[bossIdx], z: en.z[bossIdx], stage: run.stage };
+    }                      // Active boss on field
     let rx = 0, rz = 0, danger = 0, close = 0;   // rx/rz: repulsion vector; danger: threat level; close: melee enemy count
     let nearD = Infinity, nx = 0, nz = 0;        // Distance and vector to nearest enemy
     const R = 10;                                // Enemies within 10m generate repulsion
@@ -1014,20 +1017,45 @@
         const hasOtherWork = !urgentCampNow && (wantExploreMap || wantExploreForBill || !!billObj || (fp.fuseActive && fp.canFuseNow && fp.billCooling && (run.stageTime || 0) < 575)
           || ((run.stageTime || 0) < 540 && (ia?.list || []).some((o) => o.kind !== 'portal' && objectWeight(run, o) > 0)));
         if (!hasOtherWork) {
-          if (!state.portalCamp) { state.portalCamp = true; log(`Camping at portal (leave <= ${leaveHp}% HP)`); }
-          // Softened secondary goal while Portal Camping: tight 11m leash, safe HP margin (+15%), low crowd/danger, & gentle tether back toward portal
-          const campSec = (hpPctNow > leaveHp + 15 && pdPortal <= 11 && danger < 2.0)
-            ? findSecondaryTarget({ mode: 'camp', anchorX: portalObj.x, anchorZ: portalObj.z, maxAnchorDist: 11, maxDist: 12.5, maxCrowd: hurt ? 0 : 1, highValueOnly: true })
-            : null;
-          if (campSec) {
-            // Soft blend: pull gently toward secondary pickup while staying tethered toward portal
-            const tx = pdPortal > 5 ? (campSec.x * 0.72 + portalObj.x * 0.28) : campSec.x;
-            const tz = pdPortal > 5 ? (campSec.z * 0.72 + portalObj.z * 0.28) : campSec.z;
-            forced = { x: tx, z: tz, label: 'Portal Camp', subLabel: campSec.label, subRaw: { x: campSec.x, z: campSec.z }, isSecondary: true };
-          } else {
-            forced = pdPortal > 4.5
-              ? { x: portalObj.x, z: portalObj.z, label: 'Portal Camp (returning)' }
-              : { x: portalObj.x, z: portalObj.z, label: `Portal Camp (leave <= ${leaveHp}% HP)`, keep: 3.0 };
+          // Optional pre-camp Boss Drop Sweep: collect nearby boss drops & chests around boss death spot before locking into Portal Camp!
+          const dropCenter = (state.bossDeathPos && state.bossDeathPos.stage === run.stage) ? state.bossDeathPos : null;
+          if (!state.portalCamp && cfg.campCollectDrops !== false && state.campDropsDoneStage !== run.stage
+              && sinceClear < 14000 && hpPctNow > leaveHp + 10 && (run.stageTime || 0) < 582) {
+            const cxD = dropCenter ? dropCenter.x : p.x;
+            const czD = dropCenter ? dropCenter.z : p.z;
+            const maxRadD = dropCenter ? 22 : 12;
+            const dropPick = findSecondaryTarget({
+              mode: 'camp',
+              anchorX: cxD, anchorZ: czD,
+              maxAnchorDist: maxRadD,
+              maxDist: dropCenter ? 28 : 12.5,
+              maxCrowd: hurt ? 1 : 3,
+              highValueOnly: false,
+            });
+            if (dropPick) {
+              forced = { x: dropPick.x, z: dropPick.z, label: 'portal', subLabel: `Boss drop: ${cn(dropPick.label)}`, subRaw: { x: dropPick.x, z: dropPick.z }, isSecondary: true, isPortalPrimary: true };
+            } else {
+              state.campDropsDoneStage = run.stage;
+            }
+          }
+          if (!forced) {
+            state.campDropsDoneStage = run.stage;
+            if (!state.portalCamp) { state.portalCamp = true; log(`Camping at portal (leave <= ${leaveHp}% HP)`); }
+            // Softened secondary goal while Portal Camping: configurable leash (cfg.portalCampLeash, default 11m; 0 = strict), safe HP margin (+15%), low crowd/danger
+            const campLeash = Math.max(0, Math.min(40, Math.round(cfg.portalCampLeash ?? 11)));
+            const campSec = (campLeash > 0 && hpPctNow > leaveHp + 15 && pdPortal <= Math.max(campLeash, 4) && danger < 2.0)
+              ? findSecondaryTarget({ mode: 'camp', anchorX: portalObj.x, anchorZ: portalObj.z, maxAnchorDist: campLeash, maxDist: campLeash + 1.5, maxCrowd: hurt ? 0 : 1, highValueOnly: true })
+              : null;
+            if (campSec) {
+              // Soft blend: pull gently toward secondary pickup while staying tethered toward portal
+              const tx = pdPortal > 5 ? (campSec.x * 0.72 + portalObj.x * 0.28) : campSec.x;
+              const tz = pdPortal > 5 ? (campSec.z * 0.72 + portalObj.z * 0.28) : campSec.z;
+              forced = { x: tx, z: tz, label: 'Portal Camp', subLabel: campSec.label, subRaw: { x: campSec.x, z: campSec.z }, isSecondary: true };
+            } else {
+              forced = pdPortal > 4.5
+                ? { x: portalObj.x, z: portalObj.z, label: 'Portal Camp (returning)' }
+                : { x: portalObj.x, z: portalObj.z, label: `Portal Camp (leave <= ${leaveHp}% HP)`, keep: 3.0 };
+            }
           }
         } else {
           state.portalCamp = false;
@@ -1455,6 +1483,8 @@
         state.lastSidestepAt = 0;
         state.stuckFor = 0;
         state.clearedAt = 0;
+        state.bossDeathPos = null;
+        state.campDropsDoneStage = -1;
         state.portalCamp = false;
         state.portalEscape = false;
         state.autoPlanRecomputed = false;

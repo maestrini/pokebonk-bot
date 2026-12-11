@@ -313,7 +313,13 @@ test('Portal stays Goal #1 when open and Portal Camp keeps a softened tight leas
   };
   bot.frame(runCamp, input);
   assert.match(bot.state.target, /^Portal Camp/i, 'should stay in Portal Camp');
-  assert.equal(bot.state.subTarget, '', 'should not leave softened 11m portal leash for distant pickup');
+  assert.equal(bot.state.subTarget, '', 'should not leave default 11m portal leash for 16m pickup');
+
+  // Raising portalCampLeash to 20m allows grabbing the 16m pickup as Secondary Goal while camping!
+  bot.cfg.portalCampLeash = 20;
+  bot.frame(runCamp, input);
+  assert.match(bot.state.target, /^Portal Camp/i, 'should stay in Portal Camp');
+  assert.equal(bot.state.subTarget, 'candy', '20m portalCampLeash should allow 16m pickup as Secondary Goal');
   bot.stop();
 });
 
@@ -1101,6 +1107,57 @@ test('Wall kiting / edge avoidance never blocks explicit goals located near the 
   bot.frame(runEdgePortal, input);
   assert.equal(bot.state.target, 'portal');
   assert.ok(input.stickX > 0.7, `should steer directly into edge Portal (+X), got stickX=${input.stickX}`);
+  bot.stop();
+});
+
+test('Collect boss drops before Portal Camp sweeps nearby boss drops first when enabled, and camps immediately when disabled', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  bot.cfg.stayAtPortal = true;
+  bot.cfg.campCollectDrops = true;
+  bot.cfg.portalLeaveHp = 35;
+
+  // 1) Active Boss at (20, 0) records bossDeathPos
+  const runBossFight = {
+    state: 'play', stage: 1, stageCleared: false, stageTime: 545, time: 545, gold: 0,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 14, z: 0 }, hp: 90, maxHp: 100, level: 20, grounded: true, species: 'Charmander', moves: [] },
+    boss: { alive: true, bossIndex: 0 },
+    enemies: { n: 1, alive: [1], x: [20], z: [0], radius: [1.5], flags: [0], dying: [0], charm: [0] },
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.frame(runBossFight, input);
+
+  // 2) Boss dies -> Portal spawns at (50, 0) and Boss drops Rare Candy at (22, 1) (28m from Portal, right where Boss died!)
+  const runAfterBoss = {
+    ...runBossFight,
+    stageCleared: true, stageTime: 546, time: 546,
+    boss: { alive: false, bossIndex: -1 },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: { list: [{ kind: 'portal', x: 50, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 1, alive: [1], kind: [6], x: [22], z: [1] }, // Rare Candy dropped by Boss
+  };
+  bot.frame(runAfterBoss, input);
+  assert.equal(bot.state.portalCamp, false, 'must collect nearby boss drop before locking into Portal Camp');
+  assert.equal(bot.state.target, 'portal', 'Portal stays Goal #1 while sweeping boss drop');
+  assert.match(bot.state.subTarget, /Boss drop: Rare Candy/i, 'Boss drop should run as Secondary Goal');
+
+  // 3) Once boss drop is picked up -> immediately enters Portal Camp!
+  const runDropsGone = { ...runAfterBoss, pickups: { n: 0, alive: [], kind: [], x: [], z: [] } };
+  bot.frame(runDropsGone, input);
+  assert.equal(bot.state.portalCamp, true, 'should enter Portal Camp immediately once boss drops are collected');
+
+  // 4) With campCollectDrops = false -> skips boss drop and enters Portal Camp immediately
+  bot.cfg.campCollectDrops = false;
+  bot.state.portalCamp = false;
+  bot.state.campDropsDoneStage = -1;
+  bot.frame(runAfterBoss, input);
+  assert.equal(bot.state.portalCamp, true, 'campCollectDrops=false should enter Portal Camp immediately');
   bot.stop();
 });
 

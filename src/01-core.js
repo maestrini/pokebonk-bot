@@ -98,7 +98,9 @@
     liveDetailsOpen: true, // Toggleable Live Run Details drawer (button next to Collapse/Expand in #pb-bot header)
     portal: true,         // Enter portal once available
     stayAtPortal: false,  // Stay in the map as long as possible: camp at portal after clearing until HP <= portalLeaveHp%
+    campCollectDrops: true, // Collect nearby boss drops & chests right before starting Portal Camp
     portalLeaveHp: 40,    // HP % threshold to stop camping and immediately enter the portal
+    portalCampLeash: 11,  // Max distance (m) from portal for secondary goals while Portal Camping (0 = strict hug, 0..40)
     enterOvertime: false, // Enter Overtime after Sanctuary boss instead of leaving/ending the run
     autoRestart: false,   // Auto-start next run after run ends
     autoDifficulty: true, // Legacy toggle synced with runDifficulty
