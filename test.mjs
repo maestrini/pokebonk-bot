@@ -769,15 +769,15 @@ test('In-run quality upgrades: stage-aware drafting, slot protection, adaptive o
   const upPlanned = bot.state.scoreOffer({ kind: 'upMove', slot: 0, rarity: 1 }, null, null, runSlot);
   assert.ok(upPlanned > offPlanNew, 'off-plan newMove must not beat upgrading an equipped move when protecting Build Plan slots');
 
-  // 3) Boss Burst Alignment: holds Ult (R) & Mega Form (F) right before Boss summon, fires both when Boss spawns in range
+  // 3) Boss Burst Alignment: ONLY active from planning to summon Boss until Boss dies; general Ult works freely outside that window!
   let ultFired = 0, formFired = 0;
   bot.cfg.autoUlt = true;
   bot.cfg.ultMin = 5;
   bot.cfg.autoForm = true;
   bot.cfg.formMode = 'smart';
   bot.cfg.bossAt3 = true;
-  bot.cfg.bossAtMin = 4; // Boss window at stageTime = 360; imminent at 342+
-  const runPreBoss = {
+  bot.cfg.bossAtMin = 4; // Boss summon planned at stageTime >= 360
+  const runBeforeBossPlan = {
     state: 'play', stage: 1, stageCleared: false, stageTime: 350, time: 350, gold: 0,
     terrain: { walkLim: 90 },
     player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 12, grounded: true, species: 'Charmander', moves: [] },
@@ -787,25 +787,46 @@ test('In-run quality upgrades: stage-aware drafting, slot protection, adaptive o
     interactables: { list: [{ kind: 'boss', x: 10, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
     pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
   };
-  bot.frame(runPreBoss, input);
-  assert.equal(ultFired, 0, 'should hold Ult (R) when Boss summon is imminent (<= 18s)');
-  assert.equal(formFired, 0, 'should hold Mega Form (F) when Boss summon is imminent');
+  bot.frame(runBeforeBossPlan, input);
+  assert.equal(ultFired, 1, 'before boss summon plan (t=350 < 360), general Ult must fire freely');
+  assert.equal(bot.state.bossBurstHeld, false, 'bossBurstHeld must be false before boss summon is planned');
 
-  // Now Boss spawns 7m away: with megaMinStage = 2, Stage 1 Boss fires Ult but holds Mega for Stage 2+!
+  // Endless mode past stageTime=360: must NEVER hold general Ult
+  bot.state.lastUlt = 0;
+  bot.frame({ ...runBeforeBossPlan, stageTime: 400, time: 400, endless: { run: true } }, input);
+  assert.equal(ultFired, 2, 'Endless mode must never hold general Ult');
+  assert.equal(bot.state.bossBurstHeld, false, 'bossBurstHeld must be false in Endless mode');
+
+  // Once planning to summon Boss (t=362 >= 360, walking to boss shrine): hold Ult (R) & Mega Form (F)
+  ultFired = 0; formFired = 0; bot.state.lastUlt = 0; bot.state.lastForm = 0;
+  const runPlanBoss = { ...runBeforeBossPlan, stageTime: 362, time: 362 };
+  bot.frame(runPlanBoss, input);
+  assert.equal(ultFired, 0, 'should hold Ult (R) while actively planning to summon Boss');
+  assert.equal(formFired, 0, 'should hold Mega Form (F) while actively planning to summon Boss');
+  assert.equal(bot.state.bossBurstHeld, true, 'bossBurstHeld should be true while heading to summon Boss');
+
+  // Now Boss spawns 11.5m away (normal kiting distance): with megaMinStage = 2, Stage 1 Boss fires Ult but holds Mega for Stage 2+!
   bot.cfg.megaMinStage = 2;
   const runBoss = {
-    ...runPreBoss,
+    ...runPlanBoss,
+    bossSpawned: true,
     boss: { alive: true, bossIndex: 0 },
-    enemies: { n: 1, alive: [1], x: [7], z: [0], radius: [1.5], flags: [0], dying: [0], charm: [0] },
+    enemies: { n: 1, alive: [1], x: [11.5], z: [0], radius: [1.5], flags: [0], dying: [0], charm: [0] },
   };
   bot.frame(runBoss, input);
-  assert.equal(ultFired, 1, 'should fire Ult (R) once Boss spawns inside range');
+  assert.equal(ultFired, 1, 'should fire Ult (R) once Boss spawns within kiting/burst range');
   assert.equal(formFired, 0, 'megaMinStage=2 should save Mega Form on Stage 1 Boss');
 
   // Stage 2 Boss meets megaMinStage = 2 -> triggers Mega Form immediately!
   bot.state.lastForm = 0;
   bot.frame({ ...runBoss, stage: 2 }, input);
   assert.equal(formFired, 1, 'megaMinStage=2 should trigger Mega Form on Stage 2 Boss');
+
+  // After Boss dies (stageCleared = true): general Ult fires freely again!
+  bot.state.lastUlt = 0;
+  bot.frame({ ...runPlanBoss, stageTime: 410, time: 410, stageCleared: true, bossSpawned: true, boss: { alive: false, bossIndex: -1 } }, input);
+  assert.equal(ultFired, 2, 'after Boss dies, general Ult must resume firing freely');
+  assert.equal(bot.state.bossBurstHeld, false, 'bossBurstHeld must clear once Boss is dead');
 
   // Toggling stageDrafting off reverts Stage 3 back to classic flat Econ priority
   bot.cfg.stageDrafting = false;

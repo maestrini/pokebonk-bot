@@ -565,6 +565,7 @@
     const tempoKeepAdj = tempo.tier === 'struggling' ? 2.0 : (tempo.tier === 'snowballing' && hp > 0.78 ? -0.8 : 0);
     const bossKeepDist = cfg.safeDash === false ? 11
       : Math.max(8, (hp < 0.45 ? 14 : hp > 0.8 ? Math.max(8.5, Math.min(11.5, moveRangeHint + 2.5)) : 11) + tempoKeepAdj);
+    info.bossKeep = bossKeepDist;
     const combatKeepDist = cfg.safeDash === false ? (hurt ? cfg.fightDist + 3 : cfg.fightDist)
       : Math.max(3.5, (hurt ? Math.max(cfg.fightDist + 3, 7) : hp > 0.82 ? Math.max(3.5, Math.min(cfg.fightDist, moveRangeHint * 0.78)) : cfg.fightDist) + tempoKeepAdj);
     // Count ground XP orbs once per frame for Smart Magnet hold/release timing
@@ -923,12 +924,12 @@
     }
     const wantExploreMap = !!(cfg.exploreMap && nextSector && state.exploredAllStage !== run.stage && (run.stageTime || 0) < 560);
     const wantExploreForBill = !!(cfg.useNpc && fp.canFuseNow && !billObj && !fp.billCooling && !fp.billUsedHere && (run.stageTime || 0) < 580 && (fp.rushBillNow || (fp.curveMode !== 'off' && fp.urgency >= 0.45)));
-    const urgent = !!billObj || (wantExploreForBill && (fp.rushBillNow || fp.urgency >= 0.65)) || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned) || state.portalCamp || state.portalEscape ||
+    const urgent = !!billObj || (wantExploreForBill && (fp.rushBillNow || fp.urgency >= 0.65)) || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned && !run.stageCleared) || state.portalCamp || state.portalEscape ||
       (cfg.portal && !cfg.stayAtPortal && !wantExploreMap && run.stageCleared && state.clearedAt && performance.now() - state.clearedAt > 15000);
 
     // ---- Priority 3: Ultimate dive: when Ult is ready and HP is healthy -> dive into densest cluster (fired in frame()), then retreat ----
     const u0 = run.ult, nowD = performance.now();
-    if (!capturing && !urgent && cfg.autoUlt && cfg.ultDive && u0?.ready && u0.active <= 0 && hp >= 0.5 && nowD > (state.diveBanUntil || 0) &&
+    if (!capturing && !urgent && bossIdx < 0 && cfg.autoUlt && cfg.ultDive && u0?.ready && u0.active <= 0 && hp >= 0.5 && nowD > (state.diveBanUntil || 0) &&
         !(info.bossD != null && info.bossD < 16) && (run.stageTime || 0) < 570) {
       let bx = 0, bz = 0, bc = 0;                // Find enemy within 30m that has the most neighbors within 8m
       for (let a = 0; a < foes.length; a += 2) {
@@ -1611,22 +1612,27 @@
         }
       }
 
-      // --- Boss Burst Alignment: hold Ult (R) & Mega/Max Form (F) when Boss summon is imminent (<= 18s or walking to Boss shrine) ---
+      // --- Boss Burst Alignment: ONLY active while planning to summon the Boss until the Boss is dead ---
       const u = run.ult, hpR = run.player.hp / run.player.maxHp;
       const formBossIdx = run.boss?.alive ? run.boss.bossIndex : -1;
       const formBossAlive = formBossIdx >= 0 && run.enemies?.alive?.[formBossIdx];
-      const bossMinCfg = Math.max(1, Math.min(10, Math.round(cfg.bossAtMin ?? 4)));
       const burstAlign = cfg.bossBurstAlign !== false;
-      const bossImminent = !!(burstAlign && cfg.bossAt3 && !run.stageCleared && !formBossAlive && !isFinal(run) &&
-        (state.target === 'boss' || state.target === 'shrine' || (bossMinCfg < 10 && (run.stageTime || 0) >= 600 - bossMinCfg * 60 - 18)));
-      state.bossBurstHeld = !!(bossImminent && ((u?.ready && hpR >= 0.35) || (run.forms?.charges > 0 && hpR >= 0.45)));
+      const hasUnusedBossShrine = !!(run.interactables?.list || []).some((o) => o && !o.used && (o.kind === 'boss' || o.kind === 'shrine'));
+      const bossSummonPlanned = !!(burstAlign && cfg.bossAt3 && !isEndless(run) && !run.tower && !run.expedition && !isFinal(run) &&
+        !run.stageCleared && !run.bossSpawned && !formBossAlive &&
+        (state.target === 'boss' || state.target === 'shrine' || (bossTime(run) && hasUnusedBossShrine)));
+      state.bossBurstHeld = !!(bossSummonPlanned && ((u?.ready && hpR >= 0.35) || (run.forms?.charges > 0 && hpR >= 0.45)));
 
-      // --- Auto Ultimate (R): save until enemies cluster, hold for imminent Boss burst, and require Boss in range (<=10.5m) during Boss fights ---
-      const bossInUltRange = formBossAlive && info.bossD != null && info.bossD <= (burstAlign ? 10.5 : 15);
+      // --- Auto Ultimate (R): normal general usage outside Boss summon/fight; Boss Burst Alignment applies strictly from Boss summon plan until Boss death ---
+      const bossUltMaxD = burstAlign ? Math.min(15, Math.max(12, (info.bossKeep || 11) + 1.5)) : 15;
+      const bossInUltRange = formBossAlive && info.bossD != null && info.bossD <= bossUltMaxD;
+      const generalUltTrig = info.near10 >= cfg.ultMin || info.bossNear || (hpR < 0.3 && info.near10 >= 5) ||
+        (info.diving && info.near10 >= 5 && (info.diveD < 4 || now - state.diveSince > 3500));
       const ultReadyTrig = formBossAlive
         ? (bossInUltRange || (hpR < 0.3 && info.near10 >= 5))
-        : (!bossImminent || hpR < 0.35) && (info.near10 >= cfg.ultMin || info.bossNear || (hpR < 0.3 && info.near10 >= 5) ||
-           (info.diving && info.near10 >= 5 && (info.diveD < 4 || now - state.diveSince > 3500)));
+        : bossSummonPlanned
+          ? (hpR < 0.35 && generalUltTrig)
+          : generalUltTrig;
       if (cfg.autoUlt && u && u.ready && u.active <= 0 && now - state.lastUlt > 1000 && ultReadyTrig) {
         state.lastUlt = now;
         let fired = false;
@@ -1650,7 +1656,7 @@
       const megaMinStg = Math.max(1, Math.min(4, Math.round(cfg.megaMinStage ?? 1)));
       const curBossStage = (run.sanctuary || isEndless(run)) ? 4 : (run.stage || 1);
       const megaBossStageOk = curBossStage >= megaMinStg;
-      const holdFormForBoss = bossImminent && megaBossStageOk && hpR >= 0.45 && formMode !== 'always';
+      const holdFormForBoss = bossSummonPlanned && megaBossStageOk && hpR >= 0.45 && formMode !== 'always';
       const formReason = (formBossAlive && (megaBossStageOk || hpR < 0.35)) ? (megaBossStageOk ? 'boss fight' : 'boss low HP')
         : holdFormForBoss ? ''
         : formMode === 'always' && info.near10 >= 1 ? 'ready'
