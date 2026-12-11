@@ -179,9 +179,13 @@
         <div class="sec" data-sec="Presets"><h4><span>🎛️ Presets</span><i>▾</i></h4><div class="sec-b">
           <div class="presets">
             <button type="button" class="pbtn" data-pre="balanced" title="Balanced farming defaults">Balanced</button>
-            <button type="button" class="pbtn" data-pre="luck" title="Prioritize Luck/XP/Gold, allow Curse & Purple Altars">Luck</button>
+            <button type="button" class="pbtn" data-pre="luck" title="Prioritize Luck/XP/Gold, allow Curse & Purple Altars, Overtime farm">Luck</button>
             <button type="button" class="pbtn" data-pre="rush" title="Immediate boss rush with DPS stats & 3 seals">Boss Rush</button>
             <button type="button" class="pbtn rst" data-pre="reset" title="Reset all settings to defaults">Reset</button>
+          </div>
+          <div class="bk-row">
+            <button type="button" class="pbtn" id="pb-pre-save" title="Save your current settings to the Custom Preset slot (preserved across Reset)">💾 Save Custom</button>
+            <button type="button" class="pbtn" id="pb-pre-load" title="Load your saved Custom Preset">⭐ Load Custom</button>
           </div>
           <div class="bk-row">
             <button type="button" class="pbtn" id="pb-sec-collapse" title="Collapse all settings sections">⊟ Collapse All</button>
@@ -323,6 +327,7 @@
           <label class="row">Overtime tiers <select id="pb-ottier" title="Which Overtime tier/escalation card to pick first">
             <option value="soft">Soft first (safest)</option>
             <option value="hard">Hard first (max reward)</option></select></label>
+          <label class="row">Max Overtime min (0 = off) <input type="number" id="pb-otmax" min="0" max="60" title="Auto-cash out via Sanctuary portal after N minutes in Overtime (0 = stay until low HP)"></label>
         </div></div>
         <div class="sec" data-sec="Cards & Build Plan"><h4><span>🃏 Cards &amp; Build Plan</span><i>▾</i></h4><div class="sec-b">
           ${swRow('autoPick', 'Auto-pick level-up cards', 'F9')}
@@ -455,12 +460,53 @@
       el.querySelectorAll('.sec[data-sec]').forEach((sec) => { cfg.secClosed[sec.dataset.sec] = false; });
       save(); bindSections();
     };
-    // Quick presets & reset defaults
+    // Quick presets, custom preset slot & reset defaults
+    const CUSTOM_PRESET_KEY = 'pbBot.customPreset.v1';
     const PRESETS = {
-      balanced: { prefer: 'farm', prioStats: [], allowCurse: false, bossAtMin: 4, bossSeals: 3, saveIncense3: true, usePurpleAltars: false, stayAtPortal: false, enterOvertime: false, shopMultiBuy: true, slotsMode: 'off' },
-      luck: { prefer: 'farm', prioStats: ['luck', 'xpGain', 'gold'], allowCurse: true, bossAtMin: 2, bossSeals: 3, saveIncense3: true, usePurpleAltars: true, stayAtPortal: true, portalLeaveHp: 40, shopMultiBuy: true, slotsMode: 'off' },
-      rush: { prefer: 'farm', prioStats: ['damage', 'attackSpeed', 'crit'], allowCurse: false, bossAtMin: 10, bossSeals: 3, saveIncense3: false, usePurpleAltars: false, stayAtPortal: false, enterOvertime: false, autoRestart: true, slotsMode: 'off' },
+      balanced: { prefer: 'farm', planWeight: '1', prioStats: [], allowCurse: false, bossAtMin: 4, bossSeals: 3, saveIncense3: true, usePurpleAltars: false, stayAtPortal: false, campNoDmgExpand: true, noExploreSanctuary: true, sanctuaryStrictCamp: false, sanctuaryCampCircle: false, enterOvertime: false, overtimeTierMode: 'soft', overtimeMaxMin: 0, shopMultiBuy: true, slotsMode: 'off' },
+      luck: { prefer: 'farm', planWeight: '1', prioStats: ['luck', 'xpGain', 'gold'], allowCurse: true, bossAtMin: 2, bossSeals: 3, saveIncense3: true, usePurpleAltars: true, stayAtPortal: true, portalLeaveHp: 40, campNoDmgExpand: true, noExploreSanctuary: true, sanctuaryStrictCamp: false, sanctuaryCampCircle: true, enterOvertime: true, overtimeTierMode: 'soft', overtimeMaxMin: 10, shopMultiBuy: true, slotsMode: 'off' },
+      rush: { prefer: 'farm', planWeight: '1', prioStats: ['damage', 'attackSpeed', 'crit'], allowCurse: false, bossAtMin: 10, bossSeals: 3, saveIncense3: false, usePurpleAltars: false, stayAtPortal: false, noExploreSanctuary: true, enterOvertime: false, overtimeMaxMin: 0, autoRestart: true, slotsMode: 'off' },
     };
+    const savePreBtn = $('pb-pre-save'), loadPreBtn = $('pb-pre-load');
+    const syncCustomPresetBtn = () => {
+      if (!loadPreBtn) return;
+      const has = !!localStorage.getItem(CUSTOM_PRESET_KEY);
+      loadPreBtn.disabled = !has;
+      loadPreBtn.style.opacity = has ? '' : '0.45';
+      loadPreBtn.textContent = has ? '⭐ Load Custom' : '⭐ Custom (empty)';
+    };
+    const saveCustomPreset = () => {
+      const snap = { ...cfg };
+      for (const k of ['x', 'y', 'leagueX', 'leagueY', 'notifX', 'notifY', 'collapsed', 'leagueCollapsed', 'secClosed', 'autoPlan', 'preTuneSnap']) delete snap[k];
+      if (Array.isArray(snap.prioStats)) snap.prioStats = [...snap.prioStats];
+      localStorage.setItem(CUSTOM_PRESET_KEY, JSON.stringify(snap));
+      syncCustomPresetBtn();
+      log('💾 Saved current settings to Custom Preset');
+      return snap;
+    };
+    const loadCustomPreset = () => {
+      try {
+        const raw = localStorage.getItem(CUSTOM_PRESET_KEY);
+        if (!raw) return false;
+        const snap = JSON.parse(raw);
+        if (!snap || typeof snap !== 'object') return false;
+        const keep = { x: cfg.x, y: cfg.y, leagueX: cfg.leagueX, leagueY: cfg.leagueY, notifX: cfg.notifX, notifY: cfg.notifY, collapsed: cfg.collapsed, leagueCollapsed: cfg.leagueCollapsed, secClosed: cfg.secClosed, autoPlan: cfg.autoPlan };
+        Object.keys(cfg).forEach((k) => delete cfg[k]);
+        Object.assign(cfg, defaults, snap, keep, { prioStats: Array.isArray(snap.prioStats) ? [...snap.prioStats] : [] });
+        save(); sync(); bindSections();
+        log('⭐ Loaded Custom Preset');
+        return true;
+      } catch { return false; }
+    };
+    state.saveCustomPreset = saveCustomPreset;
+    state.loadCustomPreset = loadCustomPreset;
+    syncCustomPresetBtn();
+    if (savePreBtn) savePreBtn.onclick = () => {
+      saveCustomPreset();
+      savePreBtn.textContent = '✓ Saved!';
+      setTimeout(() => { savePreBtn.textContent = '💾 Save Custom'; }, 1200);
+    };
+    if (loadPreBtn) loadPreBtn.onclick = () => { loadCustomPreset(); };
     el.querySelectorAll('.pbtn[data-pre]').forEach((btn) => {
       btn.onclick = () => {
         const p = btn.dataset.pre;
@@ -772,7 +818,7 @@
     if (nRstBtn) nRstBtn.onclick = () => { cfg.notifX = null; cfg.notifY = null; save(); placeNotifs(); };
     placeNotifs();
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
-    const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), plhpIn = num('pb-plhp', 'portalLeaveHp', 5, 95, 40), pleashIn = num('pb-pleash', 'portalCampLeash', 0, 60, 11), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
+    const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), plhpIn = num('pb-plhp', 'portalLeaveHp', 5, 95, 40), pleashIn = num('pb-pleash', 'portalCampLeash', 0, 60, 11), otmaxIn = num('pb-otmax', 'overtimeMaxMin', 0, 60, 0), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
       kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2);
     fwIn.addEventListener('change', () => { cfg.fightWSet = true; save(); });
     xpIn.addEventListener('change', () => { cfg.xpWSet = true; save(); });   // Mark user-customized weights; numeric inputs auto-clamp
@@ -781,7 +827,7 @@
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
       pref.value = cfg.prefer; planwSel.value = String(cfg.planWeight ?? '1'); ottierSel.value = cfg.overtimeTierMode || 'soft'; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); adjSel.value = String(cfg.autoAdjustStreak ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; mstageSel.value = String(cfg.megaMinStage ?? 1); dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; hypnoSel.value = cfg.hypnoMode || 'smart'; raffixSel.value = cfg.riftAffixMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
-      fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; pleashIn.value = cfg.portalCampLeash ?? 11; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
+      fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; pleashIn.value = cfg.portalCampLeash ?? 11; otmaxIn.value = cfg.overtimeMaxMin ?? 0; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       if (nTogSw) nTogSw.classList.toggle('y', !!cfg.notifEnabled);
       if (nStoreSw) nStoreSw.classList.toggle('y', cfg.storeDecisions !== false);
       if (logGSw) logGSw.classList.toggle('y', !!cfg.logGoals);
@@ -816,6 +862,7 @@
       version: 2,
       exportedAt: new Date().toISOString(),
       settings: cfg,
+      customPreset: JSON.parse(localStorage.getItem(CUSTOM_PRESET_KEY) || 'null'),
       plannerCache: JSON.parse(localStorage.getItem(LEAGUE_KEY) || 'null'),
       runHistory: JSON.parse(localStorage.getItem(RUN_HIST_KEY) || '[]'),
       currentRunLog: [...(state.log || [])].reverse(),
@@ -861,6 +908,10 @@
             if (data.settings && typeof data.settings === 'object') {
               Object.assign(cfg, defaults, data.settings, { autoPlan: null, autoRestart: false });
               save();
+            }
+            if (data.customPreset && typeof data.customPreset === 'object') {
+              localStorage.setItem(CUSTOM_PRESET_KEY, JSON.stringify(data.customPreset));
+              syncCustomPresetBtn();
             }
             if (data.plannerCache && typeof data.plannerCache === 'object') {
               localStorage.setItem(LEAGUE_KEY, JSON.stringify(data.plannerCache));

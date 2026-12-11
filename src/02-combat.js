@@ -777,12 +777,19 @@
     };
 
     // ---- Stay at Portal (emergency exit ALWAYS runs first; Portal Camp ALWAYS stays Goal #1) ----
-    if ((!run.stageCleared && !isInOvertime(run)) || !portalObj) { state.portalEscape = false; state.portalCamp = false; }
-    else if (cfg.stayAtPortal && !needStartOvertime(run)) {
-      if (!state.portalEscape && hp * 100 <= cfg.portalLeaveHp) {
+    const inOtPortal = isInOvertime(run);
+    if (inOtPortal && !state.overtimeStartAt) state.overtimeStartAt = performance.now();
+    const otCapMin = Math.max(0, Math.min(60, Math.floor(+cfg.overtimeMaxMin || 0)));
+    const otElapsedSec = inOtPortal && state.overtimeStartAt
+      ? Math.max((typeof run.overtimeTime === 'number' && run.overtimeTime > 0) ? run.overtimeTime : 0, (performance.now() - state.overtimeStartAt) / 1000)
+      : 0;
+    const otTimedOut = !!(otCapMin > 0 && inOtPortal && otElapsedSec >= otCapMin * 60);
+    if ((!run.stageCleared && !inOtPortal) || !portalObj) { state.portalEscape = false; state.portalCamp = false; }
+    else if ((cfg.stayAtPortal || otTimedOut) && !needStartOvertime(run)) {
+      if (!state.portalEscape && (hp * 100 <= cfg.portalLeaveHp || otTimedOut)) {
         state.portalEscape = true;
         state.portalCamp = false;
-        log(`HP ${Math.round(hp * 100)}% <= ${cfg.portalLeaveHp}%, leaving via portal!`);
+        log(otTimedOut ? `Overtime ${otCapMin}m cap reached, cashing out via portal!` : `HP ${Math.round(hp * 100)}% <= ${cfg.portalLeaveHp}%, leaving via portal!`);
       }
       // Emergency portal exit: override low-HP flee & Ult retreat and rush straight into the portal
       if (state.portalEscape) {
@@ -1572,6 +1579,7 @@
         state.campDropsDoneStage = -1;
         state.portalCamp = false;
         state.overtimeStarted = false;
+        state.overtimeStartAt = 0;
         state.portalEscape = false;
         state.autoPlanRecomputed = false;
         state.autoPickedStarter = null;

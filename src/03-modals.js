@@ -1277,6 +1277,7 @@
         });
         if (sanctStartsOvertime) {
           state.overtimeStarted = true;
+          state.overtimeStartAt = now;
           state.portalEscape = false;
           state.portalCamp = false;
           state.clearedAt = 0;

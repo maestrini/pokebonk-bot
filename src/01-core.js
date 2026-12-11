@@ -108,6 +108,7 @@
     sanctuaryCampCircle: false, // In Sanctuary Portal Camp, run in a smooth continuous circle around the portal to kite Overtime swarms
     enterOvertime: false, // Enter Overtime after Sanctuary boss instead of leaving/ending the run
     overtimeTierMode: 'soft', // Overtime tier selection order: soft (softest first) | hard (hardest first)
+    overtimeMaxMin: 0,    // Auto-exit Overtime via Sanctuary portal after N minutes (0 = stay until low HP)
     autoRestart: false,   // Auto-start next run after run ends
     autoDifficulty: true, // Legacy toggle synced with runDifficulty
     runDifficulty: 'highest', // Auto-Run / Auto-Start difficulty: highest | normal | hard | nightmare | current
