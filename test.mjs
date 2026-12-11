@@ -982,9 +982,18 @@ test('Smart Hypno skips useless detours, frees Build Plan slots, breaks MissingN
   assert.equal(hcLock.reason, 'missingno_softlock');
   assert.equal(hcLock.weight, 14);
 
-  // 4) hypnoMode = 'skip' always skips Hypno
+  // 4) hypnoMode = 'skip' always skips Hypno; fossilMode = 'skip' skips Fossil; broke Meowth (<30g) is skipped
   bot.cfg.hypnoMode = 'skip';
   assert.equal(bot.state.getHypnoCandidates(runPlan).visit, false, 'skip mode must never visit Hypno');
+  bot.cfg.fossilMode = 'skip';
+  const runSkipNpc = {
+    ...runIdle,
+    gold: 10,
+    interactables: { list: [{ kind: 'fossil', x: 8, z: 0, used: false }, { kind: 'meowth', x: 10, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+  };
+  bot.frame(runSkipNpc, input);
+  assert.notEqual(bot.state.target, 'fossil', 'fossilMode=skip must not walk to Fossil');
+  assert.notEqual(bot.state.target, 'meowth', 'must not walk to Meowth Shop with <30g');
   bot.stop();
 });
 

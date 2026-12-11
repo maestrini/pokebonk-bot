@@ -337,9 +337,9 @@
       case 'portal':                                                            // Portal: always top priority once open (ignored while camping until HP <= portalLeaveHp%)
         return cfg.portal && (!cfg.stayAtPortal || state.portalEscape) ? ((run.stageTime || 0) >= 565 ? 50 : 28) : 0;
       case 'ditto': return cfg.useNpc && run.player.items?.size ? 14 : 0;       // Ditto: duplicate an item (only if holding items)
-      case 'meowth': {                                                          // Meowth shop: boosted when matched Build Plan still needs items!
+      case 'meowth': {                                                          // Meowth shop: skip when broke (<30g) or under Gold Floor; boosted when Build Plan needs items!
         if (!cfg.useNpc || cfg.goalMode === 'gold') return 0;
-        if (goldFloor > 0 && gold <= goldFloor) return 0;
+        if (gold < Math.max(30, goldFloor + 30)) return 0;
         const missPlan = countMissingBuildShopItems(run);
         return missPlan > 0 ? 20 : 14;
       }
@@ -351,7 +351,7 @@
       }
       case 'porygon': case 'nest': return cfg.useNpc ? 14 : 0;                  // Porygon, Nest: pick best option
       case 'slots': return cfg.useNpc && cfg.slotsMode !== 'off' && cfg.goalMode !== 'gold' && !(goldFloor > 0 && gold <= goldFloor) ? 6 : 0;
-      case 'fossil': return cfg.useNpc && !struggling && hp > 0.6 ? 15 : 0;     // Fossil: skipped when struggling
+      case 'fossil': return cfg.useNpc && cfg.fossilMode !== 'skip' && !struggling && hp > 0.6 ? 15 : 0; // Fossil: skipped when fossilMode=skip or struggling
       case 'hypno': {                                                           // Hypno (forget move): only visit when Smart trigger fires (or Manual) & gold is safe
         const hc = getHypnoCandidates(run);
         if (!hc.visit) return 0;
@@ -361,7 +361,7 @@
       default: return 0;                         // Ignore tower/expedition-only objects
     }
   }
-  const PAID_KINDS = new Set(['chest', 'cage', 'meowth', 'slots', 'boss', 'shrine', 'portal']); // Paid objects (plus boss/portal which aren't "free interactables")
+  const PAID_KINDS = new Set(['chest', 'cage', 'meowth', 'slots', 'hypno', 'boss', 'shrine', 'portal']); // Paid objects (plus boss/portal which aren't "free interactables")
   const NEEDS_STAY = new Set(['altar']);         // Must stand inside circle instead of pressing E
   const WALK_ONLY = new Set(['bonk']);           // Collected on contact without pressing E
   const NPC_KINDS = new Set(['meowth', 'slots', 'ditto', 'hypno', 'porygon', 'dojo', 'nest', 'bill', 'fossil']); // Persistent NPCs: visit at most once per stage
