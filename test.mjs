@@ -1682,4 +1682,40 @@ test('Stacked challenges appear in Progression Timeline and Stacked Auto-Run pri
   bot.stop();
 });
 
+test('Dojo simply presses the primary Select (E) button on the pre-picked challenge, never Later', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const clicks = [];
+  const mkBtn = (txt, cls = '') => ({
+    textContent: txt, disabled: false, style: {}, isConnected: true,
+    classList: { contains: (c) => cls.split(' ').includes(c) },
+    click() { clicks.push(txt); },
+  });
+  const selectBtn = mkBtn('E  Select', 'btn green');
+  const laterBtn = mkBtn('Later', 'btn ghost');
+  const modal = {
+    textContent: 'Dojo — Defeat 50 Fighting Pokémon',
+    classList: { contains: () => false },
+    querySelector: (sel) => (/dj-acts/.test(sel) && !/button|btn/.test(sel) ? {} : (/h1, h2/.test(sel) ? { textContent: 'Dojo Challenge' } : null)),
+    querySelectorAll: (sel) => (/dj-acts|button, \.btn/.test(sel) ? [laterBtn, selectBtn] : []),
+  };
+  win.document.querySelector = (sel) => (sel === '.modal' ? modal : null);
+  const run = { state: 'play', stage: 1, stageTime: 100, player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 40, species: 'Charmander', moves: [] } };
+
+  bot.state.handleModal(run, 1000);   // first sight
+  bot.state.handleModal(run, 4000);   // after settle delay
+  assert.deepEqual(clicks, ['E  Select'], 'must click the primary Select (E) button and never "Later"');
+
+  // Skip mode leaves it to the exit handler
+  clicks.length = 0;
+  bot.cfg.dojoMode = 'skip';
+  bot.state.modalEl = null;
+  bot.state.handleModal(run, 10000);
+  bot.state.handleModal(run, 13000);
+  assert.ok(!clicks.includes('E  Select'), 'skip mode must not press Select');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

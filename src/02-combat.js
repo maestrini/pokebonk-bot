@@ -389,7 +389,7 @@
         const missPlan = countMissingBuildShopItems(run);
         return missPlan > 0 ? 20 : 14;
       }
-      case 'dojo': return cfg.useNpc && !struggling && (run.player.level || 0) >= 30 ? 15 : 0;
+      case 'dojo': return cfg.useNpc && cfg.dojoMode !== 'skip' && !struggling && (run.player.level || 0) >= 30 ? 15 : 0;
       case 'bill': {
         if (!cfg.useNpc || !fuseReady(run)) return 0;
         const fp = getFusionPlan(run);

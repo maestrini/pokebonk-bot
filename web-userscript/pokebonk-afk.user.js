@@ -1371,6 +1371,13 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
           return;
         }
       }
+      var selDojo = null;
+      try { selDojo = mEl.querySelector('.dj-acts .btn:not(.ghost):not([disabled]), .dj-acts button:not(.ghost):not([disabled])'); } catch (e) {}
+      if (selDojo && !/以后再说|más tarde|later|cancel|close/i.test((selDojo.textContent || '').trim())) {
+        pbToastOnce('djSel', 5000, '🥋 Dojo: selected pre-picked challenge (E)', '#a35cff');
+        try { selDojo.click(); } catch (e) {}
+        return;
+      }
       var laterBtn = null;
       try { laterBtn = mEl.querySelector('.fu-actions .btn, .dj-acts .btn.ghost'); } catch (e) {}
       if (laterBtn && /以后再说|más tarde|later/i.test((laterBtn.textContent || '').trim())) {

@@ -1049,6 +1049,31 @@
       const isDitto = (ours && ses?.kind === 'ditto') || /ditto|百变怪|duplicate|copy\s+(?:an?\s+)?item|duplicar/i.test(headText);
       const isFossil = (ours && ses?.kind === 'fossil') || /aerodactyl|fossil|fósil|化石/i.test(headText);
       const isDojoLike = (ours && ['dojo', 'porygon', 'nest'].includes(ses?.kind)) || /dojo|porygon|nest|pact|pacto|道馆|多边兽/i.test(headText);
+      // ---- Dojo: the game already pre-selects the right challenge -> just press its primary "Select" (E) button; "Later" skips ----
+      const isDojo = !!m.querySelector('.dj-acts') || (ours && ses?.kind === 'dojo')
+        || (/dojo|道馆|dôjô/i.test(headText) && !/porygon|nest|pact|多边兽/i.test(headText));
+      if (isDojo) {
+        if (cfg.dojoMode === 'skip') { log('Dojo: skipped (mode = skip)'); return; }   // Exit handler clicks "Later"
+        const laterRe = /以后再说|más tarde|later|cancel|close|leave|exit|not\s*now|back|取消|关闭|离开|salir|cerrar|volver/i;
+        const selRe = /select|choose|accept|start|begin|fight|challenge|enter|选择|开始|挑战|进入|seleccionar|elegir|aceptar|empezar|desafío/i;
+        const keyE = /(?:^|[\s\[(<])E(?:$|[\s\])>:])/;
+        const bTxt = (b) => (b.textContent || '').trim();
+        const okBtn = (b) => !laterRe.test(bTxt(b)) && !b.classList.contains('ghost');
+        const djBtns = [...m.querySelectorAll('.dj-acts button, .dj-acts .btn')].filter(visible);
+        const allBtns = [...m.querySelectorAll('button, .btn')].filter(visible);
+        const selBtn = djBtns.find(okBtn)
+          || allBtns.find((b) => okBtn(b) && (keyE.test(bTxt(b)) || selRe.test(bTxt(b))))
+          || allBtns.find((b) => okBtn(b));
+        if (selBtn) {
+          const nm = (m.querySelector('h1, h2, h3, .dj-name, .dj-title, .title')?.textContent || '').trim().slice(0, 30);
+          state.notifyDecision?.({ cat: 'Dojo', title: nm || 'Dojo Challenge', sub: 'Selected (E)', el: m, fallback: '🥋', accent: '#a35cff' });
+          selBtn.click();
+          log(`Dojo: selected challenge${nm ? ` "${nm}"` : ''}`);
+        } else {
+          log('Dojo: no Select button available, leaving');
+        }
+        return;
+      }
       const isReplaceAlly = /replace.*(?:ally|partner|team)|team\s*(?:is\s*)?full|swap.*ally|reemplazar.*aliad|替换.*队友/i.test(headText);
       if (isReplaceAlly && cards.length) {
         // Smart Ally Replacement: replace the weakest non-shiny ally (never overwrite an existing Shiny unless all are Shiny)
@@ -1331,6 +1356,8 @@
     return bestIdx;
   }
   state.pickOvertimeTierIndex = pickOvertimeTierIndex;
+
+  state.handleModal = handleModal;
 
   // ==================== Watchdog ====================
   // Restart current run (same as clicking "Restart" in pause menu; run.ui is the HUD). Rate-limited to once per 60s.

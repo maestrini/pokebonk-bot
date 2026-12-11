@@ -289,9 +289,9 @@
           <label class="row">Fossil choice <select id="pb-fossil">
             <option value="smart">Smart (HP-aware)</option><option value="option1">Always Option #1</option>
             <option value="option2">Always Option #2</option><option value="skip">Skip (save HP)</option></select></label>
-          <label class="row">Dojo / Porygon / Nest <select id="pb-dojo">
+          <label class="row">Dojo / Porygon / Nest <select id="pb-dojo" title="Dojo: always presses Select (E) on the pre-picked challenge. Porygon / Nest: card choice mode. Skip: never visit the Dojo.">
             <option value="smart">Smart (HP-aware)</option><option value="safe">Safe (avoid risk)</option>
-            <option value="risky">Risky (max reward)</option></select></label>
+            <option value="risky">Risky (max reward)</option><option value="skip">Skip Dojo (Later)</option></select></label>
           <label class="row">Hypno (forget) <select id="pb-hypno">
             <option value="smart">Smart (Plan &amp; Softlock)</option><option value="skip">Skip (never visit)</option>
             <option value="manual">Manual (let me pick)</option></select></label>
