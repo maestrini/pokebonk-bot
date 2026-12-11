@@ -100,8 +100,9 @@
     portal: true,         // Enter portal once available
     stayAtPortal: false,  // Stay in the map as long as possible: camp at portal after clearing until HP <= portalLeaveHp%
     campCollectDrops: true, // Collect nearby boss drops & chests right before starting Portal Camp
+    campNoDmgExpand: true, // Gradually expand Portal Camp leash up to portalCampLeash while taking no damage (resets on hit)
     portalLeaveHp: 40,    // HP % threshold to stop camping and immediately enter the portal
-    portalCampLeash: 11,  // Max distance (m) from portal for secondary goals while Portal Camping (0 = strict hug, 0..40)
+    portalCampLeash: 11,  // Max distance (m) from portal for secondary goals while Portal Camping (0 = strict hug, 0..60)
     enterOvertime: false, // Enter Overtime after Sanctuary boss instead of leaving/ending the run
     autoRestart: false,   // Auto-start next run after run ends
     autoDifficulty: true, // Legacy toggle synced with runDifficulty

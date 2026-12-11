@@ -542,6 +542,15 @@
     }
     info.danger = danger; info.close = close;
     const hp = run.player.hp / run.player.maxHp;
+    const nowDmg = performance.now();
+    if (state.dmgTrackStage !== run.stage || !state.lastDmgAt) {
+      state.dmgTrackStage = run.stage;
+      state.lastHpSeen = run.player.hp;
+      state.lastDmgAt = nowDmg;
+    } else {
+      if (run.player.hp < (state.lastHpSeen ?? run.player.hp) - 0.5) state.lastDmgAt = nowDmg;
+      state.lastHpSeen = run.player.hp;
+    }
     const lowHp = hp < 0.35;                     // Critical HP
     const hurt = hp < 0.45;                      // Injured: play more conservatively (wider kiting, avoid diving crowds for loot)
     // Adaptive kiting range: estimate effective range from equipped moves & HP when cfg.safeDash is enabled
@@ -1065,15 +1074,22 @@
           if (!forced) {
             state.campDropsDoneStage = run.stage;
             if (!state.portalCamp) { state.portalCamp = true; log(`Camping at portal (leave <= ${leaveHp}% HP)`); }
-            // Softened secondary goal while Portal Camping: configurable leash (cfg.portalCampLeash, default 11m; 0 = strict), safe HP margin (+15%), low crowd/danger
-            const campLeash = Math.max(0, Math.min(40, Math.round(cfg.portalCampLeash ?? 11)));
+            // Softened secondary goal while Portal Camping: uses cfg.portalCampLeash as max distance (0..60m, 0 = strict).
+            // When cfg.campNoDmgExpand is ON, starts tight (<=5m) and ramps up to portalCampLeash over 25s of taking no damage, snapping back on any hit!
+            const maxLeash = Math.max(0, Math.min(60, Math.round(cfg.portalCampLeash ?? 11)));
+            const noDmgSec = Math.max(0, (performance.now() - (state.lastDmgAt || performance.now())) / 1000);
+            const baseLeash = Math.min(maxLeash, 5);
+            const campLeash = (cfg.campNoDmgExpand !== false && maxLeash > baseLeash)
+              ? Math.round((baseLeash + (maxLeash - baseLeash) * Math.min(1, noDmgSec / 25)) * 10) / 10
+              : maxLeash;
+            state.campEffLeash = campLeash;
             const campSec = (campLeash > 0 && hpPctNow > leaveHp + 15 && pdPortal <= Math.max(campLeash, 4) && danger < 2.0)
-              ? findSecondaryTarget({ mode: 'camp', anchorX: portalObj.x, anchorZ: portalObj.z, maxAnchorDist: campLeash, maxDist: campLeash + 1.5, maxCrowd: hurt ? 0 : 1, highValueOnly: true })
+              ? findSecondaryTarget({ mode: 'camp', anchorX: portalObj.x, anchorZ: portalObj.z, maxAnchorDist: campLeash, maxDist: campLeash + 1.5, maxCrowd: hurt ? 0 : 1, highValueOnly: campLeash <= 11 })
               : null;
             if (campSec) {
-              // Soft blend: pull gently toward secondary pickup while staying tethered toward portal
-              const tx = pdPortal > 5 ? (campSec.x * 0.72 + portalObj.x * 0.28) : campSec.x;
-              const tz = pdPortal > 5 ? (campSec.z * 0.72 + portalObj.z * 0.28) : campSec.z;
+              // Soft tether only near outer leash edge so pickups up to campLeash are cleanly reachable
+              const tx = pdPortal > Math.max(5, campLeash * 0.88) ? (campSec.x * 0.72 + portalObj.x * 0.28) : campSec.x;
+              const tz = pdPortal > Math.max(5, campLeash * 0.88) ? (campSec.z * 0.72 + portalObj.z * 0.28) : campSec.z;
               forced = { x: tx, z: tz, label: 'Portal Camp', subLabel: campSec.label, subRaw: { x: campSec.x, z: campSec.z }, isSecondary: true };
             } else {
               forced = pdPortal > 4.5
@@ -1504,6 +1520,10 @@
         state.billUsedStage = -1;
         state.exploredStage = -1;
         state.exploredAllStage = -1;
+        state.dmgTrackStage = -1;
+        state.lastDmgAt = 0;
+        state.lastHpSeen = null;
+        state.campEffLeash = 0;
         state.exploredCells = new Set();
         state.exploredSeen = new Set();
         state.runTempo = { tier: 'steady', score: 0, fleeAt: [] };

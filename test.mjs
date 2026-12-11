@@ -315,11 +315,25 @@ test('Portal stays Goal #1 when open and Portal Camp keeps a softened tight leas
   assert.match(bot.state.target, /^Portal Camp/i, 'should stay in Portal Camp');
   assert.equal(bot.state.subTarget, '', 'should not leave default 11m portal leash for 16m pickup');
 
-  // Raising portalCampLeash to 20m allows grabbing the 16m pickup as Secondary Goal while camping!
+  // With campNoDmgExpand=true (default) & portalCampLeash=20m: starts tight (5m), expands to 20m after 25s undamaged, snaps back on hit!
   bot.cfg.portalCampLeash = 20;
+  bot.cfg.campNoDmgExpand = true;
+  bot.frame(runCamp, input);
+  assert.equal(bot.state.subTarget, '', 'at 0s undamaged, dynamic camp leash starts tight (5m) and ignores 16m pickup');
+
+  bot.state.lastDmgAt = win.performance.now() - 26000;
   bot.frame(runCamp, input);
   assert.match(bot.state.target, /^Portal Camp/i, 'should stay in Portal Camp');
-  assert.equal(bot.state.subTarget, 'candy', '20m portalCampLeash should allow 16m pickup as Secondary Goal');
+  assert.equal(bot.state.subTarget, 'candy', 'after 26s without damage, leash expands to 20m and grabs 16m pickup');
+
+  // Taking damage snaps the leash right back to 5m!
+  bot.frame({ ...runCamp, player: { ...runCamp.player, hp: 82 } }, input);
+  assert.equal(bot.state.subTarget, '', 'taking damage should immediately snap camp leash back to 5m');
+
+  // With campNoDmgExpand=false: uses full 20m portalCampLeash immediately regardless of damage
+  bot.cfg.campNoDmgExpand = false;
+  bot.frame({ ...runCamp, player: { ...runCamp.player, hp: 82 } }, input);
+  assert.equal(bot.state.subTarget, 'candy', 'campNoDmgExpand=false should use fixed 20m leash immediately');
   bot.stop();
 });
 
