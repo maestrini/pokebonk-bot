@@ -1378,6 +1378,16 @@ test('Sanctuary starts Overtime before Portal Camping when enterOvertime and sta
   bot.cfg.noExploreSanctuary = false;
   bot.frame(runSanctIdle, input);
   assert.match(bot.state.target, /^Explore map/i, 'noExploreSanctuary=false allows exploring Sanctuary');
+
+  // 5) Overtime tier selection supports soft-first (default) and hard-first
+  const otCards = [
+    { textContent: 'Hard Tier 3 ★★★ +200% Enemy HP', className: 'card r3', style: { getPropertyValue: () => '' } },
+    { textContent: 'Soft Tier 1 ★ +25% Enemy HP', className: 'card r0', style: { getPropertyValue: () => '' } },
+    { textContent: 'Normal Tier 2 ★★ +80% Enemy HP', className: 'card r1', style: { getPropertyValue: () => '' } },
+  ];
+  assert.equal(bot.cfg.overtimeTierMode, 'soft', 'default overtimeTierMode should be soft');
+  assert.equal(bot.state.pickOvertimeTierIndex(otCards, 'soft'), 1, 'soft mode must pick Soft Tier 1');
+  assert.equal(bot.state.pickOvertimeTierIndex(otCards, 'hard'), 0, 'hard mode must pick Hard Tier 3');
   bot.stop();
 });
 

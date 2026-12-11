@@ -184,11 +184,6 @@
             <button type="button" class="pbtn rst" data-pre="reset" title="Reset all settings to defaults">Reset</button>
           </div>
           <div class="bk-row">
-            <button type="button" class="pbtn" id="pb-export" title="Download JSON backup of Bot settings, Planner cache, and Run History">💾 Export JSON</button>
-            <button type="button" class="pbtn" id="pb-import" title="Restore Bot settings, Planner cache, and Run History from a JSON backup">📥 Import JSON</button>
-            <input type="file" id="pb-import-file" accept=".json,application/json" style="display:none">
-          </div>
-          <div class="bk-row">
             <button type="button" class="pbtn" id="pb-sec-collapse" title="Collapse all settings sections">⊟ Collapse All</button>
             <button type="button" class="pbtn" id="pb-sec-expand" title="Expand all settings sections">⊞ Expand All</button>
           </div>
@@ -323,6 +318,9 @@
           ${swRow('campNoDmgExpand', 'Expand camp leash while taking no damage')}
           <label class="row">Portal camp max leash (m) <input type="number" id="pb-pleash" min="0" max="60" title="Max distance from portal for 2nd goals while camping (0 = strict; scales up while taking no damage if Expand camp leash is ON)"></label>
           ${swRow('enterOvertime', 'Enter Overtime after Sanctuary')}
+          <label class="row">Overtime tiers <select id="pb-ottier" title="Which Overtime tier/escalation card to pick first">
+            <option value="soft">Soft first (safest)</option>
+            <option value="hard">Hard first (max reward)</option></select></label>
         </div></div>
         <div class="sec" data-sec="Cards & Build Plan"><h4><span>Cards &amp; Build Plan</span><i>▾</i></h4><div class="sec-b">
           ${swRow('autoPick', 'Auto-pick level-up cards', 'F9')}
@@ -384,6 +382,13 @@
           <div class="row" id="pb-logg-row"><span>Log planned goals (1st &amp; 2nd)</span><i class="sw" id="pb-logg"></i></div>
           <div class="log-bar"><span id="pb-log-meta">Full run log</span><div class="log-btns"><button type="button" class="pbtn" id="pb-log-copy" title="Copy complete run log to clipboard">📋 Copy</button><button type="button" class="pbtn" id="pb-log-clr" title="Clear log">🧹 Clear</button></div></div>
           <div class="log" id="pb-log"></div>
+        </div></div>
+        <div class="sec" data-sec="Backup"><h4><span>Backup</span><i>▾</i></h4><div class="sec-b">
+          <div class="bk-row">
+            <button type="button" class="pbtn" id="pb-export" title="Download JSON backup of Bot settings, Planner cache, Run History, Logs &amp; Decisions">💾 Export JSON</button>
+            <button type="button" class="pbtn" id="pb-import" title="Restore Bot settings, Planner cache, and Run History from a JSON backup">📥 Import JSON</button>
+            <input type="file" id="pb-import-file" accept=".json,application/json" style="display:none">
+          </div>
         </div></div>
         <div class="sec" style="color:#8f96b0;font-size:11px">F1 Planner · F2 Bot · WASD/Arrows override anytime · Auto-pauses in Ranked/Co-op/Duel</div>
       </div>`;
@@ -482,7 +487,7 @@
       chips[def.key] = c;
       $('pb-prio').appendChild(c);
     }
-    const pref = $('pb-pref'), planwSel = $('pb-planw'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), adjSel = $('pb-adj'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), mstageSel = $('pb-mstage'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo'), hypnoSel = $('pb-hypno'), raffixSel = $('pb-raffix'), furgSel = $('pb-furg'), brushSel = $('pb-brush'), rdiffSel = $('pb-rdiff'), rmapSel = $('pb-rmap'), rpickSel = $('pb-rpick');
+    const pref = $('pb-pref'), planwSel = $('pb-planw'), ottierSel = $('pb-ottier'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), adjSel = $('pb-adj'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), mstageSel = $('pb-mstage'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo'), hypnoSel = $('pb-hypno'), raffixSel = $('pb-raffix'), furgSel = $('pb-furg'), brushSel = $('pb-brush'), rdiffSel = $('pb-rdiff'), rmapSel = $('pb-rmap'), rpickSel = $('pb-rpick');
     jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
     seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); if (state.outcomeDiag) { state.outcomeDiag.count = 0; state.outcomeDiag.causes = []; } save(); sync(); }; // Update boss seal count
     adjSel.onchange = () => { cfg.autoAdjustStreak = Math.max(0, Math.min(10, Math.floor(+adjSel.value || 0))); save(); sync(); }; // Update auto-adjust N-streak threshold
@@ -773,7 +778,7 @@
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
-      pref.value = cfg.prefer; planwSel.value = String(cfg.planWeight ?? '1'); delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); adjSel.value = String(cfg.autoAdjustStreak ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; mstageSel.value = String(cfg.megaMinStage ?? 1); dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; hypnoSel.value = cfg.hypnoMode || 'smart'; raffixSel.value = cfg.riftAffixMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
+      pref.value = cfg.prefer; planwSel.value = String(cfg.planWeight ?? '1'); ottierSel.value = cfg.overtimeTierMode || 'soft'; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); adjSel.value = String(cfg.autoAdjustStreak ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; mstageSel.value = String(cfg.megaMinStage ?? 1); dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; hypnoSel.value = cfg.hypnoMode || 'smart'; raffixSel.value = cfg.riftAffixMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; pleashIn.value = cfg.portalCampLeash ?? 11; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       if (nTogSw) nTogSw.classList.toggle('y', !!cfg.notifEnabled);
       if (nStoreSw) nStoreSw.classList.toggle('y', cfg.storeDecisions !== false);
@@ -797,6 +802,7 @@
     sync();
     pref.onchange = () => { cfg.prefer = pref.value; save(); };
     planwSel.onchange = () => { cfg.planWeight = planwSel.value; save(); sync(); };
+    ottierSel.onchange = () => { cfg.overtimeTierMode = ottierSel.value; save(); sync(); };
     delay.onchange = () => { cfg.restartDelay = Math.max(0, Math.min(60, +delay.value || 0)); save(); sync(); };
     max.onchange = () => { cfg.maxRuns = Math.max(0, Math.floor(+max.value || 0)); save(); sync(); };
     $('pb-live-tog').onclick = () => { cfg.liveDetailsOpen = !(cfg.liveDetailsOpen !== false); save(); sync(); };

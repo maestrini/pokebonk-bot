@@ -1079,14 +1079,16 @@
       //   showSanctuaryPath:  cards[0]=sanctuary/legendary, cards[1]=direct overtime -> always pick Sanctuary/Legendary (0)
       //   showLeaveSanctuary: cards[0]=overtime, cards[1]=leave -> pick Overtime if cfg.enterOvertime, else Leave
       const pathCards = cards.filter((c) => c.className.includes('path'));
-      const isSanctuaryChoice = pathCards.length === 2;
+      const pathTxt = pathCards.map((c) => c.textContent || '');
+      const isSanctuaryPath = pathCards.length === 2 && /sanctuary portal|the legendary|圣坛传送门|portal del santuario|el legendario/i.test(title);
+      const hasLeaveOpt = pathTxt.some((x) => /\bleave\b|end\s*run|retreat|exit\s*sanctuary|salir|terminar|离开|退出/i.test(x));
+      const hasOtOpt = pathTxt.some((x) => /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x));
+      const isSanctuaryChoice = pathCards.length === 2 && (isSanctuaryPath || (hasLeaveOpt && hasOtOpt));
       let sanctPick = 1;  // Default for showLeaveSanctuary: pick 2nd card (Leave/End)
       let sanctPickLabel = 'Leave Sanctuary';
       let sanctStartsOvertime = false;
       if (isSanctuaryChoice) {
-        const isSanctuaryPath = /sanctuary portal|the legendary|圣坛传送门|portal del santuario|el legendario/i.test(title);
-        const txt = pathCards.map((c) => c.textContent || '');
-        const otIdx = txt.findIndex((x) => /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x));
+        const otIdx = pathTxt.findIndex((x) => /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x));
         if (isSanctuaryPath) {
           sanctPick = 0;  // Always enter Sanctuary / Legendary boss before Overtime
           sanctPickLabel = 'Sanctuary / Legendary';
@@ -1099,6 +1101,26 @@
           else if (otIdx === 0) sanctPick = 1;
           sanctPickLabel = 'Leave Sanctuary';
         }
+      }
+
+      // ---- Overtime Tier Selection (user-configurable cfg.overtimeTierMode: soft | hard) ----
+      const inOtNow = !!(run && (run.overtime || run.inOvertime || run.sanctuaryOvertime || (typeof run.overtimeTime === 'number' && run.overtimeTime > 0) || state.overtimeStarted));
+      const cardsTxtAll = cards.map((c) => c.textContent || '').join(' ');
+      const isOvertimeTier = !isSanctuaryChoice && !isDitto && !isFossil && !isDojoLike && !isReplaceAlly && cards.length >= 2 && (
+        (/overtime|prórroga|prorroga|加时|escalation|intensity|tier\s*select|next\s*tier/i.test(headText) && !hasLeaveOpt) ||
+        (inOtNow && (/tier|wave|soft|mild|brutal|hard|extreme|intense|difficulty|threat|danger|enemy\s*(?:hp|dmg|damage|speed)|[★⭐💀🔥]|suave|difícil|层|阶/i.test(`${headText} ${cardsTxtAll}`) || pathCards.length >= 2))
+      );
+      if (isOvertimeTier) {
+        const otMode = cfg.overtimeTierMode === 'hard' ? 'hard' : 'soft';
+        const otIdxPick = pickOvertimeTierIndex(cards, otMode);
+        const otCard = cards[otIdxPick];
+        if (otCard) {
+          const nm = (otCard.querySelector('.bd h3, h3')?.textContent || (otCard.textContent || '').trim().split(/\n/)[0] || '').trim().slice(0, 26);
+          state.notifyDecision?.({ cat: 'Overtime', title: nm || `Tier #${otIdxPick + 1}`, sub: otMode === 'hard' ? 'Hard first' : 'Soft first', el: otCard, fallback: '🔥', accent: otMode === 'hard' ? '#f85149' : '#56d364' });
+          otCard.click();
+          log(`Overtime tier (${otMode} first): picked #${otIdxPick + 1}${nm ? ' ' + nm : ''}`);
+        }
+        return;
       }
 
       // ---- Ditto Choice (user-configurable cfg.dittoMode: smart | plan | rarity | damage | econ | survival | skip | manual) ----
@@ -1272,6 +1294,42 @@
       if (exit) { exit.click(); log('Closed modal'); }
     }
   }
+
+  // Score an Overtime tier card by difficulty/hardness (lowest = softest, highest = hardest; left-to-right tie-breaker)
+  function overtimeTierHardness(c, idx = 0) {
+    const txt = (c?.textContent || '').toLowerCase();
+    const cls = `${c?.className || ''} ${c?.style?.getPropertyValue?.('--rc') || ''}`.toLowerCase();
+    let h = 0;
+    const tierM = /\b(?:tier|level|lvl|lv|rank|grado|nivel|层|阶)\s*[:#]?\s*(\d+)\b/i.exec(txt);
+    if (tierM) h += (+tierM[1]) * 1000;
+    const symCnt = (txt.match(/[★⭐💀🔥]/g) || []).length;
+    if (symCnt > 0) h += symCnt * 600;
+    if (/\b(?:soft|mild|calm|gentle|easy|light|safe|low|chill|steady|suave|fácil|facil|leve|轻|柔和|简单)\b/i.test(txt)) h -= 1200;
+    else if (/\b(?:hard|harsh|tough|fierce|heavy|high|intense|difícil|dificil|duro|困难|强|高)\b/i.test(txt)) h += 1200;
+    if (/\b(?:brutal|extreme|nightmare|savage|hell|insane|chaos|cataclysm|deadly|extremo|brutal|pesadilla|噩梦|地狱|极限|狂暴)\b/i.test(txt)) h += 2400;
+    let pctSum = 0;
+    for (const mP of txt.matchAll(/\+\s*(\d{1,4})\s*%/g)) pctSum += Math.min(2000, +mP[1]);
+    for (const mX of txt.matchAll(/(?:[x×]\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*[x×])\b/gi)) {
+      const v = parseFloat(mX[1] || mX[2]);
+      if (Number.isFinite(v) && v > 1 && v <= 50) pctSum += Math.round((v - 1) * 100);
+    }
+    h += Math.min(3000, pctSum * 3);
+    const mR = /\b(?:--)?r([0-5])\b/.exec(cls);
+    if (mR) h += (+mR[1]) * 250;
+    return h + idx * 10;
+  }
+  function pickOvertimeTierIndex(cards, mode = cfg.overtimeTierMode || 'soft') {
+    if (!cards?.length) return 0;
+    const hardFirst = mode === 'hard';
+    let bestIdx = 0;
+    let bestH = overtimeTierHardness(cards[0], 0);
+    for (let i = 1; i < cards.length; i++) {
+      const h = overtimeTierHardness(cards[i], i);
+      if (hardFirst ? (h > bestH) : (h < bestH)) { bestH = h; bestIdx = i; }
+    }
+    return bestIdx;
+  }
+  state.pickOvertimeTierIndex = pickOvertimeTierIndex;
 
   // ==================== Watchdog ====================
   // Restart current run (same as clicking "Restart" in pause menu; run.ui is the HUD). Rate-limited to once per 60s.
