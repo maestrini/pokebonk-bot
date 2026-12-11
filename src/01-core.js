@@ -50,6 +50,7 @@
     goalMode: 'auto',     // Smart Goal / Build Synergy: auto | heal | gold | fusion | catch | clear | runs | off
     leagueTarget: null,   // Tuned League challenge target { name, reqText, partner, tags, types, oneRun }
     usePlan: true,        // Prioritize cards and items in your Build Plan
+    planWeight: '1',      // How many rarity tiers Build Plan can overcome: '0' (tie-break) | '1' (1 tier, default) | '2' | '3' | 'always'
     stageDrafting: true,  // Stage-aware card drafting curve (Econ early -> DPS & Survival late)
     protectPlanSlots: true, // Protect open attack slots for Build Plan moves once >=2 moves are equipped
     prioStats: [],        // Custom priority stats (e.g. ['luck', 'xpGain']): boosted on level-up, items, blessings, and shop

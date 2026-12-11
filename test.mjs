@@ -1259,4 +1259,54 @@ test('Coins, XP orbs, bombs, repels, and healthy heals can never become Goal #1 
   bot.stop();
 });
 
+test('Build Plan vs rarity weight (cfg.planWeight) enforces exact rarity-tier gaps across selections', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  const makeCard = (rar, planned = false) => ({
+    textContent: `${rar} Item`,
+    classList: { contains: (c) => planned && c === 'bp-on' },
+    style: { getPropertyValue: () => '' },
+    querySelector: (sel) => {
+      if (sel.includes('.rar')) return { textContent: rar };
+      if (sel.includes('.bp-badge') && !sel.includes('.fav') && planned) return {};
+      return null;
+    },
+  });
+
+  const cPlan = makeCard('Common', true);
+  const uOff = makeCard('Uncommon', false);
+  const rOff = makeCard('Rare', false);
+  const eOff = makeCard('Epic', false);
+  const lOff = makeCard('Legendary', false);
+
+  // Default planWeight = '1' (1 rarity gap): Common Plan beats Uncommon, loses to Rare/Epic/Legendary
+  assert.equal(bot.cfg.planWeight, '1', 'default planWeight should be 1 rarity gap');
+  assert.ok(bot.state.domCardScore(cPlan, true) > bot.state.domCardScore(uOff, true), 'gap=1: Common Plan beats Uncommon');
+  assert.ok(bot.state.domCardScore(rOff, true) > bot.state.domCardScore(cPlan, true), 'gap=1: Rare beats Common Plan');
+  assert.ok(bot.state.domCardScore(lOff, true) > bot.state.domCardScore(cPlan, true), 'gap=1: Legendary beats Common Plan');
+
+  // planWeight = '0' (tie-breaker only): Common Plan beats Common, loses even to Uncommon
+  bot.cfg.planWeight = '0';
+  assert.ok(bot.state.domCardScore(cPlan, true) > bot.state.domCardScore(makeCard('Common', false), true), 'gap=0: Common Plan breaks same-rarity tie');
+  assert.ok(bot.state.domCardScore(uOff, true) > bot.state.domCardScore(cPlan, true), 'gap=0: Uncommon beats Common Plan');
+
+  // planWeight = '2': Common Plan beats Rare, loses to Epic
+  bot.cfg.planWeight = '2';
+  assert.ok(bot.state.domCardScore(cPlan, true) > bot.state.domCardScore(rOff, true), 'gap=2: Common Plan beats Rare');
+  assert.ok(bot.state.domCardScore(eOff, true) > bot.state.domCardScore(cPlan, true), 'gap=2: Epic beats Common Plan');
+
+  // planWeight = 'always': Common Plan beats Legendary (classic strict Build Plan)
+  bot.cfg.planWeight = 'always';
+  assert.ok(bot.state.domCardScore(cPlan, true) > bot.state.domCardScore(lOff, true), 'always: Common Plan beats Legendary');
+
+  // Relic tier scaling (step = 1): gap=1 gives +1.35 (r0 Plan = 1.35 beats r1, loses to r2)
+  bot.cfg.planWeight = '1';
+  const relBonus = bot.state.planRarityBonus(1, 10, false);
+  assert.ok(relBonus > 1 && relBonus < 2, 'gap=1 relic bonus should bridge 1 tier but yield to 2+ tiers');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

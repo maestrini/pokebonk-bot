@@ -127,7 +127,9 @@
       if (fp.fuseActive && cfg.usePlan && state.activeBuildFusionMoveNames?.size && (o?.kind === 'newMove' || o?.kind === 'upMove')) {
         const mvNm = o.kind === 'newMove' ? String(o.name || o.id || '') : String(run.player?.moves?.[o.slot]?.def?.name || run.player?.moves?.[o.slot]?.def?.id || '');
         const mvK = mvNm.toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (mvK && state.activeBuildFusionMoveNames.has(mvK)) g += 3000;
+        if (mvK && state.activeBuildFusionMoveNames.has(mvK)) {
+          g += o.kind === 'newMove' ? 3000 : Math.round(planRarityBonus(100, 3000) * 0.6);
+        }
       }
     }
     // 2) Active Goal Mode boosts
@@ -235,7 +237,18 @@
   }
   const pickBest = (arr, f) => { let b = 0, bs = -Infinity; arr.forEach((x, i) => { const s = f(x, i); if (s > bs) { bs = s; b = i; } }); return b; };
 
-  // ---- Build Plan: moves / vitamins / items / fusion ingredients in the user's Build Plan get top priority ----
+  // ---- Build Plan: moves / vitamins / items / fusion ingredients in the user's Build Plan get configurable rarity-gap boost ----
+  // Convert cfg.planWeight ('0'|'1'|'2'|'3'|'always', default '1') into a bonus scaled to a given 1-tier rarity step.
+  //   '0' = tie-breaker only (+0.35*step), '1' = bridges 1 rarity tier (+1.35*step, loses to 2+ tiers higher), ..., 'always' = alwaysVal.
+  function planRarityBonus(rarStep, alwaysVal = 20000, isScanned = false) {
+    if (!cfg.usePlan) return 0;
+    const pw = String(cfg.planWeight ?? '1');
+    if (pw === 'always') return isScanned ? Math.round(alwaysVal * 0.7) : alwaysVal;
+    const gap = Math.max(0, Math.min(3, parseInt(pw, 10) || 0));
+    const frac = isScanned ? 0.25 : 0.35;
+    return (gap + frac) * rarStep;
+  }
+  state.planRarityBonus = planRarityBonus;
   // Matches the game's own check: run.planSnap = { moves, vits, items } + DOM markers (.bp-on / .bp-badge / .fh-line.planned)
   function getPlan(run) {
     try { if (!run.planSnap && typeof run.snapPlan === 'function') run.snapPlan(); } catch {}
@@ -346,12 +359,14 @@
               }
             }
           }
-          // Priority tiers: Build Plan (20000) > Favorite (10000) > Priority Stat (4500) > Build/Goal Synergy > New Move / Strategy / Rarity
+          // Priority tiers: Build Plan (scaled by cfg.planWeight rarity gap) / Favorite > Priority Stat (4500) > Build/Goal Synergy > New Move / Strategy / Rarity
+          const rarStep = cfg.prefer === 'farm' ? 100 : 10;
           const best = pickBest(offers, (o, i) => {
             let bonus = 0;
-            if (inPlan(run, o, domCards[i])) bonus = 20000;            // Tier 1: Build Plan card / fusion ingredient
-            else if (isFav(run, o, domCards[i])) bonus = 10000;        // Tier 2: Favorite move
-            return score(o, stats?.[i], domCards[i], run) + bonus;     // Tier 3+: Priority Stat > Build Synergy > Quality
+            if (inPlan(run, o, domCards[i])) bonus = planRarityBonus(rarStep, 20000, false);
+            else if (cfg.usePlan && matchesScannedBuildPlan(domCards[i])) bonus = planRarityBonus(rarStep, 14000, true);
+            else if (isFav(run, o, domCards[i])) bonus = 10000;        // Favorite move
+            return score(o, stats?.[i], domCards[i], run) + bonus;
           });
           const bestCard = domCards[best];
           const bestOffer = offers[best];
@@ -382,16 +397,16 @@
     return false;
   }
 
-  // DOM-based card score helper (used for Shop, Ditto, and hook fallbacks): Build Plan > Scanned Plan > Favorite > Priority Stat > Rarity
+  // DOM-based card score helper (used for Shop, Sanctuary, Fossil, Dojo, and hook fallbacks): uniform 100pt rarity tiers + cfg.planWeight
   function domCardScore(el, usePlan) {
     let s = 0;
     const rarTxt = (el.querySelector('.top .rar')?.textContent || el.querySelector('.top')?.textContent || '').toLowerCase();
-    if (/mythic|mítico|神话|神話/i.test(rarTxt)) s = 500;
-    else if (/legendary|legendario|传说|傳說/i.test(rarTxt)) s = 400;
-    else if (/epic|épico|史诗|史詩/i.test(rarTxt)) s = 300;
-    else if (/special|especial|特殊|活动限定/i.test(rarTxt)) s = 250;
-    else if (/rare|raro|稀有/i.test(rarTxt)) s = 200;
-    else if (/uncommon|poco común|insólito|少见|少見|非凡/i.test(rarTxt)) s = 150;
+    if (/mythic|mítico|神话|神話/i.test(rarTxt)) s = 600;
+    else if (/legendary|legendario|传说|傳說/i.test(rarTxt)) s = 500;
+    else if (/epic|épico|史诗|史詩/i.test(rarTxt)) s = 400;
+    else if (/special|especial|特殊|活动限定/i.test(rarTxt)) s = 350;
+    else if (/rare|raro|稀有/i.test(rarTxt)) s = 300;
+    else if (/uncommon|poco común|insólito|少见|少見|非凡/i.test(rarTxt)) s = 200;
     else if (/common|común|普通/i.test(rarTxt)) s = 100;
     else {
       const mRC = (el.style.getPropertyValue('--rc') || '').match(/--r(\d)/);
@@ -402,12 +417,13 @@
     s += goalBonus([], txt, null, state.run);
     if (!curseAllowed() && /difficulty|curse|elite\s*spawn|enemy\s*amount|dificultad|maldición|难度|诅咒/i.test(txt)) s -= 2000;
     if (usePlan) {
-      if (el.classList.contains('bp-on') || el.querySelector('.bp-badge:not(.fav), .fh-line.planned')) s += 20000;
-      else if (matchesScannedBuildPlan(el)) s += 14000;
+      if (el.classList.contains('bp-on') || el.querySelector('.bp-badge:not(.fav), .fh-line.planned')) s += planRarityBonus(100, 20000, false);
+      else if (matchesScannedBuildPlan(el)) s += planRarityBonus(100, 14000, true);
       if (el.querySelector('.bp-badge.fav')) s = Math.max(s, 10000) + 500;
     }
     return s;
   }
+  state.domCardScore = domCardScore;
   const isCardMaxed = (el) => {
     const k = el.querySelector('.top .kind');
     if (k && /^(已满|máx\.?|max\.?|full)$/i.test((k.textContent || '').trim())) return true;
@@ -424,7 +440,7 @@
           const itemKey = String(items[i] || '').toLowerCase().replace(/[^a-z0-9]/g, '');
           const inGamePlan = itemInPlan(run, items[i]);
           const inScannedPlan = !inGamePlan && cfg.usePlan && itemKey.length >= 3 && !!state.activeBuildItemNames?.has(itemKey);
-          const planBonus = inGamePlan ? 20000 : inScannedPlan ? 14000 : 0;
+          const planBonus = inGamePlan ? planRarityBonus(100, 20000, false) : inScannedPlan ? planRarityBonus(100, 14000, true) : 0;
           const descTxt = [items[i], d?.name, d?.desc, d?.description].filter(Boolean).join(' ');
           return planBonus + (d?.rarity ?? 0) * 100 + tier(d?.stats, false, descTxt, null, run);
         });
@@ -545,21 +561,22 @@
       if (!cfg.autoItem && !cfg.autoModal) return;
       if (state.modalEl !== rlWrap) { state.modalEl = rlWrap; state.modalSeen = now; state.relicActAt = 0; return; }
       if (now - state.modalSeen < 600 || now - (state.relicActAt || 0) < 700) return;
+      const rlIsPlan = (el) => !!(cfg.usePlan && (el.classList.contains('bp-on') || el.querySelector('.bp-badge:not(.fav)') || matchesScannedBuildPlan(el)));
       const rlTier = (el) => {
         const mm = /\br([0-4])\b/.exec(el.className || '');
         const base = mm ? +mm[1] : -1;
-        const planBoost = cfg.usePlan && (el.classList.contains('bp-on') || !!el.querySelector('.bp-badge:not(.fav)') || matchesScannedBuildPlan(el)) ? 10 : 0;
-        return base + planBoost;
+        return base + (rlIsPlan(el) ? planRarityBonus(1, 10, false) : 0);
       };
       const swaps = [...rlWrap.querySelectorAll('.rl-card.rl-swap')];
       if (swaps.length) {
         let worst = swaps[0], wt = rlTier(worst);
         for (let i = 1; i < swaps.length; i++) { const tt = rlTier(swaps[i]); if (tt < wt) { worst = swaps[i]; wt = tt; } }
         state.relicActAt = now;
+        const wRaw = /\br([0-4])\b/.exec(worst.className || '')?.[1] ?? '?';
         const wNm = (worst.querySelector('.rl-name, h3, .name')?.textContent || (worst.textContent || '').trim().split(/\n/)[0] || 'Relic').trim().slice(0, 34);
-        state.notifyDecision?.({ cat: 'Relic Swap', title: `Replaced ${wNm}`, sub: `Lowest tier (r${wt})`, el: worst, fallback: '💎', accent: '#f0883e' });
+        state.notifyDecision?.({ cat: 'Relic Swap', title: `Replaced ${wNm}`, sub: `Lowest tier (r${wRaw})`, el: worst, fallback: '💎', accent: '#f0883e' });
         worst.click();
-        log(`Rift relic slots full: replacing lowest (r${wt})`);
+        log(`Rift relic slots full: replacing lowest (r${wRaw})`);
         return;
       }
       const rcards = [...rlWrap.querySelectorAll('.rl-cards .rl-card:not(.rl-swap), .rl-card:not(.rl-swap)')];
@@ -567,10 +584,11 @@
         let best = rcards[0], bt = rlTier(best);
         for (let i = 1; i < rcards.length; i++) { const tt = rlTier(rcards[i]); if (tt > bt) { best = rcards[i]; bt = tt; } }
         state.relicActAt = now;
+        const bRaw = /\br([0-4])\b/.exec(best.className || '')?.[1] ?? '?';
         const rNm = (best.querySelector('.rl-name, h3, .name')?.textContent || (best.textContent || '').trim().split(/\n/)[0] || 'Relic').trim().slice(0, 34);
-        state.notifyDecision?.({ cat: 'Relic', title: rNm, sub: bt >= 10 ? `Build Plan · r${bt - 10}` : `Highest rarity (r${bt})`, el: best, fallback: '💎', accent: '#bc8cff' });
+        state.notifyDecision?.({ cat: 'Relic', title: rNm, sub: rlIsPlan(best) ? `Build Plan · r${bRaw}` : `Highest rarity (r${bRaw})`, el: best, fallback: '💎', accent: '#bc8cff' });
         best.click();
-        log(`Rift relic: picked highest rarity (r${bt})`);
+        log(`Rift relic: picked ${rlIsPlan(best) ? 'Build Plan ' : ''}r${bRaw}`);
         return;
       }
       const takeRelic = rlWrap.querySelector('button.btn.green');
@@ -974,7 +992,7 @@
             .filter((c) => c && visible(c) && !isCardMaxed(c) && !(goldFloor > 0 && curGold - parseCardPrice(c) < goldFloor));
           // Smarter Meowth Shop Quality Floor (toggleable via cfg.shopQualityFloor): early/mid stages with tight gold skip Common/Uncommon filler
           const stgShop = state.run?.stage || 1;
-          const shopMinScore = cfg.shopQualityFloor === false ? -499 : ((stgShop >= 3 || state.run?.stageCleared || curGold >= 600) ? 100 : 200);
+          const shopMinScore = cfg.shopQualityFloor === false ? -499 : ((stgShop >= 3 || state.run?.stageCleared || curGold >= 600) ? 100 : 300);
           const scored = shopCards.map((c) => ({ c, s: domCardScore(c, cfg.usePlan) })).filter((x) => x.s >= shopMinScore).sort((a, b) => b.s - a.s);
           if (scored.length && buys < maxBuys) {
             const pick = scored[0].c;
@@ -1093,19 +1111,19 @@
         }
         const rarInfo = (el) => {
           const rTxt = (el.querySelector('.top .rar')?.textContent || el.querySelector('.top')?.textContent || '').toLowerCase();
-          if (/mythic|mítico|神话|神話/i.test(rTxt)) return { pts: 12000, lbl: 'Mythic' };
-          if (/legendary|legendario|传说|傳說/i.test(rTxt)) return { pts: 9000, lbl: 'Legendary' };
-          if (/epic|épico|史诗|史詩/i.test(rTxt)) return { pts: 6000, lbl: 'Epic' };
-          if (/special|especial|特殊/i.test(rTxt)) return { pts: 4800, lbl: 'Special' };
-          if (/rare|raro|稀有/i.test(rTxt)) return { pts: 3600, lbl: 'Rare' };
-          if (/uncommon|poco común|少见/i.test(rTxt)) return { pts: 2000, lbl: 'Uncommon' };
+          if (/mythic|mítico|神话|神話/i.test(rTxt)) return { pts: 13500, lbl: 'Mythic' };
+          if (/legendary|legendario|传说|傳說/i.test(rTxt)) return { pts: 11000, lbl: 'Legendary' };
+          if (/epic|épico|史诗|史詩/i.test(rTxt)) return { pts: 8500, lbl: 'Epic' };
+          if (/special|especial|特殊/i.test(rTxt)) return { pts: 7250, lbl: 'Special' };
+          if (/rare|raro|稀有/i.test(rTxt)) return { pts: 6000, lbl: 'Rare' };
+          if (/uncommon|poco común|少见/i.test(rTxt)) return { pts: 3500, lbl: 'Uncommon' };
           const mRC = (el.style.getPropertyValue('--rc') || '').match(/--r(\d)/);
           if (mRC) {
             const lv = +mRC[1];
-            const map = [{ pts: 800, lbl: 'Common' }, { pts: 2000, lbl: 'Uncommon' }, { pts: 3600, lbl: 'Rare' }, { pts: 6000, lbl: 'Epic' }, { pts: 9000, lbl: 'Legendary' }];
-            return map[lv] || { pts: 800, lbl: 'Common' };
+            const map = [{ pts: 1000, lbl: 'Common' }, { pts: 3500, lbl: 'Uncommon' }, { pts: 6000, lbl: 'Rare' }, { pts: 8500, lbl: 'Epic' }, { pts: 11000, lbl: 'Legendary' }, { pts: 13500, lbl: 'Mythic' }];
+            return map[lv] || { pts: 1000, lbl: 'Common' };
           }
-          return { pts: 800, lbl: 'Common' };
+          return { pts: 1000, lbl: 'Common' };
         };
         const isLateD = !!(run && ((run.stage || 1) >= 3 || run.sanctuary || isEndless(run)));
         const strugglingD = !!(cfg.adaptiveTempo && state.runTempo?.tier === 'struggling');
@@ -1139,8 +1157,8 @@
           if (dMode === 'econ') return { sc: (isEcon ? 16000 : 0) + ri.pts + (isPlan ? 6000 : 0) - stackPen + cursePen, tag: isEcon ? `${ri.lbl} · Econ` : ri.lbl };
           if (dMode === 'survival') return { sc: (isSurv ? 16000 : 0) + reviveBoost + ri.pts + (isPlan ? 6000 : 0) - stackPen + cursePen, tag: isMaxRevive ? 'Max Revive · Surv' : (isSurv ? `${ri.lbl} · Surv` : ri.lbl) };
 
-          // 'smart': Max Revive (when startMaxRevive ON) > Rarity + Build Plan + Priority + Stage-aware Synergy - high-stack diminishing returns
-          const planPts = isPlan ? 14000 : 0;
+          // 'smart': Max Revive (when startMaxRevive ON) > Rarity + Build Plan (scaled by cfg.planWeight) + Priority + Stage-aware Synergy - high-stack diminishing returns
+          const planPts = isPlan ? planRarityBonus(2500, 20000, false) : 0;
           const prioPts = isPrio ? 4500 : 0;
           const rolePts = isLateD
             ? ((isDmg ? 2200 : 0) + (isSurv ? 1400 : 0) + (isEcon ? 250 : 0))
