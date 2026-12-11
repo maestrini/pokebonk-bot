@@ -27,6 +27,8 @@
     autoUlt: true,        // Auto-cast Ultimate (R): hold until enough enemies are nearby
     autoForm: true,       // Auto-cast Mega Evolution / Forma Máxima (F) when charged
     formMode: 'smart',    // smart (Boss + End/Swarm/Rift/Low HP) | boss (Boss only) | always (Whenever ready)
+    bossBurstAlign: true, // Hold Ult (R) & Mega Form (F) when Boss summon is imminent for a synchronized opening burst
+    megaMinStage: 1,      // Minimum Boss stage/level to trigger Mega Form burst (1 = Stage 1+, 2 = Stage 2+, 3 = Stage 3+/Sanctuary, 4 = Sanctuary/OT)
     rifts: true,          // Rift automation (2026-12-03): open tear / fused rift at 3 incense / walk to entrance and press E
     saveIncense3: true,   // Save up to 3 incense before opening a Fused Rift (instead of spending at 1-2 incense)
     ultMin: 12,           // Minimum enemies within 10m required to cast Ultimate
@@ -48,6 +50,8 @@
     goalMode: 'auto',     // Smart Goal / Build Synergy: auto | heal | gold | fusion | catch | clear | runs | off
     leagueTarget: null,   // Tuned League challenge target { name, reqText, partner, tags, types, oneRun }
     usePlan: true,        // Prioritize cards and items in your Build Plan
+    stageDrafting: true,  // Stage-aware card drafting curve (Econ early -> DPS & Survival late)
+    protectPlanSlots: true, // Protect open attack slots for Build Plan moves once >=2 moves are equipped
     prioStats: [],        // Custom priority stats (e.g. ['luck', 'xpGain']): boosted on level-up, items, blessings, and shop
     allowCurse: false,    // Allow difficulty/curse/enemy-count stats without applying the -2000 penalty
     autoReroll: true,     // Auto-reroll when all 3 level-up cards are junk
@@ -62,6 +66,7 @@
     getMons: true,        // Pokémon: catch weakened wild Pokémon
     freeCage: true,       // Pokémon: pay to free caged Pokémon (when gold is sufficient)
     getLoot: true,        // Ground pickups: coins, XP, items, TMs
+    xpClusters: true,     // Vacuum dense ground XP clusters (4+ orbs) before stray single orbs
     openFree: true,       // Free Poké Balls / Great Balls
     openPaid: true,       // Paid Poké Balls (when gold is sufficient; lower priority than free)
     useMisc: true,        // Other safe interactables: Magnemite, berries, rocks, Snorlax, altars, challenge altars
@@ -69,6 +74,7 @@
     usePurpleAltars: false, // Purple (Epic) / Golden / Gengar altars (high difficulty, high reward)
     useNpc: true,         // All other NPCs: shop, Ditto, Hypno, Porygon, fossil, dojo, nest, Bill (simple modal handling)
     shopMultiBuy: true,   // Buy multiple affordable items per Meowth Shop visit (skips blocked curse items)
+    shopQualityFloor: true, // Skip low-tier Common/Uncommon Meowth Shop filler early when gold < 600
     slotsMode: 'off',     // Slot machine (Casino Rocket): off | single | x10 | max (all-in)
     bossAt3: true,        // Auto-summon stage boss when remaining time reaches bossAtMin
     bossAtMin: 4,         // Minutes remaining in zone when boss summoning begins (10 = immediately, 4 = default)

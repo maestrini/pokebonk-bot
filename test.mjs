@@ -785,7 +785,8 @@ test('In-run quality upgrades: stage-aware drafting, slot protection, adaptive o
   assert.equal(ultFired, 0, 'should hold Ult (R) when Boss summon is imminent (<= 18s)');
   assert.equal(formFired, 0, 'should hold Mega Form (F) when Boss summon is imminent');
 
-  // Now Boss spawns 7m away -> synchronized Mega Form + Ult burst fires!
+  // Now Boss spawns 7m away: with megaMinStage = 2, Stage 1 Boss fires Ult but holds Mega for Stage 2+!
+  bot.cfg.megaMinStage = 2;
   const runBoss = {
     ...runPreBoss,
     boss: { alive: true, bossIndex: 0 },
@@ -793,7 +794,21 @@ test('In-run quality upgrades: stage-aware drafting, slot protection, adaptive o
   };
   bot.frame(runBoss, input);
   assert.equal(ultFired, 1, 'should fire Ult (R) once Boss spawns inside range');
-  assert.equal(formFired, 1, 'should trigger Mega Form (F) on Boss spawn');
+  assert.equal(formFired, 0, 'megaMinStage=2 should save Mega Form on Stage 1 Boss');
+
+  // Stage 2 Boss meets megaMinStage = 2 -> triggers Mega Form immediately!
+  bot.state.lastForm = 0;
+  bot.frame({ ...runBoss, stage: 2 }, input);
+  assert.equal(formFired, 1, 'megaMinStage=2 should trigger Mega Form on Stage 2 Boss');
+
+  // Toggling stageDrafting off reverts Stage 3 back to classic flat Econ priority
+  bot.cfg.stageDrafting = false;
+  assert.ok(
+    bot.state.scoreOffer({ kind: 'upVit', rarity: 1 }, 'xpGain', null, runStg3) >
+    bot.state.scoreOffer({ kind: 'upVit', rarity: 1 }, 'damage', null, runStg3),
+    'stageDrafting=false should restore classic flat Econ priority'
+  );
+  bot.cfg.stageDrafting = true;
 
   // 4) Adaptive Orbit Direction: flips away from map wall when near +Z edge
   const runWallOrbit = {

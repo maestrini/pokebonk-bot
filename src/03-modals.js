@@ -175,11 +175,12 @@
   const SPD = new Set(['moveSpeed', 'speed']);
   const LIVE = new Set(['maxHp', 'armor', 'regen', 'shieldMax', 'overheal', 'lifesteal', 'evasion', 'heal']);
   function tier(stats, noBad = false, text = '', o = null, run = state.run) { // noBad = true: do not penalize difficulty stats (blessings or allowCurse)
-    // Stage-Aware Drafting Curve: strong Econ early (Stage 1) -> balanced mid (Stage 2) -> DPS & Survival late (Stage 3 / Sanctuary / Boss / Endless)
+    // Stage-Aware Drafting Curve (toggleable via cfg.stageDrafting): strong Econ early -> balanced mid -> DPS & Survival late
+    const useCurve = cfg.stageDrafting !== false;
     const stg = run?.stage || 1;
-    const isLate = !!(run && (stg >= 3 || run.sanctuary || isEndless(run) || run.boss?.alive));
-    const isMid = !isLate && stg === 2;
-    const hpLow = !!(run?.player?.maxHp && (run.player.hp / run.player.maxHp) < 0.65);
+    const isLate = useCurve && !!(run && (stg >= 3 || run.sanctuary || isEndless(run) || run.boss?.alive));
+    const isMid = useCurve && !isLate && stg === 2;
+    const hpLow = useCurve && !!(run?.player?.maxHp && (run.player.hp / run.player.maxHp) < 0.65);
     const ecoW = isLate ? 120 : isMid ? 450 : 1000;
     const dmgW = isLate ? 380 : isMid ? 180 : 50;
     const liveW = (isLate ? 220 : isMid ? 70 : 10) + (hpLow ? 140 : 0);
@@ -207,7 +208,7 @@
         // Build-Plan Move Slot Protection: when a matched Build Plan still needs planned moves and we already have >=2 moves,
         // don't burn open attack slots on random off-plan filler moves!
         let protectSlot = false;
-        if (freeSlot && cfg.usePlan && state.activeBuildObj && state.activeBuildMoveNames?.size && eqMoves.length >= 2) {
+        if (freeSlot && cfg.protectPlanSlots !== false && cfg.usePlan && state.activeBuildObj && state.activeBuildMoveNames?.size && eqMoves.length >= 2) {
           const isPlanMv = inPlan(run, o, domEl) || matchesScannedBuildPlan(domEl);
           if (!isPlanMv) {
             const eqKeys = new Set(eqMoves.map((m) => String(m.def?.name || m.def?.id || '').toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean));
@@ -907,9 +908,9 @@
           const shopCards = [...m.querySelectorAll('.price.ok')]
             .map((p) => p.closest('button.card, .card'))
             .filter((c) => c && visible(c) && !isCardMaxed(c) && !(goldFloor > 0 && curGold - parseCardPrice(c) < goldFloor));
-          // Smarter Meowth Shop Quality Floor: early/mid stages with tight gold skip Common/Uncommon filler (require Rare+, Plan, Fav, Priority, or Goal Synergy)
+          // Smarter Meowth Shop Quality Floor (toggleable via cfg.shopQualityFloor): early/mid stages with tight gold skip Common/Uncommon filler
           const stgShop = state.run?.stage || 1;
-          const shopMinScore = (stgShop >= 3 || state.run?.stageCleared || curGold >= 600) ? 100 : 200;
+          const shopMinScore = cfg.shopQualityFloor === false ? -499 : ((stgShop >= 3 || state.run?.stageCleared || curGold >= 600) ? 100 : 200);
           const scored = shopCards.map((c) => ({ c, s: domCardScore(c, cfg.usePlan) })).filter((x) => x.s >= shopMinScore).sort((a, b) => b.s - a.s);
           if (scored.length && buys < maxBuys) {
             const pick = scored[0].c;

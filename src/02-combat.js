@@ -1111,7 +1111,7 @@
           if (xd <= 26 && xpNear.length < 60) xpNear.push({ i, x: pk.x[i], z: pk.z[i] });
         }
         const xpClusterBonus = new Map();
-        if (xpNear.length >= 4) {
+        if (cfg.xpClusters !== false && xpNear.length >= 4) {
           for (let a = 0; a < xpNear.length; a++) {
             let nb = 0;
             const ax = xpNear[a].x, az = xpNear[a].z;
@@ -1374,11 +1374,12 @@
       const formBossIdx = run.boss?.alive ? run.boss.bossIndex : -1;
       const formBossAlive = formBossIdx >= 0 && run.enemies?.alive?.[formBossIdx];
       const bossMinCfg = Math.max(1, Math.min(10, Math.round(cfg.bossAtMin ?? 4)));
-      const bossImminent = !!(cfg.bossAt3 && !run.stageCleared && !formBossAlive && !isFinal(run) &&
+      const burstAlign = cfg.bossBurstAlign !== false;
+      const bossImminent = !!(burstAlign && cfg.bossAt3 && !run.stageCleared && !formBossAlive && !isFinal(run) &&
         (state.target === 'boss' || state.target === 'shrine' || (bossMinCfg < 10 && (run.stageTime || 0) >= 600 - bossMinCfg * 60 - 18)));
 
       // --- Auto Ultimate (R): save until enemies cluster, hold for imminent Boss burst, and require Boss in range (<=10.5m) during Boss fights ---
-      const bossInUltRange = formBossAlive && info.bossD != null && info.bossD <= 10.5;
+      const bossInUltRange = formBossAlive && info.bossD != null && info.bossD <= (burstAlign ? 10.5 : 15);
       const ultReadyTrig = formBossAlive
         ? (bossInUltRange || (hpR < 0.3 && info.near10 >= 5))
         : (!bossImminent || hpR < 0.35) && (info.near10 >= cfg.ultMin || info.bossNear || (hpR < 0.3 && info.near10 >= 5) ||
@@ -1396,15 +1397,18 @@
         state.diveSince = 0;
       }
 
-      // --- Mega Evolution / Forma Máxima (F): transform based on cfg.formMode (aligned with Boss burst!) ---
+      // --- Mega Evolution / Forma Máxima (F): transform based on cfg.formMode & cfg.megaMinStage (aligned with Boss burst!) ---
       const fm = run.forms;
       const fmReady = !!fm && (typeof fm.ready === 'boolean' ? fm.ready : (fm.charges > 0 && !fm.on && !fm.active && !run.player?.dead && !fm.locked));
       const inRiftField = !!(run.rifts?.inField || run.rifts?.active);
       const lateOrCamp = (state.portalCamp || (run.stageTime || 0) >= 540 || isEndless(run)) && info.near10 >= 1;
       const formEmergency = (hpR < 0.45 && info.near10 >= 4) || info.near10 >= Math.max(20, cfg.ultMin);
       const formMode = cfg.formMode || 'smart';
-      const holdFormForBoss = bossImminent && hpR >= 0.45 && formMode !== 'always';
-      const formReason = formBossAlive ? 'boss fight'
+      const megaMinStg = Math.max(1, Math.min(4, Math.round(cfg.megaMinStage ?? 1)));
+      const curBossStage = (run.sanctuary || isEndless(run)) ? 4 : (run.stage || 1);
+      const megaBossStageOk = curBossStage >= megaMinStg;
+      const holdFormForBoss = bossImminent && megaBossStageOk && hpR >= 0.45 && formMode !== 'always';
+      const formReason = (formBossAlive && (megaBossStageOk || hpR < 0.35)) ? (megaBossStageOk ? 'boss fight' : 'boss low HP')
         : holdFormForBoss ? ''
         : formMode === 'always' && info.near10 >= 1 ? 'ready'
         : formMode === 'smart' && inRiftField && info.near10 >= 1 ? 'rift field'
