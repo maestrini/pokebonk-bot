@@ -176,7 +176,7 @@
         <div class="bguide" id="pb-build-guide"></div>
       </div>
       <div class="body">
-        <div class="sec" data-sec="Presets"><h4><span>Presets</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Presets"><h4><span>🎛️ Presets</span><i>▾</i></h4><div class="sec-b">
           <div class="presets">
             <button type="button" class="pbtn" data-pre="balanced" title="Balanced farming defaults">Balanced</button>
             <button type="button" class="pbtn" data-pre="luck" title="Prioritize Luck/XP/Gold, allow Curse & Purple Altars">Luck</button>
@@ -188,7 +188,7 @@
             <button type="button" class="pbtn" id="pb-sec-expand" title="Expand all settings sections">⊞ Expand All</button>
           </div>
         </div></div>
-        <div class="sec" data-sec="Run"><h4><span>Run</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Run"><h4><span>🎮 Run</span><i>▾</i></h4><div class="sec-b">
           <label class="row">Difficulty <select id="pb-rdiff">
             <option value="highest">Auto (Highest)</option><option value="normal">Normal</option>
             <option value="hard">Hard</option><option value="nightmare">Nightmare</option>
@@ -206,7 +206,7 @@
             <option value="2">After 2 same</option><option value="3">After 3 same</option>
             <option value="4">After 4 same</option><option value="5">After 5 same</option></select></label>
         </div></div>
-        <div class="sec" data-sec="Movement & Exploration"><h4><span>Movement &amp; Exploration</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Movement & Exploration"><h4><span>🧭 Movement &amp; Exploration</span><i>▾</i></h4><div class="sec-b">
           ${swRow('autoMove', 'Auto-move + loot', 'F8')}
           ${swRow('autoDodge', 'Dash when surrounded')}
           ${swRow('safeDash', 'Safe dash vector &amp; adaptive kiting')}
@@ -218,14 +218,14 @@
           ${swRow('noExploreSanctuary', "Don't explore map in Sanctuary")}
           ${swRow('secondaryGoal', 'Secondary goals (loot/open on the way)')}
         </div></div>
-        <div class="sec" data-sec="Combat"><h4><span>Combat</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Combat"><h4><span>⚔️ Combat</span><i>▾</i></h4><div class="sec-b">
           ${swRow('fight', 'Fight to level up (approach &amp; orbit)')}
           <label class="row">Combat priority (0-10) <input type="number" id="pb-fw" min="0" max="10"></label>
           ${swRow('hunt', 'Hunt: capture / shiny / treasure / elite / boss')}
           ${swRow('clearMob', 'Clear large crowds (orbit edge)')}
           <label class="row">Clear mob: min within 15m <input type="number" id="pb-clr" min="5" max="200"></label>
         </div></div>
-        <div class="sec" data-sec="Ult & Mega Form"><h4><span>Ult &amp; Mega Form</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Ult & Mega Form"><h4><span>⚡ Ult &amp; Mega Form</span><i>▾</i></h4><div class="sec-b">
           ${swRow('autoUlt', 'Auto Ultimate (R) on crowds')}
           <label class="row">Ult: min enemies within 10m <input type="number" id="pb-ult" min="1" max="60"></label>
           ${swRow('ultDive', 'Dive into crowd for Ult, then retreat')}
@@ -238,12 +238,12 @@
             <option value="3">Stage 3+ / Sanctuary</option><option value="4">Sanctuary / OT only</option></select></label>
           ${swRow('bossBurstAlign', 'Hold Ult &amp; Mega for Boss burst')}
         </div></div>
-        <div class="sec" data-sec="Survival"><h4><span>Survival</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Survival"><h4><span>🛡️ Survival</span><i>▾</i></h4><div class="sec-b">
           ${swRow('flee', 'Flee + seek heal at low HP')}
           <label class="row">Flee below HP % <input type="number" id="pb-flee" min="5" max="90"></label>
           ${swRow('adaptiveTempo', 'Adaptive Run Tempo (seals/rifts/risk)')}
         </div></div>
-        <div class="sec" data-sec="Loot & Catching"><h4><span>Loot &amp; Catching</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Loot & Catching"><h4><span>🧲 Loot &amp; Catching</span><i>▾</i></h4><div class="sec-b">
           ${swRow('getMeta', 'Meta resources (Bonk, leads)')}
           ${swRow('getMons', 'Catch weakened Pokémon')}
           ${swRow('replaceShinyAlly', 'Replace weakest ally for Shiny Alpha')}
@@ -253,7 +253,7 @@
           ${swRow('xpClusters', 'Vacuum dense XP clusters first')}
           ${swRow('smartMagnet', 'Smart Magnet hold &amp; pre-exit sweep')}
         </div></div>
-        <div class="sec" data-sec="Poké Balls & Altars"><h4><span>Poké Balls &amp; Altars</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Poké Balls & Altars"><h4><span>🔴 Poké Balls &amp; Altars</span><i>▾</i></h4><div class="sec-b">
           <label class="row">Interactable boost (1-5) <input type="number" id="pb-iab" min="1" max="5"></label>
           ${swRow('openFree', 'Free Poké Balls')}
           ${swRow('openPaid', 'Paid Poké Balls (if affordable)')}
@@ -262,7 +262,7 @@
           ${swRow('risky', 'Cursed Altar / Ball / Rhydon (risky)')}
           ${swRow('usePurpleAltars', 'Purple / Golden / Gengar altars')}
         </div></div>
-        <div class="sec" data-sec="NPCs & Shop"><h4><span>NPCs &amp; Shop</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="NPCs & Shop"><h4><span>🏪 NPCs &amp; Shop</span><i>▾</i></h4><div class="sec-b">
           ${swRow('useNpc', 'Shop / Ditto / Dojo / Bill etc.')}
           ${swRow('shopMultiBuy', 'Shop: buy multiple items')}
           ${swRow('shopQualityFloor', 'Shop: skip low-tier filler early')}
@@ -286,7 +286,7 @@
             <option value="smart">Smart (Plan &amp; Softlock)</option><option value="skip">Skip (never visit)</option>
             <option value="manual">Manual (let me pick)</option></select></label>
         </div></div>
-        <div class="sec" data-sec="Fusion & Rifts"><h4><span>Fusion &amp; Rifts</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Fusion & Rifts"><h4><span>🧬 Fusion &amp; Rifts</span><i>▾</i></h4><div class="sec-b">
           ${swRow('fuseBeforeLeave', 'Fuse moves before leaving zone')}
           <label class="row">Fusion urgency <select id="pb-furg">
             <option value="off">Off</option><option value="linear">Linear (0→100%)</option>
@@ -302,7 +302,7 @@
             <option value="smart">Goal &amp; Safe</option><option value="stars">Highest Stars</option>
             <option value="safe">Safest</option></select></label>
         </div></div>
-        <div class="sec" data-sec="Boss, Portal & Sanctuary"><h4><span>Boss, Portal &amp; Sanctuary</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Boss, Portal & Sanctuary"><h4><span>🚪 Boss, Portal &amp; Sanctuary</span><i>▾</i></h4><div class="sec-b">
           ${swRow('bossAt3', 'Auto-summon stage boss')}
           <label class="row">Summon boss at <select id="pb-bmin">
             <option value="10">Immediately</option><option value="5">5 min left</option>
@@ -322,7 +322,7 @@
             <option value="soft">Soft first (safest)</option>
             <option value="hard">Hard first (max reward)</option></select></label>
         </div></div>
-        <div class="sec" data-sec="Cards & Build Plan"><h4><span>Cards &amp; Build Plan</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Cards & Build Plan"><h4><span>🃏 Cards &amp; Build Plan</span><i>▾</i></h4><div class="sec-b">
           ${swRow('autoPick', 'Auto-pick level-up cards', 'F9')}
           <label class="row">Card preference <select id="pb-pref">
             <option value="farm">Farm (Rarity + XP/Gold)</option><option value="rarity">Rarity only</option>
@@ -338,7 +338,7 @@
           ${swRow('autoPivotChallenge', 'Auto-pivot when challenge met')}
           ${swRow('allowCurse', 'Allow Difficulty / Curse cards')}
         </div></div>
-        <div class="sec" data-sec="Rerolls, Banishes & Modals"><h4><span>Rerolls, Banishes &amp; Modals</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Rerolls, Banishes & Modals"><h4><span>🎲 Rerolls, Banishes &amp; Modals</span><i>▾</i></h4><div class="sec-b">
           ${swRow('autoReroll', 'Reroll if all 3 cards are junk')}
           ${swRow('smartReroll', 'Smart reroll/banish (Plan &amp; Fusion)')}
           <label class="row">Keep rerolls in reserve <input type="number" id="pb-kr" min="0" max="20"></label>
@@ -348,10 +348,10 @@
           ${swRow('autoBless', 'Auto-pick blessings')}
           ${swRow('autoModal', 'Auto-handle other modals')}
         </div></div>
-        <div class="sec" data-sec="Priority Stats"><h4><span>Priority Stats (Cards / Items / Shop)</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Priority Stats"><h4><span>⭐ Priority Stats (Cards / Items / Shop)</span><i>▾</i></h4><div class="sec-b">
           <div class="chips" id="pb-prio"></div>
         </div></div>
-        <div class="sec" data-sec="Auto-Restart & Watchdog"><h4><span>Auto-Restart &amp; Watchdog</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Auto-Restart & Watchdog"><h4><span>🔁 Auto-Restart &amp; Watchdog</span><i>▾</i></h4><div class="sec-b">
           ${swRow('autoRestart', 'Auto-start next run', 'F10')}
           ${swRow('autoDifficulty', 'Auto-select highest difficulty')}
           <label class="row">Next run delay (sec) <input type="number" id="pb-delay" min="0" max="60"></label>
@@ -360,7 +360,7 @@
           <label class="row">Watchdog: stuck min to restart <input type="number" id="pb-wd" min="1" max="30"></label>
           ${swRow('restartOnCatch', 'Auto-restart after catching Pokémon')}
         </div></div>
-        <div class="sec" data-sec="Notifications"><h4><span>Notifications</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Notifications"><h4><span>🔔 Notifications</span><i>▾</i></h4><div class="sec-b">
           <div class="row" id="pb-ntog-row"><span>Show decision picks</span><i class="sw" id="pb-ntog"></i></div>
           <div class="row" id="pb-nstore-row"><span>Store decisions for export</span><i class="sw" id="pb-nstore"></i></div>
           <label class="row">Duration (sec) <input type="number" id="pb-ndur" min="1" max="20"></label>
@@ -377,13 +377,13 @@
             <div class="pbtn" id="pb-nrst" title="Snap notifications back to the selected anchor">↺ Reset Pos</div>
           </div>
         </div></div>
-        <div class="sec" data-sec="Stats"><h4><span>Stats</span><i>▾</i></h4><div class="sec-b"><div class="stats" id="pb-stats"></div></div></div>
-        <div class="sec" data-sec="Log"><h4><span id="pb-log-hd">Log</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Stats"><h4><span>📊 Stats</span><i>▾</i></h4><div class="sec-b"><div class="stats" id="pb-stats"></div></div></div>
+        <div class="sec" data-sec="Log"><h4><span id="pb-log-hd">📜 Log</span><i>▾</i></h4><div class="sec-b">
           <div class="row" id="pb-logg-row"><span>Log planned goals (1st &amp; 2nd)</span><i class="sw" id="pb-logg"></i></div>
           <div class="log-bar"><span id="pb-log-meta">Full run log</span><div class="log-btns"><button type="button" class="pbtn" id="pb-log-copy" title="Copy complete run log to clipboard">📋 Copy</button><button type="button" class="pbtn" id="pb-log-clr" title="Clear log">🧹 Clear</button></div></div>
           <div class="log" id="pb-log"></div>
         </div></div>
-        <div class="sec" data-sec="Backup"><h4><span>Backup</span><i>▾</i></h4><div class="sec-b">
+        <div class="sec" data-sec="Backup"><h4><span>💾 Backup</span><i>▾</i></h4><div class="sec-b">
           <div class="bk-row">
             <button type="button" class="pbtn" id="pb-export" title="Download JSON backup of Bot settings, Planner cache, Run History, Logs &amp; Decisions">💾 Export JSON</button>
             <button type="button" class="pbtn" id="pb-import" title="Restore Bot settings, Planner cache, and Run History from a JSON backup">📥 Import JSON</button>
@@ -1541,7 +1541,7 @@
         logEl.textContent = state.log.join('\n');
       }
       const logHd = $('pb-log-hd');
-      if (logHd) logHd.textContent = `Log (${state.log.length})`;
+      if (logHd) logHd.textContent = `📜 Log (${state.log.length})`;
       const logMeta = $('pb-log-meta');
       if (logMeta) {
         const dLen = state.runDecisions?.length || 0;
