@@ -105,6 +105,7 @@ In addition to in-run combat, movement, looting, catching, Rift automation, Casi
 | **F1**    | Collapse / Expand **🏆 Planner** panel  |
 | **F2**    | Collapse / Expand **PokéBonk Bot** panel|
 | **F3**    | Show / Hide **Live Run Details** drawer |
+| **F4**    | Toggle **Decision Notifications** overlay |
 | **F6**    | Toggle Auto-Jump                        |
 | **F7**    | Collapse / Expand **PokéBonk Bot** (alias) |
 | **F8**    | Toggle Auto-Move                        |

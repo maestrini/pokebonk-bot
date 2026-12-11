@@ -42,6 +42,11 @@
         #pb-bot .radar-leg i{display:inline-block;width:7px;height:7px;border-radius:50%;flex:0 0 auto}
         #pb-bot .bk-row{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:5px}
         #pb-bot.live-off .live-wrap{display:none}
+        #pb-bot .tg-mini{display:none;margin:3px 10px 4px;padding:3px 6px;border-radius:5px;background:rgba(18,24,38,.72);border:1px solid rgba(114,166,255,.22);border-left:3px solid #5aa9ff;font-size:10.5px;line-height:1.3;color:#dce8ff;align-items:center;gap:5px;white-space:nowrap;overflow:hidden}
+        #pb-bot.live-off .tg-mini.on{display:flex}
+        #pb-bot .tg-mini .tgm-pri{font-weight:700;color:#fff;overflow:hidden;text-overflow:ellipsis;min-width:0}
+        #pb-bot .tg-mini .tgm-sec{color:#ffe4a3;font-size:10px;overflow:hidden;text-overflow:ellipsis;min-width:0}
+        #pb-bot .tg-mini .tgm-dist{margin-left:auto;flex:0 0 auto;font-size:9.5px;font-weight:700;color:#9ed4ff}
         #pb-bot .st{margin:8px 10px 2px;padding:4px 8px;border-radius:6px;font-weight:600;text-align:center}
         #pb-bot .on{background:#1d5e36;color:#c9f7d8}#pb-bot .off{background:#6b2525;color:#ffd6d6}
         #pb-bot .tg{display:none;margin:4px 10px 4px;padding:6px 7px;border-radius:7px;background:rgba(18,24,38,.72);border:1px solid rgba(114,166,255,.26);border-left:3px solid #5aa9ff;font-size:11px;line-height:1.35}
@@ -154,6 +159,7 @@
       <div class="hd"><b>PokéBonk Bot</b><button type="button" id="pb-live-tog" class="live-btn" title="Show / Hide Live Run Details (F3)">📊</button><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
       <div class="st off" id="pb-st">Waiting for run to start...</div>
       <button type="button" class="ap-stop" id="pb-stop-ap">⏹ Stop Auto-Run</button>
+      <div class="tg-mini" id="pb-tg-mini"></div>
       <div class="live-wrap" id="pb-live-wrap">
         <div class="live-stats" id="pb-live-stats"></div>
         <div class="tg" id="pb-tg"></div>
@@ -368,7 +374,7 @@
           ${swRow('restartOnCatch', 'Auto-restart after catching Pokémon')}
         </div></div>
         <div class="sec" data-sec="Notifications"><h4><span>🔔 Notifications</span><i>▾</i></h4><div class="sec-b">
-          <div class="row" id="pb-ntog-row"><span>Show decision picks</span><i class="sw" id="pb-ntog"></i></div>
+          <div class="row" id="pb-ntog-row"><span>Show decision picks<kbd>F4</kbd></span><i class="sw" id="pb-ntog"></i></div>
           <div class="row" id="pb-nstore-row"><span>Store decisions for export</span><i class="sw" id="pb-nstore"></i></div>
           <label class="row">Duration (sec) <input type="number" id="pb-ndur" min="1" max="20"></label>
           <label class="row">Max visible <input type="number" id="pb-nmax" min="1" max="12"></label>
@@ -397,7 +403,7 @@
             <input type="file" id="pb-import-file" accept=".json,application/json" style="display:none">
           </div>
         </div></div>
-        <div class="sec" style="color:#8f96b0;font-size:11px">F1 Planner · F2 Bot · F3 Live · WASD/Arrows override anytime · Auto-pauses in Ranked/Co-op/Duel</div>
+        <div class="sec" style="color:#8f96b0;font-size:11px">F1 Planner · F2 Bot · F3 Live · F4 Notifs · WASD/Arrows override anytime · Auto-pauses in Ranked/Co-op/Duel</div>
       </div>`;
     document.documentElement.appendChild(el);
     const $ = (id) => el.querySelector('#' + id);
@@ -673,6 +679,7 @@
 
     const placeNotifs = () => {
       if (!notifWrap || !notifWrap.isConnected) return;
+      notifWrap.style.display = (cfg.notifEnabled || notifWrap.classList.contains('editing')) ? '' : 'none';
       const stack = ['down', 'up', 'right', 'left'].includes(cfg.notifStack) ? cfg.notifStack : 'down';
       notifWrap.dataset.stack = stack;
       notifWrap.style.left = ''; notifWrap.style.right = ''; notifWrap.style.top = ''; notifWrap.style.bottom = ''; notifWrap.style.transform = '';
@@ -987,7 +994,7 @@
         save(); sync(); e.preventDefault();
         return;
       }
-      const map = { F2: 'collapsed', F6: 'autoJump', F7: 'collapsed', F8: 'autoMove', F9: 'autoPick', F10: 'autoRestart' };
+      const map = { F2: 'collapsed', F4: 'notifEnabled', F6: 'autoJump', F7: 'collapsed', F8: 'autoMove', F9: 'autoPick', F10: 'autoRestart' };
       const k = map[e.code];
       if (!k) return;
       cfg[k] = !cfg[k];
@@ -1388,9 +1395,9 @@
           bGuide.style.display = 'none';
         }
       }
-      // Rich Planned Action Visual Card: Primary Goal #1 + distance, Secondary Goal #2 (corridor/tethered), Multi-Hop Route, & live combat pills
-      const tgEl = $('pb-tg');
-      if (tgEl) {
+      // Rich Planned Action Visual Card (in Live Details) + compact 1-line goal bar (shown when Live Details is hidden via F3 / 📊)
+      const tgEl = $('pb-tg'), tgMini = $('pb-tg-mini');
+      if (tgEl || tgMini) {
         if (inRun && state.allowed && state.target) {
           const escA = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
           const actionMeta = (raw) => {
@@ -1433,15 +1440,28 @@
             pills.push(`<span class="tg-pill ${state.runTempo.tier === 'snowballing' ? 'ok' : 'warn'}">${state.runTempo.tier === 'snowballing' ? '🔥 Snowballing' : '🛡 Struggling'}</span>`);
           }
           if (pills.length) htmlA += `<div class="tg-pills">${pills.join('')}</div>`;
-          if (tgEl.__lastHtml !== htmlA) {
-            tgEl.__lastHtml = htmlA;
-            tgEl.style.borderLeftColor = am.col;
-            tgEl.innerHTML = htmlA;
+          if (tgEl) {
+            if (tgEl.__lastHtml !== htmlA) {
+              tgEl.__lastHtml = htmlA;
+              tgEl.style.borderLeftColor = am.col;
+              tgEl.innerHTML = htmlA;
+            }
+            tgEl.style.display = 'block';
           }
-          tgEl.style.display = 'block';
+          if (tgMini) {
+            const miniHtml = `<span>${am.ico}</span><span class="tgm-pri">${escA(cn(state.target))}</span>`
+              + (state.subTarget ? `<span class="tgm-sec">↳ ${escA(cn(state.subTarget))}</span>` : '')
+              + (pDist ? `<span class="tgm-dist">${pDist}</span>` : '');
+            if (tgMini.__lastHtml !== miniHtml) {
+              tgMini.__lastHtml = miniHtml;
+              tgMini.style.borderLeftColor = am.col;
+              tgMini.innerHTML = miniHtml;
+            }
+            tgMini.classList.add('on');
+          }
         } else {
-          tgEl.style.display = 'none';
-          tgEl.__lastHtml = '';
+          if (tgEl) { tgEl.style.display = 'none'; tgEl.__lastHtml = ''; }
+          if (tgMini) { tgMini.classList.remove('on'); tgMini.__lastHtml = ''; }
         }
       }
       const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
