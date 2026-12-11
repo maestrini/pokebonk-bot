@@ -1080,7 +1080,8 @@
             if (!state.portalCamp) { state.portalCamp = true; log(`Camping at portal (leave <= ${leaveHp}% HP)`); }
             // Softened secondary goal while Portal Camping: uses cfg.portalCampLeash as max distance (0..60m, 0 = strict).
             // When cfg.campNoDmgExpand is ON, starts tight (<=5m) and ramps up to portalCampLeash over 25s of taking no damage, snapping back on any hit!
-            const maxLeash = Math.max(0, Math.min(60, Math.round(cfg.portalCampLeash ?? 11)));
+            const sanctStrict = !!(cfg.sanctuaryStrictCamp && isSanctuary(run));
+            const maxLeash = sanctStrict ? 0 : Math.max(0, Math.min(60, Math.round(cfg.portalCampLeash ?? 11)));
             const noDmgSec = Math.max(0, (performance.now() - (state.lastDmgAt || performance.now())) / 1000);
             const baseLeash = Math.min(maxLeash, 5);
             const campLeash = (cfg.campNoDmgExpand !== false && maxLeash > baseLeash)

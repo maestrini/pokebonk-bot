@@ -1355,6 +1355,19 @@ test('Sanctuary starts Overtime before Portal Camping when enterOvertime and sta
   assert.equal(bot.state.portalCamp, true, 'once Overtime starts, Portal Camp should activate in Sanctuary');
   assert.match(bot.state.target, /^Portal Camp/i, 'target should be Portal Camp during Sanctuary Overtime');
 
+  // 2b) sanctuaryStrictCamp=true ignores portalCampLeash inside Sanctuary and stays tight at portal
+  bot.cfg.portalCampLeash = 25;
+  bot.cfg.campNoDmgExpand = false;
+  runSanctPreOT.pickups = { n: 1, alive: [1], kind: [6], x: [10], z: [0] }; // Rare Candy 10m from portal
+  bot.cfg.sanctuaryStrictCamp = false;
+  bot.frame(runSanctPreOT, input);
+  assert.equal(bot.state.subTarget, 'candy', 'with sanctuaryStrictCamp=false, Sanctuary Portal Camp uses portalCampLeash');
+  bot.cfg.sanctuaryStrictCamp = true;
+  bot.frame(runSanctPreOT, input);
+  assert.equal(bot.state.campEffLeash, 0, 'with sanctuaryStrictCamp=true, effective Sanctuary camp leash must be 0');
+  assert.equal(bot.state.subTarget, '', 'with sanctuaryStrictCamp=true, Sanctuary Portal Camp ignores leash and stays tight at portal');
+  runSanctPreOT.pickups = { n: 0, alive: [], kind: [], x: [], z: [] };
+
   // 3) HP drops <= portalLeaveHp% during Sanctuary Overtime -> emergency portal exit!
   runSanctPreOT.player.hp = 35;
   bot.frame(runSanctPreOT, input);
