@@ -54,7 +54,21 @@
         #pb-bot.live-off .live-wrap{display:none}
         #pb-bot .st{margin:8px 10px 2px;padding:4px 8px;border-radius:6px;font-weight:600;text-align:center}
         #pb-bot .on{background:#1d5e36;color:#c9f7d8}#pb-bot .off{background:#6b2525;color:#ffd6d6}
-        #pb-bot .tg{margin:2px 10px 4px;font-size:11.5px;color:#9aa1b8;text-align:center;min-height:16px}
+        #pb-bot .tg{display:none;margin:4px 10px 4px;padding:6px 7px;border-radius:7px;background:rgba(18,24,38,.72);border:1px solid rgba(114,166,255,.26);border-left:3px solid #5aa9ff;font-size:11px;line-height:1.35}
+        #pb-bot .tg .tg-pri{display:flex;align-items:center;gap:6px}
+        #pb-bot .tg .tg-ico{font-size:14px;flex:0 0 auto;line-height:1}
+        #pb-bot .tg .tg-lbl{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.35px;padding:1px 4px;border-radius:4px;background:rgba(90,169,255,.22);color:#cce3ff;flex:0 0 auto}
+        #pb-bot .tg .tg-name{flex:1;min-width:0;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-bot .tg .tg-dist{flex:0 0 auto;font-size:10px;font-weight:700;color:#9ed4ff}
+        #pb-bot .tg .tg-sec{display:flex;align-items:center;gap:5px;margin-top:4px;padding-top:4px;border-top:1px dashed rgba(255,255,255,.09);font-size:10.5px;color:#ffe4a3}
+        #pb-bot .tg .tg-sec .tg-lbl{background:rgba(251,191,36,.2);color:#ffe49c}
+        #pb-bot .tg .tg-route{display:flex;flex-wrap:wrap;align-items:center;gap:3px;margin-top:4px;padding-top:4px;border-top:1px solid rgba(255,255,255,.07);font-size:9.5px;color:#b8d4ff}
+        #pb-bot .tg .tg-hop{padding:1px 5px;border-radius:4px;background:rgba(56,189,248,.16);color:#d7f1ff;font-weight:600}
+        #pb-bot .tg .tg-hop.cur{background:rgba(251,191,36,.22);color:#ffebb3;border:1px solid rgba(251,191,36,.4)}
+        #pb-bot .tg .tg-pills{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px}
+        #pb-bot .tg .tg-pill{padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.08);color:#c7daf7;font-size:9.5px;font-weight:600}
+        #pb-bot .tg .tg-pill.warn{background:rgba(242,165,22,.22);color:#ffe09c}
+        #pb-bot .tg .tg-pill.ok{background:rgba(46,160,67,.25);color:#bdf5c9}
         #pb-bot .sec{padding:4px 10px 6px;border-top:1px solid rgba(255,255,255,.06)}
         #pb-bot .sec h4{display:flex;align-items:center;justify-content:space-between;margin:4px 0 2px;font-size:11px;letter-spacing:.08em;color:#8f96b0;font-weight:600;cursor:pointer}
         #pb-bot .sec h4:hover{color:#cfd5ec}
@@ -77,7 +91,10 @@
         #pb-bot .chips{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:4px}
         #pb-bot .chip{padding:3px 4px;border-radius:5px;background:#262a39;border:1px solid #444a5e;color:#9aa1b8;font-size:11px;text-align:center;cursor:pointer;transition:all .12s}
         #pb-bot .chip.y{background:#1d5e36;border-color:#2f9e5a;color:#eafff0;font-weight:600}
-        #pb-bot .log{font-size:11px;color:#9aa1b8;white-space:pre-line;min-height:14px}
+        #pb-bot .log{font:10.5px/1.38 ui-monospace,Consolas,monospace;color:#a8b2cc;white-space:pre-line;min-height:24px;max-height:175px;overflow-y:auto;padding:4px 5px;border-radius:5px;background:rgba(8,10,16,.55);border:1px solid rgba(255,255,255,.07);user-select:text}
+        #pb-bot .log-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;font-size:10px;color:#8f96b0}
+        #pb-bot .log-btns{display:flex;gap:4px}
+        #pb-bot .log-btns .pbtn{padding:1px 6px;font-size:10px}
         #pb-bot .ap-stop{display:none;width:calc(100% - 20px);margin:4px 10px 2px;padding:5px 8px;border-radius:6px;border:1px solid #e05252;background:#8c2828;color:#ffe6e6;font:600 12px/1.25 system-ui;cursor:pointer;text-align:center}
         #pb-bot .ap-stop:hover{background:#a83232}
         #pb-bot .goal-hud{display:none;margin:4px 10px 4px;padding:6px 7px;border-radius:7px;background:linear-gradient(180deg,rgba(44,68,118,.34),rgba(24,34,58,.46));border:1px solid rgba(114,166,255,.38);font-size:11px;line-height:1.35}
@@ -258,6 +275,7 @@
         </div></div>
         <div class="sec" data-sec="Notifications"><h4><span>Notifications</span><i>▾</i></h4><div class="sec-b">
           <div class="row" id="pb-ntog-row"><span>Show decision picks</span><i class="sw" id="pb-ntog"></i></div>
+          <div class="row" id="pb-nstore-row"><span>Store decisions for export</span><i class="sw" id="pb-nstore"></i></div>
           <label class="row">Duration (sec) <input type="number" id="pb-ndur" min="1" max="20"></label>
           <label class="row">Max visible <input type="number" id="pb-nmax" min="1" max="12"></label>
           <label class="row">Stack direction <select id="pb-nstack">
@@ -273,7 +291,10 @@
           </div>
         </div></div>
         <div class="sec" data-sec="Stats"><h4><span>Stats</span><i>▾</i></h4><div class="sec-b"><div class="stats" id="pb-stats"></div></div></div>
-        <div class="sec" data-sec="Log"><h4><span>Log</span><i>▾</i></h4><div class="sec-b"><div class="log" id="pb-log"></div></div></div>
+        <div class="sec" data-sec="Log"><h4><span id="pb-log-hd">Log</span><i>▾</i></h4><div class="sec-b">
+          <div class="log-bar"><span id="pb-log-meta">Full run log</span><div class="log-btns"><button type="button" class="pbtn" id="pb-log-copy" title="Copy complete run log to clipboard">📋 Copy</button><button type="button" class="pbtn" id="pb-log-clr" title="Clear log">🧹 Clear</button></div></div>
+          <div class="log" id="pb-log"></div>
+        </div></div>
         <div class="sec" style="color:#8f96b0;font-size:11px">F1 Planner · F2 Bot · WASD/Arrows override anytime · Auto-pauses in Ranked/Co-op/Duel</div>
       </div>`;
     document.documentElement.appendChild(el);
@@ -416,7 +437,7 @@
     };
     const ult = $('pb-ult');
     ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // Ult enemy threshold
-    const nTogRow = $('pb-ntog-row'), nTogSw = $('pb-ntog'), nDurIn = $('pb-ndur'), nMaxIn = $('pb-nmax'), nStackSel = $('pb-nstack'), nAncSel = $('pb-nanc'), nPrevBtn = $('pb-nprev'), nRstBtn = $('pb-nrst');
+    const nTogRow = $('pb-ntog-row'), nTogSw = $('pb-ntog'), nStoreRow = $('pb-nstore-row'), nStoreSw = $('pb-nstore'), nDurIn = $('pb-ndur'), nMaxIn = $('pb-nmax'), nStackSel = $('pb-nstack'), nAncSel = $('pb-nanc'), nPrevBtn = $('pb-nprev'), nRstBtn = $('pb-nrst');
 
     // ==================== Movable Decision Notifications Overlay (picks & choices only, with game icons) ====================
     function extractGameIcon(el) {
@@ -570,15 +591,30 @@
     };
 
     const notifyDecision = (opts) => {
-      if (!opts || (!cfg.notifEnabled && !opts.force)) return null;
-      if (!notifListEl || !notifWrap.isConnected) return null;
-      const maxN = Math.max(1, Math.min(12, Math.floor(+cfg.notifMax || 5)));
-      const durSec = Math.max(1, Math.min(20, +cfg.notifDuration || 4));
-      const accent = opts.accent || '#5aa9ff';
+      if (!opts) return null;
       const iconSrc = opts.icon || (opts.el ? extractGameIcon(opts.el) : '');
       const cat = String(opts.cat || 'Pick').slice(0, 18);
       const title = String(opts.title || 'Decision').slice(0, 42);
       const sub = String(opts.sub || '').slice(0, 64);
+      // Store structured decision independently of visual popup visibility when cfg.storeDecisions is ON (skip preview samples)
+      if (cfg.storeDecisions !== false && !opts.force) {
+        if (!Array.isArray(state.runDecisions)) state.runDecisions = [];
+        state.runDecisions.push({
+          ts: new Date().toISOString(),
+          runTime: state.run ? Math.floor(state.run.time || 0) : 0,
+          stage: state.run?.stage || 0,
+          cat,
+          title,
+          sub,
+          icon: iconSrc && !iconSrc.startsWith('data:') ? iconSrc : '',
+        });
+        if (state.runDecisions.length > 500) state.runDecisions.shift();
+      }
+      if (!cfg.notifEnabled && !opts.force) return null;
+      if (!notifListEl || !notifWrap.isConnected) return null;
+      const maxN = Math.max(1, Math.min(12, Math.floor(+cfg.notifMax || 5)));
+      const durSec = Math.max(1, Math.min(20, +cfg.notifDuration || 4));
+      const accent = opts.accent || '#5aa9ff';
       const fb = opts.fallback || '✨';
 
       const card = document.createElement('div');
@@ -610,6 +646,7 @@
     state.activeNotifs = activeNotifs;
 
     if (nTogRow) nTogRow.onclick = () => { cfg.notifEnabled = !cfg.notifEnabled; save(); sync(); };
+    if (nStoreRow) nStoreRow.onclick = () => { cfg.storeDecisions = !cfg.storeDecisions; save(); sync(); };
     if (nDurIn) nDurIn.onchange = () => { const v = Math.floor(+nDurIn.value); cfg.notifDuration = Number.isFinite(v) ? Math.max(1, Math.min(20, v)) : 4; save(); sync(); };
     if (nMaxIn) nMaxIn.onchange = () => {
       const v = Math.floor(+nMaxIn.value);
@@ -644,6 +681,7 @@
       pref.value = cfg.prefer; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); adjSel.value = String(cfg.autoAdjustStreak ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; mstageSel.value = String(cfg.megaMinStage ?? 1); dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; raffixSel.value = cfg.riftAffixMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       if (nTogSw) nTogSw.classList.toggle('y', !!cfg.notifEnabled);
+      if (nStoreSw) nStoreSw.classList.toggle('y', cfg.storeDecisions !== false);
       if (nDurIn) nDurIn.value = cfg.notifDuration ?? 4;
       if (nMaxIn) nMaxIn.value = cfg.notifMax ?? 5;
       if (nStackSel) nStackSel.value = cfg.notifStack || 'down';
@@ -668,17 +706,23 @@
     $('pb-min').onclick = () => { cfg.collapsed = !cfg.collapsed; save(); sync(); };
     const radarTog = $('pb-radar-tog');
     if (radarTog) radarTog.onclick = () => { cfg.radarOpen = !(cfg.radarOpen !== false); save(); };
-    // Export / Import JSON backup (Bot settings + Planner cache + Run History)
+    // Export / Import JSON backup (Bot settings + Planner cache + Run History + Complete Run Log + Stored Decisions)
+    const buildExportBundle = () => ({
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      settings: cfg,
+      plannerCache: JSON.parse(localStorage.getItem(LEAGUE_KEY) || 'null'),
+      runHistory: JSON.parse(localStorage.getItem(RUN_HIST_KEY) || '[]'),
+      currentRunLog: [...(state.log || [])].reverse(),
+      currentRunDecisions: cfg.storeDecisions !== false ? [...(state.runDecisions || [])] : [],
+      archivedRuns: [...(state.archivedRuns || [])],
+      outcomeDiag: state.outcomeDiag || null,
+    });
+    state.buildExportBundle = buildExportBundle;
     const expBtn = $('pb-export'), impBtn = $('pb-import'), impFile = $('pb-import-file');
     if (expBtn) expBtn.onclick = () => {
       try {
-        const bundle = {
-          version: 1,
-          exportedAt: new Date().toISOString(),
-          settings: cfg,
-          plannerCache: JSON.parse(localStorage.getItem(LEAGUE_KEY) || 'null'),
-          runHistory: JSON.parse(localStorage.getItem(RUN_HIST_KEY) || '[]'),
-        };
+        const bundle = buildExportBundle();
         const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -686,9 +730,20 @@
         a.download = `pokebonk-bot-backup-${new Date().toISOString().slice(0, 10)}.json`;
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1500);
-        log('💾 Exported settings & planner backup JSON');
+        const dCnt = bundle.currentRunDecisions.length;
+        log(`💾 Exported backup JSON (${bundle.currentRunLog.length} log lines${dCnt ? `, ${dCnt} decisions` : ''})`);
       } catch (e) { log('Export failed: ' + (e?.message || e)); }
     };
+    const logCopyBtn = $('pb-log-copy'), logClrBtn = $('pb-log-clr');
+    if (logCopyBtn) logCopyBtn.onclick = () => {
+      try {
+        const txt = [...(state.log || [])].reverse().join('\n');
+        navigator.clipboard?.writeText?.(txt);
+        logCopyBtn.textContent = '✓ Copied';
+        setTimeout(() => { logCopyBtn.textContent = '📋 Copy'; }, 1200);
+      } catch {}
+    };
+    if (logClrBtn) logClrBtn.onclick = () => { state.log = []; state.runDecisions = []; const le = $('pb-log'); if (le) { le.textContent = ''; le.__sig = ''; } };
     if (impBtn && impFile) {
       impBtn.onclick = () => { impFile.value = ''; impFile.click(); };
       impFile.onchange = () => {
@@ -708,6 +763,9 @@
             if (Array.isArray(data.runHistory)) {
               localStorage.setItem(RUN_HIST_KEY, JSON.stringify(data.runHistory.slice(0, 25)));
             }
+            if (Array.isArray(data.currentRunLog)) state.log = [...data.currentRunLog].reverse().slice(0, 2000);
+            if (Array.isArray(data.currentRunDecisions)) state.runDecisions = data.currentRunDecisions.slice(-500);
+            if (Array.isArray(data.archivedRuns)) state.archivedRuns = data.archivedRuns.slice(0, 5);
             sync(); bindSections();
             try { leagueApi?.render?.(); } catch {}
             log('📥 Imported backup JSON (press R or reopen Planner to refresh cache)');
@@ -1169,9 +1227,57 @@
           bGuide.style.display = 'none';
         }
       }
-      $('pb-tg').textContent = inRun && state.allowed && state.target
-        ? 'Target: ' + cn(state.target) + (state.subTarget ? ' ↳ ' + cn(state.subTarget) : '')
-        : '';
+      // Rich Planned Action Visual Card: Primary Goal #1 + distance, Secondary Goal #2 (corridor/tethered), Multi-Hop Route, & live combat pills
+      const tgEl = $('pb-tg');
+      if (tgEl) {
+        if (inRun && state.allowed && state.target) {
+          const escA = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+          const actionMeta = (raw) => {
+            const t = String(raw || '').toLowerCase();
+            if (/portal/.test(t)) return { ico: '🚪', col: '#b97cff', tag: state.portalCamp ? 'Camp' : 'Exit' };
+            if (/boss|shrine/.test(t)) return { ico: '⚔️', col: '#ff5c5c', tag: 'Boss' };
+            if (/catch|shiny|alpha|elite|treasure/.test(t)) return { ico: '🎯', col: '#4ade80', tag: 'Hunt' };
+            if (/bill|fuse/.test(t)) return { ico: '🧬', col: '#38bdf8', tag: 'Fuse' };
+            if (/meowth|shop/.test(t)) return { ico: '🏪', col: '#fb923c', tag: 'Shop' };
+            if (/rift/.test(t)) return { ico: '🌀', col: '#a371f7', tag: 'Rift' };
+            if (/flee|retreat|heal|berry/.test(t)) return { ico: '🏃', col: '#f87171', tag: 'Safe' };
+            if (/altar|challenge/.test(t)) return { ico: '✨', col: '#c084fc', tag: 'Altar' };
+            if (/explore/.test(t)) return { ico: '🗺️', col: '#60a5fa', tag: 'Explore' };
+            if (/fight|clear|ult/.test(t)) return { ico: '💥', col: '#f59e0b', tag: 'Combat' };
+            return { ico: '🧭', col: '#5aa9ff', tag: 'Goal' };
+          };
+          const ppA = run?.player?.pos;
+          const pPos = state.primaryPos || state.curTarget;
+          const pDist = ppA && pPos && Number.isFinite(pPos.x) ? `${Math.round(Math.hypot(pPos.x - ppA.x, pPos.z - ppA.z))}m` : '';
+          const am = actionMeta(state.target);
+          let htmlA = `<div class="tg-pri"><span class="tg-ico">${am.ico}</span><span class="tg-lbl">${escA(am.tag)}</span><span class="tg-name">${escA(cn(state.target))}</span>${pDist ? `<span class="tg-dist">${pDist}</span>` : ''}</div>`;
+          if (state.subTarget) {
+            const sDist = ppA && state.subPos && Number.isFinite(state.subPos.x) ? `${Math.round(Math.hypot(state.subPos.x - ppA.x, state.subPos.z - ppA.z))}m` : '';
+            htmlA += `<div class="tg-sec"><span>↳</span><span class="tg-lbl">2nd</span><span class="tg-name">${escA(cn(state.subTarget))}</span>${sDist ? `<span class="tg-dist">${sDist}</span>` : ''}</div>`;
+          }
+          const routeA = state.stageMemory?.stage === run?.stage && state.stageMemory.route?.length >= 2 ? state.stageMemory.route : null;
+          if (routeA) {
+            const hops = routeA.map((wp, i) => `<span class="tg-hop${i === 0 ? ' cur' : ''}">${escA(cn(wp.label || wp.kind || 'Stop'))}</span>`).join('<span>→</span>');
+            htmlA += `<div class="tg-route">${hops}</div>`;
+          }
+          const pills = [];
+          if (state.bossBurstHeld) pills.push(`<span class="tg-pill warn">⚡ Burst Held</span>`);
+          if (state.activeGoldTarget > 0) pills.push(`<span class="tg-pill">💰 Floor ${state.activeGoldTarget}g</span>`);
+          if (cfg.adaptiveTempo !== false && state.runTempo?.tier && state.runTempo.tier !== 'steady') {
+            pills.push(`<span class="tg-pill ${state.runTempo.tier === 'snowballing' ? 'ok' : 'warn'}">${state.runTempo.tier === 'snowballing' ? '🔥 Snowballing' : '🛡 Struggling'}</span>`);
+          }
+          if (pills.length) htmlA += `<div class="tg-pills">${pills.join('')}</div>`;
+          if (tgEl.__lastHtml !== htmlA) {
+            tgEl.__lastHtml = htmlA;
+            tgEl.style.borderLeftColor = am.col;
+            tgEl.innerHTML = htmlA;
+          }
+          tgEl.style.display = 'block';
+        } else {
+          tgEl.style.display = 'none';
+          tgEl.__lastHtml = '';
+        }
+      }
       const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
       const left = run && !isEndless(run) && !run.tower && !run.expedition ? fmt(Math.max(0, 600 - (run.stageTime || 0))) : '-';
       const expTotal = state.exploredTotal || 25;
@@ -1320,7 +1426,19 @@
         cell('Level', run?.player?.level ?? '-') + cell('Gold', run ? Math.floor(run.gold || 0) : '-') +
         cell('Kills', run?.stats?.kills ?? '-') + cell('Runs Done', state.runsDone) +
         `<div title="${diagTitle.replace(/"/g, '&quot;')}"><span>Diag Streak</span><b>${streakTxt}</b></div>`;
-      $('pb-log').textContent = state.log.join('\n');
+      const logEl = $('pb-log');
+      const logSig = `${state.log.length}|${state.log[0] || ''}`;
+      if (logEl && logEl.__sig !== logSig) {
+        logEl.__sig = logSig;
+        logEl.textContent = state.log.join('\n');
+      }
+      const logHd = $('pb-log-hd');
+      if (logHd) logHd.textContent = `Log (${state.log.length})`;
+      const logMeta = $('pb-log-meta');
+      if (logMeta) {
+        const dLen = state.runDecisions?.length || 0;
+        logMeta.textContent = cfg.storeDecisions !== false ? `${state.log.length} lines · ${dLen} decisions stored` : `${state.log.length} lines · decisions off`;
+      }
       const now = performance.now();
       if (inRun && run) {
         state.lastRunStats = {

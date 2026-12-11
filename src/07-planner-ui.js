@@ -2867,6 +2867,14 @@
       log('Auto-Run stopped');
     };
     state.stopAutoPlan = stopAutoPlan;
+    state.abortMenuTask = () => {
+      if (scanning && scanning !== 'all') {
+        scanning = null;
+        scanStage = '';
+        scanRunId++;
+        render();
+      }
+    };
 
     const toggleAutoPlan = (mode) => {
       if (cfg.autoPlan === mode) { stopAutoPlan(); return; }

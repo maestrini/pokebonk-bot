@@ -1256,6 +1256,31 @@
       state.lastFrame = now;                     // Used by panel to check if actively in a run
       if (state.run !== run) {                   // Started a new run
         state.run = run;                         // Track current run (for auto-restart and panel)
+        // Archive previous run's full log & decisions before resetting for the new run
+        if (state.log.length > 0 || state.runDecisions.length > 0) {
+          const prevSp = state.runStarterSpecies || state.lastRunStats?.species || '';
+          if (state.runsDone > 0 || state.runDecisions.length > 0 || state.log.length > 8) {
+            state.archivedRuns.unshift({
+              endedAt: new Date().toISOString(),
+              species: prevSp,
+              map: state.actualRunMap || '',
+              diff: state.actualRunDiff || cfg.runDifficulty || '',
+              stage: state.lastRunStats?.stage || 1,
+              time: state.lastRunStats?.time || 0,
+              kills: state.lastRunStats?.kills || 0,
+              outcome: state.lastRunStats?.outcome || '',
+              cause: state.lastRunStats?.cause || '',
+              log: [...state.log].reverse(),
+              decisions: cfg.storeDecisions ? [...state.runDecisions] : [],
+            });
+            if (state.archivedRuns.length > 5) state.archivedRuns.length = 5;
+          }
+        }
+        state.log = [];                          // Fresh complete log for this run
+        state.runDecisions = [];                 // Fresh decision log for this run
+        state.menuStuck = { sig: '', since: 0, recoveries: state.menuStuck?.recoveries || 0 };
+        state.bossBurstHeld = false;
+        log(`Run started: ${String(run.player?.starter || run.player?.species || 'Pokémon')} · Stage ${run.stage || 1}`);
         state.billSkipSig = null;                // Reset per-run transient state so nothing leaks from previous run
         state.billSkipReason = null;
         state.billSkipAt = 0;
@@ -1377,6 +1402,7 @@
       const burstAlign = cfg.bossBurstAlign !== false;
       const bossImminent = !!(burstAlign && cfg.bossAt3 && !run.stageCleared && !formBossAlive && !isFinal(run) &&
         (state.target === 'boss' || state.target === 'shrine' || (bossMinCfg < 10 && (run.stageTime || 0) >= 600 - bossMinCfg * 60 - 18)));
+      state.bossBurstHeld = !!(bossImminent && ((u?.ready && hpR >= 0.35) || (run.forms?.charges > 0 && hpR >= 0.45)));
 
       // --- Auto Ultimate (R): save until enemies cluster, hold for imminent Boss burst, and require Boss in range (<=10.5m) during Boss fights ---
       const bossInUltRange = formBossAlive && info.bossD != null && info.bossD <= (burstAlign ? 10.5 : 15);

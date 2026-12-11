@@ -1199,6 +1199,12 @@
       //   When cfg.autoPlan ('league' | 'stardust') is active:
       //   1) Optional post-run Auto-Claim Achievements -> 2) Optional post-run Lab Auto-Upgrader -> 3) Recompute next suggestion -> 4) Launch Casual/Classic match.
       const wantMenuAuto = cfg.autoRestart || !!cfg.autoPlan;
+      if (!run && wantMenuAuto && cfg.watchdog !== false && !state.scanningAll && !state.restartTimer) {
+        if (state.checkMenuWatchdog?.(now)) return;
+      } else if (state.menuStuck) {
+        state.menuStuck.sig = '';
+        state.menuStuck.since = 0;
+      }
       if (!run && wantMenuAuto && !state.scanningAll && !state.restartTimer && now - (state.autoStartAt || 0) > 850) {
         const isVis = (el) => !!el && el.offsetParent !== null && !el.disabled && !el.closest('#pb-bot, #pb-league');
         const clickMenuBack = (why) => {
@@ -1772,5 +1778,63 @@
     }
     log(action);
     return { outcome, cause, causeLabel, adjusted, action };
+  };
+
+  // ---- AFK Menu Stuck Recovery Watchdog (recovers if Auto-Run stalls on any menu/subscreen > 45s) ----
+  state.checkMenuWatchdog = function checkMenuWatchdog(now = performance.now()) {
+    const ms = state.menuStuck || (state.menuStuck = { sig: '', since: 0, recoveries: 0 });
+    const screen = document.querySelector('button.mm-item.play')?.offsetParent ? 'main'
+      : document.querySelector('.mh-pill')?.offsetParent ? 'mode_hub'
+      : document.querySelector('button.ls-go, button.btn.big.red')?.offsetParent ? 'classic_prep'
+      : isAchScreenOpen() ? 'achievements'
+      : isLabScreenOpen() ? 'lab'
+      : isBuildScreenOpen() ? 'builds'
+      : 'other';
+    const sig = [
+      screen,
+      state.postRunClaimPending ? 'cl' : '',
+      state.preRunBuildUpgradePending ? 'bu' : '',
+      state.preRunLabUpgradePending ? 'lu' : '',
+      state.preRunWantedPending || '',
+      state.preRunUpgradeBusy ? 'ub' : '',
+      state.preRunWantedBusy ? 'wb' : '',
+      state.preRunPickBusy ? 'pb' : '',
+      state.autoPickedStarter || '',
+      state.autoPickedMap || '',
+    ].join('|');
+    if (sig !== ms.sig) {
+      ms.sig = sig;
+      ms.since = now;
+      return false;
+    }
+    const timeoutMs = 45000;
+    if (now - ms.since < timeoutMs) return false;
+    // Stalled for >= 45s on the exact same menu state -> cleanly unwind stuck busy/subscreen flags and return to Main Menu!
+    ms.since = now;
+    ms.sig = '';
+    ms.recoveries = (ms.recoveries || 0) + 1;
+    let skipped = '';
+    if (state.postRunClaimPending) { state.postRunClaimPending = false; skipped = 'Achievements Claim'; }
+    else if (state.preRunBuildUpgradePending) { state.preRunBuildUpgradePending = false; skipped = 'Build Upgrades'; }
+    else if (state.preRunLabUpgradePending) { state.preRunLabUpgradePending = false; skipped = 'Lab Upgrades'; }
+    else if (state.preRunWantedPending) { state.preRunWantedPending = null; state.preRunWantedForce = false; skipped = 'Wanted Mark'; }
+    state.preRunUpgradeBusy = false;
+    state.preRunWantedBusy = false;
+    state.preRunPickBusy = false;
+    state.postRunPhase = null;
+    state.autoStartAt = 0;
+    try { state.abortMenuTask?.(); } catch {}
+    // Attempt safe Back/Close click or Escape back toward Main Menu
+    if (screen !== 'main') {
+      const isVisW = (el) => !!el && el.offsetParent !== null && !el.disabled && !el.closest('#pb-bot, #pb-league');
+      const bk = [...document.querySelectorAll('button')].find((b) => isVisW(b) && (/^(back|menu|main menu|close|exit|volver|menú|cerrar|返回|主菜单|关闭|✕|×)$/i.test((b.innerText || '').trim()) || /\bback\b|\bclose\b/.test(String(b.className || '').toLowerCase())));
+      if (bk) { try { bk.click(); } catch {} }
+      else {
+        try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })); } catch {}
+      }
+    }
+    log(`🛠 Menu Watchdog #${ms.recoveries}: recovered from stalled ${screen}${skipped ? ` (skipped ${skipped})` : ''}`);
+    state.notifyDecision?.({ cat: 'Recovery', title: `Menu unstuck (${screen})`, sub: skipped ? `Skipped stalled ${skipped}` : 'Reset stalled menu state', fallback: '🛠', accent: '#f2a516' });
+    return true;
   };
 

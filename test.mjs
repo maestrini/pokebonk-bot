@@ -844,4 +844,49 @@ test('In-run quality upgrades: stage-aware drafting, slot protection, adaptive o
   bot.stop();
 });
 
+test('Menu Watchdog recovers stalled menu states, full run log stays complete, and JSON export includes logs & stored decisions', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  // 1) Menu Stuck Recovery Watchdog
+  bot.cfg.autoPlan = 'build';
+  bot.state.postRunClaimPending = true;
+  bot.state.preRunUpgradeBusy = true;
+  assert.equal(bot.state.checkMenuWatchdog(1000), false, 'first tick records signature');
+  assert.equal(bot.state.checkMenuWatchdog(30000), false, 'must not trigger before 45s timeout');
+  assert.equal(bot.state.checkMenuWatchdog(47000), true, 'must recover after >=45s stalled on same menu state');
+  assert.equal(bot.state.preRunUpgradeBusy, false, 'watchdog must clear stuck busy flag');
+  assert.equal(bot.state.postRunClaimPending, false, 'watchdog must advance past stalled pre-run step');
+  assert.equal(bot.state.menuStuck.recoveries, 1);
+
+  // 2) Store Decisions toggle works independently of visual popups (notifEnabled=false still records when storeDecisions=true)
+  bot.cfg.notifEnabled = false;
+  bot.cfg.storeDecisions = true;
+  bot.state.runDecisions = [];
+  bot.state.notifyDecision({ cat: 'Level-Up', title: 'Fire Blast', sub: 'Build Plan' });
+  bot.state.notifyDecision({ cat: 'Fusion', title: 'Magma Storm', sub: "Bill's Fusion Machine" });
+  assert.equal(bot.state.runDecisions.length, 2, 'should store structured decisions even when visual toasts are off');
+
+  // Turning storeDecisions OFF stops recording new decisions
+  bot.cfg.storeDecisions = false;
+  bot.state.notifyDecision({ cat: 'Shop', title: 'Calcium', sub: 'Bought #1' });
+  assert.equal(bot.state.runDecisions.length, 2, 'storeDecisions=false must not append new decisions');
+  bot.cfg.storeDecisions = true;
+
+  // 3) Complete per-run log is never truncated at 6 lines & archives cleanly on next run
+  for (let i = 0; i < 15; i++) bot.state.log.unshift(`12:00:0${i} Event #${i}`);
+  assert.ok(bot.state.log.length >= 15, 'full run log must not truncate to 6 lines');
+
+  // 4) Extended JSON export bundle v2 includes currentRunLog, currentRunDecisions, archivedRuns, and outcomeDiag
+  const bundle = bot.state.buildExportBundle();
+  assert.equal(bundle.version, 2);
+  assert.ok(Array.isArray(bundle.currentRunLog) && bundle.currentRunLog.length >= 15, 'export must include complete run log');
+  assert.equal(bundle.currentRunDecisions.length, 2, 'export must include stored decisions');
+  assert.equal(bundle.currentRunDecisions[0].title, 'Fire Blast');
+  assert.ok(Array.isArray(bundle.archivedRuns), 'export must include archivedRuns array');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

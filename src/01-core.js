@@ -139,6 +139,7 @@
     x: null, y: null,     // Saved panel position after dragging
     leagueX: null, leagueY: null, // Saved position of the separate League Planner dropdown
     notifEnabled: true,   // Show movable decision notifications for picks & choices (not movement goals)
+    storeDecisions: true, // Store structured decision history for the run & JSON backup exports
     notifDuration: 4,     // Seconds each decision notification stays visible (1..20)
     notifMax: 5,          // Max simultaneous decision notifications shown (1..12)
     notifStack: 'down',   // Stack direction: down | up | right | left
@@ -200,9 +201,18 @@
     actualRunDiff: '',         // Actual difficulty selected for the active/last run (normal | hard | nightmare)
     diagnosedRunRef: null,     // Guard so each finished run is diagnosed exactly once
     outcomeDiag: { streakKind: null, count: 0, causes: [], lastOutcome: '', lastCause: '', lastAction: '' }, // Consecutive Win/Loss diagnosis & adaptive knob adjustment
-    log: [],                   // Recent action log shown at bottom of panel
+    menuStuck: { sig: '', since: 0, recoveries: 0 }, // Menu Stuck Recovery watchdog state for AFK Auto-Run
+    log: [],                   // Complete action log for the current run (newest first, up to 2000 entries)
+    runDecisions: [],          // Structured pick/choice decisions recorded during the current run (when cfg.storeDecisions is ON)
+    archivedRuns: [],          // Last 5 completed runs' full logs & stored decisions (included in JSON export)
+    bossBurstHeld: false,      // Live flag: holding Ult / Mega for imminent Boss burst (shown in Action HUD)
   };
-  const log = (msg) => { state.log.unshift(new Date().toLocaleTimeString() + ' ' + msg); state.log.length = Math.min(state.log.length, 6); }; // Append action log entry (keep latest 6)
+  const MAX_RUN_LOG = 2000;
+  const log = (msg) => {
+    const line = new Date().toLocaleTimeString() + ' ' + msg;
+    state.log.unshift(line);
+    if (state.log.length > MAX_RUN_LOG) state.log.length = MAX_RUN_LOG;
+  }; // Complete per-run action log (never truncated to 6 lines!)
 
   // Dispatch a synthetic key tap asynchronously so it enters input.pressed before the next frame's update loop
   // (also adds to input.pressed immediately if provided, covering handlers that run later in the same frame).
