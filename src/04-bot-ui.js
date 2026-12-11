@@ -1,15 +1,5 @@
   // ==================== Panel UI ====================
-  const TOGGLES = [                              // [Section, [[settingKey, label, hotkey], ...]]
-    ['Movement', [['autoMove', 'Auto-move + loot', 'F8'], ['autoDodge', 'Dash when surrounded'], ['safeDash', 'Safe dash vector & adaptive kiting'], ['dodgeHazards', 'Dodge projectiles & boss AoE'], ['autoJump', 'Auto-jump (anti-stuck)', 'F6'], ['exploreMap', 'Explore whole map for all zones'], ['noExploreSanctuary', "Don't explore map in Sanctuary"], ['secondaryGoal', 'Secondary goals (loot/open on the way)']]],
-    ['Priority Loot', [['getMeta', 'Meta resources (Bonk, leads)'], ['getMons', 'Catch weakened Pokémon'], ['replaceShinyAlly', 'Replace weakest ally for Shiny Alpha'], ['freeCage', 'Free caged Pokémon (paid)'],
-      ['openFree', 'Free Poké Balls'], ['getLoot', 'Coins / Items / XP'], ['xpClusters', 'Vacuum dense XP clusters first'], ['smartMagnet', 'Smart Magnet hold & pre-exit sweep'], ['openPaid', 'Paid Poké Balls (if affordable)'], ['goldReserve', 'Reserve gold for Shop / Caged Mons']]],
-    ['Interactables', [['useMisc', 'Magnemite / Berries / Rocks / Altars'], ['risky', 'Cursed Altar / Ball / Rhydon (risky)'], ['usePurpleAltars', 'Purple / Golden / Gengar altars'],
-      ['useNpc', 'Shop / Ditto / Dojo / Bill etc.'], ['shopMultiBuy', 'Shop: buy multiple items'], ['shopQualityFloor', 'Shop: skip low-tier filler early'], ['dittoHold', 'Ditto: hold until strong item / pre-exit'], ['startMaxRevive', 'Start with Max Revive (Ditto copy right away)'], ['fuseBeforeLeave', 'Fuse moves before leaving zone'], ['allowMissingNoSoftlock', 'Allow MissingNo. fusion if softlocked'], ['rifts', 'Rift automation (open & enter)'], ['saveIncense3', 'Save 3 incense for Fused Rifts'], ['bossAt3', 'Auto-summon stage boss'], ['portal', 'Enter portal when ready'], ['stayAtPortal', 'Stay at portal until low HP'], ['campCollectDrops', 'Collect boss drops before portal camp'], ['campNoDmgExpand', 'Expand camp leash while taking no damage'], ['enterOvertime', 'Enter Overtime after Sanctuary']]],
-    ['Combat', [['fight', 'Fight to level up (approach & orbit)'], ['autoUlt', 'Auto Ultimate (R) on crowds'], ['autoForm', 'Auto Mega / Max Form (F)'], ['bossBurstAlign', 'Hold Ult & Mega for Boss burst'], ['ultDive', 'Dive into crowd for Ult, then retreat'], ['clearMob', 'Clear large crowds (orbit edge)'], ['hunt', 'Hunt: capture / shiny / treasure / elite / boss']]],
-    ['Survival', [['flee', 'Flee + seek heal at low HP'], ['adaptiveTempo', 'Adaptive Run Tempo (seals/rifts/risk)']]],
-    ['Choices', [['autoPick', 'Auto-pick level-up cards', 'F9'], ['usePlan', 'Prioritize Build Plan cards/items'], ['protectPlanSlots', 'Protect move slots for Build Plan'], ['stageDrafting', 'Stage-aware drafting (Econ → DPS)'], ['inRunCriteriaDraft', 'Boost cards for active challenge criteria'], ['autoPivotChallenge', 'Auto-pivot when challenge met'], ['allowCurse', 'Allow Difficulty / Curse cards'], ['autoReroll', 'Reroll if all 3 cards are junk'], ['smartReroll', 'Smart reroll/banish (Plan & Fusion)'], ['autoBanish', 'Banish recurring junk cards'], ['autoItem', 'Auto-pick Poké Ball items'], ['autoBless', 'Auto-pick blessings'], ['autoModal', 'Auto-handle other modals']]],
-    ['Farming', [['autoRestart', 'Auto-start next run', 'F10'], ['autoDifficulty', 'Auto-select highest difficulty'], ['watchdog', 'Watchdog: auto-restart if stuck'], ['restartOnCatch', 'Auto-restart after catching Pokémon']]],
-  ];
+  const swRow = (key, label, hot = '') => `<div class="row" data-sw="${key}"><span>${label}${hot ? `<kbd>${hot}</kbd>` : ''}</span><i class="sw"></i></div>`;
   const KIND_EN = { candy: 'Rare Candy', chestkey: 'Chest Key', coin: 'Coin', xp: 'XP', heal: 'Heal', magnet: 'Magnet', bomb: 'Bomb', repel: 'Repel',
     bonk: 'Bonk', freechest: 'Great Ball', chest: 'Poké Ball', cage: 'Caged Pokémon', berry: 'Berry', rock: 'Rock', snorlax: 'Snorlax', altar: 'Altar',
     challenge: 'Challenge Altar', boss: 'Summon Boss', shrine: 'Summon Boss', portal: 'Portal', cursed: 'Cursed Altar', cursedchest: 'Cursed Ball', greed: 'Gengar Altar', rhydon: 'Rhydon',
@@ -198,10 +188,10 @@
             <button type="button" class="pbtn" id="pb-import" title="Restore Bot settings, Planner cache, and Run History from a JSON backup">📥 Import JSON</button>
             <input type="file" id="pb-import-file" accept=".json,application/json" style="display:none">
           </div>
-        </div></div>
-        <div id="pb-toggles"></div>
-        <div class="sec" data-sec="Priority Stats"><h4><span>Priority Stats (Cards / Items / Shop)</span><i>▾</i></h4><div class="sec-b">
-          <div class="chips" id="pb-prio"></div>
+          <div class="bk-row">
+            <button type="button" class="pbtn" id="pb-sec-collapse" title="Collapse all settings sections">⊟ Collapse All</button>
+            <button type="button" class="pbtn" id="pb-sec-expand" title="Expand all settings sections">⊞ Expand All</button>
+          </div>
         </div></div>
         <div class="sec" data-sec="Run"><h4><span>Run</span><i>▾</i></h4><div class="sec-b">
           <label class="row">Difficulty <select id="pb-rdiff">
@@ -216,25 +206,71 @@
             <option value="auto">Auto (Top #1)</option><option value="random">Random (Equal)</option>
             <option value="cycle">Cycle (Equal)</option><option value="specific">Pick (Specific)</option>
             <option value="keep">Keep current</option></select></label>
+          <label class="row">Auto-adjust diff/seals <select id="pb-adj">
+            <option value="0">Off</option><option value="1">After 1 run</option>
+            <option value="2">After 2 same</option><option value="3">After 3 same</option>
+            <option value="4">After 4 same</option><option value="5">After 5 same</option></select></label>
         </div></div>
-        <div class="sec" data-sec="Strategy"><h4><span>Strategy</span><i>▾</i></h4><div class="sec-b">
-          <label class="row">Ult: min enemies within 10m <input type="number" id="pb-ult" min="1" max="60"></label>
-          <label class="row">Clear mob: min within 15m <input type="number" id="pb-clr" min="5" max="200"></label>
-          <label class="row">Interactable boost (1-5) <input type="number" id="pb-iab" min="1" max="5"></label>
+        <div class="sec" data-sec="Movement & Exploration"><h4><span>Movement &amp; Exploration</span><i>▾</i></h4><div class="sec-b">
+          ${swRow('autoMove', 'Auto-move + loot', 'F8')}
+          ${swRow('autoDodge', 'Dash when surrounded')}
+          ${swRow('safeDash', 'Safe dash vector &amp; adaptive kiting')}
+          ${swRow('dodgeHazards', 'Dodge projectiles &amp; boss AoE')}
+          ${swRow('autoJump', 'Auto-jump (anti-stuck)', 'F6')}
+          <label class="row">Jump mode <select id="pb-jump">
+            <option value="always">Always jump</option><option value="stuck">Only when stuck</option></select></label>
+          ${swRow('exploreMap', 'Explore whole map for all zones')}
+          ${swRow('noExploreSanctuary', "Don't explore map in Sanctuary")}
+          ${swRow('secondaryGoal', 'Secondary goals (loot/open on the way)')}
+        </div></div>
+        <div class="sec" data-sec="Combat"><h4><span>Combat</span><i>▾</i></h4><div class="sec-b">
+          ${swRow('fight', 'Fight to level up (approach &amp; orbit)')}
           <label class="row">Combat priority (0-10) <input type="number" id="pb-fw" min="0" max="10"></label>
-          <label class="row">XP orb priority (0-10) <input type="number" id="pb-xpw" min="0" max="10"></label>
-          <label class="row">Flee below HP % <input type="number" id="pb-flee" min="5" max="90"></label>
-          <label class="row">Leave portal below HP % <input type="number" id="pb-plhp" min="5" max="95"></label>
-          <label class="row">Portal camp max leash (m) <input type="number" id="pb-pleash" min="0" max="60" title="Max distance from portal for 2nd goals while camping (0 = strict; scales up while taking no damage if Expand camp leash is ON)"></label>
-          <label class="row">Keep rerolls in reserve <input type="number" id="pb-kr" min="0" max="20"></label>
-          <label class="row">Keep banishes in reserve <input type="number" id="pb-kb" min="0" max="20"></label>
-          <label class="row">Watchdog: stuck min to restart <input type="number" id="pb-wd" min="1" max="30"></label>
+          ${swRow('hunt', 'Hunt: capture / shiny / treasure / elite / boss')}
+          ${swRow('clearMob', 'Clear large crowds (orbit edge)')}
+          <label class="row">Clear mob: min within 15m <input type="number" id="pb-clr" min="5" max="200"></label>
+        </div></div>
+        <div class="sec" data-sec="Ult & Mega Form"><h4><span>Ult &amp; Mega Form</span><i>▾</i></h4><div class="sec-b">
+          ${swRow('autoUlt', 'Auto Ultimate (R) on crowds')}
+          <label class="row">Ult: min enemies within 10m <input type="number" id="pb-ult" min="1" max="60"></label>
+          ${swRow('ultDive', 'Dive into crowd for Ult, then retreat')}
+          ${swRow('autoForm', 'Auto Mega / Max Form (F)')}
           <label class="row">Mega / Max Form <select id="pb-fmode">
             <option value="smart">Boss + End/Swarm/Low HP</option><option value="boss">Boss only</option>
             <option value="always">Whenever ready</option></select></label>
           <label class="row">Mega min boss stage <select id="pb-mstage">
             <option value="1">Stage 1+ (Any boss)</option><option value="2">Stage 2+ boss</option>
             <option value="3">Stage 3+ / Sanctuary</option><option value="4">Sanctuary / OT only</option></select></label>
+          ${swRow('bossBurstAlign', 'Hold Ult &amp; Mega for Boss burst')}
+        </div></div>
+        <div class="sec" data-sec="Survival"><h4><span>Survival</span><i>▾</i></h4><div class="sec-b">
+          ${swRow('flee', 'Flee + seek heal at low HP')}
+          <label class="row">Flee below HP % <input type="number" id="pb-flee" min="5" max="90"></label>
+          ${swRow('adaptiveTempo', 'Adaptive Run Tempo (seals/rifts/risk)')}
+        </div></div>
+        <div class="sec" data-sec="Loot & Catching"><h4><span>Loot &amp; Catching</span><i>▾</i></h4><div class="sec-b">
+          ${swRow('getMeta', 'Meta resources (Bonk, leads)')}
+          ${swRow('getMons', 'Catch weakened Pokémon')}
+          ${swRow('replaceShinyAlly', 'Replace weakest ally for Shiny Alpha')}
+          ${swRow('freeCage', 'Free caged Pokémon (paid)')}
+          ${swRow('getLoot', 'Coins / Items / XP')}
+          <label class="row">XP orb priority (0-10) <input type="number" id="pb-xpw" min="0" max="10"></label>
+          ${swRow('xpClusters', 'Vacuum dense XP clusters first')}
+          ${swRow('smartMagnet', 'Smart Magnet hold &amp; pre-exit sweep')}
+        </div></div>
+        <div class="sec" data-sec="Poké Balls & Altars"><h4><span>Poké Balls &amp; Altars</span><i>▾</i></h4><div class="sec-b">
+          <label class="row">Interactable boost (1-5) <input type="number" id="pb-iab" min="1" max="5"></label>
+          ${swRow('openFree', 'Free Poké Balls')}
+          ${swRow('openPaid', 'Paid Poké Balls (if affordable)')}
+          ${swRow('goldReserve', 'Reserve gold for Shop / Caged Mons')}
+          ${swRow('useMisc', 'Magnemite / Berries / Rocks / Altars')}
+          ${swRow('risky', 'Cursed Altar / Ball / Rhydon (risky)')}
+          ${swRow('usePurpleAltars', 'Purple / Golden / Gengar altars')}
+        </div></div>
+        <div class="sec" data-sec="NPCs & Shop"><h4><span>NPCs &amp; Shop</span><i>▾</i></h4><div class="sec-b">
+          ${swRow('useNpc', 'Shop / Ditto / Dojo / Bill etc.')}
+          ${swRow('shopMultiBuy', 'Shop: buy multiple items')}
+          ${swRow('shopQualityFloor', 'Shop: skip low-tier filler early')}
           <label class="row">Slot machine <select id="pb-slots">
             <option value="off">Off (save gold)</option><option value="single">Single spin</option>
             <option value="x10">x10 multi-spin</option><option value="max">All-in (Máximo)</option></select></label>
@@ -243,6 +279,8 @@
             <option value="rarity">Highest Rarity</option><option value="damage">Damage / Crit / Spd</option>
             <option value="econ">Gold / XP / Luck</option><option value="survival">HP / Armor / Sustain</option>
             <option value="skip">Skip (never visit)</option><option value="manual">Manual (let me pick)</option></select></label>
+          ${swRow('dittoHold', 'Ditto: hold until strong item / pre-exit')}
+          ${swRow('startMaxRevive', 'Start with Max Revive (Ditto copy right away)')}
           <label class="row">Fossil choice <select id="pb-fossil">
             <option value="smart">Smart (HP-aware)</option><option value="option1">Always Option #1</option>
             <option value="option2">Always Option #2</option><option value="skip">Skip (save HP)</option></select></label>
@@ -252,9 +290,9 @@
           <label class="row">Hypno (forget) <select id="pb-hypno">
             <option value="smart">Smart (Plan &amp; Softlock)</option><option value="skip">Skip (never visit)</option>
             <option value="manual">Manual (let me pick)</option></select></label>
-          <label class="row">Rift affix <select id="pb-raffix">
-            <option value="smart">Goal &amp; Safe</option><option value="stars">Highest Stars</option>
-            <option value="safe">Safest</option></select></label>
+        </div></div>
+        <div class="sec" data-sec="Fusion & Rifts"><h4><span>Fusion &amp; Rifts</span><i>▾</i></h4><div class="sec-b">
+          ${swRow('fuseBeforeLeave', 'Fuse moves before leaving zone')}
           <label class="row">Fusion urgency <select id="pb-furg">
             <option value="off">Off</option><option value="linear">Linear (0→100%)</option>
             <option value="late">Late / Back-loaded</option><option value="early">Early / Front-loaded</option>
@@ -262,6 +300,15 @@
           <label class="row">Rush Bill at max <select id="pb-brush">
             <option value="off">Off</option><option value="allMaxed">All attacks maxed</option>
             <option value="fullSlots">Slots full + pair ready</option><option value="anyReady">Any Lv 8 pair ready</option></select></label>
+          ${swRow('allowMissingNoSoftlock', 'Allow MissingNo. fusion if softlocked')}
+          ${swRow('rifts', 'Rift automation (open &amp; enter)')}
+          ${swRow('saveIncense3', 'Save 3 incense for Fused Rifts')}
+          <label class="row">Rift affix <select id="pb-raffix">
+            <option value="smart">Goal &amp; Safe</option><option value="stars">Highest Stars</option>
+            <option value="safe">Safest</option></select></label>
+        </div></div>
+        <div class="sec" data-sec="Boss, Portal & Sanctuary"><h4><span>Boss, Portal &amp; Sanctuary</span><i>▾</i></h4><div class="sec-b">
+          ${swRow('bossAt3', 'Auto-summon stage boss')}
           <label class="row">Summon boss at <select id="pb-bmin">
             <option value="10">Immediately</option><option value="5">5 min left</option>
             <option value="4">4 min left</option><option value="3">3 min left</option>
@@ -269,21 +316,51 @@
           <label class="row">Boss seals <select id="pb-seals">
             <option value="0">0 seals</option><option value="1">1 seal</option>
             <option value="2">2 seals</option><option value="3">3 seals</option></select></label>
-          <label class="row">Auto-adjust diff/seals <select id="pb-adj">
-            <option value="0">Off</option><option value="1">After 1 run</option>
-            <option value="2">After 2 same</option><option value="3">After 3 same</option>
-            <option value="4">After 4 same</option><option value="5">After 5 same</option></select></label>
-          <label class="row">Jump mode <select id="pb-jump">
-            <option value="always">Always jump</option><option value="stuck">Only when stuck</option></select></label>
+          ${swRow('portal', 'Enter portal when ready')}
+          ${swRow('stayAtPortal', 'Stay at portal until low HP')}
+          <label class="row">Leave portal below HP % <input type="number" id="pb-plhp" min="5" max="95"></label>
+          ${swRow('campCollectDrops', 'Collect boss drops before portal camp')}
+          ${swRow('campNoDmgExpand', 'Expand camp leash while taking no damage')}
+          <label class="row">Portal camp max leash (m) <input type="number" id="pb-pleash" min="0" max="60" title="Max distance from portal for 2nd goals while camping (0 = strict; scales up while taking no damage if Expand camp leash is ON)"></label>
+          ${swRow('enterOvertime', 'Enter Overtime after Sanctuary')}
+        </div></div>
+        <div class="sec" data-sec="Cards & Build Plan"><h4><span>Cards &amp; Build Plan</span><i>▾</i></h4><div class="sec-b">
+          ${swRow('autoPick', 'Auto-pick level-up cards', 'F9')}
           <label class="row">Card preference <select id="pb-pref">
             <option value="farm">Farm (Rarity + XP/Gold)</option><option value="rarity">Rarity only</option>
             <option value="moves">Moves first</option><option value="stats">Stats first</option></select></label>
+          ${swRow('usePlan', 'Prioritize Build Plan cards/items')}
           <label class="row">Build Plan vs rarity <select id="pb-planw" title="How many rarity tiers a Build Plan card/item/relic can overcome">
             <option value="0">Same rarity only (tie-break)</option><option value="1">Up to 1 rarity gap</option>
             <option value="2">Up to 2 rarity gaps</option><option value="3">Up to 3 rarity gaps</option>
             <option value="always">Always Build Plan</option></select></label>
+          ${swRow('protectPlanSlots', 'Protect move slots for Build Plan')}
+          ${swRow('stageDrafting', 'Stage-aware drafting (Econ → DPS)')}
+          ${swRow('inRunCriteriaDraft', 'Boost cards for active challenge criteria')}
+          ${swRow('autoPivotChallenge', 'Auto-pivot when challenge met')}
+          ${swRow('allowCurse', 'Allow Difficulty / Curse cards')}
+        </div></div>
+        <div class="sec" data-sec="Rerolls, Banishes & Modals"><h4><span>Rerolls, Banishes &amp; Modals</span><i>▾</i></h4><div class="sec-b">
+          ${swRow('autoReroll', 'Reroll if all 3 cards are junk')}
+          ${swRow('smartReroll', 'Smart reroll/banish (Plan &amp; Fusion)')}
+          <label class="row">Keep rerolls in reserve <input type="number" id="pb-kr" min="0" max="20"></label>
+          ${swRow('autoBanish', 'Banish recurring junk cards')}
+          <label class="row">Keep banishes in reserve <input type="number" id="pb-kb" min="0" max="20"></label>
+          ${swRow('autoItem', 'Auto-pick Poké Ball items')}
+          ${swRow('autoBless', 'Auto-pick blessings')}
+          ${swRow('autoModal', 'Auto-handle other modals')}
+        </div></div>
+        <div class="sec" data-sec="Priority Stats"><h4><span>Priority Stats (Cards / Items / Shop)</span><i>▾</i></h4><div class="sec-b">
+          <div class="chips" id="pb-prio"></div>
+        </div></div>
+        <div class="sec" data-sec="Auto-Restart & Watchdog"><h4><span>Auto-Restart &amp; Watchdog</span><i>▾</i></h4><div class="sec-b">
+          ${swRow('autoRestart', 'Auto-start next run', 'F10')}
+          ${swRow('autoDifficulty', 'Auto-select highest difficulty')}
           <label class="row">Next run delay (sec) <input type="number" id="pb-delay" min="0" max="60"></label>
           <label class="row">Max runs (0 = unlimited) <input type="number" id="pb-max" min="0" max="999"></label>
+          ${swRow('watchdog', 'Watchdog: auto-restart if stuck')}
+          <label class="row">Watchdog: stuck min to restart <input type="number" id="pb-wd" min="1" max="30"></label>
+          ${swRow('restartOnCatch', 'Auto-restart after catching Pokémon')}
         </div></div>
         <div class="sec" data-sec="Notifications"><h4><span>Notifications</span><i>▾</i></h4><div class="sec-b">
           <div class="row" id="pb-ntog-row"><span>Show decision picks</span><i class="sw" id="pb-ntog"></i></div>
@@ -314,40 +391,32 @@
     const $ = (id) => el.querySelector('#' + id);
 
     const sws = {};                              // settingKey -> toggle switch element
-    for (const [title, items] of TOGGLES) {      // Build collapsible toggle sections
-      const sec = document.createElement('div'); sec.className = 'sec'; sec.dataset.sec = title;
-      sec.innerHTML = `<h4><span>${title}</span><i>▾</i></h4><div class="sec-b"></div>`;
-      const secBody = sec.querySelector('.sec-b');
-      for (const [key, label, hot] of items) {
-        const row = document.createElement('div'); row.className = 'row';
-        row.innerHTML = `<span>${label}${hot ? `<kbd>${hot}</kbd>` : ''}</span><i class="sw"></i>`;
-        row.onclick = () => {
-          cfg[key] = !cfg[key];
-          if (key === 'stayAtPortal') {
-            state.userToggledStay = true;
-            if (cfg.preTuneSnap) cfg.preTuneSnap.stayAtPortal = cfg.stayAtPortal;
-          } else if (cfg.preTuneSnap && key in cfg.preTuneSnap) {
-            cfg.preTuneSnap[key] = cfg[key];
+    el.querySelectorAll('.row[data-sw]').forEach((row) => {
+      const key = row.dataset.sw;
+      sws[key] = row.querySelector('.sw');
+      row.onclick = () => {
+        cfg[key] = !cfg[key];
+        if (key === 'stayAtPortal') {
+          state.userToggledStay = true;
+          if (cfg.preTuneSnap) cfg.preTuneSnap.stayAtPortal = cfg.stayAtPortal;
+        } else if (cfg.preTuneSnap && key in cfg.preTuneSnap) {
+          cfg.preTuneSnap[key] = cfg[key];
+        }
+        if (key === 'autoDifficulty') {
+          cfg.runDifficulty = cfg.autoDifficulty ? 'highest' : 'current';
+          try { document.querySelectorAll('#pbl-rdiff .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.d === cfg.runDifficulty)); } catch {}
+        }
+        if (key === 'fuseBeforeLeave') {
+          if (cfg.fuseBeforeLeave) {
+            if (!cfg.fuseUrgency || cfg.fuseUrgency === 'off') cfg.fuseUrgency = cfg.lastFuseUrgency || 'linear';
+          } else {
+            if (cfg.fuseUrgency && cfg.fuseUrgency !== 'off') cfg.lastFuseUrgency = cfg.fuseUrgency;
+            cfg.fuseUrgency = 'off';
           }
-          if (key === 'autoDifficulty') {
-            cfg.runDifficulty = cfg.autoDifficulty ? 'highest' : 'current';
-            try { document.querySelectorAll('#pbl-rdiff .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.d === cfg.runDifficulty)); } catch {}
-          }
-          if (key === 'fuseBeforeLeave') {
-            if (cfg.fuseBeforeLeave) {
-              if (!cfg.fuseUrgency || cfg.fuseUrgency === 'off') cfg.fuseUrgency = cfg.lastFuseUrgency || 'linear';
-            } else {
-              if (cfg.fuseUrgency && cfg.fuseUrgency !== 'off') cfg.lastFuseUrgency = cfg.fuseUrgency;
-              cfg.fuseUrgency = 'off';
-            }
-          }
-          save(); sync();
-        };  // Toggle and save on click
-        sws[key] = row.querySelector('.sw');
-        secBody.appendChild(row);
-      }
-      $('pb-toggles').appendChild(sec);
-    }
+        }
+        save(); sync();
+      };
+    });
     // Wire collapsible headers for every section
     if (!cfg.secClosed || typeof cfg.secClosed !== 'object') cfg.secClosed = {};
     const bindSections = () => {
@@ -368,13 +437,24 @@
       });
     };
     bindSections();
+    const colAllBtn = $('pb-sec-collapse'), expAllBtn = $('pb-sec-expand');
+    if (colAllBtn) colAllBtn.onclick = () => {
+      el.querySelectorAll('.sec[data-sec]').forEach((sec) => {
+        if (sec.dataset.sec !== 'Presets') cfg.secClosed[sec.dataset.sec] = true;
+      });
+      save(); bindSections();
+    };
+    if (expAllBtn) expAllBtn.onclick = () => {
+      el.querySelectorAll('.sec[data-sec]').forEach((sec) => { cfg.secClosed[sec.dataset.sec] = false; });
+      save(); bindSections();
+    };
     // Quick presets & reset defaults
     const PRESETS = {
       balanced: { prefer: 'farm', prioStats: [], allowCurse: false, bossAtMin: 4, bossSeals: 3, saveIncense3: true, usePurpleAltars: false, stayAtPortal: false, enterOvertime: false, shopMultiBuy: true, slotsMode: 'off' },
       luck: { prefer: 'farm', prioStats: ['luck', 'xpGain', 'gold'], allowCurse: true, bossAtMin: 2, bossSeals: 3, saveIncense3: true, usePurpleAltars: true, stayAtPortal: true, portalLeaveHp: 40, shopMultiBuy: true, slotsMode: 'off' },
       rush: { prefer: 'farm', prioStats: ['damage', 'attackSpeed', 'crit'], allowCurse: false, bossAtMin: 10, bossSeals: 3, saveIncense3: false, usePurpleAltars: false, stayAtPortal: false, enterOvertime: false, autoRestart: true, slotsMode: 'off' },
     };
-    el.querySelectorAll('.pbtn').forEach((btn) => {
+    el.querySelectorAll('.pbtn[data-pre]').forEach((btn) => {
       btn.onclick = () => {
         const p = btn.dataset.pre;
         if (p === 'reset') {
