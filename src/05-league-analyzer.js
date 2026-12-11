@@ -1794,7 +1794,7 @@
       }
       for (const grpStep of groupDoableByPlay(data.doable, Infinity)) steps.push({ ...grpStep, phase: 'UNLOCK' });
       for (const blk of data.blocked) steps.push({ state: 'later', phase: 'LATER', title: `🔒 ${blk.mon.name}`, sub: `${blk.mon.reqText || 'Locked'} · Needs: ${blk.blockers.join(', ')}`, mon: blk.mon, targetKey: blk.key, targetName: blk.mon.name });
-      return { done: false, title: `All Shinies (${data.shinyCount}/${data.allMons.length})`, pct, next: choices[0] || null, choices, steps };
+      return { done: false, title: `All Shinies (${data.shinyCount}/${data.allMons.length})`, pct, cur: data.shinyCount, max: data.allMons.length, next: choices[0] || null, choices, steps };
     }
 
     if (g.kind === 'all_league') {
@@ -1839,7 +1839,7 @@
       for (const grpStep of groupDoableByPlay(data.doable, Infinity)) steps.push(grpStep);
       const sortedBlocked = [...data.blocked].sort((a, b) => (a.blockers.length - b.blockers.length) || a.mon.name.localeCompare(b.mon.name));
       for (const blk of sortedBlocked) steps.push({ state: 'later', phase: 'LATER', title: `🔒 ${blk.mon.name}`, sub: `${blk.mon.reqText || 'Locked'} · Needs: ${blk.blockers.join(', ')}`, mon: blk.mon, targetKey: blk.key, targetName: blk.mon.name });
-      return { done: false, title: `Complete The League (${data.unlockedCount}/${data.allMons.length})`, pct, next: choices[0] || null, choices, steps };
+      return { done: false, title: `Complete The League (${data.unlockedCount}/${data.allMons.length})`, pct, cur: data.unlockedCount, max: data.allMons.length, next: choices[0] || null, choices, steps };
     }
 
     if (g.kind === 'custom') {
@@ -1993,6 +1993,6 @@
     const totalSteps = Math.max(1, steps.length);
     const doneSteps = steps.filter((s) => s.state === 'done').length;
     const directPct = entry.mon.max > 0 ? Math.round((entry.mon.cur / entry.mon.max) * 100) : Math.round((doneSteps / totalSteps) * 100);
-    return { done: false, title, pct: Math.min(99, directPct), next: choices[0] || null, choices, steps };
+    return { done: false, title, pct: Math.min(99, directPct), cur: entry.mon.max > 0 ? entry.mon.cur : doneSteps, max: entry.mon.max > 0 ? entry.mon.max : totalSteps, next: choices[0] || null, choices, steps };
   }
 

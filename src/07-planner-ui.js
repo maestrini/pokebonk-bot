@@ -59,6 +59,9 @@
         #pb-league .lstep-b b{display:block;font-size:11.5px;color:#fff}
         #pb-league .lprog{height:4px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:2px}
         #pb-league .lprog i{display:block;height:100%;background:linear-gradient(90deg,#2f9e5a,#6ea8ff)}
+        #pb-league .lprog-row{display:flex;align-items:center;gap:6px;margin-top:3px}
+        #pb-league .lprog-row .lprog{flex:1;margin-top:0}
+        #pb-league .lprog-txt{flex:0 0 auto;font-size:9.5px;line-height:1;color:#9eb0d0;font-variant-numeric:tabular-nums;white-space:nowrap}
         #pb-league .ltags{display:flex;flex-wrap:wrap;gap:3px}
         #pb-league .ltag{font-size:9.5px;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.08);color:#c2cbe6}
         #pb-league .ltag.ok{background:rgba(47,158,90,.24);color:#b9f6cd}
@@ -2471,7 +2474,12 @@
       el.style.maxHeight = Math.max(120, innerHeight - top - 8) + 'px';
     };
     const matchesQ = (...parts) => !query || parts.join(' ').toLowerCase().includes(query);
-    const progBar = (m) => m.max > 0 ? `<div class="lprog"><i style="width:${Math.min(100, Math.round((m.cur / m.max) * 100))}%"></i></div>` : '';
+    const progBar = (m) => {
+      if (!(m?.max > 0)) return '';
+      const cur = Math.max(0, Number(m.cur) || 0), max = Number(m.max) || 0;
+      const pct = Math.min(100, Math.round((cur / max) * 100));
+      return `<div class="lprog-row"><div class="lprog"><i style="width:${pct}%"></i></div><span class="lprog-txt">${cur.toLocaleString()} / ${max.toLocaleString()}</span></div>`;
+    };
     const isTuned = (nm) => !!cfg.leagueTarget && cfg.leagueTarget.name === nm;
     // Stuck-target rotation tracker, rolling Run History & pre/post-run progress snapshot
     let preRunSnap = null;
@@ -3370,7 +3378,7 @@
             `<span class="ltag ${rm.done ? 'ok' : 'dust'}">${rm.pct ?? 0}%</span>` +
             `<button type="button" class="lbtn sm" id="pbl-nx-q" title="Append this League goal to the Multi-Goal Queue">+Queue</button>` +
             `${leagueAutoOn ? '<span class="ltag ok">Running</span>' : `<button type="button" class="lbtn sm run" id="pbl-nx-auto" title="Auto-Run Classic matches always picking the #1 optimal next run">▶ Auto-Run #1</button>`}</span></div>` +
-            `<div class="lprog"><i style="width:${rm.pct ?? 0}%"></i></div>` +
+            `${rm.max > 0 ? `<div class="lprog-row"><div class="lprog"><i style="width:${rm.pct ?? 0}%"></i></div><span class="lprog-txt">${(rm.cur ?? 0).toLocaleString()} / ${rm.max.toLocaleString()}</span></div>` : `<div class="lprog"><i style="width:${rm.pct ?? 0}%"></i></div>`}` +
             `<div class="lpills" style="margin-top:2px">` +
             `<button type="button" class="lpill ${cfg.leagueDustCombo ? 'on' : ''}" id="pbl-ld-combo" title="Optional: cross-score League runs with compatible Stardust achievements">${cfg.leagueDustCombo ? '✓ ' : ''}🔗 Dust Combo</button>` +
             `<button type="button" class="lpill ${cfg.autoRotateStuck ? 'on' : ''}" id="pbl-stuck-rot" title="Optional: auto-rotate Auto-Run to #2 Alt after 3 zero-progress runs">${cfg.autoRotateStuck ? '✓ ' : ''}🔁 Auto-Rotate</button>` +
@@ -4020,7 +4028,7 @@
             `<div class="bsheet-ttl"><b>${escHtml(monNm)} · ${escHtml(activeBuild.name)}</b>` +
             `<span>${activeBuild.selected ? '★ Active Plan' : 'Saved Plan'}${activeBuild.startingAttack ? ` · 🔥 ${escHtml(activeBuild.startingAttack)}` : ''}</span></div>` +
             `${badgeHtml}<button type="button" class="lbtn sm ${tunedNow ? 'act' : 'pri'}" id="pbl-bld-tune">${tunedNow ? 'Tuned ✓' : '🎯 Tune'}</button></div>` +
-            `${st.items.length ? `<div class="lprog"><i style="width:${st.pct}%"></i></div>` : ''}`;
+            `${st.items.length ? `<div class="lprog-row"><div class="lprog"><i style="width:${st.pct}%"></i></div><span class="lprog-txt">${st.owned.length} / ${st.items.length}</span></div>` : ''}`;
 
           sheet.querySelector('#pbl-bld-tune').onclick = () => {
             applyLeagueTune(tunedNow ? null : {
