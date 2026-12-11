@@ -1161,4 +1161,62 @@ test('Collect boss drops before Portal Camp sweeps nearby boss drops first when 
   bot.stop();
 });
 
+test('Coins, XP orbs, bombs, repels, and healthy heals can never become Goal #1 (strictly Goal #2)', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  // 1) Point-blank coin, xp, bomb, repel, and healthy heal must NEVER beat freechest as Goal #1
+  const runMinor = {
+    state: 'play', stage: 1, stageCleared: false, stageTime: 60, time: 60, gold: 0,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 5, grounded: true, species: 'Charmander', moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: { list: [{ kind: 'freechest', x: 26, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: {
+      n: 5,
+      alive: [1, 1, 1, 1, 1],
+      kind: [1, 0, 4, 5, 2], // coin, xp, bomb, repel, heal
+      x: [3, 3.2, 3.5, 4, 4.2],
+      z: [0, 0.5, -0.5, 0.2, -0.2],
+    },
+  };
+  bot.frame(runMinor, input);
+  assert.equal(bot.state.target, 'freechest', 'freechest must remain Goal #1 over point-blank coins/xp/bombs/repels/healthy heals');
+  assert.ok(['coin', 'xp', 'bomb', 'repel', 'heal'].includes(bot.state.subTarget), 'minor pickup on path should run as Goal #2');
+
+  // 2) Fighting enemies with a coin nearby -> Fight enemies stays Goal #1, coin is Goal #2
+  const runCombatCoin = {
+    ...runMinor,
+    enemies: { n: 1, alive: [1], x: [12], z: [0], radius: [0.8], flags: [0], dying: [0], charm: [0] },
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 1, alive: [1], kind: [1], x: [3], z: [4] }, // safe coin 5m away (10m from enemy)
+  };
+  bot.frame(runCombatCoin, input);
+  assert.equal(bot.state.target, 'Fight enemies', 'Fight enemies must stay Goal #1 when collecting a nearby coin');
+  assert.equal(bot.state.subTarget, 'coin', 'nearby safe coin should run as Goal #2 during combat');
+
+  // 3) Empty map with only XP & coin -> Goal #1 is Roam map (never xp/coin), pickup is Goal #2
+  const runOnlyCoins = {
+    ...runMinor,
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 2, alive: [1, 1], kind: [1, 0], x: [5, 8], z: [0, 0] },
+  };
+  bot.frame(runOnlyCoins, input);
+  assert.equal(bot.state.target, 'Roam map', 'empty map must never set coin/xp as Goal #1');
+  assert.equal(bot.state.subTarget, 'coin', 'coin should still be collected as Goal #2');
+
+  // 4) Rare high-value drop (Rare Candy) CAN still be Goal #1 when no forced goal overrides it
+  const runCandy = {
+    ...runMinor,
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 1, alive: [1], kind: [6], x: [10], z: [0] }, // candy
+  };
+  bot.frame(runCandy, input);
+  assert.equal(bot.state.target, 'candy', 'high-value Rare Candy can still be Goal #1');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

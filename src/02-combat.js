@@ -11,6 +11,7 @@
     xp: 1.2,                                     // XP orb (abundant, lowest weight)
   };
   const PICKUP_KINDS = ['xp', 'coin', 'heal', 'magnet', 'bomb', 'repel', 'candy', 'chestkey', 'tm-swords', 'tm-agility', 'tm-iron', 'tm-thunder', 'tm-payday']; // Internal pickup kind order (indexed by kind[i])
+  const SECONDARY_ONLY_PICKUPS = new Set(['xp', 'coin', 'bomb', 'repel']); // Minor ambient pickups: never Goal #1 (only scooped as Goal #2 secondary targets)
 
   // Final boss stage (game logic: Stage 4 is Sanctuary; on maps without a Sanctuary, Stage 3 is the final battle)
   // 0.10.51 compatibility: endless/relay changed from booleans to config objects; normalize with !!.
@@ -669,8 +670,28 @@
     state.nextTarget = '';
     state.nextPos = null;
 
-    // ---- Secondary Priority Goal Picker (reused during Ult retreat, Low-HP flee, Portal camping, & traveling to overarching goals) ----
+    // ---- Secondary Priority Goal Picker (reused during Ult retreat, Low-HP flee, Portal camping, combat/roam sweeps, & traveling to overarching goals) ----
     // Finds the best safe, quick interactable or pickup that fits within the primary action's safety/corridor constraints.
+    // Pre-compute local XP cluster density bonus once per frame so secondary XP sweeps vacuum dense piles first.
+    const xpClusterBonus = new Map();
+    if (cfg.getLoot && cfg.xpClusters !== false && pkCount && xpOnGround >= 4) {
+      const xpNear = [];
+      for (let i = 0; i < pkCount.n; i++) {
+        if (!pkCount.alive[i] || PICKUP_KINDS[pkCount.kind[i]] !== 'xp') continue;
+        const xd = Math.hypot(pkCount.x[i] - p.x, pkCount.z[i] - p.z);
+        if (xd <= 26 && xpNear.length < 60) xpNear.push({ i, x: pkCount.x[i], z: pkCount.z[i] });
+      }
+      if (xpNear.length >= 4) {
+        for (let a = 0; a < xpNear.length; a++) {
+          let nb = 0;
+          const ax = xpNear[a].x, az = xpNear[a].z;
+          for (let b = 0; b < xpNear.length; b++) {
+            if (a !== b && Math.hypot(xpNear[b].x - ax, xpNear[b].z - az) <= 4.5) nb++;
+          }
+          if (nb >= 3) xpClusterBonus.set(xpNear[a].i, 1 + Math.min(1.8, nb * 0.28));
+        }
+      }
+    }
     const ia0 = run.interactables;
     const portalObj = cfg.portal && run.stageCleared ? (ia0?.list || []).find((o) => o.kind === 'portal' && !o.used) : null;
     const findSecondaryTarget = (opts) => {
@@ -680,7 +701,7 @@
         dirX = 0, dirZ = 0, minDot = 0.2,
         anchorX = 0, anchorZ = 0, maxAnchorDist = Infinity,
         goalX = 0, goalZ = 0, maxDetour = 14,
-        maxDist = 28, maxCrowd = 2, onlyHeal = false, highValueOnly = false,
+        maxDist = 28, maxCrowd = 2, onlyHeal = false, highValueOnly = false, pickupsOnly = false,
       } = opts || {};
       const goalD = mode === 'corridor' ? Math.hypot(goalX - p.x, goalZ - p.z) : 0;
       const prevSub = state.lastSubPos;
@@ -704,7 +725,7 @@
           if (d >= goalD - 2.5) return;          // Never overshoot past the main goal
           const toGoal = Math.hypot(goalX - x, goalZ - z);
           detour = d + toGoal - goalD;
-          const effDetour = (label === 'xp' || label === 'coin') ? Math.min(maxDetour, 4.5) : maxDetour;
+          const effDetour = SECONDARY_ONLY_PICKUPS.has(label) ? Math.min(maxDetour, 4.5) : maxDetour;
           if (detour > effDetour) return;
         }
         let sc = (d + 2 + detour * 1.5) / w * (1 + 0.5 * cr);
@@ -713,7 +734,7 @@
         if (sc < secScore) { secScore = sc; sec = { x, z, d, label }; }
       };
       // 1) Quick safe map interactables (chests, bonk, berries, cages, rocks — never altars/NPC modals during flee/retreat/corridor)
-      for (const o of ia0?.list || []) {
+      if (!pickupsOnly) for (const o of ia0?.list || []) {
         if (!o || o.used || o.kind === 'portal' || o.kind === 'boss' || o.kind === 'shrine') continue;
         if (NEEDS_STAY.has(o.kind) || NPC_KINDS.has(o.kind)) continue;
         if (onlyHeal && o.kind !== 'berry') continue;
@@ -723,7 +744,7 @@
         if (o.kind === 'berry' && hp < 0.75) w = Math.max(w, 18);
         evalCand(o.x, o.z, w * 1.15, o.kind);
       }
-      // 2) Ground pickups (heals, candies, keys, TMs, magnets, coins, XP)
+      // 2) Ground pickups (heals, candies, keys, TMs, magnets, coins, XP clusters, bombs, repels)
       const pkSec = run.pickups;
       if (cfg.getLoot && pkSec) {
         for (let i = 0; i < pkSec.n; i++) {
@@ -734,7 +755,7 @@
           let w = PICKUP_W[kind] ?? 2;
           if (kind === 'heal') w = hp < 0.55 ? 20 : hp < 0.8 ? 8 : 1;
           else if (kind === 'coin' && cfg.goalMode === 'gold') w = 14;
-          else if (kind === 'xp') w = Math.max(1.5, cfg.xpW || 2);
+          else if (kind === 'xp') w = (cfg.xpW || 0) * ((fpEarly.needsLeveling && fpEarly.urgency > 0.1) ? (1 + fpEarly.urgency * 0.9) : 1) * (xpClusterBonus.get(i) || 1);
           evalCand(pkSec.x[i], pkSec.z[i], w, kind);
         }
       }
@@ -1252,38 +1273,20 @@
         if (!PAID_KINDS.has(o.kind) || o.data?.gift) w *= 1 + 2 * Math.max(0, 1 - d / 30);
         consider(o.x, o.z, w, o.kind, NEEDS_STAY.has(o.kind), 0, 0.3, Infinity, nextHop(o)); // Map-wide range; factor in next hop to chain routes
       }
-      const pk = run.pickups;                    // Ground pickups (with XP Cluster Vacuuming)
+      const pk = run.pickups;                    // High-value ground pickups only (coins, XP, bombs, repels, and non-urgent heals are strictly Goal #2!)
       if (cfg.getLoot && pk) {
-        // Pre-collect nearby XP orbs so dense XP piles dropped by elites/waves get a local cluster vacuum bonus
-        const xpNear = [];
-        for (let i = 0; i < pk.n; i++) {
-          if (!pk.alive[i] || PICKUP_KINDS[pk.kind[i]] !== 'xp') continue;
-          const xd = Math.hypot(pk.x[i] - p.x, pk.z[i] - p.z);
-          if (xd <= 26 && xpNear.length < 60) xpNear.push({ i, x: pk.x[i], z: pk.z[i] });
-        }
-        const xpClusterBonus = new Map();
-        if (cfg.xpClusters !== false && xpNear.length >= 4) {
-          for (let a = 0; a < xpNear.length; a++) {
-            let nb = 0;
-            const ax = xpNear[a].x, az = xpNear[a].z;
-            for (let b = 0; b < xpNear.length; b++) {
-              if (a !== b && Math.hypot(xpNear[b].x - ax, xpNear[b].z - az) <= 4.5) nb++;
-            }
-            if (nb >= 3) xpClusterBonus.set(xpNear[a].i, 1 + Math.min(1.8, nb * 0.28));
-          }
-        }
         for (let i = 0; i < pk.n; i++) {
           if (!pk.alive[i]) continue;
           const kind = PICKUP_KINDS[pk.kind[i]];
+          if (SECONDARY_ONLY_PICKUPS.has(kind)) continue; // XP, Coin, Bomb, Repel can NEVER become Goal #1
+          if (kind === 'heal' && !lowHp && !state.wantHeal && !(cfg.goalMode === 'heal' && hp < 0.96)) continue; // Healthy heal orbs stay Goal #2
           let w = PICKUP_W[kind] ?? 2;
-          if (kind === 'heal') w = lowHp ? 9 : cfg.goalMode === 'heal' && hp < 0.96 ? 11 : state.wantHeal && hp < 0.65 ? 8 : hurt ? 7 : hp < 0.8 ? 3 : 0.5; // Heal: boosted in Heal goal or low HP
+          if (kind === 'heal') w = lowHp ? 9 : cfg.goalMode === 'heal' && hp < 0.96 ? 11 : state.wantHeal && hp < 0.65 ? 8 : hurt ? 7 : 3;
           if (kind === 'magnet' && cfg.smartMagnet) {
             const magReady = run.stageCleared || (run.stageTime || 0) >= 510 || xpOnGround >= 18 || (fp.needsLeveling && fp.urgency >= 0.55);
             w = magReady ? (run.stageCleared ? 16 : 10) : 0; // Hold Magnet early when XP orb count is low; grab big sweeps later!
           }
-          if (kind === 'coin' && cfg.goalMode === 'gold') w = 14;                  // Gold Hoarder goal: prioritize coins strongly
-          if (kind === 'xp') w = cfg.xpW * ((fp.needsLeveling && fp.urgency > 0.1) ? (1 + fp.urgency * 0.9) : 1) * (xpClusterBonus.get(i) || 1); // XP orb weight (boosted for fusion urgency & dense XP piles)
-          consider(pk.x[i], pk.z[i], w, kind, false, 0, (kind === 'xp' || kind === 'coin') && !hurt ? 0.2 : 0.5); // Slight crowd penalty for XP/coins when healthy; avoid crowds when hurt
+          consider(pk.x[i], pk.z[i], w, kind, false, 0, 0.5);
         }
       }
       if (lowHp && best && best.label !== 'heal' && best.label !== 'berry' && danger > 0.15) best = null; // Only seek heals if low HP and in danger
@@ -1313,6 +1316,33 @@
             state.subTarget = onWayG.label;
             state.subPos = { x: onWayG.x, z: onWayG.z };
           }
+        }
+      } else if (best && best.label === 'Fight enemies' && !lowHp && !capturing && bossIdx < 0) {
+        // Keep 'Fight enemies' as Goal #1 while sweeping safe nearby XP clusters / coins / minor drops as Goal #2
+        state.primaryPos = { x: best.x, z: best.z };
+        const combatSec = findSecondaryTarget({
+          mode: 'free',
+          maxDist: hurt ? 10 : 18,
+          maxCrowd: hurt ? 0 : 2,
+          pickupsOnly: true,
+        });
+        if (combatSec) {
+          best = { x: combatSec.x, z: combatSec.z, label: best.label };
+          state.subTarget = combatSec.label;
+          state.subPos = { x: combatSec.x, z: combatSec.z };
+        }
+      } else if (!best && !lowHp && !capturing && bossIdx < 0) {
+        // Nothing else active on the map: keep Goal #1 as Roam / Seek enemies and sweep XP clusters / coins strictly as Goal #2
+        const idleSec = findSecondaryTarget({
+          mode: 'free',
+          maxDist: 36,
+          maxCrowd: hurt ? 0 : 2,
+          pickupsOnly: true,
+        });
+        if (idleSec) {
+          best = { x: idleSec.x, z: idleSec.z, label: nearD < Infinity ? 'Seek enemies' : 'Roam map' };
+          state.subTarget = idleSec.label;
+          state.subPos = { x: idleSec.x, z: idleSec.z };
         }
       }
       // Crowd clear (>= clearMin enemies within 15m): orbit the outer edge of the pack safely while keeping dodge repulsion active
@@ -1394,7 +1424,7 @@
     }
     // Keep away from map edges during combat kiting / wandering — NEVER fight an explicit goal (Portal, Altar, Chest, NPC, Catch, Pickup) located near that wall!
     const lim = run.terrain?.walkLim;
-    const isExplicitPointGoal = !!(best && (!best.keep || best.noOrbit || capturing) && !/^Fight |^Clear mob/i.test(best.label || ''));
+    const isExplicitPointGoal = !!(best && (!best.keep || best.noOrbit || capturing) && !/^Fight |^Clear mob|^Roam map|^Seek enemies/i.test(best.label || ''));
     const goalDNow = best ? Math.hypot(best.x - p.x, best.z - p.z) : Infinity;
     const edge = lim ? (bossIdx >= 0 ? 0.7 : 0.85) * lim : Infinity;
     const goalNearWallX = !!(lim && isExplicitPointGoal && goalDNow < 28 && Math.sign(best.x) === Math.sign(p.x) && Math.abs(best.x) > edge * 0.9);
@@ -1736,7 +1766,7 @@
         state.stuckX = pos.x; state.stuckZ = pos.z; state.stuckAt = now;
         const limE = run.terrain?.walkLim || 1e9;
         const atEdge = Math.abs(pos.x) > 0.88 * limE || Math.abs(pos.z) > 0.88 * limE;   // At map edge
-        const atExplicitEdgeTarget = !!(state.curTarget && !/^Fight |^Clear mob/i.test(state.curTarget.label || '') && Math.hypot(state.curTarget.x - pos.x, state.curTarget.z - pos.z) < 4.5);
+        const atExplicitEdgeTarget = !!(state.curTarget && !/^Fight |^Clear mob|^Roam map|^Seek enemies/i.test(state.curTarget.label || '') && Math.hypot(state.curTarget.x - pos.x, state.curTarget.z - pos.z) < 4.5);
         if (atEdge && !atExplicitEdgeTarget && state.stuckFor >= 1 && dir) { // Stuck at map edge for 1s (and not standing at an explicit goal): break out inward
           const b = breakoutDir(run);
           state.sidestep = { x: b[0], z: b[1], until: now + 2500 };
