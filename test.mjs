@@ -1500,4 +1500,50 @@ test('Sanctuary starts Overtime before Portal Camping when enterOvertime and sta
   bot.stop();
 });
 
+test('Capture-requiring challenges and runs always queue Look-for Wanted selection in League', () => {
+  const { win } = createMockBrowser();
+  const cache = {
+    updatedAt: Date.now(),
+    mons: {
+      charmander: { id: 'charmander', name: 'Charmander', unlocked: true, habitats: ['Viridian Forest'], types: ['Fire'] },
+      slugma: { id: 'slugma', name: 'Slugma', unlocked: false, eligible: true, cur: 4000, max: 4000, habitats: ['Rocky Desert'], reqText: 'Burn 4,000 Pokémon', types: ['Fire'] },
+      dratini: { id: 'dratini', name: 'Dratini', unlocked: false, eligible: false, cur: 0, max: 1, habitats: ['Cerulean Cave'], reqText: 'Capture Slugma in a solo run', types: ['Dragon'] },
+    },
+    achs: {
+      cap1: { id: 'cap1', name: 'Catch 3 Pokémon', desc: 'Capture 3 wild Pokémon in runs', cur: 1, max: 3, dust: 500, done: false },
+    },
+    lab: {}, builds: {}, meta: { runs: 0, maps: [], diffs: [], played: [] },
+  };
+  win.localStorage.setItem('pbBot.leagueCache.v2', JSON.stringify(cache));
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  // 1) League Auto-Run with eligible catchable Slugma (even with cfg.autoWanted = false!) -> forces preRunWantedPending = 'Slugma'
+  bot.cfg.autoWanted = false;
+  bot.cfg.autoPlan = 'league';
+  bot.cfg.leagueGoal = { kind: 'all_league', key: '', label: '100% League' };
+  bot.state.recomputeAutoPlan();
+  assert.equal(bot.state.preRunWantedPending, 'Slugma', 'League capture run must queue Look for Slugma even when autoWanted is off');
+  assert.equal(bot.state.preRunWantedForce, true, 'capture run must force preRunWantedForce');
+
+  // 2) Stardust Auto-Run on "Catch 3 Pokémon" achievement -> picks ready-to-catch Slugma as Look-for Wanted target!
+  bot.state.preRunWantedPending = null;
+  bot.state.preRunWantedForce = false;
+  bot.cfg.autoPlan = 'stardust';
+  bot.state.recomputeAutoPlan();
+  assert.equal(bot.state.preRunWantedPending, 'Slugma', 'Stardust capture achievement must queue Look for Slugma');
+  assert.equal(bot.state.preRunWantedForce, true, 'Stardust capture achievement must force preRunWantedForce');
+
+  // 3) Single-Pokémon unlock roadmap for Dratini ("Capture Slugma") -> parses capture target Slugma & queues Look for Slugma!
+  bot.state.preRunWantedPending = null;
+  bot.state.preRunWantedForce = false;
+  bot.cfg.autoPlan = 'league';
+  bot.cfg.leagueGoal = { kind: 'unlock_mon', key: 'dratini', label: 'Unlock Dratini' };
+  bot.state.recomputeAutoPlan();
+  assert.equal(bot.state.preRunWantedPending, 'Slugma', 'challenge naming "Capture Slugma" must queue Look for Slugma');
+  assert.equal(bot.state.preRunWantedForce, true, 'named capture challenge must force preRunWantedForce');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

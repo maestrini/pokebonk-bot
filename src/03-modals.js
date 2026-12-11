@@ -1562,8 +1562,8 @@
         const keepPick = (cfg.runPickMode || 'auto') === 'keep' && !plan?.forceSelectStarter;
         const wantStarter = (!keepPick && plan?.partner && !/any\s*(unlocked\s*)?partner/i.test(plan.partner)) ? plan.partner : '';
         const wantStarterKey = wantStarter ? normId(wantStarter) : '';
-        // Auto-Wanted step: mark target Pokémon via "Look for it" in League (always runs for Complete Build missing teacher Pokémon, or when Auto-Wanted is enabled)
-        if (cfg.autoPlan && (cfg.autoWanted || state.preRunWantedForce) && state.preRunWantedPending && state.markPokemonWanted) {
+        // Auto-Wanted step: mark target Pokémon via "Look for <name>" in League (always runs for capture-requiring runs & Complete Build teacher unlocks, or when Auto-Wanted is enabled)
+        if ((cfg.autoPlan || state.preRunWantedForce) && (cfg.autoWanted || state.preRunWantedForce) && state.preRunWantedPending && state.markPokemonWanted) {
           if (state.preRunWantedBusy) return;
           const targetWanted = state.preRunWantedPending;
           state.preRunWantedBusy = true;

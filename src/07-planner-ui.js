@@ -2664,6 +2664,29 @@
       saveLeagueCache(cache);
       const ld = analyzeLeague(cache);
       state.autoPickedStarter = null;            // Re-evaluate starter selection cleanly for the newly computed run
+      // Resolve the best Pokémon to mark via "Look for <name>" whenever a challenge or run requires capturing 1+ Pokémon!
+      const resolveCaptureWantedMon = ({ explicitWanted = '', parsed = null, targets = null, tags = null, goalMode = '', title = '', map = '', ldObj = ld }) => {
+        const allTags = new Set([...(tags || []), ...(parsed?.tags || [])]);
+        const catchTgt = (targets || []).find((t) => t?.kind === 'catch' && t.name);
+        const capNamed = parsed?.reqCaptureMonNames?.[0] || '';
+        const needsCapture = !!(capNamed || catchTgt || allTags.has('catch') || goalMode === 'catch' || /\b(?:catch|capture|capturar|atrapar|捕获|捕捉)\b/i.test(title || ''));
+        let wantMon = explicitWanted || capNamed || catchTgt?.name || '';
+        if (!wantMon && (needsCapture || (cfg.autoWanted && allTags.has('shiny')))) {
+          const mapK = normId(map || '');
+          const elig = ldObj?.eligible || [];
+          const pickElig = (mapK && elig.find((e) => e.mon?.habitats?.some((h) => normId(h) === mapK))) || elig[0] || null;
+          if (pickElig) {
+            wantMon = pickElig.mon.name;
+          } else {
+            const pool = (ldObj?.allMons || []).filter((m) => m && m.name && !/^#?\d+$/.test(m.name) && (!m.unlocked || (allTags.has('shiny') && !m.shiny)));
+            const byMap = (mapK && pool.find((m) => m.habitats?.some((h) => normId(h) === mapK))) || pool[0] || null;
+            if (byMap) wantMon = byMap.name;
+          }
+        }
+        return { wantMon, requireWanted: !!(wantMon && (needsCapture || cfg.autoWanted)) };
+      };
+      state.resolveCaptureWantedMon = resolveCaptureWantedMon;
+
       if (cfg.autoPlan === 'league') {
         const rm = buildRoadmap(cfg.leagueGoal, ld);
         if (rm.done) {
@@ -2682,15 +2705,25 @@
         const parsed = nx?.tunePayload ? parseChallenge({ id: 'tmp', name: nx.title, reqText: nx.tunePayload.reqText || nx.sub || '' }, ld.allMons, ld.cIdx) : null;
         const tgtMap = nx?.tunePayload?.map || nx?.catchMap || nx?.rec?.bestMap || nx?.ch?.p?.reqMap || parsed?.reqMap || '';
         const tgtDiff = nx?.tunePayload?.diff || nx?.rec?.bestDiff || nx?.ch?.p?.reqDiff || parsed?.reqDiff || '';
-        const wantMon = nx?.tunePayload?.wantedMon || nx?.wantedMon || '';
+        const capInfo = resolveCaptureWantedMon({
+          explicitWanted: nx?.tunePayload?.wantedMon || nx?.wantedMon || '',
+          parsed,
+          targets: nx?.tunePayload?.targets,
+          tags: nx?.tunePayload?.tags,
+          goalMode: nx?.tunePayload?.goalMode || parsed?.goalMode || '',
+          title: nx?.title || '',
+          map: tgtMap,
+        });
+        const wantMon = capInfo.wantMon;
+        const wantMap = tgtMap || (wantMon ? (cache.mons?.[normId(wantMon)]?.habitats?.[0] || '') : '');
         const eqPool = nx?.equalMons?.length ? nx.equalMons : (nx?.tunePayload?.equalPartners?.length ? nx.tunePayload.equalPartners : (nx?.playMon ? [nx.playMon] : (ld.recommendations[0]?.equalMons || [])));
         const partnerName = resolveRunPick(eqPool, nx?.playMon || ld.recommendations[0]?.mon.name || '', true);
-        if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, partner: partnerName || nx.tunePayload.partner, equalPartners: eqPool, map: tgtMap, diff: tgtDiff, goalLabel: rm.title, goalPct: rm.pct }, syncBot);
+        if (nx?.tunePayload) applyLeagueTune({ ...nx.tunePayload, partner: partnerName || nx.tunePayload.partner, equalPartners: eqPool, map: wantMap, diff: tgtDiff, wantedMon: wantMon, goalLabel: rm.title, goalPct: rm.pct }, syncBot);
         state.autoPlanTarget = {
           mode: 'league',
           partner: partnerName,
           equalPartners: eqPool,
-          map: tgtMap,
+          map: wantMap,
           diff: tgtDiff,
           wantedMon: wantMon,
           buildPlanName: pickBuildPlanNameFor(partnerName),
@@ -2699,8 +2732,11 @@
           title: nx?.title || cfg.leagueGoal?.label || 'League Run',
         };
         syncActiveBuildItems(partnerName);
-        if (cfg.autoWanted && wantMon && !cache.mons?.[normId(wantMon)]?.wanted) state.preRunWantedPending = wantMon;
-        log(`Auto-Run (League): Play ${state.autoPlanTarget.partner || 'Current'}${eqPool.length > 1 ? ` (${cfg.runPickMode || 'auto'} of ${eqPool.length})` : ''}${tgtMap ? ` on ${tgtMap}` : ''} → ${state.autoPlanTarget.title}`);
+        if (capInfo.requireWanted && wantMon && state.wantedVerifiedKey !== normId(wantMon)) {
+          state.preRunWantedPending = wantMon;
+          state.preRunWantedForce = true;
+        }
+        log(`Auto-Run (League): Play ${state.autoPlanTarget.partner || 'Current'}${eqPool.length > 1 ? ` (${cfg.runPickMode || 'auto'} of ${eqPool.length})` : ''}${wantMon && capInfo.requireWanted ? ` · Look for ${wantMon}` : ''}${wantMap ? ` on ${wantMap}` : ''} → ${state.autoPlanTarget.title}`);
       } else if (cfg.autoPlan === 'stardust') {
         const ad = analyzeAchievements(cache, ld);
         if (ad.all.length > 0 && ad.doable.length === 0 && Array.isArray(cfg.goalQueue) && cfg.goalQueue.length > 0) {
@@ -2713,18 +2749,36 @@
         startStardustGrind(ld, ad, syncBot, topItem);
         const eqPool = topItem?.bestMons?.length ? topItem.bestMons.map((m) => m.name) : (topRun?.equalMons?.length ? topRun.equalMons : [topItem?.bestMon?.name || topRun?.mon?.name || ld.owned[0]?.name].filter(Boolean));
         const partnerName = resolveRunPick(eqPool, topItem?.bestMon?.name || topRun?.mon?.name || ld.owned[0]?.name || '', true);
-        if (cfg.leagueTarget && partnerName) { cfg.leagueTarget.partner = partnerName; cfg.leagueTarget.equalPartners = eqPool; save(); }
+        const dustCap = resolveCaptureWantedMon({
+          parsed: topItem?.p || null,
+          tags: topItem?.p?.tags,
+          goalMode: topItem?.p?.goalMode || '',
+          title: topItem?.ach?.name || '',
+          map: topItem?.p?.reqMap || '',
+        });
+        const dustMap = topItem?.p?.reqMap || (dustCap.wantMon ? (cache.mons?.[normId(dustCap.wantMon)]?.habitats?.[0] || '') : '');
+        if (cfg.leagueTarget) {
+          if (partnerName) { cfg.leagueTarget.partner = partnerName; cfg.leagueTarget.equalPartners = eqPool; }
+          if (dustCap.wantMon) cfg.leagueTarget.wantedMon = dustCap.wantMon;
+          if (dustMap && !cfg.leagueTarget.map) cfg.leagueTarget.map = dustMap;
+          save();
+        }
         state.autoPlanTarget = {
           mode: 'stardust',
           partner: partnerName,
           equalPartners: eqPool,
-          map: topItem?.p.reqMap || '',
+          map: dustMap,
           diff: topItem?.p.reqDiff || '',
+          wantedMon: dustCap.wantMon || '',
           buildPlanName: pickBuildPlanNameFor(partnerName),
           title: topItem ? `${topItem.ach.name}${topItem.ach.dust ? ` (+${topItem.ach.dust})` : ''}` : 'Boss + Rift Stardust',
         };
+        if (dustCap.requireWanted && dustCap.wantMon && state.wantedVerifiedKey !== normId(dustCap.wantMon)) {
+          state.preRunWantedPending = dustCap.wantMon;
+          state.preRunWantedForce = true;
+        }
         syncActiveBuildItems(partnerName);
-        log(`Auto-Run (Dust): Play ${state.autoPlanTarget.partner || 'Current'}${eqPool.length > 1 ? ` (${cfg.runPickMode || 'auto'} of ${eqPool.length})` : ''} → ${state.autoPlanTarget.title}`);
+        log(`Auto-Run (Dust): Play ${state.autoPlanTarget.partner || 'Current'}${eqPool.length > 1 ? ` (${cfg.runPickMode || 'auto'} of ${eqPool.length})` : ''}${dustCap.requireWanted && dustCap.wantMon ? ` · Look for ${dustCap.wantMon}` : ''} → ${state.autoPlanTarget.title}`);
       } else if (cfg.autoPlan === 'build') {
         const res = resolveTargetBuild(cache);
         const bld = res.build;
@@ -2821,18 +2875,31 @@
             cfg.leagueTarget.targets = [...(cfg.leagueTarget.targets || []).slice(0, 2), ...labNeed].slice(0, 4);
             save();
           }
+          const bDustCap = resolveCaptureWantedMon({
+            parsed: topItem?.p || null,
+            tags: topItem?.p?.tags,
+            goalMode: topItem?.p?.goalMode || '',
+            title: topItem?.ach?.name || '',
+            map: topItem?.p?.reqMap || '',
+          });
+          const bDustMap = topItem?.p.reqMap || (bDustCap.wantMon ? (cache.mons?.[normId(bDustCap.wantMon)]?.habitats?.[0] || '') : '');
           state.autoPlanTarget = {
             mode: 'build',
             partner: partnerName,
             equalPartners: eqPool,
             forceSelectStarter: true,
-            map: topItem?.p.reqMap || '',
+            wantedMon: bDustCap.wantMon || '',
+            map: bDustMap,
             diff: topItem?.p.reqDiff || '',
             buildPlanName: (normId(partnerName) === buildMonKey) ? (bld.name || '') : pickBuildPlanNameFor(partnerName),
             goalLabel: bldGoalLabel,
             goalPct: bldPct,
             title: `Farm Dust (${blk.missing.length} left${blk.totalLabDust ? ` · ${blk.totalLabDust.toLocaleString()} Dust` : ''})`,
           };
+          if (bDustCap.requireWanted && bDustCap.wantMon && state.wantedVerifiedKey !== normId(bDustCap.wantMon)) {
+            state.preRunWantedPending = bDustCap.wantMon;
+            state.preRunWantedForce = true;
+          }
           syncActiveBuildItems(partnerName);
           log(`Auto-Run (Build): Play ${state.autoPlanTarget.partner || 'Current'} → ${state.autoPlanTarget.title}`);
         }

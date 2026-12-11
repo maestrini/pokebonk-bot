@@ -2248,6 +2248,10 @@
       totalStacked: target.totalStacked || (Array.isArray(target.targets) ? target.targets.length : 0),
     };
     cfg.goalMode = target.goalMode || 'auto';
+    if (target.wantedMon && (tags.includes('catch') || cfg.goalMode === 'catch' || target.targets?.some((t) => t?.kind === 'catch')) && state.wantedVerifiedKey !== normId(target.wantedMon)) {
+      state.preRunWantedPending = target.wantedMon;
+      state.preRunWantedForce = true;
+    }
     const prio = new Set();
     let wantStay = !!cfg.preTuneSnap.stayAtPortal;
     // Goal-tailored run pacing + stat priority (never clobbering user's Difficulty, Boss Seals, Portal Leave HP, or Auto-Restart)
