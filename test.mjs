@@ -1323,4 +1323,44 @@ test('Build Plan vs rarity weight (cfg.planWeight) enforces exact rarity-tier ga
   bot.stop();
 });
 
+test('Sanctuary starts Overtime before Portal Camping when enterOvertime and stayAtPortal are both enabled', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  bot.cfg.portal = true;
+  bot.cfg.stayAtPortal = true;
+  bot.cfg.enterOvertime = true;
+  bot.cfg.portalLeaveHp = 40;
+
+  // 1) Just beat Sanctuary Boss -> portal spawned at (20, 0), NOT in Overtime yet -> must walk INTO portal (not camp!)
+  const runSanctPreOT = {
+    state: 'play', stage: 4, sanctuary: true, stageCleared: true, stageTime: 120, time: 1600, gold: 500,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 18, z: 0 }, hp: 100, maxHp: 100, level: 55, grounded: true, species: 'Charmander', moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: { list: [{ kind: 'portal', x: 20, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.frame(runSanctPreOT, input);
+  assert.equal(bot.state.portalCamp, false, 'must NOT start Portal Camp in Sanctuary before starting Overtime');
+  assert.equal(bot.state.target, 'portal', 'must walk directly into Sanctuary portal to trigger Overtime');
+  assert.ok(input.stickX > 0.5, 'must steer directly into portal (no standoff orbit)');
+
+  // 2) Overtime has started -> now Portal Camp activates cleanly inside Sanctuary!
+  bot.state.overtimeStarted = true;
+  bot.frame(runSanctPreOT, input);
+  assert.equal(bot.state.portalCamp, true, 'once Overtime starts, Portal Camp should activate in Sanctuary');
+  assert.match(bot.state.target, /^Portal Camp/i, 'target should be Portal Camp during Sanctuary Overtime');
+
+  // 3) HP drops <= portalLeaveHp% during Sanctuary Overtime -> emergency portal exit!
+  runSanctPreOT.player.hp = 35;
+  bot.frame(runSanctPreOT, input);
+  assert.equal(bot.state.portalEscape, true, 'low HP during Sanctuary Overtime should trigger portal escape');
+  assert.equal(bot.state.target, 'portal', 'should rush into portal to leave Overtime at low HP');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

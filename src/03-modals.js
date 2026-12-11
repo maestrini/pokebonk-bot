@@ -1081,17 +1081,23 @@
       const pathCards = cards.filter((c) => c.className.includes('path'));
       const isSanctuaryChoice = pathCards.length === 2;
       let sanctPick = 1;  // Default for showLeaveSanctuary: pick 2nd card (Leave/End)
+      let sanctPickLabel = 'Leave Sanctuary';
+      let sanctStartsOvertime = false;
       if (isSanctuaryChoice) {
         const isSanctuaryPath = /sanctuary portal|the legendary|圣坛传送门|portal del santuario|el legendario/i.test(title);
         const txt = pathCards.map((c) => c.textContent || '');
         const otIdx = txt.findIndex((x) => /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x));
         if (isSanctuaryPath) {
           sanctPick = 0;  // Always enter Sanctuary / Legendary boss before Overtime
-        } else if (cfg.enterOvertime) {
+          sanctPickLabel = 'Sanctuary / Legendary';
+        } else if (cfg.enterOvertime && !(state.overtimeStarted && state.portalEscape)) {
           sanctPick = otIdx >= 0 ? otIdx : 0; // Enter Overtime
+          sanctPickLabel = 'Enter Overtime';
+          sanctStartsOvertime = true;
         } else {
           if (otIdx === 1) sanctPick = 0;
           else if (otIdx === 0) sanctPick = 1;
+          sanctPickLabel = 'Leave Sanctuary';
         }
       }
 
@@ -1241,14 +1247,20 @@
         const nm = (card.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 26);
         state.notifyDecision?.({
           cat: isSanctuaryChoice ? 'Sanctuary' : 'Choice',
-          title: isSanctuaryChoice ? (cfg.enterOvertime ? 'Enter Overtime' : (sanctPick === 0 ? 'Sanctuary / Legendary' : 'Leave Sanctuary')) : (nm || 'Best Option'),
+          title: isSanctuaryChoice ? sanctPickLabel : (nm || 'Best Option'),
           sub: isSanctuaryChoice ? `Option #${sanctPick + 1}` : 'Modal pick',
           el: card,
           fallback: isSanctuaryChoice ? '🏛' : '✨',
           accent: '#79c0ff',
         });
+        if (sanctStartsOvertime) {
+          state.overtimeStarted = true;
+          state.portalEscape = false;
+          state.portalCamp = false;
+          state.clearedAt = 0;
+        }
         card.click();
-        log(isSanctuaryChoice ? `Sanctuary: picked card #${sanctPick + 1} (${cfg.enterOvertime ? 'Overtime' : 'Leave'})` : `Modal: picked ${nm || 'best option'}`);
+        log(isSanctuaryChoice ? `Sanctuary: picked card #${sanctPick + 1} (${sanctPickLabel})` : `Modal: picked ${nm || 'best option'}`);
       }
       return;
     }

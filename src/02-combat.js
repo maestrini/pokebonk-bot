@@ -19,6 +19,9 @@
   //   Note: relay is classic multi-zone progression (needs boss kills) and must not be excluded as endless — only true endless (tower/expedition/endless.run) skips bosses.
   const isEndless = (run) => !!(run.endless && (typeof run.endless !== 'object' || run.endless.run)) && !(run.relay && run.relay.active);
   const isFinal = (run) => !isEndless(run) && !run.tower && !run.expedition && (run.sanctuary || run.stage >= 4 || (run.stage >= 3 && !run.biome?.sanctuary));
+  const isSanctuary = (run) => !!(run && !run.tower && !run.expedition && (run.sanctuary || (run.stage >= 4 && !isEndless(run))));
+  const isInOvertime = (run) => !!(run && (run.overtime || run.inOvertime || run.sanctuaryOvertime || (typeof run.overtimeTime === 'number' && run.overtimeTime > 0) || state.overtimeStarted));
+  const needStartOvertime = (run) => !!(cfg.enterOvertime && isSanctuary(run) && !isInOvertime(run)); // Must enter Sanctuary portal first to start Overtime before Portal Camping
   const bossStartSec = () => { const m = Number.isFinite(+cfg.bossAtMin) ? +cfg.bossAtMin : 4; return m >= 10 ? 0 : Math.max(0, 600 - m * 60); };
   const bossTime = (run) => !isEndless(run) && !run.tower && !run.expedition && ((run.stageTime || 0) >= bossStartSec() || isFinal(run)); // Configurable boss summon timing; final stage summons immediately.
 
@@ -374,8 +377,8 @@
       case 'rhydon': return cfg.risky && !struggling && hp > 0.6 ? 14 : 0;
       case 'boss': case 'shrine':                                               // Summon boss
         return cfg.bossAt3 && !run.bossSpawned && bossTime(run) ? 9 : 0;
-      case 'portal':                                                            // Portal: always top priority once open (ignored while camping until HP <= portalLeaveHp%)
-        return cfg.portal && (!cfg.stayAtPortal || state.portalEscape) ? ((run.stageTime || 0) >= 565 ? 50 : 28) : 0;
+      case 'portal':                                                            // Portal: always top priority once open (ignored while camping until HP <= portalLeaveHp%, or when starting Sanctuary Overtime)
+        return cfg.portal && (!cfg.stayAtPortal || state.portalEscape || needStartOvertime(run)) ? ((run.stageTime || 0) >= 565 ? 50 : 28) : 0;
       case 'ditto': {                                                           // Ditto: smart hold until strong/planned item, >=4 items, or pre-exit
         const dc = shouldVisitDitto(run);
         return dc.visit ? dc.weight : 0;
@@ -704,7 +707,7 @@
     }
     const useSecGoal = cfg.secondaryGoal !== false;
     const ia0 = run.interactables;
-    const portalObj = cfg.portal && run.stageCleared ? (ia0?.list || []).find((o) => o.kind === 'portal' && !o.used) : null;
+    const portalObj = cfg.portal && (run.stageCleared || isInOvertime(run)) ? (ia0?.list || []).find((o) => o.kind === 'portal' && !o.used) : null;
     const findSecondaryTarget = (opts) => {
       if (!useSecGoal && !opts?.ignoreToggle) return null;
       const {
@@ -774,8 +777,8 @@
     };
 
     // ---- Stay at Portal (emergency exit ALWAYS runs first; Portal Camp ALWAYS stays Goal #1) ----
-    if (!run.stageCleared || !portalObj) { state.portalEscape = false; state.portalCamp = false; }
-    else if (cfg.stayAtPortal) {
+    if ((!run.stageCleared && !isInOvertime(run)) || !portalObj) { state.portalEscape = false; state.portalCamp = false; }
+    else if (cfg.stayAtPortal && !needStartOvertime(run)) {
       if (!state.portalEscape && hp * 100 <= cfg.portalLeaveHp) {
         state.portalEscape = true;
         state.portalCamp = false;
@@ -1037,15 +1040,15 @@
       // Unconditional summon threshold aligned with bossStartSec() (boss rewards far outweigh healing/looting)
       else if (o && (hp >= 0.65 || (run.stageTime || 0) >= bossStartSec())) forced = { x: o.x, z: o.z, label: o.kind };
       else if (o) state.wantHeal = true;
-    } else if (cfg.portal && run.stageCleared && portalObj) {
+    } else if (cfg.portal && (run.stageCleared || isInOvertime(run)) && portalObj) {
       if (!state.clearedAt) state.clearedAt = performance.now();
       const sinceClear = performance.now() - state.clearedAt;
       const pdPortal = Math.hypot(portalObj.x - p.x, portalObj.z - p.z);
       const hpPctNow = hp * 100;
       const leaveHp = cfg.portalLeaveHp || 35;
-      if (cfg.stayAtPortal && !state.portalEscape) {
-        // Stay at Portal: once HP gets within +20% of leave threshold, or late zone (>=540s), or no remaining map work -> anchor tightly at Portal as Goal #1
-        const urgentCampNow = hpPctNow <= leaveHp + 20 || (run.stageTime || 0) >= 540;
+      if (cfg.stayAtPortal && !state.portalEscape && !needStartOvertime(run)) {
+        // Stay at Portal: once HP gets within +20% of leave threshold, or late zone (>=540s), or in Overtime, or no remaining map work -> anchor tightly at Portal as Goal #1
+        const urgentCampNow = hpPctNow <= leaveHp + 20 || (run.stageTime || 0) >= 540 || isInOvertime(run);
         const hasOtherWork = !urgentCampNow && (wantExploreMap || wantExploreForBill || !!billObj || (fp.fuseActive && fp.canFuseNow && fp.billCooling && (run.stageTime || 0) < 575)
           || ((run.stageTime || 0) < 540 && (ia?.list || []).some((o) => o.kind !== 'portal' && objectWeight(run, o) > 0)));
         if (!hasOtherWork) {
@@ -1108,7 +1111,7 @@
         forced = { x: portalObj.x, z: portalObj.z, label: 'portal', isPortalPrimary: true };
         const safeTime = (run.stageTime || 0) < 572 && hpPctNow > Math.max(leaveHp + 5, 42);
         const delayForFuse = !!(fp.fuseActive && fp.canFuseNow && (billObj || wantExploreForBill || fp.billCooling) && hpPctNow > leaveHp && (run.stageTime || 0) < 582);
-        const delayForExplore = !!(wantExploreMap && hpPctNow > Math.max(40, leaveHp) && (run.stageTime || 0) < 555);
+        const delayForExplore = !needStartOvertime(run) && !!(wantExploreMap && hpPctNow > Math.max(40, leaveHp) && (run.stageTime || 0) < 555);
         if (!delayForFuse && !delayForExplore && safeTime) {
           // 1) Pre-Exit Magnet Sweep (only within 55m so we don't trek across the whole map away from portal)
           let secPick = null;
@@ -1547,6 +1550,7 @@
         state.bossDeathPos = null;
         state.campDropsDoneStage = -1;
         state.portalCamp = false;
+        state.overtimeStarted = false;
         state.portalEscape = false;
         state.autoPlanRecomputed = false;
         state.autoPickedStarter = null;
