@@ -556,6 +556,8 @@
     state.subTarget = '';                        // Clear secondary goal each frame unless actively used
     state.subPos = null;
     state.primaryPos = null;
+    state.nextTarget = '';
+    state.nextPos = null;
 
     // ---- Secondary Priority Goal Picker (reused during Ult retreat, Low-HP flee, Portal camping, & traveling to overarching goals) ----
     // Finds the best safe, quick interactable or pickup that fits within the primary action's safety/corridor constraints.
@@ -849,6 +851,7 @@
 
     // ---- Target selection: pick candidate with lowest (distance / weight * crowd penalty * boss-path bias) ----
     let best = null, bestCost = Infinity;
+    let runnerUp = null, runnerCost = Infinity;
     const prevT = state.curTarget;               // Target selected on previous frame
     const pAnchorD = goalAnchor ? Math.hypot(goalAnchor.x - p.x, goalAnchor.z - p.z) : 0;
     const anchorRamp = (goalAnchor && anchorProgress >= 0.45 && pAnchorD > 18) ? ((anchorProgress - 0.45) / 0.55) : 0;
@@ -864,7 +867,15 @@
         cost *= Math.max(0.65, 1 + delta * 0.42 * anchorRamp);
       }
       if (prevT && prevT.label === label && Math.hypot(prevT.x - x, prevT.z - z) < 1.5) cost *= 0.7; // Target hysteresis: 30% discount for current target to avoid jittering
-      if (cost < bestCost) { bestCost = cost; best = { x, z, d, label, stay, keep }; }
+      const cand = { x, z, d, label, stay, keep };
+      if (cost < bestCost) {
+        if (best && (best.label !== label || Math.hypot(best.x - x, best.z - z) > 4) && bestCost < runnerCost) {
+          runnerCost = bestCost; runnerUp = best;
+        }
+        bestCost = cost; best = cand;
+      } else if (cost < runnerCost && (!best || best.label !== label || Math.hypot(best.x - x, best.z - z) > 4)) {
+        runnerCost = cost; runnerUp = cand;
+      }
     };
     const ia = run.interactables;
     // ---- Forced targets: summon boss at 3 min left; enter portal after boss is defeated ----
@@ -1172,11 +1183,23 @@
           cx /= cn; cz /= cn;
           let rad = 0; for (let j = 0; j < foes.length; j += 2) if (Math.hypot(foes[j] - p.x, foes[j + 1] - p.z) < 15) rad += Math.hypot(foes[j] - cx, foes[j + 1] - cz);
           rad /= cn;                             // Average radius of the pack
+          if (best && (!runnerUp || best.label !== `Clear mob (${cn}, orbiting edge)`)) runnerUp = best;
+          state.subTarget = ''; state.subPos = null;
           best = { x: cx, z: cz, label: `Clear mob (${cn}, orbiting edge)`, keep: rad + (hurt ? 7 : 5) }; // Orbit 5m outside pack edge (7m if hurt)
         }
       }
     }
 
+    if (!state.subTarget) {
+      const memRoute = state.stageMemory?.stage === run.stage && state.stageMemory.route?.length >= 2 ? state.stageMemory.route : null;
+      if (memRoute && memRoute[1]) {
+        state.nextTarget = memRoute[1].label || memRoute[1].kind || '';
+        state.nextPos = { x: memRoute[1].x, z: memRoute[1].z };
+      } else if (runnerUp && (!best || runnerUp.label !== best.label)) {
+        state.nextTarget = runnerUp.label;
+        state.nextPos = { x: runnerUp.x, z: runnerUp.z };
+      }
+    }
     state.curTarget = best ? { x: best.x, z: best.z, label: best.label } : null; // Save for next-frame target hysteresis
     state.lastSubPos = state.subPos && state.subTarget ? { x: state.subPos.x, z: state.subPos.z, label: state.subTarget } : null;
     let gx = 0, gz = 0;                          // Attraction vector toward target
@@ -1278,6 +1301,9 @@
         }
         state.log = [];                          // Fresh complete log for this run
         state.runDecisions = [];                 // Fresh decision log for this run
+        state.lastLoggedGoalSig = '';
+        state.lastLoggedPrimary = '';
+        state.lastLoggedGoalAt = 0;
         state.menuStuck = { sig: '', since: 0, recoveries: state.menuStuck?.recoveries || 0 };
         state.bossBurstHeld = false;
         log(`Run started: ${String(run.player?.starter || run.player?.species || 'Pokémon')} · Stage ${run.stage || 1}`);
@@ -1344,6 +1370,19 @@
 
       const info = { danger: 0, close: 0, near10: 0, bossNear: false, bossD: null, fleeing: false, escaping: false, hazardNear: false, inTelegraph: false };
       let dir = steer(run, info, input);         // Compute direction & situational stats (still needed for Ult even if autoMove is off)
+      // Optional planned-goal logging (cfg.logGoals, off by default): records primary & 2nd/next goal changes into the complete run log
+      if (cfg.logGoals && state.target) {
+        const g1 = cn(state.target);
+        const g2 = state.subTarget ? cn(state.subTarget) : '';
+        const gn = !g2 && state.nextTarget ? cn(state.nextTarget) : '';
+        const gSig = `${g1}|${g2}|${gn}`;
+        if (gSig !== state.lastLoggedGoalSig && (g1 !== state.lastLoggedPrimary || now - (state.lastLoggedGoalAt || 0) > 600)) {
+          state.lastLoggedGoalSig = gSig;
+          state.lastLoggedPrimary = g1;
+          state.lastLoggedGoalAt = now;
+          log(g2 ? `🧭 Goal: ${g1} ↳ 2nd: ${g2}` : gn ? `🧭 Goal: ${g1} · Next: ${gn}` : `🧭 Goal: ${g1}`);
+        }
+      }
 
       // --- Rift Automation (2026-12-05 updated for 0.11.5: use -> tear entrance -> approach & press E -> rift card -> start field) ---
       // Mechanic change (verified in 0.11.5 build mx9dj4qd buildplan.js):

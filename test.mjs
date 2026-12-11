@@ -886,6 +886,36 @@ test('Menu Watchdog recovers stalled menu states, full run log stays complete, a
   assert.equal(bundle.currentRunDecisions.length, 2, 'export must include stored decisions');
   assert.equal(bundle.currentRunDecisions[0].title, 'Fire Blast');
   assert.ok(Array.isArray(bundle.archivedRuns), 'export must include archivedRuns array');
+
+  // 5) Runner-up nextTarget & optional planned-goal logging (off by default)
+  assert.equal(bot.cfg.logGoals, false, 'logGoals must be OFF by default');
+  const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  const runGoals = {
+    state: 'play', stage: 1, stageCleared: false, stageTime: 60, time: 60, gold: 0,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 5, grounded: true, species: 'Charmander', moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: {
+      list: [
+        { kind: 'freechest', x: 6, z: 0, used: false },
+        { kind: 'altar', x: 25, z: 0, used: false },
+      ],
+      chestCost: () => 50, cageCost: () => 60,
+    },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.frame(runGoals, input);
+  assert.equal(bot.state.target, 'freechest');
+  assert.equal(bot.state.nextTarget, 'altar', 'runner-up planned goal should populate state.nextTarget');
+  assert.equal(bot.state.log.some((l) => l.includes('🧭 Goal:')), false, 'must not log planned goals when logGoals is OFF');
+
+  bot.cfg.logGoals = true;
+  bot.frame(runGoals, input);
+  const goalLogs = bot.state.log.filter((l) => l.includes('🧭 Goal:'));
+  assert.equal(goalLogs.length, 1, 'enabling logGoals should log 1st & Next planned goals once');
+  assert.match(goalLogs[0], /Great Ball.*Next: Altar/, 'logged goal line should show both 1st and Next goal');
+  bot.frame(runGoals, input);
+  assert.equal(bot.state.log.filter((l) => l.includes('🧭 Goal:')).length, 1, 'identical consecutive frames must not spam duplicate goal logs');
   bot.stop();
 });
 

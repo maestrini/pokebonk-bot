@@ -140,6 +140,7 @@
     leagueX: null, leagueY: null, // Saved position of the separate League Planner dropdown
     notifEnabled: true,   // Show movable decision notifications for picks & choices (not movement goals)
     storeDecisions: true, // Store structured decision history for the run & JSON backup exports
+    logGoals: false,      // Log planned 1st & 2nd movement goals into the run log (off by default)
     notifDuration: 4,     // Seconds each decision notification stays visible (1..20)
     notifMax: 5,          // Max simultaneous decision notifications shown (1..12)
     notifStack: 'down',   // Stack direction: down | up | right | left
@@ -181,6 +182,11 @@
     subTarget: '',             // Current secondary goal label (shown alongside primary target in panel)
     subPos: null,              // World coordinates { x, z } of active secondary goal (for Live Mini-Radar)
     primaryPos: null,          // World coordinates { x, z } of overarching primary goal (for Live Mini-Radar)
+    nextTarget: '',            // Runner-up planned goal label (shown when no corridor 2nd goal is active)
+    nextPos: null,             // World coordinates { x, z } of runner-up planned goal
+    lastLoggedGoalSig: '',     // Dedup signature for optional goal logging (cfg.logGoals)
+    lastLoggedPrimary: '',     // Last logged primary goal label
+    lastLoggedGoalAt: 0,       // Last timestamp a planned goal was logged
     runTempo: { tier: 'steady', score: 0, fleeAt: [] }, // Live run strength/tempo score (snowballing | steady | struggling)
     stageMemory: { stage: -1, berries: [], magnets: [], route: [] }, // Shared per-stage spatial memory & multi-hop pre-exit route
     activeGoldTarget: 0,       // Live unmet Gold challenge threshold (auto-released once met)

@@ -62,6 +62,10 @@
         #pb-bot .tg .tg-dist{flex:0 0 auto;font-size:10px;font-weight:700;color:#9ed4ff}
         #pb-bot .tg .tg-sec{display:flex;align-items:center;gap:5px;margin-top:4px;padding-top:4px;border-top:1px dashed rgba(255,255,255,.09);font-size:10.5px;color:#ffe4a3}
         #pb-bot .tg .tg-sec .tg-lbl{background:rgba(251,191,36,.2);color:#ffe49c}
+        #pb-bot .tg .tg-sec.next{color:#b4c6e2}
+        #pb-bot .tg .tg-sec.next .tg-lbl{background:rgba(148,163,184,.2);color:#cbd5e1}
+        #pb-bot .tg .tg-sec.idle{color:#77839e;opacity:.8}
+        #pb-bot .tg .tg-sec.idle .tg-lbl{background:rgba(255,255,255,.07);color:#8f96b0}
         #pb-bot .tg .tg-route{display:flex;flex-wrap:wrap;align-items:center;gap:3px;margin-top:4px;padding-top:4px;border-top:1px solid rgba(255,255,255,.07);font-size:9.5px;color:#b8d4ff}
         #pb-bot .tg .tg-hop{padding:1px 5px;border-radius:4px;background:rgba(56,189,248,.16);color:#d7f1ff;font-weight:600}
         #pb-bot .tg .tg-hop.cur{background:rgba(251,191,36,.22);color:#ffebb3;border:1px solid rgba(251,191,36,.4)}
@@ -162,6 +166,7 @@
       <button type="button" class="ap-stop" id="pb-stop-ap">⏹ Stop Auto-Run</button>
       <div class="live-wrap" id="pb-live-wrap">
         <div class="live-stats" id="pb-live-stats"></div>
+        <div class="tg" id="pb-tg"></div>
         <div class="radar-box" id="pb-radar-box">
           <div class="radar-hd" id="pb-radar-tog"><span>🗺️ Map Radar</span><span class="radar-pct" id="pb-radar-pct">0% (0/25)</span><i id="pb-radar-arr">▾</i></div>
           <div class="radar-ebar"><i id="pb-radar-bar" style="width:0%"></i></div>
@@ -179,7 +184,6 @@
         </div>
         <div class="goal-hud" id="pb-goal-hud"></div>
         <div class="bguide" id="pb-build-guide"></div>
-        <div class="tg" id="pb-tg"></div>
       </div>
       <div class="body">
         <div class="sec" data-sec="Presets"><h4><span>Presets</span><i>▾</i></h4><div class="sec-b">
@@ -292,6 +296,7 @@
         </div></div>
         <div class="sec" data-sec="Stats"><h4><span>Stats</span><i>▾</i></h4><div class="sec-b"><div class="stats" id="pb-stats"></div></div></div>
         <div class="sec" data-sec="Log"><h4><span id="pb-log-hd">Log</span><i>▾</i></h4><div class="sec-b">
+          <div class="row" id="pb-logg-row"><span>Log planned goals (1st &amp; 2nd)</span><i class="sw" id="pb-logg"></i></div>
           <div class="log-bar"><span id="pb-log-meta">Full run log</span><div class="log-btns"><button type="button" class="pbtn" id="pb-log-copy" title="Copy complete run log to clipboard">📋 Copy</button><button type="button" class="pbtn" id="pb-log-clr" title="Clear log">🧹 Clear</button></div></div>
           <div class="log" id="pb-log"></div>
         </div></div>
@@ -437,7 +442,7 @@
     };
     const ult = $('pb-ult');
     ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // Ult enemy threshold
-    const nTogRow = $('pb-ntog-row'), nTogSw = $('pb-ntog'), nStoreRow = $('pb-nstore-row'), nStoreSw = $('pb-nstore'), nDurIn = $('pb-ndur'), nMaxIn = $('pb-nmax'), nStackSel = $('pb-nstack'), nAncSel = $('pb-nanc'), nPrevBtn = $('pb-nprev'), nRstBtn = $('pb-nrst');
+    const nTogRow = $('pb-ntog-row'), nTogSw = $('pb-ntog'), nStoreRow = $('pb-nstore-row'), nStoreSw = $('pb-nstore'), logGRow = $('pb-logg-row'), logGSw = $('pb-logg'), nDurIn = $('pb-ndur'), nMaxIn = $('pb-nmax'), nStackSel = $('pb-nstack'), nAncSel = $('pb-nanc'), nPrevBtn = $('pb-nprev'), nRstBtn = $('pb-nrst');
 
     // ==================== Movable Decision Notifications Overlay (picks & choices only, with game icons) ====================
     function extractGameIcon(el) {
@@ -647,6 +652,7 @@
 
     if (nTogRow) nTogRow.onclick = () => { cfg.notifEnabled = !cfg.notifEnabled; save(); sync(); };
     if (nStoreRow) nStoreRow.onclick = () => { cfg.storeDecisions = !cfg.storeDecisions; save(); sync(); };
+    if (logGRow) logGRow.onclick = () => { cfg.logGoals = !cfg.logGoals; save(); sync(); };
     if (nDurIn) nDurIn.onchange = () => { const v = Math.floor(+nDurIn.value); cfg.notifDuration = Number.isFinite(v) ? Math.max(1, Math.min(20, v)) : 4; save(); sync(); };
     if (nMaxIn) nMaxIn.onchange = () => {
       const v = Math.floor(+nMaxIn.value);
@@ -682,6 +688,7 @@
       fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       if (nTogSw) nTogSw.classList.toggle('y', !!cfg.notifEnabled);
       if (nStoreSw) nStoreSw.classList.toggle('y', cfg.storeDecisions !== false);
+      if (logGSw) logGSw.classList.toggle('y', !!cfg.logGoals);
       if (nDurIn) nDurIn.value = cfg.notifDuration ?? 4;
       if (nMaxIn) nMaxIn.value = cfg.notifMax ?? 5;
       if (nStackSel) nStackSel.value = cfg.notifStack || 'down';
@@ -1254,6 +1261,11 @@
           if (state.subTarget) {
             const sDist = ppA && state.subPos && Number.isFinite(state.subPos.x) ? `${Math.round(Math.hypot(state.subPos.x - ppA.x, state.subPos.z - ppA.z))}m` : '';
             htmlA += `<div class="tg-sec"><span>↳</span><span class="tg-lbl">2nd</span><span class="tg-name">${escA(cn(state.subTarget))}</span>${sDist ? `<span class="tg-dist">${sDist}</span>` : ''}</div>`;
+          } else if (state.nextTarget) {
+            const nDist = ppA && state.nextPos && Number.isFinite(state.nextPos.x) ? `${Math.round(Math.hypot(state.nextPos.x - ppA.x, state.nextPos.z - ppA.z))}m` : '';
+            htmlA += `<div class="tg-sec next"><span>⏭</span><span class="tg-lbl">Next</span><span class="tg-name">${escA(cn(state.nextTarget))}</span>${nDist ? `<span class="tg-dist">${nDist}</span>` : ''}</div>`;
+          } else {
+            htmlA += `<div class="tg-sec idle"><span>↳</span><span class="tg-lbl">2nd</span><span class="tg-name">None</span></div>`;
           }
           const routeA = state.stageMemory?.stage === run?.stage && state.stageMemory.route?.length >= 2 ? state.stageMemory.route : null;
           if (routeA) {
