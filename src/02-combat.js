@@ -1101,19 +1101,39 @@
         if (!PAID_KINDS.has(o.kind) || o.data?.gift) w *= 1 + 2 * Math.max(0, 1 - d / 30);
         consider(o.x, o.z, w, o.kind, NEEDS_STAY.has(o.kind), 0, 0.3, Infinity, nextHop(o)); // Map-wide range; factor in next hop to chain routes
       }
-      const pk = run.pickups;                    // Ground pickups
-      if (cfg.getLoot && pk) for (let i = 0; i < pk.n; i++) {
-        if (!pk.alive[i]) continue;
-        const kind = PICKUP_KINDS[pk.kind[i]];
-        let w = PICKUP_W[kind] ?? 2;
-        if (kind === 'heal') w = lowHp ? 9 : cfg.goalMode === 'heal' && hp < 0.96 ? 11 : state.wantHeal && hp < 0.65 ? 8 : hurt ? 7 : hp < 0.8 ? 3 : 0.5; // Heal: boosted in Heal goal or low HP
-        if (kind === 'magnet' && cfg.smartMagnet) {
-          const magReady = run.stageCleared || (run.stageTime || 0) >= 510 || xpOnGround >= 18 || (fp.needsLeveling && fp.urgency >= 0.55);
-          w = magReady ? (run.stageCleared ? 16 : 10) : 0; // Hold Magnet early when XP orb count is low; grab big sweeps later!
+      const pk = run.pickups;                    // Ground pickups (with XP Cluster Vacuuming)
+      if (cfg.getLoot && pk) {
+        // Pre-collect nearby XP orbs so dense XP piles dropped by elites/waves get a local cluster vacuum bonus
+        const xpNear = [];
+        for (let i = 0; i < pk.n; i++) {
+          if (!pk.alive[i] || PICKUP_KINDS[pk.kind[i]] !== 'xp') continue;
+          const xd = Math.hypot(pk.x[i] - p.x, pk.z[i] - p.z);
+          if (xd <= 26 && xpNear.length < 60) xpNear.push({ i, x: pk.x[i], z: pk.z[i] });
         }
-        if (kind === 'coin' && cfg.goalMode === 'gold') w = 14;                  // Gold Hoarder goal: prioritize coins strongly
-        if (kind === 'xp') w = cfg.xpW * ((fp.needsLeveling && fp.urgency > 0.1) ? (1 + fp.urgency * 0.9) : 1); // XP orb weight (boosted when pushing Lv 8 fusion)
-        consider(pk.x[i], pk.z[i], w, kind, false, 0, (kind === 'xp' || kind === 'coin') && !hurt ? 0.2 : 0.5); // Slight crowd penalty for XP/coins when healthy; avoid crowds when hurt
+        const xpClusterBonus = new Map();
+        if (xpNear.length >= 4) {
+          for (let a = 0; a < xpNear.length; a++) {
+            let nb = 0;
+            const ax = xpNear[a].x, az = xpNear[a].z;
+            for (let b = 0; b < xpNear.length; b++) {
+              if (a !== b && Math.hypot(xpNear[b].x - ax, xpNear[b].z - az) <= 4.5) nb++;
+            }
+            if (nb >= 3) xpClusterBonus.set(xpNear[a].i, 1 + Math.min(1.8, nb * 0.28));
+          }
+        }
+        for (let i = 0; i < pk.n; i++) {
+          if (!pk.alive[i]) continue;
+          const kind = PICKUP_KINDS[pk.kind[i]];
+          let w = PICKUP_W[kind] ?? 2;
+          if (kind === 'heal') w = lowHp ? 9 : cfg.goalMode === 'heal' && hp < 0.96 ? 11 : state.wantHeal && hp < 0.65 ? 8 : hurt ? 7 : hp < 0.8 ? 3 : 0.5; // Heal: boosted in Heal goal or low HP
+          if (kind === 'magnet' && cfg.smartMagnet) {
+            const magReady = run.stageCleared || (run.stageTime || 0) >= 510 || xpOnGround >= 18 || (fp.needsLeveling && fp.urgency >= 0.55);
+            w = magReady ? (run.stageCleared ? 16 : 10) : 0; // Hold Magnet early when XP orb count is low; grab big sweeps later!
+          }
+          if (kind === 'coin' && cfg.goalMode === 'gold') w = 14;                  // Gold Hoarder goal: prioritize coins strongly
+          if (kind === 'xp') w = cfg.xpW * ((fp.needsLeveling && fp.urgency > 0.1) ? (1 + fp.urgency * 0.9) : 1) * (xpClusterBonus.get(i) || 1); // XP orb weight (boosted for fusion urgency & dense XP piles)
+          consider(pk.x[i], pk.z[i], w, kind, false, 0, (kind === 'xp' || kind === 'coin') && !hurt ? 0.2 : 0.5); // Slight crowd penalty for XP/coins when healthy; avoid crowds when hurt
+        }
       }
       if (lowHp && best && best.label !== 'heal' && best.label !== 'berry' && danger > 0.15) best = null; // Only seek heals if low HP and in danger
       // Generalized secondary corridor goal for distant non-forced travel:
@@ -1163,11 +1183,36 @@
     state.target = best ? best.label : '';
     if (best) {
       const dx = best.x - p.x, dz = best.z - p.z, d = Math.hypot(dx, dz) || 1;
-      if (best.keep) {                           // Combat target: orbit at kiting distance so auto-attacks hit
+      if (best.keep) {                           // Combat target: orbit at kiting distance with adaptive clockwise/CCW anti-cornering
         const ux = dx / d, uz = dz / d;
         const radial = d > best.keep + (best.noOrbit ? 0.5 : 1.5) ? 1.2 : d < best.keep - 1.5 ? -1 : 0; // Approach if too far, back off if too close
-        const orbit = best.noOrbit ? 0 : 0.8;    // Capture target: stay close without orbiting
-        gx += ux * radial - uz * orbit; gz += uz * radial + ux * orbit;           // Add tangential component to circle around target
+        let orbitSign = state.orbitDir || 1;
+        if (!best.noOrbit) {
+          const limO = run.terrain?.walkLim || 0;
+          const evalOrbit = (sgn) => {
+            const tx = -uz * sgn, tz = ux * sgn;
+            const pxO = p.x + tx * 5.5, pzO = p.z + tz * 5.5;
+            let pen = crowd(pxO, pzO) * 1.4;
+            if (limO > 0) {
+              const ex = Math.max(0, Math.abs(pxO) - 0.78 * limO) / Math.max(1, 0.22 * limO);
+              const ez = Math.max(0, Math.abs(pzO) - 0.78 * limO) / Math.max(1, 0.22 * limO);
+              pen += (ex + ez) * 5.0;
+            }
+            const hazDot = tx * rx + tz * rz;
+            if (hazDot < 0) pen += (-hazDot) * 0.9;
+            return pen;
+          };
+          const penCur = evalOrbit(orbitSign);
+          const penAlt = evalOrbit(-orbitSign);
+          const nowO = performance.now();
+          if (penAlt + 1.2 < penCur && nowO - (state.orbitFlipAt || 0) > 900) {
+            orbitSign = -orbitSign;
+            state.orbitDir = orbitSign;
+            state.orbitFlipAt = nowO;
+          }
+        }
+        const orbit = best.noOrbit ? 0 : 0.8 * orbitSign; // Capture target: stay close without orbiting
+        gx += ux * radial - uz * orbit; gz += uz * radial + ux * orbit;           // Add adaptive tangential component to circle around target
       } else {
         const pull = best.stay && d < 2 ? 0 : 1.2; // Stand still once at altar center
         gx += dx / d * pull; gz += dz / d * pull;
@@ -1235,6 +1280,10 @@
         state.escapeFrom = null;
         state.sidestep = null;
         state.curTarget = null;
+        state.orbitDir = 1;
+        state.orbitFlipAt = 0;
+        state.lastSidestepSign = 0;
+        state.lastSidestepAt = 0;
         state.stuckFor = 0;
         state.clearedAt = 0;
         state.portalCamp = false;
@@ -1320,37 +1369,43 @@
         }
       }
 
-      // --- Auto Ultimate (R): save until enemies cluster ---
-      // Cast when any condition holds: enemies within 10m >= threshold; boss within 15m; critical HP (<30%) with >=5 nearby; or Ult dive reached cluster
+      // --- Boss Burst Alignment: hold Ult (R) & Mega/Max Form (F) when Boss summon is imminent (<= 18s or walking to Boss shrine) ---
       const u = run.ult, hpR = run.player.hp / run.player.maxHp;
-      if (cfg.autoUlt && u && u.ready && u.active <= 0 && now - state.lastUlt > 1000 &&
-          (info.near10 >= cfg.ultMin || info.bossNear || (hpR < 0.3 && info.near10 >= 5) ||
-           (info.diving && info.near10 >= 5 && (info.diveD < 4 || now - state.diveSince > 3500)))) { // Ult dive: fire once inside cluster or after 3.5s
+      const formBossIdx = run.boss?.alive ? run.boss.bossIndex : -1;
+      const formBossAlive = formBossIdx >= 0 && run.enemies?.alive?.[formBossIdx];
+      const bossMinCfg = Math.max(1, Math.min(10, Math.round(cfg.bossAtMin ?? 4)));
+      const bossImminent = !!(cfg.bossAt3 && !run.stageCleared && !formBossAlive && !isFinal(run) &&
+        (state.target === 'boss' || state.target === 'shrine' || (bossMinCfg < 10 && (run.stageTime || 0) >= 600 - bossMinCfg * 60 - 18)));
+
+      // --- Auto Ultimate (R): save until enemies cluster, hold for imminent Boss burst, and require Boss in range (<=10.5m) during Boss fights ---
+      const bossInUltRange = formBossAlive && info.bossD != null && info.bossD <= 10.5;
+      const ultReadyTrig = formBossAlive
+        ? (bossInUltRange || (hpR < 0.3 && info.near10 >= 5))
+        : (!bossImminent || hpR < 0.35) && (info.near10 >= cfg.ultMin || info.bossNear || (hpR < 0.3 && info.near10 >= 5) ||
+           (info.diving && info.near10 >= 5 && (info.diveD < 4 || now - state.diveSince > 3500)));
+      if (cfg.autoUlt && u && u.ready && u.active <= 0 && now - state.lastUlt > 1000 && ultReadyTrig) {
         state.lastUlt = now;
         let fired = false;
         if (typeof u.fire === 'function') { try { u.fire(); fired = true; } catch {} }
         if (!fired) tapKey(input, 'r', 'KeyR', 82);
-        log(`Cast Ultimate (${info.near10} nearby${info.bossNear ? ', boss nearby' : ''})`);
-        if (cfg.ultDive && !info.bossNear) {     // After casting Ult: retreat away from cluster for 3s
+        log(`Cast Ultimate (${info.near10} nearby${formBossAlive ? `, boss ${Math.round(info.bossD || 0)}m` : info.bossNear ? ', boss nearby' : ''})`);
+        if (cfg.ultDive && !info.bossNear && !formBossAlive) { // After casting Ult: retreat away from cluster for 3s
           const pp = run.player.pos, nb = info.diveFrom || [pp.x - (dir?.[0] || 0), pp.z - (dir?.[1] || 0)];
           state.escapeFrom = { x: nb[0], z: nb[1], until: now + 3000, label: 'Retreating after Ult' };
         }
         state.diveSince = 0;
       }
 
-      // --- Mega Evolution / Forma Máxima (F): transform based on cfg.formMode ---
-      // Verified in 0.11.1 source (dexmoves Ol class):
-      //   get ready() = charges>0 && !on && !player.dead && !locked; fire() transforms directly without checking ready.
-      //   Check ready ourselves and call forms.fire() directly (with KeyF fallback if obfuscated).
+      // --- Mega Evolution / Forma Máxima (F): transform based on cfg.formMode (aligned with Boss burst!) ---
       const fm = run.forms;
       const fmReady = !!fm && (typeof fm.ready === 'boolean' ? fm.ready : (fm.charges > 0 && !fm.on && !fm.active && !run.player?.dead && !fm.locked));
-      const formBossIdx = run.boss?.alive ? run.boss.bossIndex : -1;
-      const formBossAlive = formBossIdx >= 0 && run.enemies?.alive?.[formBossIdx];
       const inRiftField = !!(run.rifts?.inField || run.rifts?.active);
       const lateOrCamp = (state.portalCamp || (run.stageTime || 0) >= 540 || isEndless(run)) && info.near10 >= 1;
       const formEmergency = (hpR < 0.45 && info.near10 >= 4) || info.near10 >= Math.max(20, cfg.ultMin);
       const formMode = cfg.formMode || 'smart';
+      const holdFormForBoss = bossImminent && hpR >= 0.45 && formMode !== 'always';
       const formReason = formBossAlive ? 'boss fight'
+        : holdFormForBoss ? ''
         : formMode === 'always' && info.near10 >= 1 ? 'ready'
         : formMode === 'smart' && inRiftField && info.near10 >= 1 ? 'rift field'
         : formMode === 'smart' && lateOrCamp ? (state.portalCamp ? 'portal camp' : 'late wave')
@@ -1469,10 +1524,37 @@
           state.sidestep = { x: b[0], z: b[1], until: now + 2500 };
           state.stuckFor = 0; log('Trapped at edge, breaking out');
           if (cfg.autoDodge && pl.grounded && now - state.lastDodge > 800) { state.lastDodge = now; input.pressed.add('ShiftLeft'); } // Dash out
-        } else if (state.stuckFor >= 2 && dir) { // Stuck mid-map for 2s despite jumping: sidestep left/right for 1.2s
-          const s = Math.random() < 0.5 ? 1 : -1;
-          state.sidestep = { x: -dir[1] * s, z: dir[0] * s, until: now + 1200 };
-          state.stuckFor = 0; log('Stuck on obstacle, sidestepping');
+        } else if (state.stuckFor >= 1.2 && dir) { // Clearance-aware obstacle sidestepping: pick the open side away from walls & enemy crowds!
+          const angles = [1.13, -1.13, 1.66, -1.66, 2.18, -2.18]; // ±65°, ±95°, ±125°
+          const enS = run.enemies;
+          const recentSign = (now - (state.lastSidestepAt || 0) < 4000) ? (state.lastSidestepSign || 0) : 0;
+          let bestV = [-dir[1], dir[0]], bestSign = 1, bestPen = Infinity;
+          for (const ang of angles) {
+            const c = Math.cos(ang), s = Math.sin(ang);
+            const vx = dir[0] * c - dir[1] * s, vz = dir[0] * s + dir[1] * c;
+            const pxS = pos.x + vx * 5.0, pzS = pos.z + vz * 5.0;
+            let pen = 0;
+            if (limE < 1e8) {
+              const ex = Math.max(0, Math.abs(pxS) - 0.80 * limE) / Math.max(1, 0.20 * limE);
+              const ez = Math.max(0, Math.abs(pzS) - 0.80 * limE) / Math.max(1, 0.20 * limE);
+              pen += (ex + ez) * 6.0;
+            }
+            if (enS) {
+              let cr = 0;
+              for (let j = 0; j < enS.n; j++) {
+                if (enS.alive[j] && !enS.dying?.[j] && Math.hypot(enS.x[j] - pxS, enS.z[j] - pzS) < 5) cr++;
+              }
+              pen += cr * 1.1;
+            }
+            const sgn = ang > 0 ? 1 : -1;
+            if (recentSign && sgn === recentSign) pen += 1.5; // Avoid bouncing back into the same obstacle twice
+            pen += Math.abs(ang) * 0.25;                      // Slightly prefer forward-angled detours (±65°/±95°)
+            if (pen < bestPen) { bestPen = pen; bestV = [vx, vz]; bestSign = sgn; }
+          }
+          state.sidestep = { x: bestV[0], z: bestV[1], until: now + 1000 };
+          state.lastSidestepSign = bestSign;
+          state.lastSidestepAt = now;
+          state.stuckFor = 0; log('Stuck on obstacle, sidestepping clear');
         }
       }
       if (state.sidestep && now < state.sidestep.until) moveDir = [state.sidestep.x, state.sidestep.z];

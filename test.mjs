@@ -728,4 +728,105 @@ test('Complete Build & Planner tuning preserve Stay at Portal, Difficulty, Boss 
   bot.stop();
 });
 
+test('In-run quality upgrades: stage-aware drafting, slot protection, adaptive orbit, boss burst alignment, and XP cluster vacuuming', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  // 1) Stage-Aware Drafting Curve: Stage 1 favors Econ (xpGain > damage); Stage 3 favors DPS (damage > xpGain)
+  const runStg1 = { stage: 1, player: { hp: 100, maxHp: 100, moveSlots: 4, moves: [{ def: { id: 'ember', name: 'Ember' } }] } };
+  const runStg3 = { stage: 3, player: { hp: 100, maxHp: 100, moveSlots: 4, moves: [{ def: { id: 'ember', name: 'Ember' } }] } };
+  const s1Xp = bot.state.scoreOffer({ kind: 'upVit', rarity: 1 }, 'xpGain', null, runStg1);
+  const s1Dmg = bot.state.scoreOffer({ kind: 'upVit', rarity: 1 }, 'damage', null, runStg1);
+  const s3Xp = bot.state.scoreOffer({ kind: 'upVit', rarity: 1 }, 'xpGain', null, runStg3);
+  const s3Dmg = bot.state.scoreOffer({ kind: 'upVit', rarity: 1 }, 'damage', null, runStg3);
+  assert.ok(s1Xp > s1Dmg, 'Stage 1 should prioritize XP Gain over Damage');
+  assert.ok(s3Dmg > s3Xp, 'Stage 3 should prioritize Damage over XP Gain');
+
+  // 2) Build-Plan Move Slot Protection: off-plan newMove loses +3000 free-slot bonus when matched build needs planned moves
+  bot.cfg.usePlan = true;
+  bot.state.activeBuildObj = { name: 'Main' };
+  bot.state.activeBuildMoveNames = new Set(['fireblast', 'flamethrower', 'magmastorm']);
+  const runSlot = {
+    stage: 1,
+    player: {
+      hp: 100, maxHp: 100, moveSlots: 4,
+      moves: [
+        { def: { id: 'fireblast', name: 'Fire Blast' }, level: 3 },
+        { def: { id: 'flamethrower', name: 'Flamethrower' }, level: 2 },
+      ],
+    },
+  };
+  const offPlanNew = bot.state.scoreOffer({ kind: 'newMove', id: 'splash', name: 'Splash', rarity: 1 }, null, null, runSlot);
+  const upPlanned = bot.state.scoreOffer({ kind: 'upMove', slot: 0, rarity: 1 }, null, null, runSlot);
+  assert.ok(upPlanned > offPlanNew, 'off-plan newMove must not beat upgrading an equipped move when protecting Build Plan slots');
+
+  // 3) Boss Burst Alignment: holds Ult (R) & Mega Form (F) right before Boss summon, fires both when Boss spawns in range
+  let ultFired = 0, formFired = 0;
+  bot.cfg.autoUlt = true;
+  bot.cfg.ultMin = 5;
+  bot.cfg.autoForm = true;
+  bot.cfg.formMode = 'smart';
+  bot.cfg.bossAt3 = true;
+  bot.cfg.bossAtMin = 4; // Boss window at stageTime = 360; imminent at 342+
+  const runPreBoss = {
+    state: 'play', stage: 1, stageCleared: false, stageTime: 350, time: 350, gold: 0,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 12, grounded: true, species: 'Charmander', moves: [] },
+    ult: { ready: true, active: 0, fire: () => { ultFired++; } },
+    forms: { ready: true, charges: 1, fire: () => { formFired++; } },
+    enemies: { n: 6, alive: [1, 1, 1, 1, 1, 1], x: [3, 4, 3, -3, -4, 2], z: [2, 1, -2, 2, -1, 3], radius: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5], flags: [0, 0, 0, 0, 0, 0], dying: [0, 0, 0, 0, 0, 0], charm: [0, 0, 0, 0, 0, 0] },
+    interactables: { list: [{ kind: 'boss', x: 10, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.frame(runPreBoss, input);
+  assert.equal(ultFired, 0, 'should hold Ult (R) when Boss summon is imminent (<= 18s)');
+  assert.equal(formFired, 0, 'should hold Mega Form (F) when Boss summon is imminent');
+
+  // Now Boss spawns 7m away -> synchronized Mega Form + Ult burst fires!
+  const runBoss = {
+    ...runPreBoss,
+    boss: { alive: true, bossIndex: 0 },
+    enemies: { n: 1, alive: [1], x: [7], z: [0], radius: [1.5], flags: [0], dying: [0], charm: [0] },
+  };
+  bot.frame(runBoss, input);
+  assert.equal(ultFired, 1, 'should fire Ult (R) once Boss spawns inside range');
+  assert.equal(formFired, 1, 'should trigger Mega Form (F) on Boss spawn');
+
+  // 4) Adaptive Orbit Direction: flips away from map wall when near +Z edge
+  const runWallOrbit = {
+    state: 'play', stage: 1, stageCleared: false, stageTime: 100, time: 100, gold: 0,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 0, z: 80 }, hp: 100, maxHp: 100, level: 10, grounded: true, species: 'Charmander', moves: [] },
+    enemies: { n: 1, alive: [1], x: [7], z: [80], radius: [0.6], flags: [0], dying: [0], charm: [0] }, // Enemy east (+X), so CCW tangent points +Z straight into wall (z=85.5)!
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.state.orbitDir = 1;
+  bot.state.orbitFlipAt = 0;
+  bot.frame(runWallOrbit, input);
+  assert.equal(bot.state.orbitDir, -1, 'adaptive orbit should flip from CCW (+1) to CW (-1) to steer away from wall');
+
+  // 5) XP Cluster Vacuuming: prefers dense 5-orb cluster at (10, 0) over slightly closer lone orb at (-8, 0)
+  const runXp = {
+    state: 'play', stage: 1, stageCleared: false, stageTime: 60, time: 60, gold: 0,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 5, grounded: true, species: 'Charmander', moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    pickups: {
+      n: 6,
+      alive: [1, 1, 1, 1, 1, 1],
+      kind: [0, 0, 0, 0, 0, 0], // all XP
+      x: [-8, 10, 10.5, 9.8, 10.2, 11],
+      z: [0, 0, 0.5, -0.5, 0.2, -0.3],
+    },
+  };
+  bot.frame(runXp, input);
+  assert.ok(bot.state.curTarget && bot.state.curTarget.x > 0, 'XP cluster vacuuming should pull toward dense 5-orb pile instead of lone orb');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

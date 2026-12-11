@@ -175,8 +175,16 @@
   const SPD = new Set(['moveSpeed', 'speed']);
   const LIVE = new Set(['maxHp', 'armor', 'regen', 'shieldMax', 'overheal', 'lifesteal', 'evasion', 'heal']);
   function tier(stats, noBad = false, text = '', o = null, run = state.run) { // noBad = true: do not penalize difficulty stats (blessings or allowCurse)
+    // Stage-Aware Drafting Curve: strong Econ early (Stage 1) -> balanced mid (Stage 2) -> DPS & Survival late (Stage 3 / Sanctuary / Boss / Endless)
+    const stg = run?.stage || 1;
+    const isLate = !!(run && (stg >= 3 || run.sanctuary || isEndless(run) || run.boss?.alive));
+    const isMid = !isLate && stg === 2;
+    const hpLow = !!(run?.player?.maxHp && (run.player.hp / run.player.maxHp) < 0.65);
+    const ecoW = isLate ? 120 : isMid ? 450 : 1000;
+    const dmgW = isLate ? 380 : isMid ? 180 : 50;
+    const liveW = (isLate ? 220 : isMid ? 70 : 10) + (hpLow ? 140 : 0);
     let t = 0;
-    for (const st of stats || []) t = Math.max(t, ECO.has(st) ? 1000 : DMG.has(st) ? 50 : SPD.has(st) ? 20 : LIVE.has(st) ? 10 : st === 'luck' || st === 'pickupRange' ? 5 : 0);
+    for (const st of stats || []) t = Math.max(t, ECO.has(st) ? ecoW : DMG.has(st) ? dmgW : SPD.has(st) ? 20 : LIVE.has(st) ? liveW : st === 'luck' || st === 'pickupRange' ? 5 : 0);
     if (prioStatMatch(stats)) t += 4500;
     t += goalBonus(stats, text, o, run);
     if (!noBad && !curseAllowed() && (stats || []).some((st) => BAD[st])) t -= 2000;
@@ -191,9 +199,25 @@
     const gb = goalBonus(stat ? [stat] : [], txt, o, run);
     if (cfg.prefer === 'farm') {                 // Farm rewards while staying strong
       const pl = run?.player;
-      const freeSlot = pl ? pl.moves.filter((m, i) => i < (pl.moveSlots ?? pl.moves.length) && !m).length > 0 : true; // Open move slot available
-      let s = r * 100 + tier(stat ? [stat] : [], false, txt, o, run); // Priority Stat > Build/Goal Synergy > Gold/XP > rarity > damage > speed > survival
-      if (o.kind === 'newMove') s += freeSlot ? 3000 : 0;        // Learn new move: high priority when an empty slot exists
+      const slotsCap = pl ? (pl.moveSlots ?? pl.moves.length) : 4;
+      const eqMoves = pl ? pl.moves.filter((m, i) => i < slotsCap && !!m) : [];
+      const freeSlot = pl ? eqMoves.length < slotsCap : true;    // Open move slot available
+      let s = r * 100 + tier(stat ? [stat] : [], false, txt, o, run); // Priority Stat > Build/Goal Synergy > Stage-aware Econ/DPS/Surv > Rarity
+      if (o.kind === 'newMove') {
+        // Build-Plan Move Slot Protection: when a matched Build Plan still needs planned moves and we already have >=2 moves,
+        // don't burn open attack slots on random off-plan filler moves!
+        let protectSlot = false;
+        if (freeSlot && cfg.usePlan && state.activeBuildObj && state.activeBuildMoveNames?.size && eqMoves.length >= 2) {
+          const isPlanMv = inPlan(run, o, domEl) || matchesScannedBuildPlan(domEl);
+          if (!isPlanMv) {
+            const eqKeys = new Set(eqMoves.map((m) => String(m.def?.name || m.def?.id || '').toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean));
+            for (const pk of state.activeBuildMoveNames) {
+              if (!eqKeys.has(pk)) { protectSlot = true; break; }
+            }
+          }
+        }
+        s += freeSlot ? (protectSlot ? -400 : 3000) : 0;         // Learn new move: high priority when slot open (unless protecting for Build Plan)
+      }
       if (o.kind === 'upMove') s += 50;
       return s;
     }
@@ -201,6 +225,7 @@
     if (cfg.prefer === 'stats') return (isStat ? 100 : 0) + r * 10 + farmBonus([stat]) + prio + gb;
     return r * 10 + (o.kind === 'upMove' ? 3 : 0) + (o.kind === 'newMove' ? 2 : 0) + prio + gb;
   }
+  state.scoreOffer = score;
 
   function clickCard(selector, index, tries = 20) { // Click card at index inside modal; retry while DOM renders
     const cards = document.querySelectorAll(selector);
@@ -882,7 +907,10 @@
           const shopCards = [...m.querySelectorAll('.price.ok')]
             .map((p) => p.closest('button.card, .card'))
             .filter((c) => c && visible(c) && !isCardMaxed(c) && !(goldFloor > 0 && curGold - parseCardPrice(c) < goldFloor));
-          const scored = shopCards.map((c) => ({ c, s: domCardScore(c, cfg.usePlan) })).filter((x) => x.s > -500).sort((a, b) => b.s - a.s);
+          // Smarter Meowth Shop Quality Floor: early/mid stages with tight gold skip Common/Uncommon filler (require Rare+, Plan, Fav, Priority, or Goal Synergy)
+          const stgShop = state.run?.stage || 1;
+          const shopMinScore = (stgShop >= 3 || state.run?.stageCleared || curGold >= 600) ? 100 : 200;
+          const scored = shopCards.map((c) => ({ c, s: domCardScore(c, cfg.usePlan) })).filter((x) => x.s >= shopMinScore).sort((a, b) => b.s - a.s);
           if (scored.length && buys < maxBuys) {
             const pick = scored[0].c;
             const pickScore = scored[0].s;
