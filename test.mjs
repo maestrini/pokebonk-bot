@@ -997,4 +997,76 @@ test('Smart Hypno skips useless detours, frees Build Plan slots, breaks MissingN
   bot.stop();
 });
 
+test('Smart Ditto holds early when inventory is weak, triggers for Build Plan / rich inventory / Pre-Exit Sweep, and supports skip', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  bot.cfg.dittoMode = 'smart';
+  bot.cfg.dittoHold = true;
+  bot.cfg.stayAtPortal = false;
+  const runEarlyDitto = {
+    state: 'play', stage: 1, stageCleared: false, stageTime: 40, time: 40, gold: 100,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 5, grounded: true, species: 'Charmander', moves: [], items: new Map([['potion', 1]]) },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: {
+      list: [
+        { kind: 'ditto', x: 6, z: 0, used: false },
+        { kind: 'freechest', x: 25, z: 0, used: false },
+      ],
+      chestCost: () => 50, cageCost: () => 60,
+    },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  // 1) Early zone with only 1 non-plan item and unlooted Great Ball -> hold Ditto!
+  const dcEarly = bot.state.shouldVisitDitto(runEarlyDitto);
+  assert.equal(dcEarly.visit, false, 'should hold Ditto early with only 1 non-plan item while Great Balls remain');
+  assert.equal(dcEarly.reason, 'holding_for_better_item');
+
+  // 2) Holding a Build Plan item -> immediately ready to duplicate!
+  bot.frame(runEarlyDitto, input);
+  bot.state.activeBuildItemNames = new Set(['loadeddice']);
+  const runPlanItem = { ...runEarlyDitto, player: { ...runEarlyDitto.player, items: new Map([['loadeddice', 1]]) } };
+  const dcPlan = bot.state.shouldVisitDitto(runPlanItem);
+  assert.equal(dcPlan.visit, true, 'holding a Build Plan item should release Ditto immediately');
+  assert.equal(dcPlan.reason, 'plan_item_held');
+
+  // 3) Holding >= 4 items -> rich inventory releases Ditto
+  bot.state.activeBuildItemNames = new Set();
+  const runRich = { ...runEarlyDitto, player: { ...runEarlyDitto.player, items: new Map([['a', 1], ['b', 1], ['c', 1], ['d', 1]]) } };
+  assert.equal(bot.state.shouldVisitDitto(runRich).reason, 'rich_inventory');
+
+  // 4) Post-boss pre-exit sweep: Portal stays Goal #1 while Pre-exit Ditto runs as Secondary Goal!
+  const runPreExitDitto = {
+    ...runEarlyDitto,
+    stageCleared: true, stageTime: 460, time: 460,
+    interactables: {
+      list: [
+        { kind: 'portal', x: 50, z: 0, used: false },
+        { kind: 'ditto', x: 18, z: 0, used: false },
+      ],
+      chestCost: () => 50, cageCost: () => 60,
+    },
+  };
+  bot.frame(runPreExitDitto, input);
+  assert.equal(bot.state.target, 'portal', 'Portal must stay Goal #1');
+  assert.equal(bot.state.subTarget, 'Pre-exit Ditto', 'held Ditto should be swept as Pre-exit Secondary Goal');
+
+  // 5) startMaxRevive = true visits Ditto right away even with 0 items in map & unlooted Great Balls (bypassing dittoHold!)
+  bot.cfg.startMaxRevive = true;
+  const runZeroItems = { ...runEarlyDitto, stageTime: 10, time: 10, player: { ...runEarlyDitto.player, items: new Map() } };
+  const dcRev = bot.state.shouldVisitDitto(runZeroItems);
+  assert.equal(dcRev.visit, true, 'startMaxRevive=true should visit Ditto right away');
+  assert.equal(dcRev.reason, 'max_revive_copy');
+  assert.equal(dcRev.weight, 18);
+
+  // 6) dittoMode = 'skip' never visits Ditto (even if startMaxRevive is ON)
+  bot.cfg.dittoMode = 'skip';
+  assert.equal(bot.state.shouldVisitDitto(runZeroItems).visit, false, 'skip mode must never visit Ditto');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

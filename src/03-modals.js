@@ -1077,7 +1077,7 @@
         }
       }
 
-      // ---- Ditto Choice (user-configurable cfg.dittoMode: smart | plan | rarity | damage | econ | survival | manual) ----
+      // ---- Ditto Choice (user-configurable cfg.dittoMode: smart | plan | rarity | damage | econ | survival | skip | manual) ----
       if (isDitto && cards.length) {
         const dMode = cfg.dittoMode || 'smart';
         if (dMode === 'manual') {
@@ -1085,39 +1085,87 @@
           log('Ditto: manual mode (waiting for your pick)');
           return;
         }
-        const rarScore = (el) => {
+        if (dMode === 'skip') {
+          state.modalStep = 1;
+          state.modalSeen = now - 4000;
+          log('Ditto: skipped (mode = skip)');
+          return;
+        }
+        const rarInfo = (el) => {
           const rTxt = (el.querySelector('.top .rar')?.textContent || el.querySelector('.top')?.textContent || '').toLowerCase();
-          if (/mythic|mítico|神话|神話/i.test(rTxt)) return 5000;
-          if (/legendary|legendario|传说|傳說/i.test(rTxt)) return 4000;
-          if (/epic|épico|史诗|史詩/i.test(rTxt)) return 3000;
-          if (/special|especial|特殊/i.test(rTxt)) return 2500;
-          if (/rare|raro|稀有/i.test(rTxt)) return 2000;
-          if (/uncommon|poco común|少见/i.test(rTxt)) return 1500;
+          if (/mythic|mítico|神话|神話/i.test(rTxt)) return { pts: 12000, lbl: 'Mythic' };
+          if (/legendary|legendario|传说|傳說/i.test(rTxt)) return { pts: 9000, lbl: 'Legendary' };
+          if (/epic|épico|史诗|史詩/i.test(rTxt)) return { pts: 6000, lbl: 'Epic' };
+          if (/special|especial|特殊/i.test(rTxt)) return { pts: 4800, lbl: 'Special' };
+          if (/rare|raro|稀有/i.test(rTxt)) return { pts: 3600, lbl: 'Rare' };
+          if (/uncommon|poco común|少见/i.test(rTxt)) return { pts: 2000, lbl: 'Uncommon' };
           const mRC = (el.style.getPropertyValue('--rc') || '').match(/--r(\d)/);
-          return mRC ? (+mRC[1] + 1) * 1000 : 1000;
+          if (mRC) {
+            const lv = +mRC[1];
+            const map = [{ pts: 800, lbl: 'Common' }, { pts: 2000, lbl: 'Uncommon' }, { pts: 3600, lbl: 'Rare' }, { pts: 6000, lbl: 'Epic' }, { pts: 9000, lbl: 'Legendary' }];
+            return map[lv] || { pts: 800, lbl: 'Common' };
+          }
+          return { pts: 800, lbl: 'Common' };
         };
-        const dittoScore = (c) => {
+        const isLateD = !!(run && ((run.stage || 1) >= 3 || run.sanctuary || isEndless(run)));
+        const strugglingD = !!(cfg.adaptiveTempo && state.runTempo?.tier === 'struggling');
+        const dittoEval = (c) => {
           const txt = (c.textContent || '').toLowerCase();
-          const base = domCardScore(c, cfg.usePlan);
-          const rar = rarScore(c);
-          const isPlan = c.classList.contains('bp-on') || !!c.querySelector('.bp-badge:not(.fav), .fh-line.planned') || matchesScannedBuildPlan(c);
+          const ri = rarInfo(c);
+          // Heavily penalize non-stackable / unique / capped items so Ditto never wastes a duplication!
+          const nonStackable = /\b(?:unique|does\s+not\s+stack|doesn'?t\s+stack|no\s+stack|max\s*stack|already\s*maxed|capped)\b|不叠加|不可叠加|上限/i.test(txt);
+          if (nonStackable) return { sc: -50000, tag: 'Non-stackable' };
+          // Read current stack count for gentle diminishing returns on high stacks (x4+)
+          const stackM = /(?:^|[\s(])(?:x|×)\s*(\d+)(?:\s*\/\s*(\d+))?\b/i.exec(txt);
+          const curStack = stackM ? +stackM[1] : 1;
+          const maxStack = stackM && stackM[2] ? +stackM[2] : 0;
+          if (maxStack > 0 && curStack >= maxStack) return { sc: -50000, tag: 'Maxed' };
+          const stackPen = curStack >= 4 ? (curStack - 3) * 450 : 0;
+
+          const isPlan = cfg.usePlan && (c.classList.contains('bp-on') || !!c.querySelector('.bp-badge:not(.fav), .fh-line.planned') || matchesScannedBuildPlan(c));
+          const isMaxRevive = /max\s*revive|revivir\s*m[aá]x|活力块/i.test(txt);
+          const isPrio = prioTextMatch(txt);
+          const isCurse = !curseAllowed() && /difficulty|curse|elite\s*spawn|enemy\s*amount|dificultad|maldición|难度|诅咒/i.test(txt);
+          const gBon = goalBonus([], txt, null, run);
           const isDmg = /damage|attack\s*speed|crit|projectile|area|pierce|special|physical|sp\.?\s*atk|cooldown|daño|伤害|暴击|攻速/i.test(txt);
           const isEcon = /\bgold\b|coin|\bxp\b|\bexp\b|\bluck\b|pickup|magnet|stardust|oro|suerte|金币|经验|幸运/i.test(txt);
-          const isSurv = /max\s*hp|armor|regen|lifesteal|shield|overheal|evasion|heal|vida|armadura|血量|护甲|恢复/i.test(txt);
-          if (dMode === 'rarity') return rar * 10 + (isPlan ? 300 : 0) + (prioTextMatch(txt) ? 150 : 0);
-          if (dMode === 'plan') return (isPlan ? 50000 : 0) + rar * 4 + base;
-          if (dMode === 'damage') return (isDmg ? 12000 : 0) + rar * 2 + base;
-          if (dMode === 'econ') return (isEcon ? 12000 : 0) + rar * 2 + base;
-          if (dMode === 'survival') return (isSurv ? 12000 : 0) + rar * 2 + base;
-          // 'smart': Plan > Priority Stat > Goal Synergy > Rarity (weighted strongly for Ditto duplication!) > Offense/Econ
-          return base + rar * 2 + (isDmg ? 600 : 0) + (isEcon ? 400 : 0);
+          const isSurv = isMaxRevive || /max\s*hp|armor|regen|lifesteal|shield|overheal|evasion|heal|revive|vida|armadura|血量|护甲|恢复/i.test(txt);
+          const cursePen = isCurse ? -15000 : 0;
+          const reviveBoost = (cfg.startMaxRevive && isMaxRevive) ? 26000 : 0;
+
+          if (dMode === 'rarity') return { sc: ri.pts * 10 + (isPlan ? 800 : 0) + (isPrio ? 400 : 0) - stackPen + cursePen, tag: ri.lbl };
+          if (dMode === 'plan') return { sc: (isPlan ? 50000 : 0) + ri.pts * 2 + (isPrio ? 3000 : 0) + gBon - stackPen + cursePen, tag: isPlan ? `${ri.lbl} · Plan` : ri.lbl };
+          if (dMode === 'damage') return { sc: (isDmg ? 16000 : 0) + ri.pts + (isPlan ? 6000 : 0) - stackPen + cursePen, tag: isDmg ? `${ri.lbl} · DPS` : ri.lbl };
+          if (dMode === 'econ') return { sc: (isEcon ? 16000 : 0) + ri.pts + (isPlan ? 6000 : 0) - stackPen + cursePen, tag: isEcon ? `${ri.lbl} · Econ` : ri.lbl };
+          if (dMode === 'survival') return { sc: (isSurv ? 16000 : 0) + reviveBoost + ri.pts + (isPlan ? 6000 : 0) - stackPen + cursePen, tag: isMaxRevive ? 'Max Revive · Surv' : (isSurv ? `${ri.lbl} · Surv` : ri.lbl) };
+
+          // 'smart': Max Revive (when startMaxRevive ON) > Rarity + Build Plan + Priority + Stage-aware Synergy - high-stack diminishing returns
+          const planPts = isPlan ? 14000 : 0;
+          const prioPts = isPrio ? 4500 : 0;
+          const rolePts = isLateD
+            ? ((isDmg ? 2200 : 0) + (isSurv ? 1400 : 0) + (isEcon ? 250 : 0))
+            : ((isEcon ? 1400 : 0) + (isDmg ? 900 : 0) + (isSurv ? (strugglingD ? 1100 : 300) : 0));
+          const sc = ri.pts + reviveBoost + planPts + prioPts + gBon + rolePts - stackPen + cursePen;
+          const tag = reviveBoost > 0
+            ? 'Max Revive'
+            : [ri.lbl, isPlan ? 'Plan' : isPrio ? 'Prio' : (isLateD && isDmg ? 'DPS' : isEcon ? 'Econ' : null)].filter(Boolean).join(' · ');
+          return { sc, tag };
         };
-        const bestD = cards[pickBest(cards, dittoScore)];
-        if (bestD) {
+        let bestIdx = 0, bestEval = { sc: -Infinity, tag: dMode };
+        cards.forEach((c, i) => {
+          const ev = dittoEval(c);
+          if (ev.sc > bestEval.sc) { bestEval = ev; bestIdx = i; }
+        });
+        const bestD = cards[bestIdx];
+        if (bestD && bestEval.sc > -20000) {
           const nm = (bestD.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 26);
-          state.notifyDecision?.({ cat: 'Ditto', title: nm || 'Copied Item', sub: `Copy mode: ${dMode}`, el: bestD, fallback: '🔮', accent: '#d2a8ff' });
+          state.notifyDecision?.({ cat: 'Ditto', title: nm || 'Copied Item', sub: `${bestEval.tag} (${dMode})`, el: bestD, fallback: '🔮', accent: '#d2a8ff' });
           bestD.click();
-          log(`Ditto (${dMode}): copied ${nm || 'best item'}`);
+          log(`Ditto (${dMode}): copied ${nm || 'best item'} [${bestEval.tag}]`);
+        } else {
+          state.modalStep = 1;
+          state.modalSeen = now - 4000;
+          log('Ditto: no stackable item to copy, leaving');
         }
         return;
       }

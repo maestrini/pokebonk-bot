@@ -84,7 +84,9 @@
     fuseUrgency: 'linear', // Zone fusion urgency curve: off | linear | late | early | endOnly | always
     billRushMode: 'allMaxed', // Separate urgent-to-Bill trigger: off | allMaxed | fullSlots | anyReady
     allowMissingNoSoftlock: false, // Allow fusing into MissingNo. at Bill's Machine ONLY when softlocked (max attacks + no valid fusion left)
-    dittoMode: 'smart',   // Ditto copy priority: smart | plan | rarity | damage | econ | survival | manual
+    dittoMode: 'smart',   // Ditto copy priority: smart | plan | rarity | damage | econ | survival | skip | manual
+    dittoHold: true,      // Hold Ditto early until you have a strong/planned item (or >=4 items / pre-exit sweep)
+    startMaxRevive: false, // Player starts runs with a Max Revive -> visit Ditto right away to duplicate it
     fossilMode: 'smart',  // Fossil (Aerodactyl) choice: smart | option1 | option2 | skip
     dojoMode: 'smart',    // Dojo / Porygon / Nest choice: smart | safe | risky
     hypnoMode: 'smart',   // Hypno (forget move): smart (Plan & MissingNo. softlock) | skip (never visit) | manual (open & wait)

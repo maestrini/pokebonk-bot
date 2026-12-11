@@ -156,19 +156,20 @@
   function updateStageMemory(run) {              // Shared per-stage POI memory (untouched Berries, Magnets, Bill, Shop, Portal)
     const st = run?.stage ?? -1;
     if (!state.stageMemory || state.stageMemory.stage !== st) {
-      state.stageMemory = { stage: st, berries: [], magnets: [], bill: null, meowth: null, portal: null, route: [] };
+      state.stageMemory = { stage: st, berries: [], magnets: [], bill: null, meowth: null, ditto: null, portal: null, route: [] };
     }
     const mem = state.stageMemory;
     const iaL = run?.interactables?.list || [];
     const berries = [];
     const magnets = [];
-    let bill = null, meowth = null, portal = null;
+    let bill = null, meowth = null, ditto = null, portal = null;
     for (const o of iaL) {
       if (!o || (o.used && o.kind !== 'portal')) continue;
       if (o.kind === 'berry') berries.push({ x: o.x, z: o.z });
       else if (o.kind === 'magnet' && !state.visited.get(o)) magnets.push({ x: o.x, z: o.z, label: 'Pre-exit Magnemite' });
       else if (o.kind === 'bill') bill = { x: o.x, z: o.z };
       else if (o.kind === 'meowth' && !state.visited.get(o)) meowth = { x: o.x, z: o.z };
+      else if (o.kind === 'ditto' && !state.visited.get(o)) ditto = { x: o.x, z: o.z };
       else if (o.kind === 'portal') portal = { x: o.x, z: o.z };
     }
     const pkM = run?.pickups;
@@ -181,6 +182,7 @@
     mem.magnets = magnets;
     mem.bill = bill;
     mem.meowth = meowth;
+    mem.ditto = ditto;
     mem.portal = portal;
     mem.route = [];
     return mem;
@@ -272,6 +274,43 @@
   }
   state.getHypnoCandidates = getHypnoCandidates;
 
+  // Smart Ditto timing: hold Ditto early in the zone until you hold a Build Plan item / >=4 items / map loot exhausted / late or post-boss pre-exit!
+  function shouldVisitDitto(run) {
+    if (!cfg.useNpc || cfg.dittoMode === 'skip') return { visit: false, weight: 0, reason: 'skip' };
+    if (cfg.startMaxRevive) return { visit: true, weight: 18, reason: 'max_revive_copy' }; // Starting with Max Revive -> copy right away!
+    const items = run?.player?.items;
+    const itemCount = items ? (typeof items.size === 'number' ? items.size : (Array.isArray(items) ? items.length : Object.keys(items).length)) : 0;
+    if (itemCount <= 0) return { visit: false, weight: 0, reason: 'no_items' };
+    if (cfg.dittoHold === false || cfg.dittoMode === 'manual') return { visit: true, weight: 14, reason: 'immediate' };
+    if (run.stageCleared) return { visit: true, weight: 18, reason: 'post_boss' };
+    if ((run.stageTime || 0) >= 480) return { visit: true, weight: 16, reason: 'late_zone' };
+    if (itemCount >= 4) return { visit: true, weight: 14, reason: 'rich_inventory' };
+    // Check if player already holds a Build Plan item (great early duplication target!)
+    const heldKeys = new Set();
+    try {
+      if (items && typeof items.forEach === 'function') {
+        items.forEach((v, k) => { if (v > 0) heldKeys.add(String(k || '').toLowerCase().replace(/[^a-z0-9]/g, '')); });
+      } else if (items && typeof items === 'object') {
+        for (const [k, v] of Object.entries(items)) { if (v > 0) heldKeys.add(String(k || '').toLowerCase().replace(/[^a-z0-9]/g, '')); }
+      }
+    } catch {}
+    const planItems = new Set([
+      ...(run?.planSnap?.items || []).map((x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '')),
+      ...(cfg.usePlan && state.activeBuildItemNames ? [...state.activeBuildItemNames] : []),
+    ].filter((k) => k.length >= 3));
+    for (const hk of heldKeys) {
+      if (planItems.has(hk) || [...planItems].some((pk) => pk.length >= 4 && (hk.includes(pk) || pk.includes(hk)))) {
+        return { visit: true, weight: 14, reason: 'plan_item_held' };
+      }
+    }
+    // If all free Great Balls and Meowth Shop on this map are already looted, visit Ditto now
+    const iaD = run?.interactables?.list || [];
+    const hasFreeOrShop = iaD.some((o) => o && !o.used && !state.visited.get(o) && (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift) || (o.kind === 'meowth' && cfg.goalMode !== 'gold')));
+    if (!hasFreeOrShop) return { visit: true, weight: 14, reason: 'loot_exhausted' };
+    return { visit: false, weight: 0, reason: 'holding_for_better_item' };
+  }
+  state.shouldVisitDitto = shouldVisitDitto;
+
   function objectWeight(run, o) {                // Weight for map interactables (0 = ignore)
     if (!o || (o.used && o.kind !== 'portal')) return 0;      // Skip already-used objects (except portals)
     const seen = state.visited.get(o);                        // Cooldown for interacted objects: NPCs once per stage; Bill dynamic retry cd; portals 1.5s (0.5s when escaping); others 4s
@@ -336,7 +375,10 @@
         return cfg.bossAt3 && !run.bossSpawned && bossTime(run) ? 9 : 0;
       case 'portal':                                                            // Portal: always top priority once open (ignored while camping until HP <= portalLeaveHp%)
         return cfg.portal && (!cfg.stayAtPortal || state.portalEscape) ? ((run.stageTime || 0) >= 565 ? 50 : 28) : 0;
-      case 'ditto': return cfg.useNpc && run.player.items?.size ? 14 : 0;       // Ditto: duplicate an item (only if holding items)
+      case 'ditto': {                                                           // Ditto: smart hold until strong/planned item, >=4 items, or pre-exit
+        const dc = shouldVisitDitto(run);
+        return dc.visit ? dc.weight : 0;
+      }
       case 'meowth': {                                                          // Meowth shop: skip when broke (<30g) or under Gold Floor; boosted when Build Plan needs items!
         if (!cfg.useNpc || cfg.goalMode === 'gold') return 0;
         if (gold < Math.max(30, goldFloor + 30)) return 0;
@@ -1018,7 +1060,12 @@
               if (d < md) { md = d; secPick = { x: o.x, z: o.z, label: 'Pre-exit Magnemite' }; }
             }
           }
-          // 2) Nearby Free Poké Ball (within 32m; game prompts if unopened nearby)
+          // 2) Pre-Exit Ditto Sweep (if Ditto was held during the zone and is within 60m with items to copy!)
+          if (!secPick && cfg.useNpc && cfg.dittoMode !== 'skip' && (run.stageTime || 0) < 568 && (cfg.startMaxRevive || (run.player?.items?.size || 0) > 0)) {
+            const dObj = (ia?.list || []).find((o) => o.kind === 'ditto' && !o.used && !state.visited.get(o) && Math.hypot(o.x - p.x, o.z - p.z) < 60);
+            if (dObj) secPick = { x: dObj.x, z: dObj.z, label: 'Pre-exit Ditto' };
+          }
+          // 3) Nearby Free Poké Ball (within 32m; game prompts if unopened nearby)
           if (!secPick && (run.stageTime || 0) < 568) {
             const free = (ia?.list || []).filter((o) => !o.used && (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) && Math.hypot(o.x - p.x, o.z - p.z) < 32)
               .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
