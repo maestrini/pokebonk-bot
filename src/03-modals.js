@@ -237,6 +237,26 @@
   }
   const pickBest = (arr, f) => { let b = 0, bs = -Infinity; arr.forEach((x, i) => { const s = f(x, i); if (s > bs) { bs = s; b = i; } }); return b; };
 
+  // Confirm the follow-up Overtime prompt opened by the Sanctuary choice.
+  // The prompt is keyboard-driven (Enter), so clicking the first card alone
+  // leaves the run waiting even though Overtime was selected correctly.
+  function confirmOvertimeWithEnter() {
+    try {
+      const target = document.getElementById('game') || document.querySelector('canvas') || window;
+      const make = (type) => {
+        const ev = new KeyboardEvent(type, { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true, composed: true });
+        try {
+          Object.defineProperty(ev, 'keyCode', { get: () => 13 });
+          Object.defineProperty(ev, 'which', { get: () => 13 });
+        } catch {}
+        return ev;
+      };
+      target.dispatchEvent(make('keydown'));
+      setTimeout(() => { try { target.dispatchEvent(make('keyup')); } catch {} }, 80);
+      log('Overtime: confirmed follow-up prompt with Enter');
+    } catch {}
+  }
+
   // ---- Build Plan: moves / vitamins / items / fusion ingredients in the user's Build Plan get configurable rarity-gap boost ----
   // Convert cfg.planWeight ('0'|'1'|'2'|'3'|'always', default '1') into a bonus scaled to a given 1-tier rarity step.
   //   '0' = tie-breaker only (+0.35*step), '1' = bridges 1 rarity tier (+1.35*step, loses to 2+ tiers higher), ..., 'always' = alwaysVal.
@@ -571,6 +591,21 @@
       if (swaps.length) {
         let worst = swaps[0], wt = rlTier(worst);
         for (let i = 1; i < swaps.length; i++) { const tt = rlTier(swaps[i]); if (tt < wt) { worst = swaps[i]; wt = tt; } }
+        // "Take none": when the best replacement candidate is not strictly worse than the incoming relic, swapping would be a downgrade -> keep what we have
+        if (cfg.relicTakeNone !== false) {
+          let newTier = (state.relicNewTier != null && now - (state.relicNewAt || 0) < 20000) ? state.relicNewTier : null;
+          if (newTier === null) { const incoming = [...rlWrap.querySelectorAll('.rl-card:not(.rl-swap)')]; if (incoming.length) newTier = Math.max(...incoming.map(rlTier)); }
+          if (newTier !== null && wt >= newTier) {
+            const noneBtn = [...rlWrap.querySelectorAll('button')].find((b) => !b.disabled && !b.classList.contains('rl-card') && /take\s*none|none|ninguno|skip|keep|不拿|不要|无/i.test((b.textContent || '').trim()));
+            if (noneBtn) {
+              state.relicActAt = now;
+              state.notifyDecision?.({ cat: 'Relic', title: 'Take none', sub: 'Replacement would be a downgrade', el: rlWrap, fallback: '🚫', accent: '#8b949e' });
+              noneBtn.click();
+              log(`Rift relic: Take none (lowest owned r${/\br([0-4])\b/.exec(worst.className || '')?.[1] ?? '?'} is not worse than the new relic)`);
+              return;
+            }
+          }
+        }
         state.relicActAt = now;
         const wRaw = /\br([0-4])\b/.exec(worst.className || '')?.[1] ?? '?';
         const wNm = (worst.querySelector('.rl-name, h3, .name')?.textContent || (worst.textContent || '').trim().split(/\n/)[0] || 'Relic').trim().slice(0, 34);
@@ -584,6 +619,7 @@
         let best = rcards[0], bt = rlTier(best);
         for (let i = 1; i < rcards.length; i++) { const tt = rlTier(rcards[i]); if (tt > bt) { best = rcards[i]; bt = tt; } }
         state.relicActAt = now;
+        state.relicNewTier = bt; state.relicNewAt = now;
         const bRaw = /\br([0-4])\b/.exec(best.className || '')?.[1] ?? '?';
         const rNm = (best.querySelector('.rl-name, h3, .name')?.textContent || (best.textContent || '').trim().split(/\n/)[0] || 'Relic').trim().slice(0, 34);
         state.notifyDecision?.({ cat: 'Relic', title: rNm, sub: rlIsPlan(best) ? `Build Plan · r${bRaw}` : `Highest rarity (r${bRaw})`, el: best, fallback: '💎', accent: '#bc8cff' });
@@ -1129,7 +1165,7 @@
       }
 
       // ---- Overtime Tier Selection (user-configurable cfg.overtimeTierMode: soft | hard) ----
-      const inOtNow = !!(run && (run.overtime || run.inOvertime || run.sanctuaryOvertime || (typeof run.overtimeTime === 'number' && run.overtimeTime > 0) || state.overtimeStarted));
+      const inOtNow = !!(run && isInOvertime(run));
       const cardsTxtAll = cards.map((c) => c.textContent || '').join(' ');
       const isOvertimeTier = !isSanctuaryChoice && !isDitto && !isFossil && !isDojoLike && !isReplaceAlly && cards.length >= 2 && (
         (/overtime|prórroga|prorroga|加时|escalation|intensity|tier\s*select|next\s*tier/i.test(headText) && !hasLeaveOpt) ||
@@ -1308,6 +1344,7 @@
           state.clearedAt = 0;
         }
         card.click();
+        if (sanctStartsOvertime) setTimeout(confirmOvertimeWithEnter, 350);
         log(isSanctuaryChoice ? `Sanctuary: picked card #${sanctPick + 1} (${sanctPickLabel})` : `Modal: picked ${nm || 'best option'}`);
       }
       return;

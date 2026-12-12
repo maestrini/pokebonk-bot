@@ -307,6 +307,7 @@
             <option value="fullSlots">Slots full + pair ready</option><option value="anyReady">Any Lv 8 pair ready</option></select></label>
           ${swRow('allowMissingNoSoftlock', 'Allow MissingNo. fusion if softlocked')}
           ${swRow('rifts', 'Rift automation (open &amp; enter)')}
+          ${swRow('relicTakeNone', 'Rift relic: "Take none" instead of a downgrade')}
           ${swRow('saveIncense3', 'Save 3 incense for Fused Rifts')}
           <label class="row">Rift affix <select id="pb-raffix">
             <option value="smart">Goal &amp; Safe</option><option value="stars">Highest Stars</option>
@@ -327,8 +328,11 @@
           ${swRow('campCollectDrops', 'Collect boss drops before portal camp')}
           ${swRow('campNoDmgExpand', 'Expand camp leash while taking no damage')}
           <label class="row">Portal camp max leash (m) <input type="number" id="pb-pleash" min="0" max="60" title="Max distance from portal for 2nd goals while camping (0 = strict; scales up while taking no damage if Expand camp leash is ON)"></label>
-          ${swRow('sanctuaryStrictCamp', 'Sanctuary: ignore camp leash (stay at portal)')}
+          ${swRow('sanctuaryStrictCamp', 'Sanctuary: ignore camp leash (stay at portal, no circle)')}
           ${swRow('sanctuaryCampCircle', 'Sanctuary: portal camp run in circle')}
+          ${swRow('portalCampCircle', 'Portal camp: run in circle (any map)')}
+          ${swRow('campUltSpam', 'Portal camp: spam Ult (hold R)')}
+          ${swRow('campMegaSpam', 'Portal camp: spam Mega (hold F)')}
           ${swRow('enterOvertime', 'Enter Overtime after Sanctuary')}
           <label class="row">Overtime tiers <select id="pb-ottier" title="Which Overtime tier/escalation card to pick first">
             <option value="soft">Soft first (safest)</option>
@@ -627,6 +631,44 @@
     }
     state.extractGameIcon = extractGameIcon;
 
+    // Rarity tier of a game card/element (0 Common · 1 Uncommon · 2 Rare · 3 Epic · 4 Legendary · 5 Mythic) or -1 if unknown.
+    // Reads the game's own markers: class "rN" (relics/minis), CSS var "--rc: var(--rN)", or the rarity label text in ".top .rar".
+    function rarityOfEl(el) {
+      if (!el) return -1;
+      try {
+        let m = /\br([0-5])\b/.exec(String(el.className || ''));
+        if (m) return +m[1];
+        m = /--r([0-5])\b/.exec(el.style?.getPropertyValue?.('--rc') || '');
+        if (m) return +m[1];
+        const inner = el.querySelector?.('.rl-card, .card[class*=" r"], [class~="r0"], [class~="r1"], [class~="r2"], [class~="r3"], [class~="r4"], [class~="r5"]');
+        if (inner && inner !== el) { const mi = /\br([0-5])\b/.exec(String(inner.className || '')); if (mi) return +mi[1]; }
+        const t = (el.querySelector?.('.top .rar')?.textContent || '').toLowerCase();
+        if (t) {
+          if (/mythic|mítico|神话|神話/.test(t)) return 5;
+          if (/legendary|legendario|传说|備說|傳說/.test(t)) return 4;
+          if (/epic|épico|史诗|史詩/.test(t)) return 3;
+          if (/uncommon|poco común|少见|少見|非凡/.test(t)) return 1;
+          if (/rare|raro|稀有/.test(t)) return 2;
+          if (/common|común|普通/.test(t)) return 0;
+        }
+      } catch {}
+      return -1;
+    }
+    // Real rarity color: prefer the game's own CSS variable --rN, fall back to a sane palette (Legendary = gold/orange, not purple/blue!)
+    const RARITY_FALLBACK = ['#9aa5b1', '#56d364', '#4ea1ff', '#bc8cff', '#ffb020', '#ff5c8a'];
+    function rarityColor(n) {
+      if (!(n >= 0)) return '';
+      try {
+        if (typeof getComputedStyle === 'function' && document.documentElement) {
+          const v = String(getComputedStyle(document.documentElement).getPropertyValue(`--r${n}`) || '').trim();
+          if (v && /^(#|rgb|hsl)/i.test(v)) return v;
+        }
+      } catch {}
+      return RARITY_FALLBACK[Math.min(5, n)] || '';
+    }
+    state.rarityOfEl = rarityOfEl;
+    state.rarityColor = rarityColor;
+
     let notifStyle = document.getElementById('pb-notifs-style');
     if (!notifStyle) {
       notifStyle = document.createElement('style');
@@ -649,6 +691,8 @@
           animation:pbnIn .18s ease-out}
         #pb-notifs[data-stack="right"] .pbn-item,#pb-notifs[data-stack="left"] .pbn-item{width:210px}
         #pb-notifs .pbn-item.out{opacity:0;transform:scale(.95);transition:opacity .2s ease,transform .2s ease}
+        #pb-notifs .pbn-item[data-rarity="4"]{box-shadow:0 0 10px rgba(255,176,32,.38)}
+        #pb-notifs .pbn-item[data-rarity="5"]{box-shadow:0 0 10px rgba(255,92,138,.4)}
         #pb-notifs .pbn-ico{width:30px;height:30px;flex:0 0 30px;border-radius:7px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.1);
           display:flex;align-items:center;justify-content:center;font-size:16px;overflow:hidden}
         #pb-notifs .pbn-ico img{width:26px;height:26px;object-fit:contain;image-rendering:pixelated;display:block}
@@ -770,10 +814,14 @@
       const durSec = Math.max(1, Math.min(20, +cfg.notifDuration || 4));
       const accent = opts.accent || '#5aa9ff';
       const fb = opts.fallback || '✨';
+      // Rarity-aware accent: legendary/epic/etc. cards show the game's real rarity color instead of the category color
+      const rarTier = Number.isInteger(opts.rarity) ? opts.rarity : rarityOfEl(opts.el);
+      const rarCol = rarTier >= 0 ? rarityColor(rarTier) : '';
 
       const card = document.createElement('div');
       card.className = 'pbn-item';
-      card.style.borderLeftColor = accent;
+      if (rarTier >= 0) card.dataset.rarity = String(rarTier);
+      card.style.borderLeftColor = rarCol || accent;
       const icoHtml = iconSrc
         ? `<img src="${escN(iconSrc)}" alt="">`
         : `<span>${escN(fb)}</span>`;
@@ -783,7 +831,7 @@
           `<div class="pbn-top"><span class="pbn-cat">${escN(cat)}</span><span class="pbn-ttl">${escN(title)}</span></div>` +
           (sub ? `<div class="pbn-sub">${escN(sub)}</div>` : '') +
         `</div>` +
-        `<div class="pbn-bar"><i style="background:${escN(accent)};animation-duration:${durSec}s"></i></div>`;
+        `<div class="pbn-bar"><i style="background:${escN(rarCol || accent)};animation-duration:${durSec}s"></i></div>`;
 
       const entry = { el: card, cat, title, sub, icon: iconSrc, removed: false, timer: 0 };
       card.addEventListener('click', () => { if (!notifDragged) dismissNotif(entry); });

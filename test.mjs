@@ -1718,4 +1718,165 @@ test('Dojo simply presses the primary Select (E) button on the pre-picked challe
   bot.stop();
 });
 
+test('Portal camp: Sanctuary boss loot -> Overtime -> camp, circle on any map, Ult/Mega camp spam, no runtime errors', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  const reset = () => { input.stickX = 0; input.stickY = 0; input.pressed.clear(); };
+  const noErr = (why) => assert.equal(bot.state.lastError, undefined, `no runtime error (${why}): ${bot.state.lastError}`);
+  bot.cfg.portal = true; bot.cfg.stayAtPortal = true; bot.cfg.enterOvertime = true; bot.cfg.portalLeaveHp = 40;
+  bot.cfg.campCollectDrops = true; bot.cfg.campNoDmgExpand = false; bot.cfg.portalCampLeash = 15;
+  const baseRun = (over = {}) => ({
+    state: 'play', stage: 4, sanctuary: true, stageCleared: true, stageTime: 120, time: 1600, gold: 500,
+    terrain: { walkLim: 90 },
+    player: { pos: { x: 18, z: 0 }, hp: 100, maxHp: 100, level: 55, grounded: true, species: 'Charmander', moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: { list: [{ kind: 'portal', x: 20, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+    ...over,
+  });
+
+  // 1) Sanctuary boss just died: collect boss loot FIRST (even though Overtime is not started yet), then walk into the portal
+  const run = baseRun();
+  reset(); bot.frame(run, input);                                  // new-run reset frame
+  bot.state.bossDeathPos = { x: 5, z: 0, stage: 4 };
+  bot.state.campDropsDoneStage = -1;
+  bot.state.clearedAt = win.performance.now();
+  run.pickups = { n: 1, alive: [1], kind: [6], x: [6], z: [0] };    // Rare Candy near the boss death spot
+  reset(); bot.frame(run, input);
+  assert.equal(bot.state.portalCamp, false, 'must not camp before Overtime');
+  assert.equal(bot.state.subTarget, 'candy', 'boss loot must be collected before entering the Sanctuary portal');
+  noErr('boss loot sweep');
+
+  // 1b) loot gone but just spawned-in window -> wait briefly instead of skipping the loot
+  run.pickups = { n: 0, alive: [], kind: [], x: [], z: [] };
+  bot.state.campDropsDoneStage = -1;
+  bot.state.clearedAt = win.performance.now();
+  reset(); bot.frame(run, input);
+  assert.equal(bot.state.target, 'Waiting for boss drops', 'should wait a moment for late-spawning boss loot');
+  bot.state.clearedAt = win.performance.now() - 6000;
+  reset(); bot.frame(run, input);
+  assert.equal(bot.state.target, 'portal', 'after the loot window the bot must walk into the portal to start Overtime');
+  assert.equal(bot.state.portalCamp, false);
+
+  // 1c) an inert overtime config object must NOT count as "already in Overtime"
+  run.overtime = {};
+  reset(); bot.frame(run, input);
+  assert.equal(bot.state.target, 'portal', 'run.overtime = {} must still enter the portal to start Overtime');
+  assert.equal(bot.state.portalCamp, false);
+  run.overtime = { active: true };
+  reset(); bot.frame(run, input);
+  assert.equal(bot.state.portalCamp, true, 'active Overtime -> Portal Camp');
+  noErr('overtime start');
+
+  // 2) Portal camp circle works on ANY map and is bound to the leash
+  const run2 = baseRun({ stage: 1, sanctuary: false, stageTime: 300, player: { pos: { x: 5, z: 0 }, hp: 100, maxHp: 100, level: 30, grounded: true, species: 'Charmander', moves: [] } });
+  bot.cfg.portalCampCircle = false;
+  reset(); bot.frame(run2, input);
+  assert.equal(bot.state.target, 'Portal Camp (returning)', 'without circle: far from portal -> return');
+  bot.cfg.portalCampCircle = true;
+  reset(); bot.frame(run2, input);
+  assert.match(bot.state.target, /^Portal Camp \(circle 15m\)/, 'portalCampCircle must circle at the leash radius on any map');
+  bot.cfg.sanctuaryStrictCamp = true;                               // strict only applies in the Sanctuary
+  reset(); bot.frame(run2, input);
+  assert.match(bot.state.target, /^Portal Camp \(circle/, 'strict Sanctuary camp does not affect normal maps');
+  bot.cfg.sanctuaryStrictCamp = false;
+  noErr('camp circle');
+
+  // 3) Ult / Mega camp spam (hold R / F) while camping with enemies nearby
+  let ultFired = 0, formFired = 0;
+  run2.player.pos = { x: 19, z: 0 };
+  run2.enemies = { n: 1, alive: [1], x: [19], z: [18], radius: [0.5], flags: [0], dying: [0], charm: [0] };
+  run2.ult = { ready: true, active: 0, fire() { ultFired++; } };      // fire() does not consume -> bot must fall back to a real key press & hold R
+  run2.forms = { ready: true, charges: 1, fire() { formFired++; } };
+  bot.cfg.autoUlt = true; bot.cfg.autoForm = true; bot.cfg.formMode = 'boss'; bot.cfg.ultMin = 12; bot.cfg.ultDive = false;
+  bot.cfg.campUltSpam = false; bot.cfg.campMegaSpam = false;
+  bot.state.lastUlt = 0; bot.state.lastForm = 0;
+  reset(); bot.frame(run2, input);
+  assert.equal(ultFired, 0, 'without the toggle, a lone enemy must not trigger Ult at the camp');
+  assert.equal(formFired, 0, 'without the toggle, Mega must not fire (formMode = boss)');
+  bot.cfg.campUltSpam = true; bot.cfg.campMegaSpam = true;
+  bot.state.lastUlt = 0; bot.state.lastForm = 0;
+  reset(); bot.frame(run2, input);
+  assert.ok(bot.state.portalCamp, 'camping');
+  assert.equal(ultFired, 1, 'camp Ult spam must fire immediately when ready');
+  assert.equal(formFired, 1, 'camp Mega spam must fire immediately when ready');
+  assert.ok(input.keys.has('KeyR') && input.keys.has('KeyF'), 'R and F must be held while ready');
+  run2.ult.ready = false; run2.forms.ready = false;
+  reset(); bot.frame(run2, input);
+  assert.ok(!input.keys.has('KeyR') && !input.keys.has('KeyF'), 'held keys are released once Ult / Mega are no longer ready');
+  noErr('ult/mega spam');
+  bot.stop();
+});
+
+test('Rift relic swap presses "Take none" when replacing would be a downgrade', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const clicks = [];
+  const mkCard = (cls, name) => ({
+    className: cls, textContent: name, disabled: false, style: {},
+    classList: { contains: (c) => cls.split(' ').includes(c) },
+    querySelector: () => null,
+    click() { clicks.push(name); },
+  });
+  const offer = mkCard('rl-card r2', 'Rare Offer');
+  let ownedSwap = mkCard('rl-card rl-swap r3', 'Epic Owned');
+  const noneBtn = { textContent: 'Take none', disabled: false, classList: { contains: () => false }, click() { clicks.push('Take none'); } };
+  let phase = 'pick';
+  const wrap = {
+    offsetParent: {},
+    querySelector: () => null,
+    querySelectorAll: (sel) => {
+      if (sel === '.rl-card.rl-swap') return phase === 'swap' ? [ownedSwap] : [];
+      if (/rl-cards/.test(sel)) return phase === 'pick' ? [offer] : [];
+      if (sel === 'button') return [noneBtn];
+      return [];
+    },
+  };
+  win.document.querySelector = (sel) => (sel === '.rl-wrap' ? wrap : null);
+  const run = { state: 'play', stage: 1, stageTime: 100, player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 10, species: 'Charmander', moves: [] } };
+  bot.state.handleModal(run, 1000);
+  bot.state.handleModal(run, 2000);
+  assert.deepEqual(clicks, ['Rare Offer'], 'picks the offered relic first');
+  phase = 'swap';
+  bot.state.handleModal(run, 3000);
+  assert.deepEqual(clicks, ['Rare Offer', 'Take none'], 'every owned relic is better than the new one -> Take none');
+
+  // Swapping a worse owned relic is still a real upgrade -> replace it
+  clicks.length = 0; phase = 'pick';
+  bot.state.handleModal(run, 5000);
+  assert.deepEqual(clicks, ['Rare Offer']);
+  ownedSwap = mkCard('rl-card rl-swap r0', 'Common Owned'); phase = 'swap';
+  bot.state.handleModal(run, 6000);
+  assert.deepEqual(clicks, ['Rare Offer', 'Common Owned'], 'replacing a lower tier relic must still happen');
+
+  // Setting OFF -> old behavior (always replace the lowest)
+  clicks.length = 0; phase = 'pick'; bot.cfg.relicTakeNone = false;
+  bot.state.handleModal(run, 8000);
+  ownedSwap = mkCard('rl-card rl-swap r3', 'Epic Owned'); phase = 'swap';
+  bot.state.handleModal(run, 9000);
+  assert.deepEqual(clicks, ['Rare Offer', 'Epic Owned'], 'with relicTakeNone OFF the lowest relic is replaced');
+  bot.stop();
+});
+
+test('Notifications use the real rarity color (Legendary = gold, not the category color)', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const mk = (cls) => ({ className: cls, querySelectorAll: () => [], querySelector: () => null, style: {} });
+  const leg = bot.state.notifyDecision({ force: true, cat: 'Relic', title: 'Golden Idol', el: mk('rl-card r4'), accent: '#bc8cff' });
+  assert.equal(leg.el.dataset.rarity, '4');
+  assert.equal(leg.el.style.borderLeftColor, '#ffb020', 'legendary notification must use the legendary rarity color');
+  const rare = bot.state.notifyDecision({ force: true, cat: 'Level-Up', title: 'Fire Blast', el: mk('card r2'), accent: '#52e074' });
+  assert.equal(rare.el.style.borderLeftColor, '#4ea1ff', 'rare notification must use the rare rarity color');
+  const plain = bot.state.notifyDecision({ force: true, cat: 'Shop', title: 'Loaded Dice', el: mk('card'), accent: '#ffd23f' });
+  assert.equal(plain.el.style.borderLeftColor, '#ffd23f', 'no rarity detected -> keep the category accent');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

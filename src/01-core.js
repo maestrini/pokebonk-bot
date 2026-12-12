@@ -106,6 +106,10 @@
     portalCampLeash: 11,  // Max distance (m) from portal for secondary goals while Portal Camping (0 = strict hug, 0..60)
     sanctuaryStrictCamp: false, // In Sanctuary, ignore portalCampLeash / expansion and stay strictly at normal portal camping
     sanctuaryCampCircle: false, // In Sanctuary Portal Camp, run in a smooth continuous circle around the portal to kite Overtime swarms
+    portalCampCircle: false, // Portal Camp on ANY map: run in a smooth circle around the portal (radius follows the no-damage leash expansion)
+    relicTakeNone: true,  // Rift relic swap: press "Take none" instead of replacing an owned relic when the swap would be a downgrade
+    campUltSpam: false,   // While Portal Camping with enemies within 30m: fire Ult (R) the moment it is ready and keep R held
+    campMegaSpam: false,  // While Portal Camping with enemies within 30m: fire Mega / Max Form (F) the moment it is ready and keep F held
     enterOvertime: false, // Enter Overtime after Sanctuary boss instead of leaving/ending the run
     overtimeTierMode: 'soft', // Overtime tier selection order: soft (softest first) | hard (hardest first)
     overtimeMaxMin: 0,    // Auto-exit Overtime via Sanctuary portal after N minutes (0 = stay until low HP)

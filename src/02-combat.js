@@ -20,7 +20,11 @@
   const isEndless = (run) => !!(run.endless && (typeof run.endless !== 'object' || run.endless.run)) && !(run.relay && run.relay.active);
   const isFinal = (run) => !isEndless(run) && !run.tower && !run.expedition && (run.sanctuary || run.stage >= 4 || (run.stage >= 3 && !run.biome?.sanctuary));
   const isSanctuary = (run) => !!(run && !run.tower && !run.expedition && (run.sanctuary || (run.stage >= 4 && !isEndless(run))));
-  const isInOvertime = (run) => !!(run && (run.overtime || run.inOvertime || run.sanctuaryOvertime || (typeof run.overtimeTime === 'number' && run.overtimeTime > 0) || state.overtimeStarted));
+  // Strict Overtime detection: a bare/inert config object (e.g. run.overtime = {}) must NOT count as "already in Overtime",
+  // otherwise the bot would skip entering Overtime in the Sanctuary and go straight to Portal Camp.
+  const otFlag = (v) => v === true || (typeof v === 'number' && v > 0)
+    || (!!v && typeof v === 'object' && !!(v.active || v.on || v.started || v.running || v.inOvertime || v.time > 0 || v.elapsed > 0 || v.t > 0));
+  const isInOvertime = (run) => !!(run && (state.overtimeStarted || otFlag(run.overtime) || otFlag(run.inOvertime) || otFlag(run.sanctuaryOvertime) || (typeof run.overtimeTime === 'number' && run.overtimeTime > 0)));
   const needStartOvertime = (run) => !!(cfg.enterOvertime && isSanctuary(run) && !isInOvertime(run)); // Must enter Sanctuary portal first to start Overtime before Portal Camping
   const bossStartSec = () => { const m = Number.isFinite(+cfg.bossAtMin) ? +cfg.bossAtMin : 4; return m >= 10 ? 0 : Math.max(0, 600 - m * 60); };
   const bossTime = (run) => !isEndless(run) && !run.tower && !run.expedition && ((run.stageTime || 0) >= bossStartSec() || isFinal(run)); // Configurable boss summon timing; final stage summons immediately.
@@ -1107,37 +1111,49 @@
       const pdPortal = Math.hypot(portalObj.x - p.x, portalObj.z - p.z);
       const hpPctNow = hp * 100;
       const leaveHp = cfg.portalLeaveHp || 35;
+      // Boss Drop Sweep (used before Portal Camp AND before entering the Sanctuary portal to start Overtime):
+      // collect boss drops & chests around the boss death spot first. Waits a moment after the boss dies so late-spawning loot isn't missed.
+      // Returns a forced hop while there is loot left, or null once finished / unavailable (never blocks forever).
+      const dropCenter = (state.bossDeathPos && state.bossDeathPos.stage === run.stage) ? state.bossDeathPos : null;
+      const bossDropStep = () => {
+        if (cfg.campCollectDrops === false || state.campDropsDoneStage === run.stage) return null;
+        const timeOk = isSanctuary(run) || (run.stageTime || 0) < 582;
+        if (sinceClear >= (dropCenter ? 24000 : 14000) || hpPctNow <= leaveHp + 10 || !timeOk) { state.campDropsDoneStage = run.stage; return null; }
+        const cxD = dropCenter ? dropCenter.x : p.x;
+        const czD = dropCenter ? dropCenter.z : p.z;
+        const dropPick = findSecondaryTarget({
+          mode: 'camp',
+          anchorX: cxD, anchorZ: czD,
+          maxAnchorDist: dropCenter ? 22 : 12,
+          maxDist: dropCenter ? 28 : 12.5,
+          maxCrowd: hurt ? 1 : 3,
+          highValueOnly: false,
+          ignoreToggle: true,
+        });
+        if (dropPick) {
+          return { x: dropPick.x, z: dropPick.z, label: 'portal', subLabel: `Boss drop: ${cn(dropPick.label)}`, subRaw: { x: dropPick.x, z: dropPick.z }, isSecondary: true, isPortalPrimary: true, sweep: true };
+        }
+        if (dropCenter && sinceClear < 3000) {
+          return { x: p.x, z: p.z, label: 'Waiting for boss drops', stay: true, isPortalPrimary: true, sweep: true };
+        }
+        state.campDropsDoneStage = run.stage;
+        return null;
+      };
       if (cfg.stayAtPortal && !state.portalEscape && !needStartOvertime(run)) {
         // Stay at Portal: once HP gets within +20% of leave threshold, or late zone (>=540s), or in Overtime, or no remaining map work -> anchor tightly at Portal as Goal #1
         const urgentCampNow = hpPctNow <= leaveHp + 20 || (run.stageTime || 0) >= 540 || isInOvertime(run);
         const hasOtherWork = !urgentCampNow && (wantExploreMap || wantExploreForBill || !!billObj || (fp.fuseActive && fp.canFuseNow && fp.billCooling && (run.stageTime || 0) < 575)
           || ((run.stageTime || 0) < 540 && (ia?.list || []).some((o) => o.kind !== 'portal' && objectWeight(run, o) > 0)));
         if (!hasOtherWork) {
-          // Optional pre-camp Boss Drop Sweep: collect nearby boss drops & chests around boss death spot before locking into Portal Camp!
-          const dropCenter = (state.bossDeathPos && state.bossDeathPos.stage === run.stage) ? state.bossDeathPos : null;
-          if (!state.portalCamp && cfg.campCollectDrops !== false && state.campDropsDoneStage !== run.stage
-              && sinceClear < 14000 && hpPctNow > leaveHp + 10 && (run.stageTime || 0) < 582) {
-            const cxD = dropCenter ? dropCenter.x : p.x;
-            const czD = dropCenter ? dropCenter.z : p.z;
-            const maxRadD = dropCenter ? 22 : 12;
-            const dropPick = findSecondaryTarget({
-              mode: 'camp',
-              anchorX: cxD, anchorZ: czD,
-              maxAnchorDist: maxRadD,
-              maxDist: dropCenter ? 28 : 12.5,
-              maxCrowd: hurt ? 1 : 3,
-              highValueOnly: false,
-              ignoreToggle: true,
-            });
-            if (dropPick) {
-              forced = { x: dropPick.x, z: dropPick.z, label: 'portal', subLabel: `Boss drop: ${cn(dropPick.label)}`, subRaw: { x: dropPick.x, z: dropPick.z }, isSecondary: true, isPortalPrimary: true };
-            } else {
-              state.campDropsDoneStage = run.stage;
-            }
-          }
+          // Optional pre-camp Boss Drop Sweep (also used before starting Sanctuary Overtime): collect boss drops before locking into Portal Camp!
+          if (!state.portalCamp) { const sweepC = bossDropStep(); if (sweepC) forced = sweepC; }
           if (!forced) {
             state.campDropsDoneStage = run.stage;
-            if (!state.portalCamp) { state.portalCamp = true; log(`Camping at portal (leave <= ${leaveHp}% HP)`); }
+            if (!state.portalCamp) {
+              state.portalCamp = true;
+              log(`Camping at portal (leave <= ${leaveHp}% HP)${isInOvertime(run) ? ' · Overtime' : ''}`);
+              if (isSanctuary(run) && !isInOvertime(run) && !cfg.enterOvertime) log('Sanctuary: Overtime not started because "Enter Overtime after Sanctuary" is OFF');
+            }
             // Softened secondary goal while Portal Camping: uses cfg.portalCampLeash as max distance (0..60m, 0 = strict).
             // When cfg.campNoDmgExpand is ON, starts tight (<=5m) and ramps up to portalCampLeash over 25s of taking no damage, snapping back on any hit!
             const sanctStrict = !!(cfg.sanctuaryStrictCamp && isSanctuary(run));
@@ -1151,15 +1167,16 @@
               : maxLeash;
             state.campEffLeash = campLeash;
             const campSec = (campLeash > 0 && hpPctNow > leaveHp + 15 && pdPortal <= Math.max(campLeash, 4) && danger < 2.0)
-              ? findSecondaryTarget({ mode: 'camp', anchorX: portalObj.x, anchorZ: portalObj.z, maxAnchorDist: campLeash, maxDist: campLeash + 1.5, maxCrowd: hurt ? 0 : 1, highValueOnly: campLeash <= 11 })
+              ? findSecondaryTarget({ mode: 'camp', anchorX: portalObj.x, anchorZ: portalObj.z, maxAnchorDist: campLeash, maxDist: Math.min(70, campLeash + pdPortal + 1.5), maxCrowd: hurt ? 0 : 1, highValueOnly: campLeash <= 11 })
               : null;
             if (campSec) {
               // Soft tether only near outer leash edge so pickups up to campLeash are cleanly reachable
               const tx = pdPortal > Math.max(5, campLeash * 0.88) ? (campSec.x * 0.72 + portalObj.x * 0.28) : campSec.x;
               const tz = pdPortal > Math.max(5, campLeash * 0.88) ? (campSec.z * 0.72 + portalObj.z * 0.28) : campSec.z;
               forced = { x: tx, z: tz, label: 'Portal Camp', subLabel: campSec.label, subRaw: { x: campSec.x, z: campSec.z }, isSecondary: true };
-            } else if (cfg.sanctuaryCampCircle && isSanctuary(run)) {
-              // Sanctuary circle radius scales identically with cfg.campNoDmgExpand (3m tight on hit -> up to portalCampLeash over 25s undamaged)
+            } else if (!sanctStrict && (cfg.portalCampCircle || (cfg.sanctuaryCampCircle && isSanctuary(run)))) {
+              // Circle (any map via portalCampCircle, or Sanctuary-only via sanctuaryCampCircle; Sanctuary strict camp always wins).
+              // Radius scales identically with cfg.campNoDmgExpand (3m tight on hit -> up to portalCampLeash over 25s undamaged)
               const circleMax = Math.max(3, Math.min(24, rawMaxLeash || 3));
               const circleBase = Math.min(circleMax, 3);
               const circleR = (cfg.campNoDmgExpand !== false && circleMax > circleBase)
@@ -1187,7 +1204,11 @@
         const safeTime = (run.stageTime || 0) < 572 && hpPctNow > Math.max(leaveHp + 5, 42);
         const delayForFuse = !!(fp.fuseActive && fp.canFuseNow && (billObj || wantExploreForBill || fp.billCooling) && hpPctNow > leaveHp && (run.stageTime || 0) < 582);
         const delayForExplore = !needStartOvertime(run) && !!(wantExploreMap && hpPctNow > Math.max(40, leaveHp) && (run.stageTime || 0) < 555);
-        if (!delayForFuse && !delayForExplore && safeTime) {
+        // Sanctuary: boss -> boss loot -> enter portal & pick Overtime -> only THEN Portal Camp
+        const sweepF = needStartOvertime(run) ? bossDropStep() : null;
+        if (sweepF) {
+          forced = sweepF;
+        } else if (!delayForFuse && !delayForExplore && safeTime) {
           // 1) Pre-Exit Magnet Sweep (only within 55m so we don't trek across the whole map away from portal)
           let secPick = null;
           if (cfg.smartMagnet) {
@@ -1658,6 +1679,8 @@
         }
       }
       if (state.holdSpace) { input.keys.delete('Space'); state.holdSpace = false; }   // Release Space held by bot on previous frame
+      if (state.holdUlt) { input.keys.delete('KeyR'); state.holdUlt = false; }       // Release Ult / Mega keys held by Portal Camp spam mode on previous frame
+      if (state.holdForm) { input.keys.delete('KeyF'); state.holdForm = false; }
       const [ok, why] = checkAllowed(run);       // Ranked mode check
       state.allowed = ok; state.reason = why; state.runAllowed = ok;
       if (!ok) return;                           // Not allowed -> do nothing this frame
@@ -1742,6 +1765,10 @@
       // --- Auto Ultimate (R): normal general usage outside Boss summon/fight; Boss Burst Alignment applies strictly from Boss summon plan until Boss death ---
       // In Sanctuary (Legendary fight & Overtime), treat the entire arena like a boss fight: spam Ult & Mega on cooldown whenever any enemy is within 26m!
       const inSanct = isSanctuary(run);
+      // Portal Camp spam mode: while camping with any enemy within 30m, fire Ult / Mega the moment they are ready and keep the key held
+      const campFoeNear = !!(state.portalCamp && Number.isFinite(info.nearD) && info.nearD < 30);
+      const ultSpamNow = !!(cfg.campUltSpam && campFoeNear);
+      const formSpamNow = !!(cfg.campMegaSpam && campFoeNear);
       const sanctHasFoe = !!(inSanct && (formBossAlive || info.near10 >= 1 || (info.nearD != null && info.nearD < 26)));
       const bossUltMaxD = inSanct
         ? Math.max(16, (info.bossKeep || 11) + 5)
@@ -1749,18 +1776,20 @@
       const bossInUltRange = formBossAlive && info.bossD != null && info.bossD <= bossUltMaxD;
       const generalUltTrig = info.near10 >= cfg.ultMin || info.bossNear || (hpR < 0.3 && info.near10 >= 5) ||
         (info.diving && info.near10 >= 5 && (info.diveD < 4 || now - state.diveSince > 3500));
-      const ultReadyTrig = sanctHasFoe
+      const ultReadyTrig = ultSpamNow ? true : sanctHasFoe
         ? true
         : formBossAlive
           ? (bossInUltRange || info.near10 >= cfg.ultMin || (hpR < 0.3 && info.near10 >= 5))
           : bossSummonPlanned
             ? (hpR < 0.35 && generalUltTrig)
             : generalUltTrig;
-      if (cfg.autoUlt && u && u.ready && u.active <= 0 && now - state.lastUlt > 1000 && ultReadyTrig) {
+      const ultIsReady = !!(u && u.ready && !(u.active > 0));
+      if (cfg.autoUlt && ultIsReady && now - state.lastUlt > ((ultSpamNow || sanctHasFoe) ? 300 : 1000) && ultReadyTrig) {
         state.lastUlt = now;
         let fired = false;
         if (typeof u.fire === 'function') { try { u.fire(); fired = true; } catch {} }
-        if (!fired) tapKey(input, 'r', 'KeyR', 82);
+        // Verify the direct call actually consumed the Ult; otherwise fall back to a real R key press
+        if (!fired || (u.ready && !(u.active > 0))) tapKey(input, 'r', 'KeyR', 82);
         log(`Cast Ultimate (${info.near10} nearby${formBossAlive ? `, boss ${Math.round(info.bossD || 0)}m` : inSanct ? ', sanctuary' : info.bossNear ? ', boss nearby' : ''})`);
         if (cfg.ultDive && info.diving && !info.bossNear && !formBossAlive) { // Only retreat after an actual Ult dive (never interrupt normal/Sanctuary camping!)
           const pp = run.player.pos, nb = info.diveFrom || [pp.x - (dir?.[0] || 0), pp.z - (dir?.[1] || 0)];
@@ -1768,6 +1797,8 @@
         }
         state.diveSince = 0;
       }
+      // Keep R held while spamming at the portal camp and the Ult is still ready (released again the moment it fires)
+      if (ultSpamNow && cfg.autoUlt && ultIsReady) { input.keys.add('KeyR'); state.holdUlt = true; }
 
       // --- Mega Evolution / Forma Máxima (F): transform based on cfg.formMode & cfg.megaMinStage (aligned with Boss burst; spams on cooldown in Sanctuary!) ---
       const fm = run.forms;
@@ -1780,7 +1811,7 @@
       const curBossStage = (run.sanctuary || isEndless(run)) ? 4 : (run.stage || 1);
       const megaBossStageOk = curBossStage >= megaMinStg;
       const holdFormForBoss = bossSummonPlanned && megaBossStageOk && hpR >= 0.45 && formMode !== 'always';
-      const formReason = sanctHasFoe ? (formBossAlive ? 'sanctuary boss' : 'sanctuary')
+      const formReason = formSpamNow ? 'camp spam' : sanctHasFoe ? (formBossAlive ? 'sanctuary boss' : 'sanctuary')
         : (formBossAlive && (megaBossStageOk || hpR < 0.35)) ? (megaBossStageOk ? 'boss fight' : 'boss low HP')
         : holdFormForBoss ? ''
         : formMode === 'always' && info.near10 >= 1 ? 'ready'
@@ -1788,13 +1819,16 @@
         : formMode === 'smart' && lateOrCamp ? (state.portalCamp ? 'portal camp' : 'late wave')
         : formMode === 'smart' && formEmergency ? (hpR < 0.45 ? 'low HP' : 'dense crowd')
         : '';
-      if (cfg.autoForm && fmReady && now - state.lastForm > 4000 && formReason) {
+      if (cfg.autoForm && fmReady && now - state.lastForm > ((formSpamNow || sanctHasFoe) ? 700 : 4000) && formReason) {
         state.lastForm = now;
         let transformed = false;
         if (typeof fm.fire === 'function') { try { fm.fire(); transformed = true; } catch {} }
-        if (!transformed) tapKey(input, 'f', 'KeyF', 70);
+        // Verify the direct call actually transformed; otherwise fall back to a real F key press
+        const stillReady = typeof fm.ready === 'boolean' ? fm.ready : (fm.charges > 0 && !fm.on && !fm.active && !fm.locked);
+        if (!transformed || stillReady) tapKey(input, 'f', 'KeyF', 70);
         log(`Mega / Max Form (${formReason}, charges: ${fm.charges ?? '?'})`);
       }
+      if (formSpamNow && cfg.autoForm && fmReady) { input.keys.add('KeyF'); state.holdForm = true; }
 
       // --- Catch Pokémon: throw ball when weakened Pokémon is within 9m ---
       // Uses live-detected throw method if available, falling back to async KeyE dispatch so obfuscation changes never break catching.
