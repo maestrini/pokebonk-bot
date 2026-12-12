@@ -238,23 +238,20 @@
   const pickBest = (arr, f) => { let b = 0, bs = -Infinity; arr.forEach((x, i) => { const s = f(x, i); if (s > bs) { bs = s; b = i; } }); return b; };
 
   // Confirm the follow-up Overtime prompt opened by the Sanctuary choice.
-  // The prompt is keyboard-driven (Enter), so clicking the first card alone
-  // leaves the run waiting even though Overtime was selected correctly.
-  function confirmOvertimeWithEnter() {
+  // The game exposes this as a visible "To Overtime!" button, not just a key prompt.
+  function confirmOvertimePrompt(tries = 20) {
     try {
-      const target = document.getElementById('game') || document.querySelector('canvas') || window;
-      const make = (type) => {
-        const ev = new KeyboardEvent(type, { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true, composed: true });
-        try {
-          Object.defineProperty(ev, 'keyCode', { get: () => 13 });
-          Object.defineProperty(ev, 'which', { get: () => 13 });
-        } catch {}
-        return ev;
-      };
-      target.dispatchEvent(make('keydown'));
-      setTimeout(() => { try { target.dispatchEvent(make('keyup')); } catch {} }, 80);
-      log('Overtime: confirmed follow-up prompt with Enter');
+      const btn = [...document.querySelectorAll('button, .btn')].find((b) => {
+        const txt = (b.textContent || '').replace(/\s+/g, ' ').trim();
+        return b.offsetParent !== null && !b.disabled && /^to\s+overtime!?$/i.test(txt);
+      });
+      if (btn) {
+        btn.click();
+        log('Overtime: clicked "To Overtime!" confirmation');
+        return;
+      }
     } catch {}
+    if (tries > 0) setTimeout(() => confirmOvertimePrompt(tries - 1), 100);
   }
 
   // ---- Build Plan: moves / vitamins / items / fusion ingredients in the user's Build Plan get configurable rarity-gap boost ----
@@ -1344,7 +1341,7 @@
           state.clearedAt = 0;
         }
         card.click();
-        if (sanctStartsOvertime) setTimeout(confirmOvertimeWithEnter, 350);
+        if (sanctStartsOvertime) setTimeout(confirmOvertimePrompt, 350);
         log(isSanctuaryChoice ? `Sanctuary: picked card #${sanctPick + 1} (${sanctPickLabel})` : `Modal: picked ${nm || 'best option'}`);
       }
       return;

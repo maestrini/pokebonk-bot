@@ -15,6 +15,7 @@
     autoDodge: true,      // Auto-dash (Shift) to escape when surrounded
     autoJump: true,       // Auto-jump (Space) to avoid getting stuck on ledges/walls
     exploreMap: false,    // Systematically explore all 25 sectors of the map in every zone before leaving
+    exploreAfterClear: false, // Start exploring the remaining map after the active enemies in the zone are cleared
     noExploreSanctuary: true, // Skip map exploration while inside Sanctuary (Stage 4)
     secondaryGoal: true,  // Secondary priority goal: loot/open safe items during fleeing, portal camping, Ult retreat, & on the way to main goals
     dodgeHazards: true,   // Dodge enemy projectiles & boss AoE telegraph circles
@@ -100,8 +101,10 @@
     liveDetailsOpen: true, // Toggleable Live Run Details drawer (button next to Collapse/Expand in #pb-bot header)
     portal: true,         // Enter portal once available
     stayAtPortal: false,  // Stay in the map as long as possible: camp at portal after clearing until HP <= portalLeaveHp%
+    sanctuaryStayAtPortal: false, // Sanctuary-only portal camping, independent of global Stay at portal
     campCollectDrops: true, // Collect nearby boss drops & chests right before starting Portal Camp
     campNoDmgExpand: true, // Gradually expand Portal Camp leash up to portalCampLeash while taking no damage (resets on hit)
+    campReturnOnDamage: true, // Return to the portal briefly after taking damage while Portal Camping
     portalLeaveHp: 40,    // HP % threshold to stop camping and immediately enter the portal
     portalCampLeash: 11,  // Max distance (m) from portal for secondary goals while Portal Camping (0 = strict hug, 0..60)
     sanctuaryStrictCamp: false, // In Sanctuary, ignore portalCampLeash / expansion and stay strictly at normal portal camping

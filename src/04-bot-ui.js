@@ -225,6 +225,7 @@
           <label class="row">Jump mode <select id="pb-jump">
             <option value="always">Always jump</option><option value="stuck">Only when stuck</option></select></label>
           ${swRow('exploreMap', 'Explore whole map for all zones')}
+          ${swRow('exploreAfterClear', 'Explore after active enemies are cleared')}
           ${swRow('noExploreSanctuary', "Don't explore map in Sanctuary")}
           ${swRow('secondaryGoal', 'Secondary goals (loot/open on the way)')}
         </div></div>
@@ -324,9 +325,11 @@
             <option value="2">2 seals</option><option value="3">3 seals</option></select></label>
           ${swRow('portal', 'Enter portal when ready')}
           ${swRow('stayAtPortal', 'Stay at portal until low HP')}
+          ${swRow('sanctuaryStayAtPortal', 'Sanctuary: stay/camp at portal')}
           <label class="row">Leave portal below HP % <input type="number" id="pb-plhp" min="5" max="95"></label>
           ${swRow('campCollectDrops', 'Collect boss drops before portal camp')}
           ${swRow('campNoDmgExpand', 'Expand camp leash while taking no damage')}
+          ${swRow('campReturnOnDamage', 'Return to portal after taking damage')}
           <label class="row">Portal camp max leash (m) <input type="number" id="pb-pleash" min="0" max="60" title="Max distance from portal for 2nd goals while camping (0 = strict; scales up while taking no damage if Expand camp leash is ON)"></label>
           ${swRow('sanctuaryStrictCamp', 'Sanctuary: ignore camp leash (stay at portal, no circle)')}
           ${swRow('sanctuaryCampCircle', 'Sanctuary: portal camp run in circle')}
@@ -473,9 +476,9 @@
     // Quick presets, custom preset slot & reset defaults
     const CUSTOM_PRESET_KEY = 'pbBot.customPreset.v1';
     const PRESETS = {
-      balanced: { prefer: 'farm', planWeight: '1', prioStats: [], allowCurse: false, bossAtMin: 4, bossSeals: 3, saveIncense3: true, usePurpleAltars: false, stayAtPortal: false, campNoDmgExpand: true, noExploreSanctuary: true, sanctuaryStrictCamp: false, sanctuaryCampCircle: false, enterOvertime: false, overtimeTierMode: 'soft', overtimeMaxMin: 0, shopMultiBuy: true, slotsMode: 'off' },
-      luck: { prefer: 'farm', planWeight: '1', prioStats: ['luck', 'xpGain', 'gold'], allowCurse: true, bossAtMin: 2, bossSeals: 3, saveIncense3: true, usePurpleAltars: true, stayAtPortal: true, portalLeaveHp: 40, campNoDmgExpand: true, noExploreSanctuary: true, sanctuaryStrictCamp: false, sanctuaryCampCircle: true, enterOvertime: true, overtimeTierMode: 'soft', overtimeMaxMin: 10, shopMultiBuy: true, slotsMode: 'off' },
-      rush: { prefer: 'farm', planWeight: '1', prioStats: ['damage', 'attackSpeed', 'crit'], allowCurse: false, bossAtMin: 10, bossSeals: 3, saveIncense3: false, usePurpleAltars: false, stayAtPortal: false, noExploreSanctuary: true, enterOvertime: false, overtimeMaxMin: 0, autoRestart: true, slotsMode: 'off' },
+      balanced: { prefer: 'farm', planWeight: '1', prioStats: [], allowCurse: false, bossAtMin: 4, bossSeals: 3, saveIncense3: true, usePurpleAltars: false, stayAtPortal: false, sanctuaryStayAtPortal: false, campNoDmgExpand: true, noExploreSanctuary: true, sanctuaryStrictCamp: false, sanctuaryCampCircle: false, enterOvertime: false, overtimeTierMode: 'soft', overtimeMaxMin: 0, shopMultiBuy: true, slotsMode: 'off' },
+      luck: { prefer: 'farm', planWeight: '1', prioStats: ['luck', 'xpGain', 'gold'], allowCurse: true, bossAtMin: 2, bossSeals: 3, saveIncense3: true, usePurpleAltars: true, stayAtPortal: true, sanctuaryStayAtPortal: false, portalLeaveHp: 40, campNoDmgExpand: true, noExploreSanctuary: true, sanctuaryStrictCamp: false, sanctuaryCampCircle: true, enterOvertime: true, overtimeTierMode: 'soft', overtimeMaxMin: 10, shopMultiBuy: true, slotsMode: 'off' },
+      rush: { prefer: 'farm', planWeight: '1', prioStats: ['damage', 'attackSpeed', 'crit'], allowCurse: false, bossAtMin: 10, bossSeals: 3, saveIncense3: false, usePurpleAltars: false, stayAtPortal: false, sanctuaryStayAtPortal: false, noExploreSanctuary: true, enterOvertime: false, overtimeMaxMin: 0, autoRestart: true, slotsMode: 'off' },
     };
     const savePreBtn = $('pb-pre-save'), loadPreBtn = $('pb-pre-load');
     const syncCustomPresetBtn = () => {

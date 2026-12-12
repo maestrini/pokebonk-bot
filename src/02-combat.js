@@ -25,6 +25,7 @@
   const otFlag = (v) => v === true || (typeof v === 'number' && v > 0)
     || (!!v && typeof v === 'object' && !!(v.active || v.on || v.started || v.running || v.inOvertime || v.time > 0 || v.elapsed > 0 || v.t > 0));
   const isInOvertime = (run) => !!(run && (state.overtimeStarted || otFlag(run.overtime) || otFlag(run.inOvertime) || otFlag(run.sanctuaryOvertime) || (typeof run.overtimeTime === 'number' && run.overtimeTime > 0)));
+  const wantsPortalCamp = (run) => !!(cfg.stayAtPortal || (cfg.sanctuaryStayAtPortal && isSanctuary(run)));
   const needStartOvertime = (run) => !!(cfg.enterOvertime && isSanctuary(run) && !isInOvertime(run)); // Must enter Sanctuary portal first to start Overtime before Portal Camping
   const bossStartSec = () => { const m = Number.isFinite(+cfg.bossAtMin) ? +cfg.bossAtMin : 4; return m >= 10 ? 0 : Math.max(0, 600 - m * 60); };
   const bossTime = (run) => !isEndless(run) && !run.tower && !run.expedition && ((run.stageTime || 0) >= bossStartSec() || isFinal(run)); // Configurable boss summon timing; final stage summons immediately.
@@ -382,7 +383,7 @@
       case 'boss': case 'shrine':                                               // Summon boss
         return cfg.bossAt3 && !run.bossSpawned && bossTime(run) ? 9 : 0;
       case 'portal':                                                            // Portal: always top priority once open (ignored while camping until HP <= portalLeaveHp%, or when starting Sanctuary Overtime)
-        return cfg.portal && (!cfg.stayAtPortal || state.portalEscape || needStartOvertime(run)) ? ((run.stageTime || 0) >= 565 ? 50 : 28) : 0;
+        return cfg.portal && (!wantsPortalCamp(run) || state.portalEscape || needStartOvertime(run)) ? ((run.stageTime || 0) >= 565 ? 50 : 28) : 0;
       case 'ditto': {                                                           // Ditto: smart hold until strong/planned item, >=4 items, or pre-exit
         const dc = shouldVisitDitto(run);
         return dc.visit ? dc.weight : 0;
@@ -531,8 +532,10 @@
     const R = 10;                                // Enemies within 10m generate repulsion
     const foes = [];                             // Nearby enemy coordinates (for crowd density checks)
     const hunts = [];                            // Priority Pokémon to hunt: [index, weight, label, keepDistance]
+    let livingEnemyCount = 0;
     for (let i = 0; i < en.n; i++) {             // Iterate enemy pool
       if (!en.alive[i] || en.dying?.[i] > 0 || en.charm?.[i] > 0) continue; // Skip empty, dying, or charmed (friendly) slots
+      livingEnemyCount++;
       const dx = p.x - en.x[i], dz = p.z - en.z[i];                         // Vector from enemy to player
       const d = Math.hypot(dx, dz) - (en.radius?.[i] || 0.5);               // Edge-to-edge distance
       if (d < 40) foes.push(en.x[i], en.z[i]);
@@ -558,6 +561,11 @@
         rx += dx * w; rz += dz * w; danger += w;
       }
     }
+    if (state.enemySeenStage !== run.stage) {
+      state.enemySeenStage = run.stage;
+      state.stageHadEnemies = false;
+    }
+    if (livingEnemyCount > 0) state.stageHadEnemies = true;
     info.danger = danger; info.close = close; info.nearD = nearD;
     const hp = run.player.hp / run.player.maxHp;
     const nowDmg = performance.now();
@@ -800,7 +808,7 @@
       : 0;
     const otTimedOut = !!(otCapMin > 0 && inOtPortal && otElapsedSec >= otCapMin * 60);
     if ((!run.stageCleared && !inOtPortal) || !portalObj) { state.portalEscape = false; state.portalCamp = false; }
-    else if ((cfg.stayAtPortal || otTimedOut) && !needStartOvertime(run)) {
+    else if ((wantsPortalCamp(run) || otTimedOut) && !needStartOvertime(run)) {
       if (!state.portalEscape && (hp * 100 <= cfg.portalLeaveHp || otTimedOut)) {
         state.portalEscape = true;
         state.portalCamp = false;
@@ -994,7 +1002,9 @@
       }
       return bestS;
     };
-    const exploreAllowed = !!(cfg.exploreMap && !(cfg.noExploreSanctuary && isSanctuary(run)));
+    const clearExplore = !!(cfg.exploreAfterClear && state.stageHadEnemies && livingEnemyCount === 0 && !bossInField && !capturing &&
+      !(cfg.noExploreSanctuary && isSanctuary(run)));
+    const exploreAllowed = !!((cfg.exploreMap || clearExplore) && !(cfg.noExploreSanctuary && isSanctuary(run)));
     const nextSector = (exploreAllowed || (fp.fuseActive && fp.canFuseNow && !billObj && !fp.billCooling && !fp.billUsedHere && !(cfg.noExploreSanctuary && isSanctuary(run)))) ? findNextSector() : null;
     if (exploreAllowed && !nextSector && state.exploredAllStage !== run.stage) {
       state.exploredAllStage = run.stage;
@@ -1003,7 +1013,7 @@
     const wantExploreMap = !!(exploreAllowed && nextSector && state.exploredAllStage !== run.stage && (run.stageTime || 0) < 560);
     const wantExploreForBill = !!(cfg.useNpc && !(cfg.noExploreSanctuary && isSanctuary(run)) && fp.canFuseNow && !billObj && !fp.billCooling && !fp.billUsedHere && (run.stageTime || 0) < 580 && (fp.rushBillNow || (fp.curveMode !== 'off' && fp.urgency >= 0.45)));
     const urgent = !!billObj || (wantExploreForBill && (fp.rushBillNow || fp.urgency >= 0.65)) || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned && !run.stageCleared && !isInOvertime(run)) || state.portalCamp || state.portalEscape ||
-      (cfg.portal && !cfg.stayAtPortal && !wantExploreMap && run.stageCleared && state.clearedAt && performance.now() - state.clearedAt > 15000);
+      (cfg.portal && !wantsPortalCamp(run) && !wantExploreMap && run.stageCleared && state.clearedAt && performance.now() - state.clearedAt > 15000);
 
     // ---- Priority 3: Ultimate dive: when Ult is ready and HP is healthy -> dive into densest cluster (fired in frame()), then retreat ----
     const u0 = run.ult, nowD = performance.now();
@@ -1139,7 +1149,7 @@
         state.campDropsDoneStage = run.stage;
         return null;
       };
-      if (cfg.stayAtPortal && !state.portalEscape && !needStartOvertime(run)) {
+      if (wantsPortalCamp(run) && !state.portalEscape && !needStartOvertime(run)) {
         // Stay at Portal: once HP gets within +20% of leave threshold, or late zone (>=540s), or in Overtime, or no remaining map work -> anchor tightly at Portal as Goal #1
         const urgentCampNow = hpPctNow <= leaveHp + 20 || (run.stageTime || 0) >= 540 || isInOvertime(run);
         const hasOtherWork = !urgentCampNow && (wantExploreMap || wantExploreForBill || !!billObj || (fp.fuseActive && fp.canFuseNow && fp.billCooling && (run.stageTime || 0) < 575)
@@ -1166,10 +1176,13 @@
               ? Math.round((baseLeash + (maxLeash - baseLeash) * noDmgFrac) * 10) / 10
               : maxLeash;
             state.campEffLeash = campLeash;
-            const campSec = (campLeash > 0 && hpPctNow > leaveHp + 15 && pdPortal <= Math.max(campLeash, 4) && danger < 2.0)
+            const recentCampDamage = cfg.campReturnOnDamage !== false && noDmgSec < 2.0;
+            const campSec = !recentCampDamage && campLeash > 0 && hpPctNow > leaveHp + 15 && pdPortal <= Math.max(campLeash, 4) && danger < 2.0
               ? findSecondaryTarget({ mode: 'camp', anchorX: portalObj.x, anchorZ: portalObj.z, maxAnchorDist: campLeash, maxDist: Math.min(70, campLeash + pdPortal + 1.5), maxCrowd: hurt ? 0 : 1, highValueOnly: campLeash <= 11 })
               : null;
-            if (campSec) {
+            if (recentCampDamage) {
+              forced = { x: portalObj.x, z: portalObj.z, label: 'Portal Camp (returning after damage)' };
+            } else if (campSec) {
               // Soft tether only near outer leash edge so pickups up to campLeash are cleanly reachable
               const tx = pdPortal > Math.max(5, campLeash * 0.88) ? (campSec.x * 0.72 + portalObj.x * 0.28) : campSec.x;
               const tz = pdPortal > Math.max(5, campLeash * 0.88) ? (campSec.z * 0.72 + portalObj.z * 0.28) : campSec.z;
@@ -1262,7 +1275,7 @@
     //   Verified in 0.11.5 source (build mx9dj4qd buildplan.js): use() only spawns entrance (8m ahead, 30s lifetime);
     //   nearEntrance() = distance < 3.4m && !busy; press E -> inspect() -> rift card modal (pick options[0]) -> openOnMap -> startField.
     //   Lower priority than boss / catching: fight boss first if active.
-    if (state.wantRift && bossIdx < 0 && !capturing && !(forced?.isPortalPrimary && !cfg.stayAtPortal)) {
+    if (state.wantRift && bossIdx < 0 && !capturing && !(forced?.isPortalPrimary && !wantsPortalCamp(run))) {
       const rw = state.wantRift;
       const nowR = performance.now();
       const d = Math.hypot(rw.x - p.x, rw.z - p.z);
@@ -1628,6 +1641,8 @@
         state.dmgTrackStage = -1;
         state.lastDmgAt = 0;
         state.lastHpSeen = null;
+        state.enemySeenStage = -1;
+        state.stageHadEnemies = false;
         state.campEffLeash = 0;
         state.exploredCells = new Set();
         state.exploredSeen = new Set();
