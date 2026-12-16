@@ -2110,4 +2110,58 @@ test('inspect-state.mjs read-only inspector summarizes exported JSON safely and 
   }
 });
 
+test('League analyzer heals k-suffixed progress, enforces regional counts/prereqs/modes, and matches Wet/Sleep/Dodge/Class kits', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  const cache = {
+    mons: {
+      // Unlocked Johto + Hoenn roster with diverse classes & types
+      totodile: { id: 'totodile', name: 'Totodile', unlocked: true, region: 'johto', types: ['water'], className: 'Rain Dancer' },
+      cyndaquil: { id: 'cyndaquil', name: 'Cyndaquil', unlocked: true, region: 'johto', types: ['fire'], className: 'Volcano' },
+      taillow: { id: 'taillow', name: 'Taillow', unlocked: true, region: 'hoenn', types: ['flying', 'normal'], className: 'Swallow' },
+      ralts: { id: 'ralts', name: 'Ralts', unlocked: true, region: 'hoenn', types: ['psychic', 'fairy'], className: 'Seer' },
+      torchic: { id: 'torchic', name: 'Torchic', unlocked: true, region: 'hoenn', types: ['fire'], className: 'Blazing Fighter' },
+      // Locked challenges straight from real backup patterns:
+      chimecho: { id: 'chimecho', name: 'Chimecho', unlocked: false, eligible: true, cur: 9223, max: 12, region: 'hoenn', types: ['psychic'], reqText: 'Recover 12,000 HP. (only runs you start with a Hoenn Pokémon count) 9223 / 12k' },
+      celebi: { id: 'celebi', name: 'Celebi', unlocked: false, eligible: false, cur: 2, max: 45, region: 'johto', types: ['psychic', 'grass'], reqText: 'Have 45 Johto members in your League. Defeat Celebi in the Shrine of Time on Hard with Johto Pokémon.' },
+      marill: { id: 'marill', name: 'Marill', unlocked: false, eligible: false, cur: 100, max: 3000, region: 'johto', types: ['water'], reqText: 'Wet 3,000 Pokémon with Johto Pokémon.' },
+      barboach: { id: 'barboach', name: 'Barboach', unlocked: false, eligible: false, cur: 10, max: 60, region: 'hoenn', types: ['water', 'ground'], reqText: 'Dodge 60 attacks with Hoenn Pokémon.' },
+      lunatone: { id: 'lunatone', name: 'Lunatone', unlocked: false, eligible: false, cur: 0, max: 1500, region: 'hoenn', types: ['rock', 'psychic'], reqText: 'Put 1,500 Pokémon to sleep in a single run with Hoenn Pokémon.' },
+      registeel: { id: 'registeel', name: 'Registeel', unlocked: false, eligible: false, cur: 0, max: 30000, region: 'hoenn', types: ['steel'], reqText: 'Have Wailmer and Relicanth in your League. Recover 30,000 HP with Hoenn Pokémon.' },
+      wailmer: { id: 'wailmer', name: 'Wailmer', unlocked: false, eligible: false, cur: 0, max: 10, region: 'hoenn', types: ['water'], reqText: 'Wet 10 Pokémon with Hoenn Pokémon.' },
+      relicanth: { id: 'relicanth', name: 'Relicanth', unlocked: false, eligible: false, cur: 0, max: 10, region: 'hoenn', types: ['water'], reqText: 'Win on the Storm Coast with Hoenn Pokémon.' },
+      solrock: { id: 'solrock', name: 'Solrock', unlocked: false, eligible: false, cur: 0, max: 8, region: 'hoenn', types: ['rock', 'psychic'], reqText: 'Charge 8 comet shards in Survival with Hoenn Pokémon.' },
+    },
+    achs: {}, builds: {}, lab: {}, meta: { maps: [], diffs: [], played: [] },
+  };
+  const ld = bot.state.analyzeLeague(cache);
+
+  // 1) Chimecho: 9223 / 12k must auto-heal to 9223 / 12000 and NOT be eligible!
+  const chim = ld.byKey.get('chimecho');
+  assert.equal(chim.mon.max, 12000, '12k suffix must parse as 12000');
+  assert.equal(chim.status, 'doable', 'Chimecho at 9223/12000 must be doable, not eligible');
+
+  // 2) Celebi: blocked by Johto regional count (2/45) AND parses Shrine of Time map!
+  const cel = ld.byKey.get('celebi');
+  assert.equal(cel.status, 'blocked', 'Celebi must be blocked by 45 Johto members requirement');
+  assert.ok(cel.blockers.some((b) => /Johto/i.test(b)), 'Celebi blocker must mention Johto count');
+  assert.equal(cel.p.reqMap, 'Shrine of Time', 'must dynamically extract "Shrine of Time" map name');
+
+  // 3) Marill (Wet), Barboach (Dodge), Lunatone (Sleep) pick the right kit/class starters!
+  assert.equal(ld.byKey.get('marill').bestMon?.name, 'Totodile', 'Wet challenge must prefer Water/Rain Dancer Totodile over Fire Cyndaquil');
+  assert.equal(ld.byKey.get('barboach').bestMon?.name, 'Taillow', 'Dodge challenge must prefer Swallow/Flying Taillow');
+  assert.equal(ld.byKey.get('lunatone').bestMon?.name, 'Ralts', 'Sleep challenge must prefer Psychic/Fairy Ralts over Fire Torchic');
+
+  // 4) Registeel blocked by Wailmer + Relicanth; Relicanth extracts Storm Coast; Solrock blocked by Survival mode!
+  const reg = ld.byKey.get('registeel');
+  assert.equal(reg.status, 'blocked', 'Registeel must be blocked until Wailmer and Relicanth are unlocked');
+  assert.ok(reg.missingPartners.includes('wailmer') && reg.missingPartners.includes('relicanth'), 'Registeel must list both Wailmer and Relicanth as missing prerequisites');
+  assert.equal(ld.byKey.get('relicanth').p.reqMap, 'Storm Coast', 'must dynamically extract "Storm Coast" map name');
+  assert.equal(ld.byKey.get('solrock').status, 'blocked', 'Survival-only Solrock must be blocked for Classic Auto-Run');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
