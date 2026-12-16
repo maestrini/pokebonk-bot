@@ -63,6 +63,7 @@ function PB_AFK_CORE() {
     bossBurstAlign: true,                       // v2.10.0: Hold Ult (R) & Mega Form (F) strictly while planning to summon Boss until Boss dies
     enterOvertime: false,                       // v2.10.0: Enter Overtime after Sanctuary boss instead of leaving
     overtimeTierMode: 'soft',                   // v2.10.0: Overtime tier choice order: soft (softest first) | hard (hardest first)
+    relicTakeNone: true,                        // v2.11.0: Click "Take none" on Rift Relic swap when replacing would be a downgrade
     smartFlee: true,                            // v2.7.6: Low-HP Flee — when HP < fleeHp%, seek heal orb or flee safely
     fleeHp: 30,                                 // v2.7.6: low-HP threshold % (automatically raised to 45 during boss fights)
     autoReroll: true,                           // v2.7.6: auto-reroll when all 3 level-up cards are junk and rerolls > keepReroll
@@ -1168,6 +1169,31 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       }
     } catch (e) {}
 
+    var lastRelicOfferTier = null, lastRelicOfferAt = 0, lastOtConfirmAt = 0;
+    function findOtConfirmBtn(scope) {
+      try {
+        var otRe = /to\s+overtime|enter\s+overtime|start\s+overtime|a\s+la\s+pr[óo]rroga|entrar.*pr[óo]rroga|进入加时|开始加时|前往加时/i;
+        var cancelRe = /\b(?:cancel|back|leave|later|no|close|exit)\b|salir|volver|cancelar|取消|离开|以后再说/i;
+        var btns = [].slice.call((scope || document).querySelectorAll('button, .btn'));
+        for (var i = 0; i < btns.length; i++) {
+          var b = btns[i];
+          if (!b || b.disabled || b.offsetParent === null || (b.classList && b.classList.contains('ghost'))) continue;
+          var txt = (b.textContent || '').replace(/\s+/g, ' ').trim();
+          if (otRe.test(txt) && !cancelRe.test(txt)) return b;
+        }
+      } catch (e) {}
+      return null;
+    }
+    function confirmOtPrompt(tries) {
+      var btn = findOtConfirmBtn(document);
+      if (btn) {
+        lastOtConfirmAt = Date.now();
+        pbToastOnce('otConfirm', 4000, '🔥 Overtime: confirmed "To Overtime!"', '#3fd769');
+        try { btn.click(); } catch (e) {}
+        return;
+      }
+      if ((tries || 0) > 0) setTimeout(function () { confirmOtPrompt(tries - 1); }, 100);
+    }
     // Standalone Rift Relic modal check (works even if .rl-wrap is not inside .modal)
     try {
       var rlTop = document.querySelector('.rl-wrap');
@@ -1182,6 +1208,23 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         if (swapsTop.length) {
           var worstTop = swapsTop[0], wtTop = rlTierTop(worstTop);
           for (var wi2 = 1; wi2 < swapsTop.length; wi2++) { var tt2 = rlTierTop(swapsTop[wi2]); if (tt2 < wtTop) { worstTop = swapsTop[wi2]; wtTop = tt2; } }
+          if (settings.relicTakeNone !== false) {
+            var newT = (lastRelicOfferTier !== null && Date.now() - lastRelicOfferAt < 20000) ? lastRelicOfferTier : null;
+            if (newT === null) {
+              var incT = [].slice.call(rlTop.querySelectorAll('.rl-card:not(.rl-swap)'));
+              if (incT.length) newT = Math.max.apply(null, incT.map(rlTierTop));
+            }
+            if (newT !== null && wtTop >= newT) {
+              var noneTop = [].slice.call(rlTop.querySelectorAll('button, .btn')).find(function (b) {
+                return !b.disabled && !b.classList.contains('rl-card') && (/\b(?:take\s*none|none|ninguno|skip|keep)\b|不拿|不要|无/i.test((b.textContent || '').trim()));
+              });
+              if (noneTop) {
+                pbToastOnce('relicNone', 5000, '🚫 Rift Relic: Take none (replacement would be a downgrade)', '#8b949e');
+                try { noneTop.click(); } catch (e) {}
+                return;
+              }
+            }
+          }
           pbToastOnce('relicReplace', 5000, '💎 Relic slots full: replacing lowest rarity (r' + wtTop + ')', '#a35cff');
           try { worstTop.click(); } catch (e) {}
           return;
@@ -1190,6 +1233,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         var bestTop = null, btTop = -1;
         for (var ci2 = 0; ci2 < rcardsTop.length; ci2++) { var ct3 = rlTierTop(rcardsTop[ci2]); if (ct3 > btTop) { bestTop = rcardsTop[ci2]; btTop = ct3; } }
         if (bestTop) {
+          lastRelicOfferTier = btTop; lastRelicOfferAt = Date.now();
           pbToastOnce('relicPick', 5000, '💎 Rift Relic: picked highest rarity (r' + btTop + ')', '#a35cff');
           try { bestTop.click(); } catch (e) {}
           return;
@@ -1397,11 +1441,28 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
           var planBoost = (settings.usePlan && (el.classList.contains('bp-on') || !!el.querySelector('.bp-badge:not(.fav)'))) ? planRarityBonus(1, 10) : 0;
           return base + planBoost;
         }
-        // Replace phase: .rl-swap shows equipped relics -> click lowest rarity to replace
+        // Replace phase: .rl-swap shows equipped relics -> "Take none" if downgrade, else click lowest rarity to replace
         var swaps = [].slice.call(rlWrap.querySelectorAll('.rl-card.rl-swap'));
         if (swaps.length) {
           var worst = swaps[0], wt = rlTier(worst);
           for (var wi = 1; wi < swaps.length; wi++) { var tt = rlTier(swaps[wi]); if (tt < wt) { worst = swaps[wi]; wt = tt; } }
+          if (settings.relicTakeNone !== false) {
+            var newT2 = (lastRelicOfferTier !== null && Date.now() - lastRelicOfferAt < 20000) ? lastRelicOfferTier : null;
+            if (newT2 === null) {
+              var inc2 = [].slice.call(rlWrap.querySelectorAll('.rl-card:not(.rl-swap)'));
+              if (inc2.length) newT2 = Math.max.apply(null, inc2.map(rlTier));
+            }
+            if (newT2 !== null && wt >= newT2) {
+              var noneBtn2 = [].slice.call(rlWrap.querySelectorAll('button, .btn')).find(function (b) {
+                return !b.disabled && !b.classList.contains('rl-card') && (/\b(?:take\s*none|none|ninguno|skip|keep)\b|不拿|不要|无/i.test((b.textContent || '').trim()));
+              });
+              if (noneBtn2) {
+                pbToastOnce('relicNone', 5000, '🚫 Rift Relic: Take none (replacement would be a downgrade)', '#8b949e');
+                try { noneBtn2.click(); } catch (e) {}
+                return;
+              }
+            }
+          }
           pbToastOnce('relicReplace', 5000, '💎 Relic slots full: replacing lowest rarity (r' + wt + ')', '#a35cff');
           try { worst.click(); } catch (e) {}
           return;
@@ -1411,6 +1472,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         var best = null, bt = -1;
         for (var ci = 0; ci < cards.length; ci++) { var ct2 = rlTier(cards[ci]); if (ct2 > bt) { best = cards[ci]; bt = ct2; } }
         if (best) {
+          lastRelicOfferTier = bt; lastRelicOfferAt = Date.now();
           pbToastOnce('relicPick', 5000, '💎 Rift Relic: picked highest rarity (r' + bt + ')', '#a35cff');
           try { best.click(); } catch (e) {}
           return;
@@ -1473,6 +1535,16 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         }
       } catch (e) {}
     }
+    // Safety net: confirm follow-up "To Overtime!" prompt when enterOvertime is enabled
+    if (settings.enterOvertime && Date.now() - lastOtConfirmAt > 1500) {
+      var otConfirmEl = findOtConfirmBtn(modal);
+      if (otConfirmEl) {
+        lastOtConfirmAt = Date.now();
+        pbToastOnce('otConfirm', 4000, '🔥 Overtime: confirmed "To Overtime!"', '#3fd769');
+        try { otConfirmEl.click(); } catch (e) {}
+        return;
+      }
+    }
     if (settings.autoPick && modal.querySelector('.cards .card')) {
       var cards = modal.querySelectorAll('.cards .card');
       // v2.10.0 Sanctuary Path / Leave Sanctuary & Overtime Tier selection
@@ -1488,8 +1560,10 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         if (pathCards.length === 2 && (isSanctPath || (hasLeaveOpt && hasOtOpt))) {
           var otIdx0 = pathTxts.findIndex(function (x) { return /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x); });
           var sPick = isSanctPath ? 0 : (settings.enterOvertime ? (otIdx0 >= 0 ? otIdx0 : 0) : (otIdx0 === 0 ? 1 : 0));
+          var startsOt = !isSanctPath && !!settings.enterOvertime;
           pbToastOnce('sanctChoice', 5000, '🏛 Sanctuary: ' + (isSanctPath ? 'Entering Sanctuary' : (settings.enterOvertime ? 'Entering Overtime' : 'Leaving Sanctuary')), '#7ec8ff');
           try { pathCards[sPick].click(); } catch (e) {}
+          if (startsOt) setTimeout(function () { confirmOtPrompt(30); }, 350);
           return;
         }
         var isOtTierModal = mList.length >= 2 && !hasLeaveOpt &&
@@ -2544,6 +2618,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         b.appendChild(checkRow('Chase Guardian at boss time', 'bossAt3'));
         b.appendChild(checkRow('Enter Overtime after Sanctuary', 'enterOvertime'));
         b.appendChild(selRow('Overtime Tiers', 'overtimeTierMode', [['soft', 'Soft first (safest)'], ['hard', 'Hard first (max reward)']]));
+        b.appendChild(checkRow('Relic: Take none on downgrade', 'relicTakeNone'));
         b.appendChild(numRow('Max Runs (0=unlimited)', 'maxRuns', 0, 999, 10));
         b.appendChild(checkRow('Auto-resume pause menu', 'autoUnpause'));
         b.appendChild(checkRow('Auto-restart after run', 'autoRestart'));

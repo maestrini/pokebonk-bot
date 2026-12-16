@@ -1902,4 +1902,53 @@ test('Notifications use the real rarity color (Legendary = gold, not the categor
   bot.stop();
 });
 
+test('Priority stats apply to Porygon stat upgrades and all upgrade modals (penalizing negative priority trade-offs)', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.prioStats = ['luck', 'damage'];
+
+  // 1) Positive vs negative priority stat trade-offs (e.g. Porygon stat upgrades)
+  assert.ok(bot.state.prioTextScore('+20% Luck') > 4500, 'positive Luck boost must get full priority bonus');
+  assert.ok(bot.state.prioTextScore('+25% Armor, -15% Luck') < 0, 'negative Luck trade-off must be penalized, not rewarded');
+  assert.ok(bot.state.prioTextScore('+20% Luck') > bot.state.prioTextScore('+20% ATK'), 'first priority (Luck) must outrank second priority (Damage/ATK)');
+
+  // 2) Move Speed priority must NOT falsely match "Attack Speed"
+  bot.cfg.prioStats = ['moveSpeed'];
+  assert.equal(bot.state.prioTextScore('+15% Attack Speed'), 0, 'Attack Speed must not trigger moveSpeed priority');
+  assert.ok(bot.state.prioTextScore('+15% Move Speed') > 4500, 'Move Speed must trigger moveSpeed priority');
+
+  // 3) Porygon modal picks the card boosting priority stat (+ATK) over a higher-rarity card that reduces it (-ATK)
+  bot.cfg.prioStats = ['damage'];
+  const clicks = [];
+  const mkPgCard = (title, rar, body) => ({
+    className: 'card',
+    textContent: `${rar} ${title} ${body}`,
+    disabled: false,
+    style: { opacity: '1', getPropertyValue: () => '' },
+    classList: { contains: () => false },
+    querySelector: (sel) => {
+      if (sel === '.top .rar' || sel === '.top') return { textContent: rar };
+      if (sel === '.bd h3, h3') return { textContent: title };
+      return null;
+    },
+    click() { clicks.push(title); },
+  });
+  const badTrade = mkPgCard('Shield Patch', 'Epic', '+30% Armor, -15% Damage');
+  const goodPrio = mkPgCard('Overclock', 'Common', '+18% ATK');
+  const modal = {
+    textContent: 'Porygon Stat Upgrade',
+    classList: { contains: () => false },
+    querySelector: (sel) => (/h1, h2/.test(sel) ? { textContent: 'Porygon Upgrade' } : null),
+    querySelectorAll: (sel) => (/\.cards|pg-opt/.test(sel) ? [badTrade, goodPrio] : []),
+  };
+  win.document.querySelector = (sel) => (sel === '.modal' ? modal : null);
+  const run = { state: 'play', stage: 1, stageTime: 120, player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 20, species: 'Charmander', moves: [] } };
+  bot.state.handleModal(run, 1000);
+  bot.state.handleModal(run, 4000);
+  assert.deepEqual(clicks, ['Overclock'], 'Porygon modal must pick the +ATK priority upgrade over an Epic card with -Damage');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

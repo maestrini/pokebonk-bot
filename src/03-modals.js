@@ -4,19 +4,25 @@
   const DPS = { damage: 5, attackSpeed: 5, area: 3, projectiles: 4, critChance: 3, critDamage: 2, special: 3, physical: 3, maxHp: 2, armor: 2 }; // Bonus for offense and survivability stats
   const STAT_DEFS = [
     { key: 'luck', label: 'Luck', stats: ['luck'], re: /\bluck\b|suerte|幸运|幸運/i },
-    { key: 'xpGain', label: 'XP Gain', stats: ['xpGain', 'xp'], re: /\bxp\b|\bexp\b|experiencia|经验|經驗/i },
-    { key: 'gold', label: 'Gold', stats: ['gold', 'coin'], re: /\bgold\b|\boro\b|金币|金幣|金钱/i },
-    { key: 'damage', label: 'Damage', stats: ['damage', 'special', 'physical'], re: /\bdamage\b|daño|伤害|傷害|攻击/i },
-    { key: 'attackSpeed', label: 'Atk Spd', stats: ['attackSpeed', 'cooldown'], re: /attack\s*speed|cooldown|velocidad de ataque|攻速|冷却/i },
-    { key: 'crit', label: 'Crit', stats: ['critChance', 'critDamage'], re: /\bcrit|crít|暴击|暴擊/i },
-    { key: 'area', label: 'Area', stats: ['area', 'size'], re: /\barea\b|área|范围|範圍/i },
-    { key: 'projectiles', label: 'Proj', stats: ['projectiles', 'projectile'], re: /projectile|proyectil|弹道|投射/i },
-    { key: 'moveSpeed', label: 'Speed', stats: ['moveSpeed', 'speed'], re: /move\s*speed|\bspeed\b|velocidad|移速|速度/i },
-    { key: 'pickupRange', label: 'Magnet', stats: ['pickupRange', 'magnet'], re: /pickup|magnet|alcance|拾取|磁/i },
-    { key: 'survival', label: 'HP/Armor', stats: ['maxHp', 'armor', 'regen', 'shieldMax', 'overheal', 'lifesteal', 'evasion', 'heal'], re: /max\s*hp|armor|regen|shield|lifesteal|vida|armadura|血量|护甲/i },
-    { key: 'curse', label: 'Curse/Diff', stats: ['difficulty', 'enemyAmount', 'eliteSpawn', 'eliteDamage'], re: /difficulty|curse|elite\s*spawn|enemy\s*amount|dificultad|maldición|难度|诅咒/i },
+    { key: 'xpGain', label: 'XP Gain', stats: ['xpGain', 'xp'], re: /\bxp\b|\bexp\b|experience|experiencia|经验|經驗/i },
+    { key: 'gold', label: 'Gold', stats: ['gold', 'coin'], re: /\bgold\b|\bcoins?\b|\boro\b|金币|金幣|金钱/i },
+    { key: 'damage', label: 'Damage', stats: ['damage', 'special', 'physical', 'power', 'atk'], re: /\bdamage\b|\bdmg\b|\batk\b|sp\.?\s*atk|special\s*(?:atk|attack|dmg|damage|power)|physical\s*(?:atk|attack|dmg|damage|power)|\bpower\b|\bmight\b|daño|ataque|伤害|傷害|攻击/i },
+    { key: 'attackSpeed', label: 'Atk Spd', stats: ['attackSpeed', 'cooldown', 'cdr', 'haste'], re: /attack\s*speed|atk\s*spd|fire\s*rate|cast\s*speed|cooldown|\bcdr\b|\bhaste\b|velocidad de ataque|攻速|冷却/i },
+    { key: 'crit', label: 'Crit', stats: ['critChance', 'critDamage', 'crit'], re: /\bcrit|crít|暴击|暴擊/i },
+    { key: 'area', label: 'Area', stats: ['area', 'size', 'radius', 'aoe'], re: /\barea\b|\baoe\b|\bsize\b|\bradius\b|área|tamaño|范围|範圍/i },
+    { key: 'projectiles', label: 'Proj', stats: ['projectiles', 'projectile', 'count'], re: /projectile|\bproj\b|extra\s*shot|proyectil|弹道|投射/i },
+    { key: 'moveSpeed', label: 'Speed', stats: ['moveSpeed', 'speed'], re: /move(?:ment)?\s*speed|\bms\b|velocidad\s*de\s*mov|移速/i, bareSpeedOk: true },
+    { key: 'pickupRange', label: 'Magnet', stats: ['pickupRange', 'magnet', 'pickup'], re: /pickup|magnet|pull\s*range|vacuum|alcance|拾取|磁/i },
+    { key: 'survival', label: 'HP/Armor', stats: ['maxHp', 'hp', 'armor', 'defense', 'regen', 'shieldMax', 'shield', 'overheal', 'lifesteal', 'evasion', 'dodge', 'heal'], re: /max\s*hp|\bhp\b|\bhealth\b|\barmor\b|\bdef(?:ense)?\b|regen|shield|overheal|lifesteal|evasion|dodge|vitality|vida|armadura|血量|护甲|生命/i },
+    { key: 'curse', label: 'Curse/Diff', stats: ['difficulty', 'enemyAmount', 'eliteSpawn', 'eliteDamage', 'curse'], re: /difficulty|curse|elite\s*spawn|enemy\s*amount|dificultad|maldición|难度|诅咒/i },
   ];
   const prioList = () => Array.isArray(cfg.prioStats) ? cfg.prioStats : [];
+  const prioDefMatchesText = (def, txt) => {
+    if (!def || !txt) return false;
+    if (def.re.test(txt)) return true;
+    if (def.bareSpeedOk && /\bspeed\b|velocidad|速度/i.test(txt) && !/attack\s*speed|atk\s*spd|cast\s*speed|velocidad de ataque|攻速/i.test(txt)) return true;
+    return false;
+  };
   const prioStatMatch = (stats) => {
     const active = prioList();
     if (!active.length || !stats?.length) return false;
@@ -26,15 +32,55 @@
     }
     return false;
   };
-  const prioTextMatch = (text) => {
+  // Sign- and order-aware priority score for any upgrade card text (Level-Up, Shop, Blessing, Porygon stat trades, Fossil, Ditto, Relics).
+  // Positive boosts to a priority stat get +4500 (+ rank bonus); negative trade-offs (e.g. "-15% Luck" on Porygon) get penalized instead of rewarded!
+  const prioTextScore = (text) => {
     const active = prioList();
-    if (!active.length || !text) return false;
-    for (const k of active) {
-      const def = STAT_DEFS.find((d) => d.key === k);
-      if (def && def.re.test(text)) return true;
+    if (!active.length || !text) return 0;
+    const chunks = String(text).split(/[\n,;•|/]+/).map((s) => s.trim()).filter(Boolean);
+    const negRe = /(?:^|[\s(])-\s*\d|\b(?:lose|loses|minus|reduce|reduces|reduced|lower|lowers|penalty|pierde|menos|减少|降低)\b/i;
+    const posRe = /(?:^|[\s(])\+\s*\d|\b(?:gain|gains|plus|increase|increases|bonus|boost|more|extra|más|aumenta|增加|提升)\b/i;
+    let bestPos = 0, posHits = 0, negHits = 0;
+    for (let idx = 0; idx < active.length; idx++) {
+      const def = STAT_DEFS.find((d) => d.key === active[idx]);
+      if (!def) continue;
+      const rankBonus = Math.max(0, (active.length - idx) * 80);
+      let matchedPos = false, matchedNeg = false;
+      for (const ch of chunks) {
+        if (!prioDefMatchesText(def, ch)) continue;
+        if (negRe.test(ch) && !posRe.test(ch)) matchedNeg = true;
+        else matchedPos = true;
+      }
+      if (!matchedPos && !matchedNeg && prioDefMatchesText(def, text)) {
+        if (negRe.test(text) && !posRe.test(text)) matchedNeg = true;
+        else matchedPos = true;
+      }
+      if (matchedPos) {
+        posHits++;
+        bestPos = Math.max(bestPos, 4500 + rankBonus);
+      } else if (matchedNeg) {
+        negHits++;
+      }
     }
-    return false;
+    if (posHits > 0) return bestPos + (posHits - 1) * 450 - negHits * 1500;
+    if (negHits > 0) return -3500 * negHits;
+    return 0;
   };
+  const prioTextMatch = (text) => prioTextScore(text) > 0;
+  const prioCombinedScore = (stats, text) => {
+    const active = prioList();
+    if (!active.length) return 0;
+    const txtSc = text ? prioTextScore(text) : 0;
+    if (txtSc !== 0) return txtSc;
+    if (stats?.length) {
+      for (let idx = 0; idx < active.length; idx++) {
+        const def = STAT_DEFS.find((d) => d.key === active[idx]);
+        if (def && stats.some((s) => def.stats.includes(s))) return 4500 + Math.max(0, (active.length - idx) * 80);
+      }
+    }
+    return 0;
+  };
+  state.prioTextScore = prioTextScore;
   const curseAllowed = () => !!cfg.allowCurse || prioList().includes('curse');
   const farmBonus = (stats) => Math.max(0, ...(stats || []).map((s) => FARM[s] || 0));
 
@@ -188,7 +234,7 @@
     const liveW = (isLate ? 220 : isMid ? 70 : 10) + (hpLow ? 140 : 0);
     let t = 0;
     for (const st of stats || []) t = Math.max(t, ECO.has(st) ? ecoW : DMG.has(st) ? dmgW : SPD.has(st) ? 20 : LIVE.has(st) ? liveW : st === 'luck' || st === 'pickupRange' ? 5 : 0);
-    if (prioStatMatch(stats)) t += 4500;
+    t += prioCombinedScore(stats, text);
     t += goalBonus(stats, text, o, run);
     if (!noBad && !curseAllowed() && (stats || []).some((st) => BAD[st])) t -= 2000;
     return t;
@@ -198,7 +244,7 @@
     const move = o.kind === 'newMove' || o.kind === 'upMove';
     const isStat = o.kind === 'newVit' || o.kind === 'upVit';
     const txt = domEl?.textContent || '';
-    const prio = (prioStatMatch([stat]) || prioTextMatch(txt)) ? 4500 : 0;
+    const prio = prioCombinedScore(stat ? [stat] : [], txt);
     const gb = goalBonus(stat ? [stat] : [], txt, o, run);
     if (cfg.prefer === 'farm') {                 // Farm rewards while staying strong
       const pl = run?.player;
@@ -442,7 +488,7 @@
       if (mRC) s = (+mRC[1] + 1) * 100;
     }
     const txt = el.textContent || '';
-    if (prioTextMatch(txt)) s += 4500;
+    s += prioTextScore(txt);
     s += goalBonus([], txt, null, state.run);
     if (!curseAllowed() && /difficulty|curse|elite\s*spawn|enemy\s*amount|dificultad|maldición|难度|诅咒/i.test(txt)) s -= 2000;
     if (usePlan) {
@@ -594,7 +640,9 @@
       const rlTier = (el) => {
         const mm = /\br([0-4])\b/.exec(el.className || '');
         const base = mm ? +mm[1] : -1;
-        return base + (rlIsPlan(el) ? planRarityBonus(1, 10, false) : 0);
+        const pSc = prioTextScore(el.textContent || '');
+        const prioAdj = pSc > 0 ? 0.45 : (pSc < 0 ? -0.35 : 0);
+        return base + prioAdj + (rlIsPlan(el) ? planRarityBonus(1, 10, false) : 0);
       };
       const swaps = [...rlWrap.querySelectorAll('.rl-card.rl-swap')];
       if (swaps.length) {
@@ -1100,12 +1148,15 @@
         if (spin && !spin.disabled) { state.notifyDecision?.({ cat: 'Slots', title: 'Single Spin', sub: 'Casino Rocket', el: m, fallback: '🎰', accent: '#ffa657' }); spin.click(); log('Slots: single spin'); }
         return;
       }
-      const cards = [...m.querySelectorAll('.cards button.card, .cards .card:not(.offer)')].filter((c) => visible(c) && !isCardMaxed(c) && !c.classList.contains('locked'));
+      const cardsRaw = [...m.querySelectorAll('.cards button.card, .cards .card:not(.offer)')].filter((c) => visible(c) && !isCardMaxed(c) && !c.classList.contains('locked'));
       const title = m.querySelector('h1, h2')?.textContent || '';
       const headText = `${title} ${(m.querySelector('.sub, p')?.textContent || '')}`.slice(0, 300);
       const isDitto = (ours && ses?.kind === 'ditto') || /ditto|百变怪|duplicate|copy\s+(?:an?\s+)?item|duplicar/i.test(headText);
       const isFossil = (ours && ses?.kind === 'fossil') || /aerodactyl|fossil|fósil|化石/i.test(headText);
       const isDojoLike = (ours && ['dojo', 'porygon', 'nest'].includes(ses?.kind)) || /dojo|porygon|nest|pact|pacto|道馆|多边兽/i.test(headText);
+      const cards = cardsRaw.length ? cardsRaw : (isDojoLike
+        ? [...m.querySelectorAll('.card:not(.offer), button.opt, .opt, .pg-opt, .pg-card')].filter((c) => visible(c) && !isCardMaxed(c) && !c.classList.contains('locked'))
+        : []);
       // ---- Dojo: the game already pre-selects the right challenge -> just press its primary "Select" (E) button; "Later" skips ----
       const isDojo = !!m.querySelector('.dj-acts') || (ours && ses?.kind === 'dojo')
         || (/dojo|道馆|dôjô/i.test(headText) && !/porygon|nest|pact|多边兽/i.test(headText));
