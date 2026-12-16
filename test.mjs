@@ -2011,4 +2011,68 @@ test('League DOM harvester reads multiple sibling challenges per Pokémon and tr
   bot.stop();
 });
 
+test('Region-aware map selection switches Gen 1 Kanto / Gen 2 Johto / Gen 3 Hoenn tabs and preserves maps across regions', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  let activeReg = 'kanto';
+  let activeMap = 'Viridian Forest';
+  const clicks = [];
+  const mapsByReg = {
+    kanto: ['Viridian Forest', 'Cerulean Cave'],
+    johto: ['Ecruteak City', 'Mt. Silver'],
+    hoenn: ['Petalburg Woods', 'Mt. Pyre'],
+  };
+  const mkTab = (regKey, label) => ({
+    innerText: label, textContent: label, offsetParent: {}, disabled: false,
+    classList: { contains: (c) => (c === 'on' && activeReg === regKey) || c === 'rg-gen' },
+    getAttribute: () => '',
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 100, top: 80, width: 120, height: 32 }),
+    click() { clicks.push(`tab:${regKey}`); activeReg = regKey; activeMap = mapsByReg[regKey][0]; },
+  });
+  const mkMap = (name) => ({
+    innerText: name, textContent: name, offsetParent: {}, disabled: false, dataset: { name },
+    classList: { contains: (c) => (c === 'on' && activeMap === name) || c === 'rg-card' },
+    querySelector: () => ({ innerText: name, textContent: name }),
+    getAttribute: () => '',
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 100, top: 160, width: 180, height: 120 }),
+    click() { clicks.push(`map:${name}`); activeMap = name; },
+  });
+  const tabs = [mkTab('kanto', 'Gen 1 Kanto'), mkTab('johto', 'Gen 2 Johto'), mkTab('hoenn', 'Gen 3 Hoenn')];
+  win.document.querySelectorAll = (sel) => {
+    if (/\.rg-card/.test(sel)) return mapsByReg[activeReg].map(mkMap);
+    if (/\.rg-gen|role="tab"/.test(sel)) return tabs;
+    return [];
+  };
+
+  // 1) Want Hoenn map ("Mt. Pyre") while currently on Kanto -> probes Johto/Hoenn tabs, discovers all maps, and selects Mt. Pyre!
+  bot.cfg.runMapMode = 'specific';
+  bot.cfg.runMapName = 'Mt. Pyre';
+  bot.state.autoPickedMap = null;
+  let guard = 0;
+  while (!bot.state.autoPickedMap && guard++ < 6) {
+    bot.state.runMapSelectStep(null, 1000 + guard * 500);
+  }
+  assert.equal(activeReg, 'hoenn', 'must switch to Gen 3 Hoenn tab for Mt. Pyre');
+  assert.equal(bot.state.autoPickedMap, 'Mt. Pyre', 'must select Mt. Pyre once Hoenn tab mounts');
+  assert.ok(clicks.includes('map:Mt. Pyre'), 'must click Mt. Pyre map card');
+  assert.ok(bot.state.discoveredMaps.includes('Viridian Forest') && bot.state.discoveredMaps.includes('Mt. Pyre'), 'must merge discovered maps across regions instead of overwriting');
+  assert.equal(bot.state.mapRegions.mtpyre, 'hoenn', 'must remember Mt. Pyre belongs to Hoenn');
+
+  // 2) Next time wanting a Kanto map ("Cerulean Cave") jumps directly to Kanto tab in 1 switch (using remembered mapRegions)!
+  clicks.length = 0;
+  bot.cfg.runMapName = 'Cerulean Cave';
+  bot.state.autoPickedMap = null;
+  bot.state.runMapSelectStep(null, 5000);
+  assert.equal(activeReg, 'kanto', 'must jump directly to Gen 1 Kanto using remembered mapRegions');
+  bot.state.runMapSelectStep(null, 5500);
+  assert.equal(bot.state.autoPickedMap, 'Cerulean Cave', 'must select Cerulean Cave on the next tick');
+  assert.deepEqual(clicks, ['tab:kanto', 'map:Cerulean Cave'], 'must jump directly without probing Johto');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

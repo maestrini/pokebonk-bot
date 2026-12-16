@@ -1490,6 +1490,155 @@
     else if (now - state.wdModalSince > cfg.watchMin * 60000) { state.wdModalSince = 0; restartRun(run, `modal stuck for ${cfg.watchMin} min`); }
   }
 
+  // Region-aware Map Select step: detects top region tabs (Gen 1 Kanto, Gen 2 Johto, Gen 3 Hoenn, ...),
+  // remembers which region owns each discovered map, switches tabs when needed, and picks the target map.
+  function runMapSelectStep(plan, now, isVisFn) {
+    const isVis = isVisFn || ((el) => !!el && el.offsetParent !== null && !el.disabled);
+    const normMapId = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const maps = [...document.querySelectorAll('.rg-card, .map-card, .biome-card, [class*="region"] [class*="card"]')].filter((m) => isVis(m) && !m.classList.contains('locked'));
+    if (!maps.length) return false;
+    const isElActive = (el) => !!(el && (el.classList?.contains('on') || el.classList?.contains('active') || el.classList?.contains('selected') || el.getAttribute?.('aria-selected') === 'true' || el.getAttribute?.('aria-pressed') === 'true'));
+    // 1) Detect unlocked Region selector tabs at the top of the map select screen (Gen 1 Kanto, Gen 2 Johto, Gen 3 Hoenn, ...)
+    const mapTopY = Math.min(...maps.map((m) => { try { return m.getBoundingClientRect().top; } catch { return 9999; } }));
+    const REGION_TAB_RE = /\b(?:gen\s*[1-9]|kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea)\b|关都|城都|丰缘/i;
+    const canonRegionKey = (txt) => {
+      const m = /\b(kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea)\b/i.exec(txt || '');
+      if (m) return m[1].toLowerCase();
+      const gm = /\bgen\s*([1-9])\b/i.exec(txt || '');
+      if (gm) return ({ '1': 'kanto', '2': 'johto', '3': 'hoenn', '4': 'sinnoh', '5': 'unova', '6': 'kalos', '7': 'alola', '8': 'galar', '9': 'paldea' }[gm[1]]) || `gen${gm[1]}`;
+      return normMapId(txt);
+    };
+    const seenRegKeys = new Set();
+    const regionTabs = [];
+    const tabCands = [...document.querySelectorAll('button, [role="tab"], .rg-gen, .rg-tab, .gen-tab, .region-tab, [class*="gen" i], [class*="region" i]')];
+    for (const el of tabCands) {
+      if (!isVis(el) || el.classList?.contains('locked') || el.classList?.contains('rg-card') || el.classList?.contains('rg-tier') || el.classList?.contains('mh-pill')) continue;
+      if (el.closest?.('#pb-bot, #pb-league, .rg-card, .map-card, .biome-card')) continue;
+      const txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txt || txt.length > 42 || !REGION_TAB_RE.test(txt)) continue;
+      try {
+        const r = el.getBoundingClientRect();
+        if (r.height > 72 || r.width > 320 || (Number.isFinite(mapTopY) && mapTopY < 9000 && r.top > mapTopY + 12)) continue;
+      } catch {}
+      const rk = canonRegionKey(txt);
+      if (!rk || seenRegKeys.has(rk)) continue;
+      seenRegKeys.add(rk);
+      regionTabs.push({ el, key: rk, label: txt, active: isElActive(el) });
+    }
+    const activeRegion = regionTabs.find((t) => t.active) || null;
+
+    // 2) Harvest currently visible unlocked maps and merge into discoveredMaps + mapRegions (never overwrite other regions!)
+    const getMapLabel = (m) => {
+      const h = m.querySelector('h1, h2, h3, h4, .name, .title, [class*="name" i], [class*="title" i]');
+      const raw = (h?.innerText || h?.textContent || (m.innerText || m.textContent || '').split(/\n/)[0] || m.dataset?.name || m.dataset?.id || '').replace(/\s+/g, ' ').trim();
+      return raw.replace(/^(?:stage|zone|map)\s*\d+\s*[:·-]?\s*/i, '').trim();
+    };
+    const mapList = maps.map((el) => {
+      const nm = getMapLabel(el);
+      const fullK = normMapId(`${nm} ${el.innerText || el.textContent || ''} ${el.dataset?.id || ''} ${el.dataset?.name || ''} ${el.dataset?.map || ''} ${el.dataset?.biome || ''} ${el.dataset?.region || ''}`);
+      return { el, name: nm, key: normMapId(nm || el.dataset?.id || ''), fullK };
+    }).filter((x) => x.name && x.key);
+    if (mapList.length) {
+      const names = mapList.map((x) => x.name);
+      if (!Array.isArray(state.discoveredMaps)) state.discoveredMaps = [];
+      const haveDisc = new Set(state.discoveredMaps.map(normMapId));
+      for (const nm of names) { const k = normMapId(nm); if (k && !haveDisc.has(k)) { haveDisc.add(k); state.discoveredMaps.push(nm); } }
+      if (!state.mapRegions || typeof state.mapRegions !== 'object') state.mapRegions = {};
+      if (activeRegion) {
+        for (const x of mapList) state.mapRegions[x.key] = activeRegion.key;
+      }
+      try { state.registerDiscoveredMaps?.(names, activeRegion?.key || ''); } catch {}
+    }
+    const activeMap = mapList.find((x) => isElActive(x.el));
+    if (activeMap && !state.actualRunMap) state.actualRunMap = activeMap.name;
+    if (state.autoPickedMap) return false;
+
+    const mode = cfg.runMapMode || 'auto';
+    const matchMapByName = (wantName) => {
+      const wantK = normMapId(wantName);
+      if (!wantK) return null;
+      return mapList.find((x) => x.key === wantK)
+        || mapList.find((x) => x.key.includes(wantK) || wantK.includes(x.key))
+        || mapList.find((x) => x.fullK.includes(wantK))
+        || null;
+    };
+    const clickRegionTab = (tab, reason) => {
+      if (!tab || !tab.el) return false;
+      tab.el.click();
+      state.autoStartAt = now; // Brief pause so the region's map cards mount before selecting
+      log(`Auto-Run: switched region tab → ${tab.label}${reason ? ` (${reason})` : ''}`);
+      return true;
+    };
+    if (mode === 'keep') {
+      state.autoPickedMap = activeMap?.name || 'keep';
+      state.actualRunMap = activeMap?.name || '';
+      return false;
+    }
+
+    // 3) Target-named map modes ('specific' or 'auto' with a challenge map): switch region tab if map lives in another region!
+    const challengeMap = plan?.map || cfg.leagueTarget?.map || '';
+    const wantMap = mode === 'specific' ? (cfg.runMapName || '') : (mode === 'auto' ? challengeMap : '');
+    let chosen = null;
+    if (wantMap) {
+      chosen = matchMapByName(wantMap);
+      if (!chosen && regionTabs.length > 1) {
+        if (!state.mapProbeTried) state.mapProbeTried = new Set();
+        if (activeRegion) state.mapProbeTried.add(activeRegion.key);
+        const wantK = normMapId(wantMap);
+        const knownReg = state.mapRegions?.[wantK] || (REGION_TAB_RE.test(wantMap) ? canonRegionKey(wantMap) : '');
+        const directTab = knownReg ? regionTabs.find((t) => t.key === knownReg && !t.active && !state.mapProbeTried.has(t.key)) : null;
+        if (directTab) {
+          state.mapProbeTried.add(directTab.key);
+          return clickRegionTab(directTab, `for ${wantMap}`);
+        }
+        const nextTab = regionTabs.find((t) => !t.active && !state.mapProbeTried.has(t.key));
+        if (nextTab) {
+          state.mapProbeTried.add(nextTab.key);
+          return clickRegionTab(nextTab, `searching for ${wantMap}`);
+        }
+      }
+    } else if (mode === 'random' && mapList.length) {
+      if (regionTabs.length > 1 && !state.autoPickTargetRegion) {
+        const pickTab = regionTabs[Math.floor(Math.random() * regionTabs.length)];
+        state.autoPickTargetRegion = pickTab.key;
+        if (!pickTab.active) return clickRegionTab(pickTab, 'random');
+      }
+      const lastK = normMapId(state.lastPlayedMap || '');
+      const pool = (mapList.length >= 2 && lastK) ? mapList.filter((x) => x.key !== lastK) : mapList;
+      chosen = pool[Math.floor(Math.random() * pool.length)] || mapList[0];
+    } else if (mode === 'cycle' && mapList.length) {
+      if (regionTabs.length > 1) {
+        const rIdx = Math.max(0, Math.floor(cfg.runMapRegionIdx || 0)) % regionTabs.length;
+        const targetTab = regionTabs[rIdx];
+        if (targetTab && !targetTab.active) return clickRegionTab(targetTab, 'cycle');
+      }
+      const idx = Math.max(0, Math.floor(cfg.runMapCycleIdx || 0)) % mapList.length;
+      chosen = mapList[idx];
+      const nextIdx = (idx + 1) % mapList.length;
+      cfg.runMapCycleIdx = nextIdx;
+      if (nextIdx === 0 && regionTabs.length > 1) {
+        cfg.runMapRegionIdx = (Math.max(0, Math.floor(cfg.runMapRegionIdx || 0)) + 1) % regionTabs.length;
+      }
+      save();
+    }
+
+    state.mapProbeTried = null;
+    state.autoPickTargetRegion = '';
+    if (!chosen) {
+      state.autoPickedMap = activeMap?.name || 'default';
+      state.actualRunMap = activeMap?.name || '';
+      return false;
+    }
+    state.autoPickedMap = chosen.name;
+    state.actualRunMap = chosen.name;
+    state.lastPlayedMap = chosen.name;
+    if (isElActive(chosen.el)) return false;
+    chosen.el.click();
+    log(`Auto-Run: selected map ${chosen.name}${activeRegion ? ` [${activeRegion.label}]` : ''} (${mode})`);
+    return true;
+  }
+  state.runMapSelectStep = runMapSelectStep;
+
   // ==================== Periodic Checks: Modals & Auto-Restart ====================
   every(() => {
     try {
@@ -1742,72 +1891,9 @@
             log('Auto-start: Classic mode');
             return true;
           } },
-          // 3) Map / Region selection: respects cfg.runMapMode (auto | random | cycle | specific | keep) + dynamically harvests unlocked map names
-          { action: () => {
-            const maps = [...document.querySelectorAll('.rg-card, .map-card, .biome-card, [class*="region"] [class*="card"]')].filter((m) => isVis(m) && !m.classList.contains('locked'));
-            if (!maps.length) return false;
-            const getMapLabel = (m) => {
-              const h = m.querySelector('h1, h2, h3, h4, .name, .title, [class*="name" i], [class*="title" i]');
-              const raw = (h?.innerText || (m.innerText || '').split(/\n/)[0] || m.dataset?.name || m.dataset?.id || '').replace(/\s+/g, ' ').trim();
-              return raw.replace(/^(?:stage|zone|map)\s*\d+\s*[:·-]?\s*/i, '').trim();
-            };
-            const mapList = maps.map((el) => {
-              const nm = getMapLabel(el);
-              const fullK = normId(`${nm} ${el.innerText || ''} ${el.dataset?.id || ''} ${el.dataset?.name || ''} ${el.dataset?.map || ''} ${el.dataset?.biome || ''} ${el.dataset?.region || ''}`);
-              return { el, name: nm, key: normId(nm || el.dataset?.id || ''), fullK };
-            }).filter((x) => x.name && x.key);
-            if (mapList.length) {
-              const names = mapList.map((x) => x.name);
-              state.discoveredMaps = names;
-              try { state.registerDiscoveredMaps?.(names); } catch {}
-            }
-            const isMapActive = (el) => el.classList.contains('on') || el.classList.contains('active') || el.classList.contains('selected');
-            const activeMap = mapList.find((x) => isMapActive(x.el));
-            if (activeMap && !state.actualRunMap) state.actualRunMap = activeMap.name;
-            if (state.autoPickedMap) return false;
-            const mode = cfg.runMapMode || 'auto';
-            const matchMapByName = (wantName) => {
-              const wantK = normId(wantName);
-              if (!wantK) return null;
-              return mapList.find((x) => x.key === wantK)
-                || mapList.find((x) => x.key.includes(wantK) || wantK.includes(x.key))
-                || mapList.find((x) => x.fullK.includes(wantK))
-                || null;
-            };
-            if (mode === 'keep') {
-              state.autoPickedMap = activeMap?.name || 'keep';
-              state.actualRunMap = activeMap?.name || '';
-              return false;
-            }
-            let chosen = null;
-            const challengeMap = plan?.map || cfg.leagueTarget?.map || '';
-            if (mode === 'specific' && cfg.runMapName) {
-              chosen = matchMapByName(cfg.runMapName);
-            } else if (mode === 'random' && mapList.length) {
-              const lastK = normId(state.lastPlayedMap || '');
-              const pool = (mapList.length >= 2 && lastK) ? mapList.filter((x) => x.key !== lastK) : mapList;
-              chosen = pool[Math.floor(Math.random() * pool.length)] || mapList[0];
-            } else if (mode === 'cycle' && mapList.length) {
-              const idx = Math.max(0, Math.floor(cfg.runMapCycleIdx || 0)) % mapList.length;
-              chosen = mapList[idx];
-              cfg.runMapCycleIdx = (idx + 1) % mapList.length;
-              save();
-            } else if (mode === 'auto' && challengeMap) {
-              chosen = matchMapByName(challengeMap);
-            }
-            if (!chosen) {
-              state.autoPickedMap = activeMap?.name || 'default';
-              state.actualRunMap = activeMap?.name || '';
-              return false;
-            }
-            state.autoPickedMap = chosen.name;
-            state.actualRunMap = chosen.name;
-            state.lastPlayedMap = chosen.name;
-            if (isMapActive(chosen.el)) return false;
-            chosen.el.click();
-            log(`Auto-Run: selected map ${chosen.name} (${mode})`);
-            return true;
-          } },
+          // 3) Region (Gen 1 Kanto / Gen 2 Johto / Gen 3 Hoenn / ...) + Map selection:
+          //    Switches region tabs when needed, merges discovered maps across all regions, and respects cfg.runMapMode (auto | random | cycle | specific | keep).
+          { action: () => runMapSelectStep(plan, now, isVis) },
           // 4) Difficulty selection: respects user-selected cfg.runDifficulty (highest | normal | hard | nightmare | current) and challenge-required plan.diff
           { action: () => {
             const tiers = [...document.querySelectorAll('.rg-tier')].filter(isVis);
@@ -1994,6 +2080,8 @@
           state.autoPickedStarter = null;
           state.autoPickedPlan = null;
           state.autoPickedMap = null;
+        state.mapProbeTried = null;
+        state.autoPickTargetRegion = '';
           state.postRunClaimPending = !!(cfg.autoPlan && (cfg.autoPlan === 'build' || cfg.autoClaimAch));
           state.postRunLabPending = !!(cfg.autoPlan && cfg.autoPlan !== 'build' && cfg.autoLab);
           state.preRunDustChecked = false;

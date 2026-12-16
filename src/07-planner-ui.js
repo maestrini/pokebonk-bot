@@ -2461,19 +2461,30 @@
       syncBuildsWithProgress(cache);
       saveLeagueCache(cache);
     };
-    state.registerDiscoveredMaps = (names) => {
+    state.registerDiscoveredMaps = (names, regionKey = '') => {
       if (!Array.isArray(names) || !names.length) return;
       if (!cache.meta) cache.meta = { runs: 0, maps: [], diffs: [], played: [] };
       if (!Array.isArray(cache.meta.maps)) cache.meta.maps = [];
+      if (!cache.meta.mapRegions || typeof cache.meta.mapRegions !== 'object') cache.meta.mapRegions = {};
+      if (!state.mapRegions || typeof state.mapRegions !== 'object') state.mapRegions = { ...cache.meta.mapRegions };
       const have = new Set(cache.meta.maps.map((m) => normId(m)));
       let added = false;
       for (const n of names) {
         const clean = String(n || '').replace(/\s+/g, ' ').trim();
         const k = normId(clean);
-        if (k && k.length >= 3 && !have.has(k)) { have.add(k); cache.meta.maps.push(clean); added = true; }
+        if (!k || k.length < 3) continue;
+        if (!have.has(k)) { have.add(k); cache.meta.maps.push(clean); added = true; }
+        if (regionKey && cache.meta.mapRegions[k] !== regionKey) {
+          cache.meta.mapRegions[k] = regionKey;
+          state.mapRegions[k] = regionKey;
+          added = true;
+        }
       }
       if (added) { cache.__rev = (cache.__rev || 0) + 1; saveLeagueCache(cache); if (cfg.leagueOpen) render(); }
     };
+    if (cache.meta?.mapRegions && typeof cache.meta.mapRegions === 'object') {
+      state.mapRegions = { ...cache.meta.mapRegions, ...(state.mapRegions || {}) };
+    }
 
     const placeLeague = () => {
       if (cfg.leagueX != null && cfg.leagueY != null) {
