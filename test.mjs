@@ -2075,4 +2075,39 @@ test('Region-aware map selection switches Gen 1 Kanto / Gen 2 Johto / Gen 3 Hoen
   bot.stop();
 });
 
+test('inspect-state.mjs read-only inspector summarizes exported JSON safely and rejects non-JSON files', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const os = await import('node:os');
+  const fsMod = await import('node:fs');
+  const pathMod = await import('node:path');
+  const tmpFile = pathMod.join(os.tmpdir(), `pb-inspect-test-${Date.now()}.json`);
+  const sample = {
+    plannerCache: {
+      mons: {
+        charmander: { id: 'charmander', name: 'Charmander', unlocked: true, types: ['fire'], region: 'kanto', className: 'Striker', habitats: ['Viridian Forest'] },
+        volcarona: { id: 'volcarona', name: 'Volcarona', unlocked: false, eligible: false, types: ['fire', 'bug'], reqText: 'Deal 50,000 shield reflection damage', cur: 100, max: 50000, challenges: [{ text: 'Burn 4,000', cur: 4000, max: 4000, done: true }, { text: 'Deal 50,000 shield reflection damage', cur: 100, max: 50000, done: false }] },
+      },
+      achs: {},
+      builds: {},
+      lab: {},
+      meta: { maps: ['Viridian Forest', 'Mt. Pyre'], mapRegions: { viridianforest: 'kanto', mtpyre: 'hoenn' } },
+    },
+    runHistory: [],
+  };
+  fsMod.writeFileSync(tmpFile, JSON.stringify(sample), 'utf8');
+  try {
+    const out = execFileSync(process.execPath, [pathMod.resolve('inspect-state.mjs'), tmpFile, '--json', '--maps'], { encoding: 'utf8' });
+    const parsed = JSON.parse(out);
+    assert.equal(parsed.summary.pokemon.total, 2);
+    assert.equal(parsed.summary.pokemon.multiChallenge, 1);
+    assert.equal(parsed.weakChallenges.length, 1, 'should flag unrecognized challenge signal');
+    assert.equal(parsed.maps.find((m) => m.name === 'Mt. Pyre')?.region, 'hoenn');
+    let rejected = false;
+    try { execFileSync(process.execPath, [pathMod.resolve('inspect-state.mjs'), pathMod.resolve('README.md')], { stdio: 'pipe' }); } catch { rejected = true; }
+    assert.equal(rejected, true, 'must reject non-.json input files');
+  } finally {
+    try { fsMod.unlinkSync(tmpFile); } catch {}
+  }
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
