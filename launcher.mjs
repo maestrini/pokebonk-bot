@@ -2,7 +2,7 @@
 // Usage: node launcher.mjs ["path/to/PokeBonk.exe"] (auto-detects if omitted and saves to game-path.txt)
 // Does not modify game files: uses conditional breakpoints that always return false at game function entry points to call the bot and obtain the run and input objects.
 import { spawn, execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, existsSync, readdirSync, watch } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, readdirSync, watch, mkdirSync, renameSync } from 'node:fs';
 import { Script } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, basename } from 'node:path';
@@ -312,8 +312,40 @@ async function main() {
   const reg0 = await send('Page.addScriptToEvaluateOnNewDocument', { source: bootSrc }).catch(() => null);
   docScriptId = reg0?.identifier || null;
   await send('Runtime.evaluate', { expression: bootSrc });
+  let beatTick = 0, lastExportSig = '', exportingState = false;
+  const BACKUP_DIR = join(here, 'backups');
+  const LATEST_BACKUP = join(BACKUP_DIR, 'pokebonk-bot-latest.json');
+  const maybeAutoExport = async () => {
+    if (closing || reloading || exportingState || ws.readyState !== 1) return;
+    exportingState = true;
+    try {
+      const sigRes = await send('Runtime.evaluate', {
+        expression: '(window.__pbBot && window.__pbBot.cfg && window.__pbBot.cfg.autoExportOnChange && window.__pbBot.state.getExportSig) ? window.__pbBot.state.getExportSig() : ""',
+        returnByValue: true,
+      }).catch(() => null);
+      const sig = String(sigRes?.result?.value || '');
+      if (!sig || sig === lastExportSig) return;
+      const dumpRes = await send('Runtime.evaluate', {
+        expression: '(window.__pbBot && window.__pbBot.state.buildExportBundle) ? JSON.stringify(window.__pbBot.state.buildExportBundle(), null, 2) : ""',
+        returnByValue: true,
+      }).catch(() => null);
+      const payload = String(dumpRes?.result?.value || '');
+      if (!payload || payload.length > 20 * 1024 * 1024) return;
+      JSON.parse(payload); // Verify valid JSON before touching disk
+      mkdirSync(BACKUP_DIR, { recursive: true });
+      const tmp = `${LATEST_BACKUP}.tmp`;
+      writeFileSync(tmp, payload, 'utf8');
+      renameSync(tmp, LATEST_BACKUP);
+      lastExportSig = sig;
+    } catch {}
+    finally { exportingState = false; }
+  };
   beatTimer = setInterval(() => {
-    if (ws.readyState === 1) send('Runtime.evaluate', { expression: 'window.__pbLauncherBeat=Date.now()' }).catch(() => {});
+    if (ws.readyState === 1) {
+      send('Runtime.evaluate', { expression: 'window.__pbLauncherBeat=Date.now()' }).catch(() => {});
+      beatTick++;
+      if (beatTick % 2 === 0) maybeAutoExport();
+    }
   }, 2000);
 
   // Live Hot-Reload: re-assemble src/ in memory, syntax-check, and re-inject cleanly without restarting PokéBonk

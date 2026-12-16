@@ -160,6 +160,7 @@
     leagueX: null, leagueY: null, // Saved position of the separate League Planner dropdown
     notifEnabled: true,   // Show movable decision notifications for picks & choices (not movement goals)
     storeDecisions: true, // Store structured decision history for the run & JSON backup exports
+    autoExportOnChange: false, // Automatically overwrite backups/pokebonk-bot-latest.json whenever settings, planner cache, or run history change (via launcher.mjs)
     logGoals: false,      // Log planned 1st & 2nd movement goals into the run log (off by default)
     notifDuration: 4,     // Seconds each decision notification stays visible (1..20)
     notifMax: 5,          // Max simultaneous decision notifications shown (1..12)

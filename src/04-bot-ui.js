@@ -1,5 +1,5 @@
   // ==================== Panel UI ====================
-  const swRow = (key, label, hot = '') => `<div class="row" data-sw="${key}"><span>${label}${hot ? `<kbd>${hot}</kbd>` : ''}</span><i class="sw"></i></div>`;
+  const swRow = (key, label, hot = '', title = '') => `<div class="row" data-sw="${key}"${title ? ` title="${title}"` : ''}><span>${label}${hot ? `<kbd>${hot}</kbd>` : ''}</span><i class="sw"></i></div>`;
   const KIND_EN = { candy: 'Rare Candy', chestkey: 'Chest Key', coin: 'Coin', xp: 'XP', heal: 'Heal', magnet: 'Magnet', bomb: 'Bomb', repel: 'Repel',
     bonk: 'Bonk', freechest: 'Great Ball', chest: 'Poké Ball', cage: 'Caged Pokémon', berry: 'Berry', rock: 'Rock', snorlax: 'Snorlax', altar: 'Altar',
     challenge: 'Challenge Altar', boss: 'Summon Boss', shrine: 'Summon Boss', portal: 'Portal', cursed: 'Cursed Altar', cursedchest: 'Cursed Ball', greed: 'Gengar Altar', rhydon: 'Rhydon',
@@ -404,6 +404,7 @@
           <div class="log" id="pb-log"></div>
         </div></div>
         <div class="sec" data-sec="Backup"><h4><span>💾 Backup</span><i>▾</i></h4><div class="sec-b">
+          ${swRow('autoExportOnChange', 'Auto-export on change', '', 'Automatically overwrites backups/pokebonk-bot-latest.json whenever settings, planner cache, or run history change (requires launcher.mjs restart)')}
           <div class="bk-row">
             <button type="button" class="pbtn" id="pb-export" title="Download JSON backup of Bot settings, Planner cache, Run History, Logs &amp; Decisions">💾 Export JSON</button>
             <button type="button" class="pbtn" id="pb-import" title="Restore Bot settings, Planner cache, and Run History from a JSON backup">📥 Import JSON</button>
@@ -929,6 +930,17 @@
       outcomeDiag: state.outcomeDiag || null,
     });
     state.buildExportBundle = buildExportBundle;
+    // Fast change fingerprint for launcher.mjs Auto-Export on Change (zero full-JSON serialization when nothing changed)
+    state.getExportSig = () => {
+      try {
+        const s1 = localStorage.getItem(SETTINGS_KEY) || '';
+        const s2 = localStorage.getItem(LEAGUE_KEY) || '';
+        const s3 = localStorage.getItem(RUN_HIST_KEY) || '';
+        const s4 = localStorage.getItem(CUSTOM_PRESET_KEY) || '';
+        const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
+        return `${s1.length}:${hash(s1)}|${s2.length}:${hash(s2)}|${s3.length}:${hash(s3)}|${s4.length}:${hash(s4)}`;
+      } catch { return ''; }
+    };
     const expBtn = $('pb-export'), impBtn = $('pb-import'), impFile = $('pb-import-file');
     if (expBtn) expBtn.onclick = () => {
       try {

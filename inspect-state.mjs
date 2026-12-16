@@ -39,13 +39,31 @@ function printHelp() {
   console.log(`PokéBonk Bot — Read-Only State Inspector (inspect-state.mjs)
 
 Usage:
-  node inspect-state.mjs <export.json> [--challenges] [--unmatched] [--mon <name>] [--maps] [--builds] [--json]
+  node inspect-state.mjs [export.json] [--challenges] [--unmatched] [--mon <name>] [--maps] [--builds] [--json]
 
-How to get <export.json>:
-  In-game -> open PokéBonk Bot panel (F2) -> scroll to "💾 Backup" -> click "💾 Export JSON".
+If [export.json] is omitted, automatically reads backups/pokebonk-bot-latest.json (or the newest .json in backups/).
+
+How to keep backups/pokebonk-bot-latest.json updated automatically:
+  In-game -> open PokéBonk Bot panel (F2) -> "💾 Backup" -> enable "Auto-export on change" (or click "💾 Export JSON").
 
 Safety:
   Read-only local JSON inspection only. No network, no shell, no eval, no file writes.`);
+}
+
+function findLatestBackup() {
+  const bDir = path.resolve('backups');
+  const preferred = path.join(bDir, 'pokebonk-bot-latest.json');
+  try {
+    if (fs.existsSync(preferred) && fs.statSync(preferred).isFile()) return preferred;
+  } catch {}
+  try {
+    const files = fs.readdirSync(bDir)
+      .filter((f) => /\.json$/i.test(f))
+      .map((f) => { const full = path.join(bDir, f); return { full, mtime: fs.statSync(full).mtimeMs }; })
+      .sort((a, b) => b.mtime - a.mtime);
+    if (files.length) return files[0].full;
+  } catch {}
+  return '';
 }
 
 function normId(s) {
@@ -235,11 +253,17 @@ function buildReport(s) {
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
-  if (opts.help || !opts.file) {
+  if (opts.help) {
     printHelp();
-    process.exit(opts.help ? 0 : 1);
+    process.exit(0);
   }
-  const { resolved, data } = loadExportSafe(opts.file);
+  const targetFile = opts.file || findLatestBackup();
+  if (!targetFile) {
+    printHelp();
+    console.error('\nNo .json file provided and none found in backups/.');
+    process.exit(1);
+  }
+  const { resolved, data } = loadExportSafe(targetFile);
   const s = sanitizeBundle(data);
   const report = buildReport(s);
 
