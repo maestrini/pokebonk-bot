@@ -268,6 +268,14 @@
         next.reqText = cleanedReq; diff = true;
       }
     }
+    if (Array.isArray(patch.challenges) && patch.challenges.length) {
+      const normCh = patch.challenges
+        .map((c) => ({ text: cleanChallengeText(c.text || ''), cur: Number.isFinite(c.cur) ? c.cur : 0, max: Number.isFinite(c.max) ? c.max : 0, done: !!c.done }))
+        .filter((c) => c.text.length >= 4);
+      if (normCh.length && JSON.stringify(normCh) !== JSON.stringify(prev.challenges || [])) {
+        next.challenges = normCh; diff = true;
+      }
+    }
     if (patch.unlocked != null) {
       const v = patch.forceLock ? !!patch.unlocked : (prev.unlocked || !!patch.unlocked);
       if (next.unlocked !== v) { next.unlocked = v; diff = true; }
@@ -771,43 +779,119 @@
       const TOP_NOISE_RE = /^(?:locked|unlocked|favorite|favorited|unfavorite|play|select|selected|close|back|build|builds|stats|moves|items|relics|shiny|shinies|common|uncommon|rare|epic|legendary|mythical|physical|special|mixed|starter|passive|in\s*your\s*league|not\s*in\s*your\s*league(?:\s+yet)?|ready\s*to\s*catch|gen\s*\d+.*|#\d+.*|\d[\d,]*\s*\/\s*\d[\d,]*|\d+%?)$/i;
       let topChallengeText = '';
       let topProgressText = '';
+      const extractedChallenges = [];
+      const seenChallengeKeys = new Set();
+      const pushExtractedChallenge = (chObj) => {
+        if (!chObj || !chObj.text) return false;
+        const cleaned = cleanChallengeText(chObj.text);
+        if (!cleaned || cleaned.length < 6) return false;
+        const ck = normId(cleaned);
+        if (!ck || seenChallengeKeys.has(ck)) return false;
+        seenChallengeKeys.add(ck);
+        extractedChallenges.push({
+          text: cleaned,
+          cur: Number.isFinite(chObj.cur) ? chObj.cur : 0,
+          max: Number.isFinite(chObj.max) ? chObj.max : 0,
+          done: !!chObj.done || (chObj.max > 0 && chObj.cur >= chObj.max),
+        });
+        return true;
+      };
+      const extractOneChallengeBox = (nodeEl) => {
+        if (!nodeEl) return null;
+        const rawBoxLines = (nodeEl.innerText || '').split(/\n/).map((s) => s.trim()).filter(Boolean);
+        if (!rawBoxLines.length) return null;
+        const kept = [];
+        let cCur = 0, cMax = 0, cDone = false;
+        for (const bl of rawBoxLines) {
+          if (SECTION_STOP_RE.test(bl)) break;
+          const pmL = /^(\d[\d,]*)\s*\/\s*(\d[\d,]*)$/.exec(bl);
+          if (pmL) {
+            cCur = +pmL[1].replace(/,/g, '');
+            cMax = +pmL[2].replace(/,/g, '');
+            if (!topProgressText) topProgressText = bl;
+            continue;
+          }
+          if (/challenge\s+complete|✓|✔|已完成|completado/i.test(bl)) cDone = true;
+          if (isAllCapsText(bl) || TOP_NOISE_RE.test(bl) || LEAGUE_BOILERPLATE_RE.test(bl)) continue;
+          const cl = cleanKeepQ(bl);
+          if (!cl || MYSTERY_RE.test(cl) || (head && cleanNameCand(bl) === head)) continue;
+          kept.push(bl);
+        }
+        const text = kept.join(' ').replace(/\s+/g, ' ').trim();
+        if (text.length < 6) return null;
+        return { text, cur: cCur, max: cMax, done: cDone || (cMax > 0 && cCur >= cMax) };
+      };
       if (detEl) {
         try {
           const detRect = detEl.getBoundingClientRect();
-          const topCutoff = detRect.top + Math.min(260, Math.max(170, detRect.height * 0.34));
-          // 1) Look for the explicit "CHALLENGE TO ADD IT TO YOUR LEAGUE" / challenge heading in the top band of detEl
-          const topHeading = [...detEl.querySelectorAll('*')].find((node) => {
+          const allNodes = [...detEl.querySelectorAll('*')];
+          // Find the top of the first lower boilerplate section ("How it joins", "Wanted Pokémon", "Class & kits") so sibling challenges never bleed into it
+          let stopTop = Infinity;
+          for (const node of allNodes) {
+            if (!node.offsetParent) continue;
+            const t = (node.innerText || '').trim();
+            if (t.length >= 6 && t.length <= 64 && SECTION_STOP_RE.test(t)) {
+              const r = node.getBoundingClientRect();
+              if (r.top > detRect.top + 40 && r.top < stopTop) stopTop = r.top;
+            }
+          }
+          const topCutoff = Math.min(stopTop - 4, detRect.top + Math.min(480, Math.max(260, detRect.height * 0.58)));
+          // 1) Find ALL challenge headings above the stop boundary (supports multiple challenges per Pokémon!)
+          const topHeadings = allNodes.filter((node) => {
             if (!node.offsetParent) return false;
             const r = node.getBoundingClientRect();
             if (r.top > topCutoff || r.height > 44) return false;
             const t = (node.innerText || '').trim();
-            return t.length >= 6 && t.length <= 64 && /challenge\s+to\s+add|unlock\s+challenge|to\s+unlock|desaf[íi]o|解锁条件/i.test(t) && !/how\s+it\s+joins|so\s+it\s+appears/i.test(t);
+            return t.length >= 6 && t.length <= 64 && /challenges?\s+to\s+add|unlock\s+challenges?|to\s+unlock|desaf[íi]os?|解锁条件/i.test(t) && !/how\s+it\s+joins|so\s+it\s+appears/i.test(t);
           });
-          if (topHeading) {
-            // Walk up to the tight top-band container holding both the challenge heading and its body text + progress bar
+          const scannedBoxes = new Set();
+          for (const topHeading of topHeadings) {
+            // Walk up to the tight challenge container holding both the heading and its body text + progress bar
             let box = topHeading.parentElement;
             while (box && box !== detEl) {
               const br = box.getBoundingClientRect();
               const bt = (box.innerText || '').trim();
-              if (br.bottom <= topCutoff + 90 && bt.length > (topHeading.innerText || '').trim().length + 6 && !SECTION_STOP_RE.test(bt)) break;
-              if (br.height > 260) { box = topHeading.parentElement; break; }
+              if (br.bottom <= Math.min(stopTop, topCutoff + 110) && bt.length > (topHeading.innerText || '').trim().length + 6 && !SECTION_STOP_RE.test(bt)) break;
+              if (br.height > 280 || br.bottom > stopTop) { box = topHeading.parentElement; break; }
               box = box.parentElement;
             }
-            if (box && box !== detEl) {
-              const rawBoxLines = (box.innerText || '').split(/\n/).map((s) => s.trim()).filter(Boolean);
-              const kept = [];
-              for (const bl of rawBoxLines) {
-                if (SECTION_STOP_RE.test(bl)) break;
-                if (/^\d[\d,]*\s*\/\s*\d[\d,]*$/.test(bl)) { topProgressText = bl; continue; }
-                if (isAllCapsText(bl) || TOP_NOISE_RE.test(bl) || LEAGUE_BOILERPLATE_RE.test(bl)) continue;
-                const cl = cleanKeepQ(bl);
-                if (!cl || MYSTERY_RE.test(cl) || (head && cleanNameCand(bl) === head)) continue;
-                kept.push(bl);
+            if (!box || box === detEl || scannedBoxes.has(box)) continue;
+            scannedBoxes.add(box);
+            // Case A: box itself contains multiple direct child challenge blocks (each with its own text/progress)
+            const directKids = [...(box.children || [])].filter((k) => k.offsetParent && k !== topHeading);
+            const kidChals = directKids.map(extractOneChallengeBox).filter((c) => c && (c.max > 0 || isChallengeSentence(c.text)));
+            if (kidChals.length >= 2) {
+              kidChals.forEach(pushExtractedChallenge);
+            } else {
+              const one = extractOneChallengeBox(box);
+              if (one) pushExtractedChallenge(one);
+            }
+            // Case B: sibling elements right next to `box` in `box.parentElement` can ALSO be additional challenges!
+            const parentEl = box.parentElement;
+            if (parentEl && parentEl !== detEl) {
+              const sibs = [...(parentEl.children || [])];
+              const bi = sibs.indexOf(box);
+              for (let si = bi + 1; si < sibs.length; si++) {
+                const sib = sibs[si];
+                if (!sib || !sib.offsetParent || scannedBoxes.has(sib)) continue;
+                const sr = sib.getBoundingClientRect();
+                if (sr.top >= stopTop - 2) break;
+                const sTxt = (sib.innerText || '').trim();
+                if (!sTxt || SECTION_STOP_RE.test(sTxt)) break;
+                const sibCh = extractOneChallengeBox(sib);
+                if (sibCh && (sibCh.max > 0 || isChallengeSentence(sibCh.text))) {
+                  scannedBoxes.add(sib);
+                  pushExtractedChallenge(sibCh);
+                }
               }
-              topChallengeText = kept.join(' ').replace(/\s+/g, ' ').trim();
             }
           }
         } catch {}
+      }
+      if (extractedChallenges.length) {
+        const unfinished = extractedChallenges.filter((c) => !c.done);
+        const activeChals = unfinished.length ? unfinished : extractedChallenges;
+        topChallengeText = activeChals.map((c) => c.text).join(' · ');
       }
       // 2) Fallback: read ONLY lines in the top header slice BEFORE "How it joins" / "Wanted Pokémon" / "Class & kits"
       if (!topChallengeText) {
@@ -824,8 +908,12 @@
       }
       const reqLine = cleanChallengeText(topChallengeText);
       const pm = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)/.exec(topProgressText || lines.slice(0, 12).join('\n'));
-      const cur = pm ? +pm[1].replace(/,/g, '') : clickedInfo?.cur;
-      const max = pm ? +pm[2].replace(/,/g, '') : clickedInfo?.max;
+      const multiPrimary = extractedChallenges.length > 1
+        ? (extractedChallenges.find((c) => !c.done && c.max > 0) || extractedChallenges.find((c) => c.max > 0) || null)
+        : null;
+      const cur = multiPrimary ? multiPrimary.cur : (extractedChallenges.length === 1 && extractedChallenges[0].max > 0 ? extractedChallenges[0].cur : (pm ? +pm[1].replace(/,/g, '') : clickedInfo?.cur));
+      const max = multiPrimary ? multiPrimary.max : (extractedChallenges.length === 1 && extractedChallenges[0].max > 0 ? extractedChallenges[0].max : (pm ? +pm[2].replace(/,/g, '') : clickedInfo?.max));
+      const allExtractedDone = extractedChallenges.length > 0 && extractedChallenges.every((c) => c.done);
       // Extract region ("Gen 2 · Johto") strictly from the top header lines (never from challenge body text!)
       const topHeaderText = lines.slice(0, 8).join(' ');
       const genRegM = /gen\s*\d+\s*[·•\-:]?\s*(kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea)\b/i.exec(topHeaderText);
@@ -909,8 +997,9 @@
         eligible = false;
         isLockedDet = false;
       } else {
-        eligible = detExplicitEligible || !!clickedInfo?.eligible || (max > 0 && cur >= max && (detIsMystery || !!clickedInfo?.locked || detExplicitLocked));
-        isLockedDet = !eligible && (detIsMystery || !!clickedInfo?.locked || detExplicitLocked || det.includes('🔒') || /\blocked\b|to unlock|unlock by|unlock:/i.test(det) || (!!reqLine && max > 0 && cur < max));
+        const allProgressDone = extractedChallenges.length > 1 ? allExtractedDone : (max > 0 && cur >= max);
+        eligible = detExplicitEligible || !!clickedInfo?.eligible || (allProgressDone && (detIsMystery || !!clickedInfo?.locked || detExplicitLocked));
+        isLockedDet = !eligible && (detIsMystery || !!clickedInfo?.locked || detExplicitLocked || det.includes('🔒') || /\blocked\b|to unlock|unlock by|unlock:/i.test(det) || (!!reqLine && ((max > 0 && cur < max) || (extractedChallenges.length > 1 && !allExtractedDone))));
       }
       const isUnlockedDet = !isLockedDet && !eligible;
       const isShinyDet = /shiny\s*(?:unlocked|owned|caught)|✨/i.test(det) || !!clickedInfo?.shiny;
@@ -973,6 +1062,7 @@
           shiny: isShinyDet || undefined,
         };
         if (reqLine) patch.reqText = reqLine.slice(0, 1500);
+        if (extractedChallenges.length > 1) patch.challenges = extractedChallenges;
         if (upsertMon(cache, patch)) hits++;
         if (scannedKeys && finalKey) scannedKeys.add(finalKey);
         if (scanStats) scanStats.lastName = head;
@@ -982,6 +1072,7 @@
     }
     return hits;
   }
+  state.harvestLeagueDOM = harvestLeagueDOM;
 
   const ELEM_TYPE_RE = new RegExp(`\\b(${ELEM_TYPES.join('|')})\\b`, 'gi');
   const REGION_NAME_RE = new RegExp(`\\b(${REGIONS_LIST.join('|')})\\b`, 'gi');

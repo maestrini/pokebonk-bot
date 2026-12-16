@@ -3365,16 +3365,23 @@
           let html = '<div class="lcrit">';
           if (metaParts.length) html += `<div class="lsub" style="color:#8fa6d4">${escHtml(metaParts.join(' · '))}</div>`;
           if (m.habitats?.length) html += `<div class="lsub" style="color:#9ed4b8">🗺 Lives in: ${escHtml(m.habitats.join(', '))}${m.wanted ? ' · 🏷 Wanted' : ''}</div>`;
-          crits.forEach((c, ci) => {
-            const cTags = [
-              ...(c.map ? [c.map] : []),
-              ...(c.diff ? [c.diff] : []),
-              ...(c.types || []).map(titleCase),
-              ...(c.oneRun ? ['One-Run'] : []),
-              ...(c.tags || []).filter((t) => !['clear', 'damage', 'kills'].includes(t)).map(titleCase),
-            ];
-            html += `<div class="lcrit-row"><span class="lcrit-num">${crits.length > 1 ? ci + 1 : '•'}</span><span>${escHtml(c.text)}${cTags.length ? ` <span style="color:#89b4ff">[${escHtml(cTags.join(', '))}]</span>` : ''}</span></div>`;
-          });
+          if (Array.isArray(m.challenges) && m.challenges.length > 1) {
+            m.challenges.forEach((mc, ci) => {
+              const pTxt = mc.max > 0 ? ` (${(mc.cur || 0).toLocaleString()}/${mc.max.toLocaleString()})` : '';
+              html += `<div class="lcrit-row"><span class="lcrit-num">${mc.done ? '✓' : ci + 1}</span><span${mc.done ? ' style="opacity:.65;text-decoration:line-through"' : ''}>${escHtml(mc.text)}${pTxt ? ` <span style="color:${mc.done ? '#7ce38b' : '#89b4ff'}">${escHtml(pTxt)}</span>` : ''}</span></div>`;
+            });
+          } else {
+            crits.forEach((c, ci) => {
+              const cTags = [
+                ...(c.map ? [c.map] : []),
+                ...(c.diff ? [c.diff] : []),
+                ...(c.types || []).map(titleCase),
+                ...(c.oneRun ? ['One-Run'] : []),
+                ...(c.tags || []).filter((t) => !['clear', 'damage', 'kills'].includes(t)).map(titleCase),
+              ];
+              html += `<div class="lcrit-row"><span class="lcrit-num">${crits.length > 1 ? ci + 1 : '•'}</span><span>${escHtml(c.text)}${cTags.length ? ` <span style="color:#89b4ff">[${escHtml(cTags.join(', '))}]</span>` : ''}</span></div>`;
+            });
+          }
           if (ch.synergies?.length) {
             const synTxt = ch.synergies.slice(0, 8).map((s) => `${s.name} (${s.shared.slice(0, 3).join(', ')})`).join(' · ');
             html += `<div class="lsyn">🔗 Cross-matches (${ch.synergies.length}): ${escHtml(synTxt)}</div>`;

@@ -1951,4 +1951,64 @@ test('Priority stats apply to Porygon stat upgrades and all upgrade modals (pena
   bot.stop();
 });
 
+test('League DOM harvester reads multiple sibling challenges per Pokémon and tracks per-challenge progress', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  const mkNode = (tag, text, rect, children = []) => {
+    const el = {
+      nodeType: 1,
+      tagName: tag,
+      innerText: text,
+      textContent: text,
+      offsetParent: {},
+      children,
+      childNodes: children.length ? children : [{ nodeType: 3, nodeValue: text }],
+      parentElement: null,
+      getBoundingClientRect: () => ({ left: rect.left ?? 300, top: rect.top, right: rect.right ?? 820, bottom: rect.top + rect.height, width: rect.width ?? 520, height: rect.height }),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      closest: () => null,
+      matches: () => false,
+      contains: (other) => other === el || children.some((c) => c.contains(other)),
+      getAttribute: () => '',
+      classList: { contains: () => false },
+    };
+    children.forEach((c) => { c.parentElement = el; });
+    return el;
+  };
+
+  const hName = mkNode('H2', 'Volcarona', { top: 60, height: 32 });
+  const c1Head = mkNode('DIV', 'CHALLENGE TO ADD IT TO YOUR LEAGUE', { top: 100, height: 18 });
+  const c1Box = mkNode('DIV', 'CHALLENGE TO ADD IT TO YOUR LEAGUE\nBurn 4,000 Pokémon with Fire Pokémon.\n4000 / 4000\nChallenge complete!', { top: 100, height: 80 }, [c1Head]);
+  const c2Box = mkNode('DIV', 'Win a run on Rocky Desert with a Fire Pokémon.\n0 / 1', { top: 186, height: 64 });
+  const cWrap = mkNode('DIV', `${c1Box.innerText}\n${c2Box.innerText}`, { top: 100, height: 150 }, [c1Box, c2Box]);
+  const stopHdr = mkNode('DIV', 'WHERE ITS LINE LIVES', { top: 280, height: 20 });
+  const detEl = mkNode('DIV', `Volcarona\nFire\n${cWrap.innerText}\nWHERE ITS LINE LIVES\nRocky Desert\nLocked`, { left: 260, top: 40, right: 860, width: 600, height: 540 }, [hName, cWrap, stopHdr]);
+  const allNodes = [hName, cWrap, c1Box, c1Head, c2Box, stopHdr];
+  detEl.querySelectorAll = (sel) => {
+    if (sel === '*') return allNodes;
+    if (/h1|h2/.test(sel)) return [hName];
+    return [];
+  };
+  detEl.querySelector = (sel) => (/h1|h2/.test(sel) ? hName : null);
+  win.document.querySelectorAll = (sel) => (/section|article|aside|div/.test(sel) ? [detEl] : []);
+
+  const cache = { mons: {}, achs: {}, lab: {}, builds: {}, meta: {} };
+  const hits = bot.state.harvestLeagueDOM(cache, new Map(), null, 0, null, null, []);
+  assert.ok(hits >= 1, 'should harvest Volcarona from detail panel');
+  const mon = cache.mons.volcarona;
+  assert.ok(mon, 'Volcarona entry must exist in cache');
+  assert.equal(mon.challenges?.length, 2, 'must extract BOTH sibling challenges');
+  assert.equal(mon.challenges[0].done, true, 'first challenge (4000/4000) must be marked done');
+  assert.equal(mon.challenges[1].done, false, 'second sibling challenge (0/1) must be marked unfinished');
+  assert.match(mon.reqText, /Rocky Desert/i, 'active reqText must focus on the remaining unfinished sibling challenge');
+  assert.equal(mon.cur, 0, 'mon.cur should track the unfinished challenge progress');
+  assert.equal(mon.max, 1, 'mon.max should track the unfinished challenge max');
+  assert.equal(mon.eligible, false, 'must NOT mark eligible while a sibling challenge is still unfinished');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
