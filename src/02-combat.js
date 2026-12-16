@@ -564,17 +564,27 @@
     if (state.enemySeenStage !== run.stage) {
       state.enemySeenStage = run.stage;
       state.stageHadEnemies = false;
+      state.enemiesClearedSince = 0;
     }
-    if (livingEnemyCount > 0) state.stageHadEnemies = true;
+    const nowDmg = performance.now();
+    if (livingEnemyCount > 0) {
+      state.stageHadEnemies = true;
+      state.enemiesClearedSince = 0;
+    } else if (state.stageHadEnemies && !state.enemiesClearedSince) {
+      state.enemiesClearedSince = nowDmg;
+    }
     info.danger = danger; info.close = close; info.nearD = nearD;
     const hp = run.player.hp / run.player.maxHp;
-    const nowDmg = performance.now();
     if (state.dmgTrackStage !== run.stage || !state.lastDmgAt) {
       state.dmgTrackStage = run.stage;
       state.lastHpSeen = run.player.hp;
       state.lastDmgAt = nowDmg;
+      state.lastActualDmgAt = 0;
     } else {
-      if (run.player.hp < (state.lastHpSeen ?? run.player.hp) - 0.5) state.lastDmgAt = nowDmg;
+      if (run.player.hp < (state.lastHpSeen ?? run.player.hp) - 0.5) {
+        state.lastDmgAt = nowDmg;
+        state.lastActualDmgAt = nowDmg;
+      }
       state.lastHpSeen = run.player.hp;
     }
     const lowHp = hp < 0.35;                     // Critical HP
@@ -1002,8 +1012,9 @@
       }
       return bestS;
     };
-    const clearExplore = !!(cfg.exploreAfterClear && state.stageHadEnemies && livingEnemyCount === 0 && !bossInField && !capturing &&
-      !(cfg.noExploreSanctuary && isSanctuary(run)));
+    const clearExplore = !!(cfg.exploreAfterClear && !state.portalCamp && state.stageHadEnemies && livingEnemyCount === 0
+      && state.enemiesClearedSince && (nowDmg - state.enemiesClearedSince >= 1500) && !bossInField && !capturing
+      && !(cfg.noExploreSanctuary && isSanctuary(run)));
     const exploreAllowed = !!((cfg.exploreMap || clearExplore) && !(cfg.noExploreSanctuary && isSanctuary(run)));
     const nextSector = (exploreAllowed || (fp.fuseActive && fp.canFuseNow && !billObj && !fp.billCooling && !fp.billUsedHere && !(cfg.noExploreSanctuary && isSanctuary(run)))) ? findNextSector() : null;
     if (exploreAllowed && !nextSector && state.exploredAllStage !== run.stage) {
@@ -1176,7 +1187,15 @@
               ? Math.round((baseLeash + (maxLeash - baseLeash) * noDmgFrac) * 10) / 10
               : maxLeash;
             state.campEffLeash = campLeash;
-            const recentCampDamage = cfg.campReturnOnDamage !== false && noDmgSec < 2.0;
+            const useCircle = !sanctStrict && (cfg.portalCampCircle || (cfg.sanctuaryCampCircle && isSanctuary(run)));
+            const circleMax = Math.max(3, Math.min(24, rawMaxLeash || 3));
+            const circleBase = Math.min(circleMax, 3);
+            const circleR = (cfg.campNoDmgExpand !== false && circleMax > circleBase)
+              ? Math.round((circleBase + (circleMax - circleBase) * noDmgFrac) * 10) / 10
+              : circleMax;
+            if (useCircle) state.campCircleR = circleR;
+            const actualDmgSec = state.lastActualDmgAt ? Math.max(0, (performance.now() - state.lastActualDmgAt) / 1000) : Infinity;
+            const recentCampDamage = cfg.campReturnOnDamage !== false && actualDmgSec < 2.0 && pdPortal > 3.5;
             const campSec = !recentCampDamage && campLeash > 0 && hpPctNow > leaveHp + 15 && pdPortal <= Math.max(campLeash, 4) && danger < 2.0
               ? findSecondaryTarget({ mode: 'camp', anchorX: portalObj.x, anchorZ: portalObj.z, maxAnchorDist: campLeash, maxDist: Math.min(70, campLeash + pdPortal + 1.5), maxCrowd: hurt ? 0 : 1, highValueOnly: campLeash <= 11 })
               : null;
@@ -1187,15 +1206,9 @@
               const tx = pdPortal > Math.max(5, campLeash * 0.88) ? (campSec.x * 0.72 + portalObj.x * 0.28) : campSec.x;
               const tz = pdPortal > Math.max(5, campLeash * 0.88) ? (campSec.z * 0.72 + portalObj.z * 0.28) : campSec.z;
               forced = { x: tx, z: tz, label: 'Portal Camp', subLabel: campSec.label, subRaw: { x: campSec.x, z: campSec.z }, isSecondary: true };
-            } else if (!sanctStrict && (cfg.portalCampCircle || (cfg.sanctuaryCampCircle && isSanctuary(run)))) {
+            } else if (useCircle) {
               // Circle (any map via portalCampCircle, or Sanctuary-only via sanctuaryCampCircle; Sanctuary strict camp always wins).
               // Radius scales identically with cfg.campNoDmgExpand (3m tight on hit -> up to portalCampLeash over 25s undamaged)
-              const circleMax = Math.max(3, Math.min(24, rawMaxLeash || 3));
-              const circleBase = Math.min(circleMax, 3);
-              const circleR = (cfg.campNoDmgExpand !== false && circleMax > circleBase)
-                ? Math.round((circleBase + (circleMax - circleBase) * noDmgFrac) * 10) / 10
-                : circleMax;
-              state.campCircleR = circleR;
               forced = pdPortal > circleR + 4.5
                 ? { x: portalObj.x, z: portalObj.z, label: 'Portal Camp (returning)' }
                 : { x: portalObj.x, z: portalObj.z, label: `Portal Camp (circle ${Math.round(circleR)}m)`, keep: circleR, steadyCircle: true };
@@ -1640,9 +1653,11 @@
         state.exploredAllStage = -1;
         state.dmgTrackStage = -1;
         state.lastDmgAt = 0;
+        state.lastActualDmgAt = 0;
         state.lastHpSeen = null;
         state.enemySeenStage = -1;
         state.stageHadEnemies = false;
+        state.enemiesClearedSince = 0;
         state.campEffLeash = 0;
         state.exploredCells = new Set();
         state.exploredSeen = new Set();
@@ -1812,8 +1827,8 @@
         }
         state.diveSince = 0;
       }
-      // Keep R held while spamming at the portal camp and the Ult is still ready (released again the moment it fires)
-      if (ultSpamNow && cfg.autoUlt && ultIsReady) { input.keys.add('KeyR'); state.holdUlt = true; }
+      // Keep R held while spamming at the portal camp ONLY if the Ult is still ready after fire()
+      if (ultSpamNow && cfg.autoUlt && !!(u && u.ready && !(u.active > 0))) { input.keys.add('KeyR'); state.holdUlt = true; }
 
       // --- Mega Evolution / Forma Máxima (F): transform based on cfg.formMode & cfg.megaMinStage (aligned with Boss burst; spams on cooldown in Sanctuary!) ---
       const fm = run.forms;
@@ -1843,7 +1858,8 @@
         if (!transformed || stillReady) tapKey(input, 'f', 'KeyF', 70);
         log(`Mega / Max Form (${formReason}, charges: ${fm.charges ?? '?'})`);
       }
-      if (formSpamNow && cfg.autoForm && fmReady) { input.keys.add('KeyF'); state.holdForm = true; }
+      const fmStillReady = !!fm && (typeof fm.ready === 'boolean' ? fm.ready : (fm.charges > 0 && !fm.on && !fm.active && !run.player?.dead && !fm.locked));
+      if (formSpamNow && cfg.autoForm && fmStillReady) { input.keys.add('KeyF'); state.holdForm = true; }
 
       // --- Catch Pokémon: throw ball when weakened Pokémon is within 9m ---
       // Uses live-detected throw method if available, falling back to async KeyE dispatch so obfuscation changes never break catching.

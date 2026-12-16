@@ -1366,6 +1366,7 @@ test('Sanctuary starts Overtime before Portal Camping when enterOvertime and sta
   bot.frame(runSanctPreOT, input);
   assert.equal(bot.state.campEffLeash, 0, 'with sanctuaryStrictCamp=true, effective Sanctuary camp leash must be 0');
   assert.equal(bot.state.subTarget, '', 'with sanctuaryStrictCamp=true, Sanctuary Portal Camp ignores leash and stays tight at portal');
+  bot.cfg.sanctuaryStrictCamp = false;
   runSanctPreOT.pickups = { n: 0, alive: [], kind: [], x: [], z: [] };
 
   // 2c) sanctuaryCampCircle=true scales circle radius with campNoDmgExpand (3m tight on hit -> portalCampLeash after 25s undamaged)
@@ -1393,7 +1394,7 @@ test('Sanctuary starts Overtime before Portal Camping when enterOvertime and sta
   input.stickX = 0; input.stickY = 0;
   bot.frame(runSanctPreOT, input);
   assert.equal(bot.state.campCircleR, 3, 'taking damage should immediately snap Sanctuary circle back to 3m');
-  assert.equal(bot.state.target, 'Portal Camp (returning)', 'when snapped back to 3m while 15m out, should return to portal');
+  assert.match(bot.state.target, /^Portal Camp \(returning/i, 'when snapped back to 3m while 15m out, should return to portal');
 
   runSanctPreOT.player.hp = 100;
   runSanctPreOT.player.pos = { x: 18, z: 0 };
@@ -1747,7 +1748,7 @@ test('Portal camp: Sanctuary boss loot -> Overtime -> camp, circle on any map, U
   run.pickups = { n: 1, alive: [1], kind: [6], x: [6], z: [0] };    // Rare Candy near the boss death spot
   reset(); bot.frame(run, input);
   assert.equal(bot.state.portalCamp, false, 'must not camp before Overtime');
-  assert.equal(bot.state.subTarget, 'candy', 'boss loot must be collected before entering the Sanctuary portal');
+  assert.equal(bot.state.subTarget, 'Boss drop: Rare Candy', 'boss loot must be collected before entering the Sanctuary portal');
   noErr('boss loot sweep');
 
   // 1b) loot gone but just spawned-in window -> wait briefly instead of skipping the loot
@@ -1807,7 +1808,29 @@ test('Portal camp: Sanctuary boss loot -> Overtime -> camp, circle on any map, U
   run2.ult.ready = false; run2.forms.ready = false;
   reset(); bot.frame(run2, input);
   assert.ok(!input.keys.has('KeyR') && !input.keys.has('KeyF'), 'held keys are released once Ult / Mega are no longer ready');
-  noErr('ult/mega spam');
+
+  // 4) campReturnOnDamage only triggers on REAL HP loss (>3.5m from portal), and stops once back at the portal!
+  bot.cfg.campReturnOnDamage = true;
+  bot.cfg.portalCampCircle = true;
+  run2.enemies = { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] };
+  run2.player.pos = { x: 8, z: 0 }; // 12m from portal at (20, 0)
+  run2.player.hp = 90;              // Actual HP drop from 100 -> 90
+  reset(); bot.frame(run2, input);
+  assert.equal(bot.state.target, 'Portal Camp (returning after damage)', 'real HP drop while far from portal should return to portal');
+  run2.player.pos = { x: 18, z: 0 }; // Back within 3.5m of portal
+  reset(); bot.frame(run2, input);
+  assert.notEqual(bot.state.target, 'Portal Camp (returning after damage)', 'once back at the portal (<=3.5m), stop returning and resume camping');
+
+  // 5) Overtime confirmation button matches icon-prefixed & multilingual "To Overtime!" buttons (and skips Cancel/Leave)
+  const otClicks = [];
+  const mkOtBtn = (txt, ghost = false) => ({ textContent: txt, disabled: false, offsetParent: {}, classList: { contains: (c) => ghost && c === 'ghost' }, click() { otClicks.push(txt); } });
+  const mockScope = { querySelectorAll: () => [mkOtBtn('Cancel', true), mkOtBtn('🔥 To Overtime!')] };
+  const foundOt = bot.state.findOvertimeConfirmBtn(mockScope);
+  assert.ok(foundOt, 'must match icon-prefixed "To Overtime!" button');
+  foundOt.click();
+  assert.deepEqual(otClicks, ['🔥 To Overtime!']);
+
+  noErr('ult/mega spam & camp return');
   bot.stop();
 });
 
@@ -1833,7 +1856,7 @@ test('Rift relic swap presses "Take none" when replacing would be a downgrade', 
     querySelectorAll: (sel) => {
       if (sel === '.rl-card.rl-swap') return phase === 'swap' ? [ownedSwap] : [];
       if (/rl-cards/.test(sel)) return phase === 'pick' ? [offer] : [];
-      if (sel === 'button') return [noneBtn];
+      if (/button/.test(sel)) return [noneBtn];
       return [];
     },
   };

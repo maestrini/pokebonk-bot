@@ -238,21 +238,33 @@
   const pickBest = (arr, f) => { let b = 0, bs = -Infinity; arr.forEach((x, i) => { const s = f(x, i); if (s > bs) { bs = s; b = i; } }); return b; };
 
   // Confirm the follow-up Overtime prompt opened by the Sanctuary choice.
-  // The game exposes this as a visible "To Overtime!" button, not just a key prompt.
-  function confirmOvertimePrompt(tries = 20) {
+  // Supports English, Spanish, Chinese, and optional icon/key prefixes (never matches cancel/back/leave).
+  function findOvertimeConfirmBtn(scope = document) {
     try {
-      const btn = [...document.querySelectorAll('button, .btn')].find((b) => {
+      const otConfirmRe = /to\s+overtime|enter\s+overtime|start\s+overtime|a\s+la\s+pr[óo]rroga|entrar.*pr[óo]rroga|进入加时|开始加时|前往加时/i;
+      const otCancelRe = /\b(?:cancel|back|leave|later|no|close|exit)\b|salir|volver|cancelar|取消|离开|以后再说/i;
+      return [...scope.querySelectorAll('button, .btn')].find((b) => {
+        if (!b || b.disabled || b.offsetParent === null || b.classList?.contains?.('ghost')) return false;
         const txt = (b.textContent || '').replace(/\s+/g, ' ').trim();
-        return b.offsetParent !== null && !b.disabled && /^to\s+overtime!?$/i.test(txt);
-      });
+        return otConfirmRe.test(txt) && !otCancelRe.test(txt);
+      }) || null;
+    } catch { return null; }
+  }
+  function confirmOvertimePrompt(tries = 30) {
+    try {
+      const btn = findOvertimeConfirmBtn(document);
       if (btn) {
         btn.click();
+        state.overtimeStarted = true;
+        if (!state.overtimeStartAt) state.overtimeStartAt = performance.now();
+        state.overtimeConfirmAt = performance.now();
         log('Overtime: clicked "To Overtime!" confirmation');
         return;
       }
     } catch {}
     if (tries > 0) setTimeout(() => confirmOvertimePrompt(tries - 1), 100);
   }
+  state.findOvertimeConfirmBtn = findOvertimeConfirmBtn;
 
   // ---- Build Plan: moves / vitamins / items / fusion ingredients in the user's Build Plan get configurable rarity-gap boost ----
   // Convert cfg.planWeight ('0'|'1'|'2'|'3'|'always', default '1') into a bonus scaled to a given 1-tier rarity step.
@@ -593,7 +605,7 @@
           let newTier = (state.relicNewTier != null && now - (state.relicNewAt || 0) < 20000) ? state.relicNewTier : null;
           if (newTier === null) { const incoming = [...rlWrap.querySelectorAll('.rl-card:not(.rl-swap)')]; if (incoming.length) newTier = Math.max(...incoming.map(rlTier)); }
           if (newTier !== null && wt >= newTier) {
-            const noneBtn = [...rlWrap.querySelectorAll('button')].find((b) => !b.disabled && !b.classList.contains('rl-card') && /take\s*none|none|ninguno|skip|keep|不拿|不要|无/i.test((b.textContent || '').trim()));
+            const noneBtn = [...rlWrap.querySelectorAll('button, .btn')].find((b) => !b.disabled && !b.classList.contains('rl-card') && (/\b(?:take\s*none|none|ninguno|skip|keep)\b|不拿|不要|无/i.test((b.textContent || '').trim())));
             if (noneBtn) {
               state.relicActAt = now;
               state.notifyDecision?.({ cat: 'Relic', title: 'Take none', sub: 'Replacement would be a downgrade', el: rlWrap, fallback: '🚫', accent: '#8b949e' });
@@ -653,6 +665,18 @@
       return;
     }
     if (m.querySelector('.pz-end')) return;      // Pause menu: never touch
+    // Safety net: if a follow-up "To Overtime!" confirmation modal is open and cfg.enterOvertime is ON, click it cleanly!
+    if (cfg.enterOvertime && now - (state.overtimeConfirmAt || 0) > 1500) {
+      const otBtn = findOvertimeConfirmBtn(m);
+      if (otBtn) {
+        state.overtimeConfirmAt = now;
+        state.overtimeStarted = true;
+        if (!state.overtimeStartAt) state.overtimeStartAt = now;
+        otBtn.click();
+        log('Overtime: clicked "To Overtime!" confirmation (modal fallback)');
+        return;
+      }
+    }
     const visible = (b) => !b.disabled && b.style.opacity !== '0.45';  // Skip disabled/greyed-out buttons (unaffordable/maxed)
     // Seal Challenge modal (before boss awakening): individually toggle seals on/off to reach cfg.bossSeals (0-3), then click Awaken!
     const modalHeadTxt = (m.textContent || '').slice(0, 600);
