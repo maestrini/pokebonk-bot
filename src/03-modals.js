@@ -1342,6 +1342,70 @@
         return;
       }
 
+      // ---- Between-Zones Choice (user-configurable cfg.zoneChoiceMode + cfg.zonePreferShiny) ----
+      const isZoneChoice = !isLeaveOvertime && !isSanctuaryChoice && !isOvertimeTier && !isDitto && !isFossil && !isPsyduck && !isDojoLike && !isReplaceAlly && cards.length >= 2 && (
+        /choose.*(?:next\s*)?zone|select.*(?:next\s*)?zone|next\s*zone|zone\s*(?:select|choice|fork|path)|destination|elige.*zona|siguiente\s*zona|选择.*区域|下一.*区域/i.test(headText) ||
+        (pathCards.length >= 2 && !inOtNow)
+      );
+      if (isZoneChoice) {
+        const zMode = cfg.zoneChoiceMode || 'smart';
+        if (zMode === 'manual') {
+          state.modalOurs = false;
+          log('Zone choice: manual mode (waiting for your pick)');
+          return;
+        }
+        const hpNowZ = run?.player ? (run.player.hp / Math.max(1, run.player.maxHp)) : 1;
+        const strugglingZ = !!(cfg.adaptiveTempo && state.runTempo?.tier === 'struggling') || hpNowZ < 0.5;
+        const isSrZ = cfg.goalMode === 'speedrun' || cfg.autoPlan === 'speedrun';
+        const wantShinyZ = zMode === 'shiny' || cfg.zonePreferShiny !== false;
+        const shinyRe = /\bshiny\b|✨|variocolor|闪光|色違い/i;
+        const riskZRe = /curse|difficulty|enemy\s*(?:hp|dmg|damage|speed)|brutal|extreme|hazard|danger|hard|dificultad|maldición|难度|诅咒/i;
+        const safeZRe = /\bheal\b|berry|recover|calm|safe|mild|soft|easy|gentle|curar|suave|安全|恢复/i;
+        const fastZRe = /\bxp\b|\bexp\b|speed|damage|crit|atk|attack|fast|quick|short|bill|ditto|velocidad|daño|经验|速度|伤害/i;
+        const farmZRe = /stardust|\bdust\b|gold|coin|\bluck\b|chest|great\s*ball|loot|treasure|shop|meowth|ditto|rarity|oro|suerte|金币|星尘|宝箱|幸运/i;
+        const wantedMonZ = String(cfg.leagueTarget?.wantedMon || state.autoPlanTarget?.wantedMon || '').toLowerCase();
+        const reqTypesZ = (cfg.leagueTarget?.types || []).map((t) => String(t || '').toLowerCase()).filter(Boolean);
+        const zoneScore = (c) => {
+          const txt = (c.textContent || '').toLowerCase();
+          let s = domCardScore(c, cfg.usePlan) * 0.2;
+          if (wantShinyZ && shinyRe.test(txt)) s += (zMode === 'shiny' ? 20000 : 12000);
+          if (wantedMonZ && wantedMonZ.length >= 3 && txt.includes(wantedMonZ)) s += 4500;
+          if (reqTypesZ.some((t) => txt.includes(t))) s += 2800;
+          const isRisk = riskZRe.test(txt);
+          const isSafe = safeZRe.test(txt);
+          const isFast = fastZRe.test(txt);
+          const isFarm = farmZRe.test(txt);
+          if (zMode === 'safe' || (zMode === 'smart' && strugglingZ)) {
+            if (isSafe) s += 3200;
+            if (isRisk) s -= 4500;
+          } else if (zMode === 'risky') {
+            if (isRisk) s += 3200;
+            if (isFarm) s += 1600;
+          } else if (zMode === 'fast' || (zMode === 'smart' && isSrZ)) {
+            if (isFast) s += 2600;
+            if (/stardust|gold|coin|chest|great\s*ball/i.test(txt)) s += 900;
+            if (isRisk) s -= 2400;
+          } else {
+            // 'farm' or normal 'smart'
+            if (/stardust|\bdust\b/i.test(txt)) s += 3200;
+            if (isFarm) s += 2200;
+            if (isFast) s += 1100;
+            if (isRisk && !curseAllowed()) s -= 2200;
+          }
+          return s;
+        };
+        const zIdx = pickBest(cards, zoneScore);
+        const zCard = cards[zIdx];
+        if (zCard) {
+          const nm = (zCard.querySelector('.bd h3, h3')?.textContent || (zCard.textContent || '').trim().split(/\n/)[0] || `Zone #${zIdx + 1}`).trim().slice(0, 26);
+          const isSh = shinyRe.test(zCard.textContent || '');
+          state.notifyDecision?.({ cat: 'Next Zone', title: nm || `Zone #${zIdx + 1}`, sub: isSh ? '✨ Shiny Priority' : `Mode: ${zMode}`, el: zCard, fallback: isSh ? '✨' : '🗺️', accent: isSh ? '#ffd23f' : '#58a6ff' });
+          zCard.click();
+          log(`Zone choice (${zMode}${isSh ? ' · Shiny' : ''}): picked #${zIdx + 1}${nm ? ' ' + nm : ''}`);
+        }
+        return;
+      }
+
       // ---- Ditto Choice (user-configurable cfg.dittoMode: smart | plan | rarity | damage | econ | survival | skip | manual) ----
       if (isDitto && cards.length) {
         const dMode = cfg.dittoMode || 'smart';

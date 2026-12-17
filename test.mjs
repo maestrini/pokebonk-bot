@@ -3288,4 +3288,59 @@ test('Speedrun uses Bill when nearby & ready, skips far Bill, and respects speed
   bot.stop();
 });
 
+test('Between-zones selection prioritizes Shiny zones, adapts to Speedrun vs Farm, and supports Manual mode', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.zoneChoiceMode = 'smart';
+  bot.cfg.zonePreferShiny = true;
+
+  const clicks = [];
+  const mkCard = (txt) => ({
+    textContent: txt, className: 'card', disabled: false, style: { getPropertyValue: () => '' }, isConnected: true,
+    classList: { contains: (c) => c === 'card' },
+    querySelector: () => null,
+    click() { clicks.push(txt); },
+  });
+  const makeModal = (cards) => ({
+    textContent: 'Choose Next Zone',
+    classList: { contains: () => false },
+    querySelector: (sel) => (/h1, h2/.test(sel) ? { textContent: 'Choose Next Zone' } : null),
+    querySelectorAll: (sel) => (/card/.test(sel) ? cards : []),
+  });
+  const run = { state: 'play', stage: 1, stageTime: 180, player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 25, moves: [] } };
+
+  // 1) Shiny zone beats Dust/Gold zone when zonePreferShiny is ON
+  const cDust = mkCard('Golden Ruins\n+100% Gold & Stardust');
+  const cShiny = mkCard('Shimmering Glade\nHigher Shiny chance ✨');
+  let curModal = makeModal([cDust, cShiny]);
+  win.document.querySelector = (sel) => (sel === '.modal' ? curModal : null);
+  bot.state.handleModal(run, 1000);
+  bot.state.handleModal(run, 4000);
+  assert.equal(clicks.length, 1);
+  assert.match(clicks[0], /Shiny/i, 'Must prioritize Shiny zone card');
+
+  // 2) Speedrun mode without Shiny picks XP/Speed zone over Cursed/Enemy HP zone
+  clicks.length = 0;
+  bot.cfg.goalMode = 'speedrun';
+  bot.state.modalEl = null;
+  const cCurse = mkCard('Cursed Bog\n+50% Enemy HP, Curse');
+  const cFast = mkCard('Windy Plains\n+40% XP & Speed');
+  curModal = makeModal([cCurse, cFast]);
+  bot.state.handleModal(run, 10000);
+  bot.state.handleModal(run, 13000);
+  assert.equal(clicks.length, 1);
+  assert.match(clicks[0], /XP & Speed/i, 'Speedrun must pick fast XP/Speed zone over Cursed/Enemy HP zone');
+
+  // 3) Manual mode waits without clicking
+  clicks.length = 0;
+  bot.cfg.zoneChoiceMode = 'manual';
+  bot.state.modalEl = null;
+  bot.state.handleModal(run, 20000);
+  bot.state.handleModal(run, 23000);
+  assert.equal(clicks.length, 0, 'Manual mode must not click any zone card');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

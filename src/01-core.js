@@ -126,6 +126,8 @@
     enterOvertime: false, // Enter Overtime after Sanctuary boss instead of leaving/ending the run
     overtimeTierMode: 'soft', // Overtime tier selection order: soft (softest first) | hard (hardest first)
     overtimeMaxMin: 0,    // Auto-exit Overtime via Sanctuary portal after N minutes (0 = stay until low HP)
+    zoneChoiceMode: 'smart', // Between-zones selection: smart | shiny | fast | farm | safe | risky | manual
+    zonePreferShiny: true, // Strongly prioritize any next-zone card mentioning Shiny / ✨
     speedrunDelays: {},   // Per-map|diff adaptive Boss summon wait (sec) for Speedrun mode: starts 0s, bumps up on fails, nudges down on wins
     speedrunPickMode: 'auto', // Speedrun Pokémon mode: auto (Top #1) | random | cycle | specific (any unlocked) | keep
     speedrunPickMon: '',  // Specific Pokémon name when speedrunPickMode === 'specific'
