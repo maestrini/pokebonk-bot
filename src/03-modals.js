@@ -193,6 +193,12 @@
       if (st.includes('xpGain') || st.includes('luck') || /\bluck\b|\bxp\b|stardust|dust/i.test(txt)) g += 1000;
       if (st.some((x) => LIVE.has(x))) g += 700;
     }
+    if (gm === 'speedrun') {
+      // Speedrun (Time Attack): maximize Boss melt DPS + movement speed; avoid slow gold/luck filler
+      if (st.some((x) => DMG.has(x)) || /damage|attack\s*speed|crit|cooldown|pierce|projectile|area|burst/i.test(txt)) g += 3800;
+      if (st.some((x) => SPD.has(x)) || /move\s*speed|movement\s*speed|\bspeed\b|agility|swift|haste/i.test(txt)) g += 3200;
+      if ((st.includes('gold') || st.includes('luck')) && !st.some((x) => DMG.has(x) || SPD.has(x))) g -= 900;
+    }
     // 3) Specific Tuned League / Dust Challenge criteria boosts (optional via cfg.inRunCriteriaDraft)
     if (tgt && cfg.inRunCriteriaDraft !== false) {
       if (Array.isArray(tgt.types) && tgt.types.some((tp) => txt.includes(tp))) g += 3500;
@@ -1567,16 +1573,19 @@
     }
     if (!maps.length) return null;
 
-    // 2) Detect unlocked Region selector pills at the very top ("GEN 1 Kanto", "GEN 2 Johto", "GEN 3 Hoenn 🔒", ...)
+    // 2) Detect Region selector pills at the very top ("GEN 1 Kanto", "GEN 2 Johto", "GEN 3 Hoenn 🔒", ...)
     const mapTopY = Math.min(...maps.map((m) => { try { return m.getBoundingClientRect().top; } catch { return 9999; } }));
     const seenRegKeys = new Set();
     const regionTabs = [];
+    const allRegionTabs = [];
     const tabCands = [...document.querySelectorAll('button, [role="tab"], [role="button"], .rg-gen, .rg-tab, .gen-tab, .region-tab, [class*="gen" i], [class*="region" i], a, div')];
+    const isVisRegion = (el) => !!el && el.offsetParent !== null; // Include disabled/locked region pills (e.g. GEN 3 Hoenn 🔒) so locked regions are recorded too!
     for (const rawEl of tabCands) {
-      if (!isVis(rawEl) || rawEl.closest?.('#pb-bot, #pb-league, .rg-card, .map-card, .biome-card')) continue;
+      if (!isVisRegion(rawEl) || rawEl.closest?.('#pb-bot, #pb-league, .rg-card, .map-card, .biome-card')) continue;
       if (maps.includes(rawEl) || rawEl.classList?.contains('rg-tier') || rawEl.classList?.contains('mh-pill')) continue;
       const el = rawEl.closest?.('button, [role="tab"], [role="button"]') || rawEl;
-      if (!isVis(el) || isElLocked(el) || el.closest?.('#pb-bot, #pb-league')) continue;
+      if (!isVisRegion(el) || el.closest?.('#pb-bot, #pb-league')) continue;
+      const lockedReg = isElLocked(el);
       const txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
       if (!txt || txt.length > 48 || !REGION_TAB_RE.test(txt)) continue;
       // Never match an outer tab-bar container that holds multiple regions (e.g. "GEN 1 Kanto GEN 2 Johto GEN 3 Hoenn")
@@ -1592,7 +1601,9 @@
       const rk = canonRegionKey(txt);
       if (!rk || seenRegKeys.has(rk)) continue;
       seenRegKeys.add(rk);
-      regionTabs.push({ el, key: rk, label: txt, active: isElActive(el) });
+      const entry = { el, key: rk, label: txt, active: !lockedReg && isElActive(el), locked: lockedReg };
+      allRegionTabs.push(entry);
+      if (!lockedReg) regionTabs.push(entry);
     }
     const activeRegion = regionTabs.find((t) => t.active) || (fallbackRegionKey ? { key: fallbackRegionKey, label: fallbackRegionKey, active: true } : null);
     const MAP_BADGE_SKIP_RE = /^(?:new|locked|unlocked|ranked|filters?|random|search|all|in\s+my\s+league|shiny|wardrobe|gen\s*\d+|kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea|normal|hard|nightmare|classic|best|cleared|\d+%|\d+\/\d+|★+|stage\s*\d+)$/i;
@@ -1617,9 +1628,56 @@
       if (activeRegion) {
         for (const x of mapList) state.mapRegions[x.key] = activeRegion.key;
       }
-      try { state.registerDiscoveredMaps?.(names, activeRegion?.key || ''); } catch {}
+      try { state.registerDiscoveredMaps?.(names, activeRegion?.key || '', allRegionTabs); } catch {}
     }
-    return { maps, mapList, regionTabs, activeRegion, isElActive, normMapId, REGION_TAB_RE, canonRegionKey };
+    // 3) Read active map's Time Attack best time, grade (Bronze/Silver/Gold/Champion), and target thresholds from Prepare Run panel
+    const parseClockSec = (s) => {
+      const m = /^(\d{1,2}):(\d{2})(?:\.(\d+))?$/.exec(String(s || '').trim());
+      if (!m) return null;
+      return (+m[1]) * 60 + (+m[2]) + (m[3] ? Number(`0.${m[3]}`) : 0);
+    };
+    const GRADE_ORDER = ['none', 'bronze', 'silver', 'gold', 'champion'];
+    let timeAttack = null;
+    try {
+      const bodyTxt = String(document.body?.innerText || '');
+      const taIdx = bodyTxt.search(/time\s+attack/i);
+      if (taIdx >= 0) {
+        const slice = bodyTxt.slice(taIdx, taIdx + 520);
+        const diffM = /time\s+attack\s*[·•\-:]?\s*(normal|hard|nightmare)/i.exec(slice);
+        const bestM = /\bbest\s+(\d{1,2}:\d{2}(?:\.\d+)?)/i.exec(slice);
+        const bestTimeText = bestM ? bestM[1] : '';
+        const bestTimeSec = bestTimeText ? parseClockSec(bestTimeText) : null;
+        // Parse exact thresholds: Bronze ("any win"), Silver ("less than 25:12"), Gold ("less than 18:54"), Champion ("less than 14:11")
+        const thresholds = {};
+        if (/\bbronze\b[\s\S]{0,24}\bany\s+win\b/i.test(slice)) thresholds.bronze = 'any win';
+        for (const g of ['bronze', 'silver', 'gold', 'champion']) {
+          const gm = new RegExp(`\\b${g}\\b[\\s\\S]{0,32}?(\\d{1,2}:\\d{2}(?:\\.\\d+)?)`, 'i').exec(slice);
+          if (gm) thresholds[g] = gm[1];
+        }
+        let grade = 'none';
+        if (bestTimeSec != null) {
+          grade = 'bronze'; // Bronze is "any win" — any recorded best time earns at least Bronze!
+          for (const g of ['silver', 'gold', 'champion']) {
+            if (!thresholds[g]) continue;
+            const thr = parseClockSec(thresholds[g]);
+            if (thr != null && bestTimeSec <= thr && GRADE_ORDER.indexOf(g) > GRADE_ORDER.indexOf(grade)) grade = g;
+          }
+        }
+        // Compute the next target grade & time needed ("what we need")
+        const nextIdx = GRADE_ORDER.indexOf(grade) + 1;
+        const nextGrade = nextIdx < GRADE_ORDER.length ? GRADE_ORDER[nextIdx] : '';
+        const nextNeed = nextGrade ? (thresholds[nextGrade] || (nextGrade === 'bronze' ? 'any win' : '')) : '';
+        const activeM = mapList.find((x) => isElActive(x.el)) || null;
+        const regTitleM = /\bregion\s*\n([^\n]{3,36})/i.exec(bodyTxt);
+        const mapName = activeM?.name || (regTitleM ? regTitleM[1].trim() : '');
+        const diff = (diffM ? diffM[1].toLowerCase() : '') || (state.actualRunDiff || 'normal');
+        if (mapName) {
+          timeAttack = { mapName, region: activeRegion?.key || '', diff, bestTimeText, bestTimeSec, grade, thresholds, nextGrade, nextNeed };
+          try { state.registerMapTimeAttack?.(timeAttack); } catch {}
+        }
+      }
+    } catch {}
+    return { maps, mapList, regionTabs, allRegionTabs, activeRegion, timeAttack, isElActive, normMapId, REGION_TAB_RE, canonRegionKey };
   }
   state.harvestVisibleMaps = (fallbackRegionKey = '') => harvestVisibleMapsDOM(null, fallbackRegionKey);
 

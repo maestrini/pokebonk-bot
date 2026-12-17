@@ -78,8 +78,8 @@
   }
 
   function loadLeagueCache() {
-    let c = { updatedAt: 0, mons: {}, achs: {}, lab: {}, builds: {}, meta: { runs: 0, maps: [], diffs: [], played: [] } };
-    try { const raw = JSON.parse(localStorage.getItem(LEAGUE_KEY) || '{}'); if (raw && typeof raw === 'object') c = { ...c, ...raw, mons: { ...(raw.mons || {}) }, achs: { ...(raw.achs || {}) }, lab: { ...(raw.lab || {}) }, builds: { ...(raw.builds || {}) }, meta: { ...c.meta, ...(raw.meta || {}) } }; } catch {}
+    let c = { updatedAt: 0, mons: {}, achs: {}, lab: {}, builds: {}, maps: {}, regions: {}, meta: { runs: 0, maps: [], diffs: [], played: [] } };
+    try { const raw = JSON.parse(localStorage.getItem(LEAGUE_KEY) || '{}'); if (raw && typeof raw === 'object') c = { ...c, ...raw, mons: { ...(raw.mons || {}) }, achs: { ...(raw.achs || {}) }, lab: { ...(raw.lab || {}) }, builds: { ...(raw.builds || {}) }, maps: { ...(raw.maps || {}) }, regions: { ...(raw.regions || {}) }, meta: { ...c.meta, ...(raw.meta || {}) } }; } catch {}
     // Prune any previously-cached rarity/UI junk entries ("Common", "Uncommon", "Favorite", etc.) and strip "Favorite" from cached names
     if (c.mons && typeof c.mons === 'object') {
       const JUNK_MON_RE = /^(?:common|uncommon|rare|epic|legendary|mythical|mythic|ultra|exotic|secret|special|physical|mixed|favorite|favorited|favorites|unfavorite|fav|pinned|pin|starter|starters|owned|unowned|caught|uncaught|locked|unlocked|shiny|shinies|all|new|max|active|selected|equipped|in\s*your\s*league|not\s*in\s*your\s*league)$/i;

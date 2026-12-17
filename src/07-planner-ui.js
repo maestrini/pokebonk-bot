@@ -29,8 +29,8 @@
         #pb-league .lbtn.icon{padding:2px 6px;min-width:24px;font-size:11px;line-height:1.2}
         #pb-league .lbtn.run.stk-on{background:#7c3aed;border-color:#c4b5fd;color:#fff;box-shadow:0 0 8px rgba(167,139,250,.45)}
         #pb-league .lacts{display:inline-flex;gap:4px;align-items:center;flex:0 0 auto}
-        #pb-league .ltabs{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;background:rgba(255,255,255,.04);padding:3px;border-radius:7px}
-        #pb-league .ltab{padding:4px 2px;border-radius:5px;border:0;background:transparent;color:#9aa5c4;font-size:10.5px;font-weight:600;cursor:pointer}
+        #pb-league .ltabs{display:flex;flex-wrap:wrap;gap:3px;background:rgba(255,255,255,.04);padding:3px;border-radius:7px}
+        #pb-league .ltab{flex:0 0 auto;padding:4px 7px;border-radius:5px;border:0;background:transparent;color:#9aa5c4;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap}
         #pb-league .ltab.on{background:#2c3652;color:#fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
         #pb-league .lpills{display:flex;flex-wrap:wrap;gap:4px}
         #pb-league .lpill{padding:2px 7px;border-radius:12px;border:1px solid #3c4663;background:#202638;color:#b2bddb;font-size:10.5px;cursor:pointer}
@@ -217,6 +217,7 @@
         <div class="ltabs" id="pbl-tabs">
           <button type="button" class="ltab" data-tab="league">🏆 League</button>
           <button type="button" class="ltab" data-tab="dust">⭐ Dust</button>
+          <button type="button" class="ltab" data-tab="maps">🗺️ Maps</button>
           <button type="button" class="ltab" data-tab="builds">🔧 Builds</button>
           <button type="button" class="ltab" data-tab="lab">🧪 Lab</button>
         </div>
@@ -1614,8 +1615,7 @@
           if (!first) { doneMaps(); return; }
           const tabs = first.regionTabs || [];
           const origKey = first.activeRegion?.key || tabs[0]?.key || '';
-          // Always visit every unlocked region tab (including the first tab if activeRegion wasn't detected by class) so every region's maps get tagged!
-          const toVisit = first.activeRegion ? tabs.filter((t) => !t.active).map((t) => t.key) : tabs.map((t) => t.key);
+          const toVisit = tabs.map((t) => t.key); // Always scan ALL unlocked regions (Kanto, Johto, Hoenn, ...)
           let idx = 0;
           const stepReg = () => {
             if (!alive() || idx >= toVisit.length) {
@@ -1624,24 +1624,58 @@
                 const origTab = cur?.regionTabs?.find((t) => t.key === origKey && !t.active);
                 if (origTab?.el?.isConnected) { try { origTab.el.click(); } catch {} }
               }
-              log(`Map scan: ${(cache.meta?.knownMaps || []).length} maps (${Object.keys(cache.meta?.mapRegions || {}).length} region-mapped)`);
+              log(`Map scan: ${Object.keys(cache.maps || {}).length} maps (${Object.keys(cache.regions || {}).length} regions)`);
               doneMaps();
               return;
             }
             const wantKey = toVisit[idx++];
+            scanStage = `Maps (${titleCase(wantKey)})`; render();
             const cur = state.harvestVisibleMaps?.();
             const tb = cur?.regionTabs?.find((t) => t.key === wantKey);
-            if (tb?.el?.isConnected) { try { tb.el.click(); } catch {} }
+            if (tb?.el?.isConnected && !tb.active) { try { tb.el.click(); } catch {} }
             setTimeout(() => {
               if (!alive()) return;
-              state.harvestVisibleMaps?.(wantKey);
-              saveLeagueCache(cache); render();
-              setTimeout(stepReg, 120);
-            }, 260);
+              const hReg = state.harvestVisibleMaps?.(wantKey);
+              const pills = (hReg?.mapList || []).filter((x) => x.el?.isConnected);
+              let pi = 0;
+              const stepPill = () => {
+                if (!alive() || pi >= pills.length) {
+                  saveLeagueCache(cache); render();
+                  setTimeout(stepReg, 120);
+                  return;
+                }
+                const mp = pills[pi++];
+                try { mp.el.click(); } catch {}
+                setTimeout(() => {
+                  if (!alive()) return;
+                  const tiers = [...document.querySelectorAll('.rg-tier')].filter((t) => isVisBtn(t) && !t.classList?.contains('locked'));
+                  const origTier = tiers.find((t) => t.classList?.contains('on')) || null;
+                  let ti = 0;
+                  const stepTier = () => {
+                    if (!alive() || ti >= tiers.length) {
+                      if (origTier?.isConnected && !origTier.classList?.contains('on')) { try { origTier.click(); } catch {} }
+                      stepPill();
+                      return;
+                    }
+                    const tr = tiers[ti++];
+                    if (tr?.isConnected && !tr.classList?.contains('on')) { try { tr.click(); } catch {} }
+                    setTimeout(() => {
+                      if (!alive()) return;
+                      state.harvestVisibleMaps?.(wantKey);
+                      stepTier();
+                    }, 90);
+                  };
+                  if (tiers.length) stepTier();
+                  else { state.harvestVisibleMaps?.(wantKey); stepPill(); }
+                }, 140);
+              };
+              if (pills.length) stepPill();
+              else { saveLeagueCache(cache); render(); setTimeout(stepReg, 120); }
+            }, 280);
           };
           if (toVisit.length) setTimeout(stepReg, 120);
           else {
-            log(`Map scan: ${(cache.meta?.knownMaps || []).length} maps (${Object.keys(cache.meta?.mapRegions || {}).length} region-mapped)`);
+            log(`Map scan: ${Object.keys(cache.maps || {}).length} maps (${Object.keys(cache.regions || {}).length} regions)`);
             doneMaps();
           }
         };
@@ -1784,6 +1818,144 @@
       };
 
       stageLeague();
+    };
+
+    const runMapsAutoScan = () => {
+      if (scanning === 'maps') { scanning = null; scanStage = ''; scanRunId++; saveLeagueCache(cache); render(); return; }
+      if (scanning) return;
+      const myId = ++scanRunId;
+      scanning = 'maps';
+      scanStage = 'Maps';
+      render();
+      const alive = () => scanning === 'maps' && myId === scanRunId && el.style.display !== 'none';
+      const isVisBtn = isVisMenuBtn;
+      const finishMaps = (msg) => {
+        if (myId !== scanRunId) return;
+        scanning = null; scanStage = '';
+        saveLeagueCache(cache); render();
+        log(msg || `Map scan done: ${Object.keys(cache.maps || {}).length} maps · ${Object.keys(cache.regions || {}).length} regions`);
+      };
+      const harvestAllRegionTabs = () => {
+        if (!alive()) return;
+        const first = state.harvestVisibleMaps?.();
+        if (!first) { finishMaps('Map scan: Choose Map screen not found'); return; }
+        const tabs = first.regionTabs || [];
+        const origKey = first.activeRegion?.key || tabs[0]?.key || '';
+        const toVisit = tabs.map((t) => t.key); // Always scan ALL unlocked regions (Kanto, Johto, Hoenn, ...)
+        let idx = 0;
+        const stepReg = () => {
+          if (!alive() || idx >= toVisit.length) {
+            if (origKey) {
+              const cur = state.harvestVisibleMaps?.();
+              const origTab = cur?.regionTabs?.find((t) => t.key === origKey && !t.active);
+              if (origTab?.el?.isConnected) { try { origTab.el.click(); } catch {} }
+            }
+            finishMaps();
+            return;
+          }
+          const wantKey = toVisit[idx++];
+          scanStage = `Maps (${titleCase(wantKey)})`; render();
+          const cur = state.harvestVisibleMaps?.();
+          const tb = cur?.regionTabs?.find((t) => t.key === wantKey);
+          if (tb?.el?.isConnected && !tb.active) { try { tb.el.click(); } catch {} }
+          setTimeout(() => {
+            if (!alive()) return;
+            const hReg = state.harvestVisibleMaps?.(wantKey);
+            const pills = (hReg?.mapList || []).filter((x) => x.el?.isConnected);
+            let pi = 0;
+            const stepPill = () => {
+              if (!alive() || pi >= pills.length) {
+                saveLeagueCache(cache); render();
+                setTimeout(stepReg, 120);
+                return;
+              }
+              const mp = pills[pi++];
+              try { mp.el.click(); } catch {}
+              setTimeout(() => {
+                if (!alive()) return;
+                const tiers = [...document.querySelectorAll('.rg-tier')].filter((t) => isVisBtn(t) && !t.classList?.contains('locked'));
+                const origTier = tiers.find((t) => t.classList?.contains('on')) || null;
+                let ti = 0;
+                const stepTier = () => {
+                  if (!alive() || ti >= tiers.length) {
+                    if (origTier?.isConnected && !origTier.classList?.contains('on')) { try { origTier.click(); } catch {} }
+                    stepPill();
+                    return;
+                  }
+                  const tr = tiers[ti++];
+                  if (tr?.isConnected && !tr.classList?.contains('on')) { try { tr.click(); } catch {} }
+                  setTimeout(() => {
+                    if (!alive()) return;
+                    state.harvestVisibleMaps?.(wantKey);
+                    stepTier();
+                  }, 90);
+                };
+                if (tiers.length) stepTier();
+                else { state.harvestVisibleMaps?.(wantKey); stepPill(); }
+              }, 140);
+            };
+            if (pills.length) stepPill();
+            else { saveLeagueCache(cache); render(); setTimeout(stepReg, 120); }
+          }, 280);
+        };
+        if (toVisit.length) setTimeout(stepReg, 120);
+        else finishMaps();
+      };
+      const waitForMaps = (tries = 12) => {
+        if (!alive()) return;
+        if (state.harvestVisibleMaps?.()) { harvestAllRegionTabs(); return; }
+        if (tries <= 0) { finishMaps('Map scan: could not open Choose Map screen'); return; }
+        setTimeout(() => waitForMaps(tries - 1), 220);
+      };
+      const findChooseBtn = () => [...document.querySelectorAll('button.ls-go, button')].find((b) =>
+        isVisBtn(b) && !b.disabled && !b.closest('#pb-bot, #pb-league')
+        && (b.classList.contains('ls-go') || /i\s+choose|choose\s+you|elegir|te\s+elijo|就决定是你|选择伙伴/i.test((b.innerText || '').trim()))
+      );
+      const fromLeagueToMaps = () => {
+        if (!alive()) return;
+        if (state.harvestVisibleMaps?.()) { harvestAllRegionTabs(); return; }
+        const goBtn = findChooseBtn();
+        if (goBtn) { try { goBtn.click(); } catch {} setTimeout(() => waitForMaps(12), 280); return; }
+        const cards = findLeagueCardsDOM();
+        const unl = cards.find((c) => !isLeagueCardElLocked(c) && !isLeagueCardElEligible(c, false));
+        if (unl) {
+          try { unl.click(); } catch {}
+          setTimeout(() => {
+            if (!alive()) return;
+            const gb = findChooseBtn();
+            if (gb) { try { gb.click(); } catch {} setTimeout(() => waitForMaps(12), 280); }
+            else waitForMaps(8);
+          }, 260);
+        } else {
+          waitForMaps(8);
+        }
+      };
+      // 1) Already on Choose Map screen
+      if (state.harvestVisibleMaps?.()) { harvestAllRegionTabs(); return; }
+      // 2) Already on The League screen
+      if (findLeagueCardsDOM().length >= 3) { fromLeagueToMaps(); return; }
+      // 3) Navigate from Main Menu -> The League -> Choose Map
+      navigateToMainMenu(alive, () => {
+        if (!alive()) return;
+        const leagueBtn = findMenuNavBtn(/the\s*league|\bleague\b|\bliga\b|联盟/i);
+        if (leagueBtn) {
+          try { leagueBtn.click(); } catch {}
+          setTimeout(fromLeagueToMaps, 550);
+          return;
+        }
+        const playBtn = document.querySelector('button.mm-item.play') || findMenuNavBtn(/^(?:play|jugar|开始|start)$/i);
+        if (playBtn && isVisBtn(playBtn)) {
+          try { playBtn.click(); } catch {}
+          setTimeout(() => {
+            if (!alive()) return;
+            const cls = [...document.querySelectorAll('.mh-pill, button')].find((b) => isVisBtn(b) && /classic|cl[aá]sico|经典/i.test(b.innerText || '') && !/ranked|co-?op|duel/i.test(b.innerText || ''));
+            if (cls) { try { cls.click(); } catch {} }
+            setTimeout(fromLeagueToMaps, 550);
+          }, 450);
+          return;
+        }
+        finishMaps('Map scan: open Choose Map or Main Menu and retry');
+      });
     };
 
     const runLeagueAutoScan = () => {
@@ -2543,26 +2715,79 @@
       syncBuildsWithProgress(cache);
       saveLeagueCache(cache);
     };
-    state.registerDiscoveredMaps = (names, regionKey = '') => {
-      if (!Array.isArray(names) || !names.length) return;
+    const GRADE_RANK = { none: 0, bronze: 1, silver: 2, gold: 3, champion: 4, platinum: 4, master: 4 };
+    state.registerDiscoveredMaps = (names, regionKey = '', allRegionTabs = null) => {
       if (!cache.meta) cache.meta = { runs: 0, maps: [], diffs: [], played: [] };
       if (!Array.isArray(cache.meta.maps)) cache.meta.maps = [];
       if (!cache.meta.mapRegions || typeof cache.meta.mapRegions !== 'object') cache.meta.mapRegions = {};
+      if (!cache.maps || typeof cache.maps !== 'object') cache.maps = {};
+      if (!cache.regions || typeof cache.regions !== 'object') cache.regions = {};
       if (!state.mapRegions || typeof state.mapRegions !== 'object') state.mapRegions = { ...cache.meta.mapRegions };
-      const have = new Set(cache.meta.maps.map((m) => normId(m)));
       let added = false;
+      if (Array.isArray(allRegionTabs)) {
+        for (const rt of allRegionTabs) {
+          if (!rt?.key) continue;
+          const prevR = cache.regions[rt.key] || { key: rt.key, label: titleCase(rt.key), unlocked: false };
+          const nextR = { ...prevR, label: rt.label || prevR.label, unlocked: !rt.locked };
+          if (prevR.unlocked !== nextR.unlocked || prevR.label !== nextR.label || !cache.regions[rt.key]) {
+            cache.regions[rt.key] = nextR; added = true;
+          }
+        }
+      }
+      if (!Array.isArray(names) || !names.length) {
+        if (added) { cache.__rev = (cache.__rev || 0) + 1; saveLeagueCache(cache); if (cfg.leagueOpen) render(); }
+        return;
+      }
+      const have = new Set(cache.meta.maps.map((m) => normId(m)));
       for (const n of names) {
         const clean = String(n || '').replace(/\s+/g, ' ').trim();
         const k = normId(clean);
-        if (!k || k.length < 3) continue;
+        if (!k || k.length < 3 || /^(?:filters?|random|search|all|shiny|wardrobe)$/.test(k) || cache.mons?.[k]) continue;
         if (!have.has(k)) { have.add(k); cache.meta.maps.push(clean); added = true; }
         if (regionKey && cache.meta.mapRegions[k] !== regionKey) {
           cache.meta.mapRegions[k] = regionKey;
           state.mapRegions[k] = regionKey;
           added = true;
         }
+        const prevM = cache.maps[k] || { id: k, name: clean, region: regionKey || '', unlocked: true, grade: 'none', bestTimeText: '', bestTimeSec: null, byDiff: {} };
+        const nextM = { ...prevM, name: clean, unlocked: true, region: regionKey || prevM.region || cache.meta.mapRegions[k] || '' };
+        if (!cache.maps[k] || prevM.unlocked !== nextM.unlocked || prevM.region !== nextM.region || prevM.name !== nextM.name) {
+          cache.maps[k] = nextM; added = true;
+        }
       }
       if (added) { cache.__rev = (cache.__rev || 0) + 1; saveLeagueCache(cache); if (cfg.leagueOpen) render(); }
+    };
+    state.registerMapTimeAttack = (ta) => {
+      if (!ta || !ta.mapName) return;
+      if (!cache.maps || typeof cache.maps !== 'object') cache.maps = {};
+      const k = normId(ta.mapName);
+      if (!k || k.length < 3 || cache.mons?.[k]) return;
+      const prev = cache.maps[k] || { id: k, name: ta.mapName, region: ta.region || cache.meta?.mapRegions?.[k] || '', unlocked: true, grade: 'none', bestTimeText: '', bestTimeSec: null, byDiff: {} };
+      const byDiff = { ...(prev.byDiff || {}) };
+      const dk = String(ta.diff || 'normal').toLowerCase();
+      const prevD = byDiff[dk] || {};
+      const nextGrade = (GRADE_RANK[ta.grade] || 0) >= (GRADE_RANK[prevD.grade] || 0) ? (ta.grade || 'none') : (prevD.grade || 'none');
+      const nextSec = (ta.bestTimeSec != null && (prevD.bestTimeSec == null || ta.bestTimeSec < prevD.bestTimeSec)) ? ta.bestTimeSec : (prevD.bestTimeSec ?? ta.bestTimeSec ?? null);
+      const nextTxt = (ta.bestTimeSec != null && nextSec === ta.bestTimeSec) ? (ta.bestTimeText || prevD.bestTimeText || '') : (prevD.bestTimeText || ta.bestTimeText || '');
+      byDiff[dk] = {
+        grade: nextGrade,
+        bestTimeText: nextTxt,
+        bestTimeSec: nextSec,
+        thresholds: ta.thresholds && Object.keys(ta.thresholds).length ? ta.thresholds : (prevD.thresholds || {}),
+        nextGrade: ta.nextGrade ?? prevD.nextGrade ?? '',
+        nextNeed: ta.nextNeed ?? prevD.nextNeed ?? '',
+      };
+      let bestG = prev.grade || 'none', bestSec = prev.bestTimeSec ?? null, bestTxt = prev.bestTimeText || '';
+      for (const dObj of Object.values(byDiff)) {
+        if ((GRADE_RANK[dObj.grade] || 0) > (GRADE_RANK[bestG] || 0)) bestG = dObj.grade;
+        if (dObj.bestTimeSec != null && (bestSec == null || dObj.bestTimeSec < bestSec)) { bestSec = dObj.bestTimeSec; bestTxt = dObj.bestTimeText || ''; }
+      }
+      const next = { ...prev, name: ta.mapName, region: ta.region || prev.region || cache.meta?.mapRegions?.[k] || '', unlocked: true, grade: bestG, bestTimeSec: bestSec, bestTimeText: bestTxt, byDiff };
+      if (JSON.stringify(next) !== JSON.stringify(prev)) {
+        cache.maps[k] = next;
+        cache.__rev = (cache.__rev || 0) + 1;
+        saveLeagueCache(cache);
+      }
     };
     if (cache.meta?.mapRegions && typeof cache.meta.mapRegions === 'object') {
       // Prune any accidental non-map keys (Pokémon names or League UI buttons like "filters"/"random")
@@ -2920,6 +3145,61 @@
         }
         syncActiveBuildItems(partnerName);
         log(`Auto-Run (${cfg.autoPlanStacked ? 'Dust Stacked' : 'Dust'}): Play ${state.autoPlanTarget.partner || 'Current'}${eqPool.length > 1 ? ` (${cfg.runPickMode || 'auto'} of ${eqPool.length})` : ''}${dustCap.requireWanted && dustCap.wantMon ? ` · Look for ${dustCap.wantMon}` : ''} → ${state.autoPlanTarget.title}`);
+      } else if (cfg.autoPlan === 'speedrun') {
+        // Speedrun (Time Attack) Auto-Run: pick the lowest-graded unlocked map (or pinned map) and run fastest DPS/Speed build!
+        const allMapObjs = Object.values(cache.maps || {}).filter((m) => m && m.unlocked);
+        // Backfill from cache.meta.mapRegions if user hasn't clicked individual maps yet
+        if (!allMapObjs.length && cache.meta?.mapRegions) {
+          for (const [mk, rk] of Object.entries(cache.meta.mapRegions)) {
+            if (/^(?:filters?|random|search|all|shiny|wardrobe)$/.test(mk) || cache.mons?.[mk]) continue;
+            const fullNm = (cache.meta.maps || []).find((x) => normId(x) === mk) || titleCase(mk);
+            allMapObjs.push({ id: mk, name: fullNm, region: rk, unlocked: true, grade: 'none', bestTimeText: '', bestTimeSec: null, byDiff: {} });
+          }
+        }
+        allMapObjs.sort((a, b) => ((GRADE_RANK[a.grade] || 0) - (GRADE_RANK[b.grade] || 0)) || (a.name || '').localeCompare(b.name || ''));
+        const pinMapK = state.autoPlanPinSig?.startsWith('map:') ? state.autoPlanPinSig.slice(4) : '';
+        const targetMap = (pinMapK ? allMapObjs.find((m) => m.id === pinMapK) : null) || allMapObjs[0] || null;
+        if (!targetMap) {
+          cfg.autoPlan = null; cfg.autoRestart = false; state.autoPlanTarget = null;
+          save(); render();
+          log('Speedrun Auto-Run: no unlocked maps scanned yet — click Scan All Screens first');
+          return;
+        }
+        // Pick strongest unlocked Pokémon (prefer complete Build Plan partner -> first unlocked)
+        let bestSp = '';
+        if (cfg.runPickMode === 'specific' && cfg.runPickName) bestSp = cfg.runPickName;
+        if (!bestSp) {
+          const bList = Object.values(cache.builds || {});
+          const readyB = bList.find((b) => b?.partner && ld.owned?.some((m) => normId(m.name) === normId(b.partner)));
+          bestSp = readyB?.partner || ld.owned?.[0]?.name || '';
+        }
+        const gradeLbl = targetMap.grade && targetMap.grade !== 'none' ? titleCase(targetMap.grade) : 'Unranked';
+        const srTitle = `⚡ Speedrun: ${targetMap.name} (${gradeLbl}${targetMap.bestTimeText ? ` · ${targetMap.bestTimeText}` : ''})`;
+        applyLeagueTune({
+          name: targetMap.name,
+          partner: bestSp,
+          map: targetMap.name,
+          diff: (cfg.runDifficulty === 'normal' || cfg.runDifficulty === 'hard' || cfg.runDifficulty === 'nightmare') ? titleCase(cfg.runDifficulty) : '',
+          reqText: `Time Attack Speedrun on ${targetMap.name} (${titleCase(targetMap.region || 'region')}) — rush Boss & Portal for highest grade`,
+          goalMode: 'speedrun',
+          goalLabel: srTitle,
+          tags: ['boss', 'clear'],
+          types: [],
+          targets: [{ id: `map:${targetMap.id}`, kind: 'speedrun', name: targetMap.name, reqText: `Beat ${gradeLbl} Time Attack grade`, cur: GRADE_RANK[targetMap.grade] || 0, max: 3, tags: ['boss', 'clear'], goalMode: 'speedrun', map: targetMap.name }],
+        }, syncBot);
+        state.autoPickedMap = null; state.autoPickedMapMissing = ''; state.mapProbeTried = null;
+        state.autoPlanTarget = {
+          mode: 'speedrun',
+          partner: bestSp,
+          equalPartners: bestSp ? [bestSp] : [],
+          map: targetMap.name,
+          diff: (cfg.runDifficulty === 'normal' || cfg.runDifficulty === 'hard' || cfg.runDifficulty === 'nightmare') ? titleCase(cfg.runDifficulty) : '',
+          buildPlanName: pickBuildPlanNameFor(bestSp),
+          goalLabel: srTitle,
+          title: srTitle,
+        };
+        syncActiveBuildItems(bestSp);
+        log(`Auto-Run (Speedrun): ${bestSp || 'Current'} @ ${targetMap.name} (${gradeLbl})`);
       } else if (cfg.autoPlan === 'build') {
         const res = resolveTargetBuild(cache);
         const bld = res.build;
@@ -3331,7 +3611,7 @@
     const render = () => {
       el.classList.toggle('closed', !cfg.leagueOpen);
       L('pbl-tog').textContent = cfg.leagueOpen ? '▾' : '▸';
-      const tab = (['league', 'dust', 'builds', 'lab'].includes(cfg.leagueTab) ? cfg.leagueTab : 'league');
+      const tab = (['league', 'dust', 'maps', 'builds', 'lab'].includes(cfg.leagueTab) ? cfg.leagueTab : 'league');
       if (cfg.leagueTab !== tab) cfg.leagueTab = tab;
       el.querySelectorAll('.ltab').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
 
@@ -4245,7 +4525,113 @@
         wrap.appendChild(dList);
         pane.appendChild(wrap);
 
-      // ==================== TAB 3: 🔧 BUILDS (Clean Inspector + League/Lab Cross-Links + Complete Build Auto-Run) ====================
+      // ==================== TAB 3: 🗺️ MAPS (Unlocked Regions, Map Progress & Time Attack Speedrun Mode) ====================
+      } else if (tab === 'maps') {
+        const wrap = document.createElement('div'); wrap.className = 'llist';
+        const mapScanBar = document.createElement('div'); mapScanBar.className = 'lbar';
+        mapScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'maps' ? 'stop' : ''}" title="Navigates to Choose Map (if needed), cycles Gen 1/2/3 region tabs, and reads every unlocked map's Time Attack best time &amp; grade">${scanning === 'maps' ? `⏹ Stop (${escHtml(scanStage || 'Maps')})` : '🔍 Scan Maps &amp; Grades'}</button>`;
+        mapScanBar.querySelector('button').onclick = runMapsAutoScan;
+        wrap.appendChild(mapScanBar);
+        const mapByKey = { ...(cache.maps || {}) };
+        for (const [mk, rk] of Object.entries(cache.meta?.mapRegions || {})) {
+          if (/^(?:filters?|random|search|all|shiny|wardrobe)$/.test(mk) || cache.mons?.[mk] || mapByKey[mk]) continue;
+          const fullNm = (cache.meta?.maps || []).find((x) => normId(x) === mk) || titleCase(mk);
+          mapByKey[mk] = { id: mk, name: fullNm, region: rk, unlocked: true, grade: 'none', bestTimeText: '', bestTimeSec: null, byDiff: {} };
+        }
+        const unlockedMapList = Object.values(mapByKey).filter((m) => m && m.unlocked);
+        const lockedMapNames = (cache.meta?.maps || []).filter((nm) => {
+          const k = normId(nm);
+          return k && k.length >= 3 && !mapByKey[k] && !cache.mons?.[k];
+        });
+        const srAutoOn = cfg.autoPlan === 'speedrun';
+        const goldCnt = unlockedMapList.filter((m) => (GRADE_RANK[m.grade] || 0) >= 3).length;
+        const champCnt = unlockedMapList.filter((m) => (GRADE_RANK[m.grade] || 0) >= 4).length;
+        const srBanner = document.createElement('div'); srBanner.className = 'lcard ' + (srAutoOn ? 'tuned' : 'hi');
+        srBanner.innerHTML = `<div class="lcard-top"><b>⚡ Time Attack Speedrun Mode</b><span class="lacts">` +
+          `<button type="button" class="lbtn sm ${srAutoOn ? 'stop' : 'pri'}" id="pbl-sr-auto" title="Auto-Run unlocked maps in Speedrun mode (immediate Boss rush, zero portal camping, pure DPS + Speed drafting)">${srAutoOn ? '⏹ Stop Speedrun' : '▶ Auto-Run Speedrun'}</button>` +
+          `</span></div>` +
+          `<div class="lsub">${unlockedMapList.length} unlocked · ${goldCnt} Gold+ · ${champCnt} Champion · Rushes Boss Shrine &amp; Portal immediately, skips slow NPCs/altars/overtime, drafts pure DPS &amp; Speed.</div>`;
+        srBanner.querySelector('#pbl-sr-auto').onclick = () => { state.autoPlanPinSig = ''; toggleAutoPlan('speedrun'); };
+        wrap.appendChild(srBanner);
+
+        // Regions summary card (Gen 1 Kanto / Gen 2 Johto / Gen 3 Hoenn ...)
+        const regOrder = ['kanto', 'johto', 'hoenn', 'sinnoh', 'unova', 'kalos', 'alola', 'galar', 'paldea'];
+        const regEntries = Object.values(cache.regions || {});
+        for (const rk of new Set(unlockedMapList.map((m) => m.region).filter(Boolean))) {
+          if (!regEntries.some((r) => r.key === rk)) regEntries.push({ key: rk, label: titleCase(rk), unlocked: true });
+        }
+        regEntries.sort((a, b) => (regOrder.indexOf(a.key) - regOrder.indexOf(b.key)) || a.key.localeCompare(b.key));
+        if (regEntries.length) {
+          const regCard = document.createElement('div'); regCard.className = 'lcard';
+          const pills = regEntries.map((r) => {
+            const cnt = unlockedMapList.filter((m) => m.region === r.key).length;
+            const cls = r.unlocked ? 'ok' : 'warn';
+            return `<span class="ltag ${cls}">${r.unlocked ? '✓' : '🔒'} ${escHtml(titleCase(r.key))}${r.unlocked ? ` (${cnt})` : ' (Locked)'}</span>`;
+          }).join('');
+          regCard.innerHTML = `<div class="lcard-top"><b>🌍 Regions</b><span class="lsub">${regEntries.filter((r) => r.unlocked).length}/${regEntries.length} unlocked</span></div><div class="ltags">${pills}</div>`;
+          wrap.appendChild(regCard);
+        }
+
+        const gradeBadge = (g) => {
+          const mapB = { champion: ['👑 Champion', 'ok'], master: ['👑 Champion', 'ok'], platinum: ['👑 Champion', 'ok'], gold: ['🥇 Gold', 'ok'], silver: ['🥈 Silver', 'dust'], bronze: ['🥉 Bronze', 'warn'] };
+          const [lbl, cls] = mapB[g] || ['— Unranked', ''];
+          return `<span class="ltag ${cls}">${lbl}</span>`;
+        };
+        const byReg = new Map();
+        for (const m of unlockedMapList) {
+          const rk = m.region || 'other';
+          if (!byReg.has(rk)) byReg.set(rk, []);
+          byReg.get(rk).push(m);
+        }
+        const sortedRegs = [...byReg.keys()].sort((a, b) => (regOrder.indexOf(a) - regOrder.indexOf(b)) || a.localeCompare(b));
+        for (const rk of sortedRegs) {
+          const list = byReg.get(rk).sort((a, b) => ((GRADE_RANK[a.grade] || 0) - (GRADE_RANK[b.grade] || 0)) || (a.name || '').localeCompare(b.name || ''));
+          const hdr = document.createElement('div'); hdr.className = 'lsec';
+          hdr.textContent = `${titleCase(rk)} Maps (${list.length})`;
+          wrap.appendChild(hdr);
+          for (const m of list) {
+            const c = document.createElement('div');
+            const isTuned = cfg.goalMode === 'speedrun' && normId(cfg.leagueTarget?.map || '') === m.id;
+            c.className = 'lcard' + (isTuned ? ' tuned' : '');
+            const diffOrder = ['normal', 'hard', 'nightmare'];
+            const diffRows = diffOrder.filter((dk) => m.byDiff?.[dk]).map((dk) => {
+              const dv = m.byDiff[dk];
+              const gLbl = dv.grade && dv.grade !== 'none' ? titleCase(dv.grade) : 'Unranked';
+              const needTxt = dv.nextGrade ? ` → Need ${titleCase(dv.nextGrade)}${dv.nextNeed ? ` (${dv.nextNeed === 'any win' ? 'any win' : `< ${dv.nextNeed}`})` : ''}` : ' · ✓ MAX';
+              return `<div class="lsub"><b>${escHtml(titleCase(dk))}:</b> ${escHtml(gLbl)}${dv.bestTimeText ? ` (⏱ ${escHtml(dv.bestTimeText)})` : ''}${escHtml(needTxt)}</div>`;
+            }).join('');
+            c.innerHTML = `<div class="lcard-top"><b>🗺️ ${escHtml(m.name)}</b><span class="lacts">` +
+              `<button type="button" class="lbtn sm ${isTuned ? 'act' : ''}" data-a="tune">⚡ Tune</button>` +
+              `<button type="button" class="lbtn sm pri" data-a="run">▶ Run</button></span></div>` +
+              `<div class="ltags">${gradeBadge(m.grade)}${m.bestTimeText ? `<span class="ltag ok">⏱ ${escHtml(m.bestTimeText)}</span>` : ''}</div>` +
+              diffRows;
+            c.querySelector('[data-a="tune"]').onclick = () => {
+              if (isTuned) { applyLeagueTune(null, syncBot); render(); return; }
+              applyLeagueTune({ name: m.name, map: m.name, goalMode: 'speedrun', goalLabel: `⚡ Speedrun: ${m.name}`, reqText: `Time Attack Speedrun on ${m.name}`, tags: ['boss', 'clear'], types: [] }, syncBot);
+              render();
+            };
+            c.querySelector('[data-a="run"]').onclick = () => {
+              state.autoPlanPinSig = `map:${m.id}`;
+              if (cfg.autoPlan === 'speedrun') recomputeAutoPlan();
+              else toggleAutoPlan('speedrun', { pinSig: `map:${m.id}` });
+            };
+            wrap.appendChild(c);
+          }
+        }
+        if (lockedMapNames.length) {
+          const lkCard = document.createElement('div'); lkCard.className = 'lcard';
+          lkCard.innerHTML = `<div class="lcard-top"><b>🔒 Locked / Undiscovered Maps (${lockedMapNames.length})</b></div>` +
+            `<div class="ltags">${lockedMapNames.map((nm) => `<span class="ltag">${escHtml(nm)}</span>`).join('')}</div>`;
+          wrap.appendChild(lkCard);
+        }
+        if (!unlockedMapList.length) {
+          const empty = document.createElement('div'); empty.className = 'lcard';
+          empty.innerHTML = `<b>No Maps Scanned Yet</b><div class="lsub">Click <b>Scan All Screens</b> above to scan League, Regions, Maps, and Time Attack grades automatically.</div>`;
+          wrap.appendChild(empty);
+        }
+        pane.appendChild(wrap);
+
+      // ==================== TAB 4: 🔧 BUILDS (Clean Inspector + League/Lab Cross-Links + Complete Build Auto-Run) ====================
       } else if (tab === 'builds') {
         const wrap = document.createElement('div'); wrap.className = 'llist';
         const KIND_META = [

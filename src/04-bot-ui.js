@@ -1120,7 +1120,10 @@
         stopApBtn.style.display = cfg.autoPlan ? 'block' : 'none';
         if (cfg.autoPlan) {
           const stkTag = cfg.autoPlanStacked ? 'Stacked ' : '';
-          stopApBtn.textContent = cfg.autoPlan === 'stardust' ? `⏹ Stop ${stkTag}Dust Auto-Run` : cfg.autoPlan === 'build' ? '⏹ Stop Build Auto-Run' : `⏹ Stop ${stkTag}League Auto-Run`;
+          stopApBtn.textContent = cfg.autoPlan === 'stardust' ? `⏹ Stop ${stkTag}Dust Auto-Run`
+            : cfg.autoPlan === 'build' ? '⏹ Stop Build Auto-Run'
+            : cfg.autoPlan === 'speedrun' ? '⏹ Stop Speedrun Auto-Run'
+            : `⏹ Stop ${stkTag}League Auto-Run`;
         }
       }
       const goalHud = $('pb-goal-hud');
@@ -1135,8 +1138,8 @@
           const normK = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
           const isStackedRun = !!(cfg.autoPlanStacked || ap?.stacked || (tgt?.totalStacked || 0) >= 2);
           const modeLbl = cfg.autoPlan
-            ? (cfg.autoPlan === 'stardust' ? (cfg.autoPlanStacked ? '📚 Dust Stack' : '🔄 Dust') : cfg.autoPlan === 'build' ? '🔄 Build' : (cfg.autoPlanStacked ? '📚 Stacked' : '🔄 Auto'))
-            : (tgt ? ((tgt.totalStacked || 0) >= 2 ? '📚 Stacked' : '🎯 Tuned') : '🧭 Plan');
+            ? (cfg.autoPlan === 'stardust' ? (cfg.autoPlanStacked ? '📚 Dust Stack' : '🔄 Dust') : cfg.autoPlan === 'build' ? '🔄 Build' : cfg.autoPlan === 'speedrun' ? '⚡ Speedrun' : (cfg.autoPlanStacked ? '📚 Stacked' : '🔄 Auto'))
+            : (tgt ? ((tgt.totalStacked || 0) >= 2 ? '📚 Stacked' : cfg.goalMode === 'speedrun' ? '⚡ Speedrun' : '🎯 Tuned') : '🧭 Plan');
           const modeCls = cfg.autoPlan ? 'gh-mode' : (tgt ? 'gh-mode tuned' : 'gh-mode plan');
           const goalLabel = ap?.goalLabel || tgt?.goalLabel || snap?.goalLabel || tgt?.name || ap?.title || 'Active Goal';
           const goalPct = ap?.goalPct ?? tgt?.goalPct ?? snap?.goalPct ?? null;
@@ -1323,6 +1326,10 @@
           const tags = [...new Set([...(tgt?.tags || snap?.tags || []), ...(tgt?.types || [])])];
           const liveChips = [];
           if (inRun && run) {
+            if (cfg.goalMode === 'speedrun') {
+              const sec = Math.floor(run.time || 0);
+              liveChips.push(`<span class="gh-tag live">⏱ ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} · S${run.stage || 1}</span>`);
+            }
             if (tags.includes('gold') || cfg.goalMode === 'gold') liveChips.push(`<span class="gh-tag live">💰 ${Math.floor(run.gold || 0).toLocaleString()}g</span>`);
             if (tags.includes('catch') || tags.includes('shiny') || cfg.goalMode === 'catch') liveChips.push(`<span class="gh-tag live">🔴 Caught: ${(run.stats?.captured?.length || 0) + (run.stats?.shinies?.length || 0)}</span>`);
             if (fpNow && (tags.includes('fusion') || cfg.goalMode === 'fusion')) liveChips.push(`<span class="gh-tag live">⚡ Lv8: ${fpNow.ready.length}/2 · Fused: ${fpNow.fused.length}</span>`);

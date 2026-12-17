@@ -25,9 +25,10 @@
   const otFlag = (v) => v === true || (typeof v === 'number' && v > 0)
     || (!!v && typeof v === 'object' && !!(v.active || v.on || v.started || v.running || v.inOvertime || v.time > 0 || v.elapsed > 0 || v.t > 0));
   const isInOvertime = (run) => !!(run && (state.overtimeStarted || otFlag(run.overtime) || otFlag(run.inOvertime) || otFlag(run.sanctuaryOvertime) || (typeof run.overtimeTime === 'number' && run.overtimeTime > 0)));
-  const wantsPortalCamp = (run) => !!(cfg.stayAtPortal || (cfg.sanctuaryStayAtPortal && isSanctuary(run)));
-  const needStartOvertime = (run) => !!(cfg.enterOvertime && isSanctuary(run) && !isInOvertime(run)); // Must enter Sanctuary portal first to start Overtime before Portal Camping
-  const bossStartSec = () => { const m = Number.isFinite(+cfg.bossAtMin) ? +cfg.bossAtMin : 4; return m >= 10 ? 0 : Math.max(0, 600 - m * 60); };
+  const isSpeedrun = () => cfg.goalMode === 'speedrun';
+  const wantsPortalCamp = (run) => !isSpeedrun() && !!(cfg.stayAtPortal || (cfg.sanctuaryStayAtPortal && isSanctuary(run)));
+  const needStartOvertime = (run) => !isSpeedrun() && !!(cfg.enterOvertime && isSanctuary(run) && !isInOvertime(run)); // Must enter Sanctuary portal first to start Overtime before Portal Camping
+  const bossStartSec = () => { if (isSpeedrun()) return 0; const m = Number.isFinite(+cfg.bossAtMin) ? +cfg.bossAtMin : 4; return m >= 10 ? 0 : Math.max(0, 600 - m * 60); };
   const bossTime = (run) => !isEndless(run) && !run.tower && !run.expedition && ((run.stageTime || 0) >= bossStartSec() || isFinal(run)); // Configurable boss summon timing; final stage summons immediately.
 
   // Whether fusion is ready: at least two standalone moves (non-fusion, unlinked, not random/weather) at level 8+ (Bill's Machine requirement)
@@ -329,6 +330,14 @@
     const struggling = !!(cfg.adaptiveTempo && state.runTempo?.tier === 'struggling');
     const goldFloor = state.activeGoldTarget > 0 ? state.activeGoldTarget : 0;
     if (o.kind === 'bonk' || o.data?.lead) return cfg.getMeta ? 16 : 0;         // Meta resources: Bonk tokens, quest leads
+    if (isSpeedrun()) {
+      // Speedrun (Time Attack) mode: sprint straight to Boss Shrine & Portal; skip slow NPCs, altars, and optional detours!
+      if (o.kind === 'portal') return cfg.portal ? 65 : 0;
+      if (o.kind === 'boss' || o.kind === 'shrine') return !run.bossSpawned ? 48 : 0;
+      if (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) return cfg.openFree ? 10 : 0;
+      if (o.kind === 'berry' && hp < 0.45) return 14;
+      return 0;
+    }
     switch (o.kind) {
       case 'freechest': return cfg.openFree ? 15 : 0;                           // Free Great Ball
       case 'chest': {
@@ -1233,7 +1242,7 @@
       // Returns a forced hop while there is loot left, or null once finished / unavailable (never blocks forever).
       const dropCenter = (state.bossDeathPos && state.bossDeathPos.stage === run.stage) ? state.bossDeathPos : null;
       const bossDropStep = () => {
-        if (cfg.campCollectDrops === false || state.campDropsDoneStage === run.stage) return null;
+        if (isSpeedrun() || cfg.campCollectDrops === false || state.campDropsDoneStage === run.stage) return null;
         const timeOk = isSanctuary(run) || (run.stageTime || 0) < 582;
         if (sinceClear >= (dropCenter ? 24000 : 14000) || hpPctNow <= leaveHp + 10 || !timeOk) { state.campDropsDoneStage = run.stage; return null; }
         const cxD = dropCenter ? dropCenter.x : p.x;
@@ -1842,7 +1851,7 @@
       // 2026-12-04 yield optimization: yield rifts to boss during boss summon window (stageTime >= 360 and boss not yet spawned).
       //   Boss stardust/run is 2.5-4x higher than no-boss runs; don't open new rifts or overwrite target during the summon window.
       const bossWindow = !!(cfg.bossAt3 && bossTime(run) && !run.bossSpawned);
-      if (cfg.rifts !== false && rf && run.state === 'play') {
+      if (!isSpeedrun() && cfg.rifts !== false && rf && run.state === 'play') {
         const field = rf.field;
         const inField = !!(field && field.phase);   // Rift field active on current map (waves/alpha phase)
         if (inField) {

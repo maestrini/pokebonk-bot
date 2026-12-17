@@ -2545,4 +2545,58 @@ test('Upgraded projectile & beam evasion picks the open side away from walls and
   bot.stop();
 });
 
+test('Speedrun (Time Attack) mode rushes Boss & Portal immediately, skips slow NPCs/altars/camping, drafts DPS+Speed, and tracks map grades/regions', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.goalMode = 'speedrun';
+  bot.cfg.bossAt3 = true;
+  bot.cfg.bossAtMin = 4;       // Normally waits until 360s
+  bot.cfg.stayAtPortal = true; // Must be overridden in speedrun mode
+  bot.cfg.enterOvertime = true;
+  bot.cfg.useNpc = true;
+  bot.cfg.useMisc = true;
+
+  // 1) At stageTime=5s with an Altar nearby and a Boss Shrine farther away -> Speedrun must rush Boss Shrine immediately and ignore Altar!
+  const run1 = {
+    state: 'play', stage: 1, stageTime: 5, time: 5, camYaw: 0, bossSpawned: false, stageCleared: false,
+    terrain: { walkLim: 100 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 5, grounded: true, moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [] },
+    interactables: { list: [
+      { kind: 'altar', x: 5, z: 0, r: 4, charge: 0, used: false },
+      { kind: 'dojo', x: 6, z: 0, used: false },
+      { kind: 'boss', x: 40, z: 0, used: false },
+    ] },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.frame(run1, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.target, 'boss', 'Speedrun mode must rush Boss Shrine immediately at t=5s');
+
+  // 2) After boss dies in Sanctuary -> Speedrun must enter Portal immediately (no Portal Camp, no Overtime!)
+  const run2 = {
+    ...run1,
+    stage: 4, sanctuary: true, bossSpawned: true, stageCleared: true,
+    interactables: { list: [{ kind: 'portal', x: 20, z: 0, used: false }] },
+  };
+  bot.frame(run2, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.portalCamp, false, 'Speedrun mode must never portal camp');
+  assert.equal(bot.state.target, 'portal', 'Speedrun mode must head straight into portal after boss dies');
+
+  // 3) Map & Region progress registration stores unlocked/locked regions & Time Attack grades
+  bot.state.registerDiscoveredMaps(['Viridian Forest', 'Rocky Desert'], 'kanto', [
+    { key: 'kanto', label: 'GEN 1 Kanto', locked: false },
+    { key: 'hoenn', label: 'GEN 3 Hoenn', locked: true },
+  ]);
+  bot.state.registerMapTimeAttack({ mapName: 'Viridian Forest', region: 'kanto', diff: 'hard', bestTimeText: '18:42.5', bestTimeSec: 1122.5, grade: 'silver' });
+  const saved = JSON.parse(win.localStorage.getItem('pbBot.leagueCache.v2') || '{}');
+  assert.equal(saved.regions?.kanto?.unlocked, true, 'Kanto region must be stored as unlocked');
+  assert.equal(saved.regions?.hoenn?.unlocked, false, 'Hoenn region must be stored as locked');
+  assert.equal(saved.maps?.viridianforest?.grade, 'silver', 'Time Attack grade must be persisted');
+  assert.equal(saved.maps?.viridianforest?.bestTimeText, '18:42.5', 'Time Attack best time must be persisted');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
