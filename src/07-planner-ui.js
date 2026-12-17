@@ -2716,6 +2716,64 @@
       saveLeagueCache(cache);
     };
     const GRADE_RANK = { none: 0, bronze: 1, silver: 2, gold: 3, champion: 4, platinum: 4, master: 4 };
+    // Rank all unlocked Pokémon for Speedrun (Time Attack) on a given map (or globally when mapObj is null)
+    const rankSpeedrunMons = (mapObj, ld) => {
+      const owned = ld?.owned || Object.values(cache.mons || {}).filter((m) => m?.unlocked);
+      if (!owned.length) return [];
+      const mapK = normId(mapObj?.name || mapObj?.id || '');
+      const hist = loadRunHistory();
+      return owned.map((m) => {
+        const mk = normId(m.id || m.name);
+        let sc = 0;
+        const why = [];
+        const bReady = ld?.cross?.monReadiness?.get?.(mk);
+        if (bReady?.complete) { sc += 42; why.push('Build ✓'); }
+        else if (bReady && bReady.pct >= 50) { sc += 22; why.push(`Build ${bReady.pct}%`); }
+        const kit = String(m.reqText || '');
+        if (/\blegendary\s*:/i.test(kit)) { sc += 16; why.push('Legendary'); }
+        const spdM = /\bspeed\s+(\d{2,3})\b/i.exec(kit);
+        const atkM = /\battack\s+(\d{2,3})\b/i.exec(kit);
+        const spaM = /\bsp\.?\s*atk\s+(\d{2,3})\b/i.exec(kit);
+        const spdV = spdM ? +spdM[1] : 0;
+        const offV = Math.max(atkM ? +atkM[1] : 0, spaM ? +spaM[1] : 0);
+        if (spdV >= 95) { sc += 14; why.push(`Spd ${spdV}`); }
+        else if (spdV >= 80) { sc += 8; }
+        if (offV >= 100) { sc += 12; if (why.length < 2) why.push(`DPS ${offV}`); }
+        else if (offV >= 85) { sc += 6; }
+        const mapWins = hist.filter((r) => normId(r.partner) === mk && (!mapK || normId(r.map) === mapK) && r.outcome === 'win');
+        if (mapWins.length) { sc += 20; why.push(`${mapWins.length}W`); }
+        return { mon: m, name: m.name, score: sc, reason: why.slice(0, 2).join(' · ') || 'Fast DPS' };
+      }).sort((a, b) => (b.score - a.score) || a.name.localeCompare(b.name));
+    };
+    // Pick the active Speedrun Pokémon respecting cfg.speedrunPickMode (auto | random | cycle | specific | keep)
+    const pickSpeedrunMon = (mapObj, ld, advanceCycle = false) => {
+      const owned = ld?.owned || Object.values(cache.mons || {}).filter((m) => m?.unlocked);
+      if (!owned.length) return { mon: null, name: '', reason: '', keep: false };
+      const mode = cfg.speedrunPickMode || 'auto';
+      if (mode === 'keep') return { mon: null, name: '', reason: 'Keep current', keep: true };
+      if (mode === 'specific' && cfg.speedrunPickMon) {
+        const sp = owned.find((m) => normId(m.name) === normId(cfg.speedrunPickMon));
+        return { mon: sp || null, name: sp?.name || cfg.speedrunPickMon, reason: 'Picked', keep: false };
+      }
+      if (mode === 'random') {
+        const ranked = rankSpeedrunMons(mapObj, ld);
+        const lastK = normId(state.lastSpeedrunMon || '');
+        const pool = (ranked.length >= 2 && lastK) ? ranked.filter((x) => normId(x.name) !== lastK) : ranked;
+        const pick = pool[Math.floor(Math.random() * pool.length)] || ranked[0];
+        if (advanceCycle && pick?.name) state.lastSpeedrunMon = pick.name;
+        return { mon: pick?.mon || null, name: pick?.name || '', reason: `Random · ${pick?.reason || ''}`.replace(/ · $/, ''), keep: false };
+      }
+      if (mode === 'cycle') {
+        const ranked = rankSpeedrunMons(mapObj, ld);
+        const idx = Math.max(0, Math.floor(cfg.speedrunCycleIdx || 0)) % ranked.length;
+        const pick = ranked[idx] || ranked[0];
+        if (advanceCycle) { cfg.speedrunCycleIdx = (idx + 1) % ranked.length; save(); }
+        return { mon: pick?.mon || null, name: pick?.name || '', reason: `Cycle #${idx + 1}`, keep: false };
+      }
+      const ranked = rankSpeedrunMons(mapObj, ld);
+      const top = ranked[0];
+      return { mon: top?.mon || null, name: top?.name || '', reason: top?.reason || 'Fast DPS', keep: false };
+    };
     state.registerDiscoveredMaps = (names, regionKey = '', allRegionTabs = null) => {
       if (!cache.meta) cache.meta = { runs: 0, maps: [], diffs: [], played: [] };
       if (!Array.isArray(cache.meta.maps)) cache.meta.maps = [];
@@ -2739,6 +2797,7 @@
         return;
       }
       const have = new Set(cache.meta.maps.map((m) => normId(m)));
+      let ordIdx = 0;
       for (const n of names) {
         const clean = String(n || '').replace(/\s+/g, ' ').trim();
         const k = normId(clean);
@@ -2750,10 +2809,11 @@
           added = true;
         }
         const prevM = cache.maps[k] || { id: k, name: clean, region: regionKey || '', unlocked: true, grade: 'none', bestTimeText: '', bestTimeSec: null, byDiff: {} };
-        const nextM = { ...prevM, name: clean, unlocked: true, region: regionKey || prevM.region || cache.meta.mapRegions[k] || '' };
-        if (!cache.maps[k] || prevM.unlocked !== nextM.unlocked || prevM.region !== nextM.region || prevM.name !== nextM.name) {
+        const nextM = { ...prevM, name: clean, unlocked: true, region: regionKey || prevM.region || cache.meta.mapRegions[k] || '', order: ordIdx };
+        if (!cache.maps[k] || prevM.unlocked !== nextM.unlocked || prevM.region !== nextM.region || prevM.name !== nextM.name || prevM.order !== nextM.order) {
           cache.maps[k] = nextM; added = true;
         }
+        ordIdx++;
       }
       if (added) { cache.__rev = (cache.__rev || 0) + 1; saveLeagueCache(cache); if (cfg.leagueOpen) render(); }
     };
@@ -3168,14 +3228,9 @@
           log('Speedrun Auto-Run: no unlocked maps scanned yet — click Scan Maps & Grades first');
           return;
         }
-        // Pick strongest unlocked Pokémon (prefer complete Build Plan partner -> first unlocked)
-        let bestSp = '';
-        if (cfg.runPickMode === 'specific' && cfg.runPickName) bestSp = cfg.runPickName;
-        if (!bestSp) {
-          const bList = Object.values(cache.builds || {});
-          const readyB = bList.find((b) => b?.partner && ld.owned?.some((m) => normId(m.name) === normId(b.partner)));
-          bestSp = readyB?.partner || ld.owned?.[0]?.name || '';
-        }
+        // Pick Speedrun Pokémon respecting cfg.speedrunPickMode (auto | random | cycle | specific | keep)
+        const srPick = pickSpeedrunMon(targetMap, ld, true);
+        const bestSp = srPick.keep ? '' : (srPick.name || '');
         const gradeLbl = targetMap.grade && targetMap.grade !== 'none' ? titleCase(targetMap.grade) : 'Unranked';
         const srTitle = `⚡ Speedrun: ${targetMap.name} (${gradeLbl}${targetMap.bestTimeText ? ` · ${targetMap.bestTimeText}` : ''})`;
         applyLeagueTune({
@@ -4559,6 +4614,60 @@
         srBanner.querySelector('#pbl-sr-auto').onclick = () => { state.autoPlanPinSig = ''; toggleAutoPlan('speedrun'); };
         wrap.appendChild(srBanner);
 
+        // Top 3 Speedrun Picks + Pokémon Mode Selector (Auto / Random / Cycle / Pick Any / Keep) — collapsible!
+        const top3Mons = rankSpeedrunMons(null, data).slice(0, 3);
+        const ownedSorted = [...(data.owned || [])].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        const curSrMode = cfg.speedrunPickMode || 'auto';
+        const srPickOpen = cfg.speedrunPickOpen !== false;
+        const pickCard = document.createElement('div'); pickCard.className = 'lcard';
+        const top3Html = top3Mons.length
+          ? `<div class="ltags" style="margin-top:4px">${top3Mons.map((t, i) => {
+            const isSel = curSrMode === 'specific' && normId(cfg.speedrunPickMon) === normId(t.name);
+            return `<button type="button" class="lbtn sm ${isSel ? 'act' : ''}" data-top3="${escHtml(t.name)}" title="Click to pin #${i + 1} (${escHtml(t.reason)})">#${i + 1} ${escHtml(t.name)}${t.reason ? ` · ${escHtml(t.reason)}` : ''}</button>`;
+          }).join('')}</div>`
+          : '';
+        const modeBtns = [['auto', 'Auto'], ['random', 'Random'], ['cycle', 'Cycle'], ['specific', 'Pick'], ['keep', 'Keep']]
+          .map(([mVal, mLbl]) => `<button type="button" class="ldiff-btn ${curSrMode === mVal ? 'on' : ''}" data-srm="${mVal}">${mLbl}</button>`).join('');
+        const anySelectHtml = curSrMode === 'specific'
+          ? `<div class="lrow" style="margin-top:5px"><span>Pokémon</span><select id="pbl-sr-mon">${ownedSorted.map((m) => `<option value="${escHtml(m.name)}"${normId(cfg.speedrunPickMon) === normId(m.name) ? ' selected' : ''}>${escHtml(m.name)}</option>`).join('')}</select></div>`
+          : '';
+        pickCard.innerHTML = `<div class="lcard-top" id="pbl-sr-pick-hd" style="cursor:pointer"><b>🏅 Top 3 Speedrun Picks</b><span class="lsub">${escHtml(curSrMode === 'specific' && cfg.speedrunPickMon ? cfg.speedrunPickMon : titleCase(curSrMode))} ${srPickOpen ? '▾' : '▸'}</span></div>` +
+          (srPickOpen ? `${top3Html}<div class="ldiff-seg" style="margin-top:5px">${modeBtns}</div>${anySelectHtml}` : '');
+        pickCard.querySelector('#pbl-sr-pick-hd').onclick = () => {
+          cfg.speedrunPickOpen = !srPickOpen;
+          save(); render();
+        };
+        pickCard.querySelectorAll('[data-top3]').forEach((b) => {
+          b.onclick = () => {
+            const nm = b.dataset.top3 || '';
+            if (cfg.speedrunPickMode === 'specific' && normId(cfg.speedrunPickMon) === normId(nm)) {
+              cfg.speedrunPickMode = 'auto';
+            } else {
+              cfg.speedrunPickMode = 'specific';
+              cfg.speedrunPickMon = nm;
+            }
+            save();
+            if (cfg.autoPlan === 'speedrun') recomputeAutoPlan(); else render();
+          };
+        });
+        pickCard.querySelectorAll('[data-srm]').forEach((b) => {
+          b.onclick = () => {
+            cfg.speedrunPickMode = b.dataset.srm || 'auto';
+            if (cfg.speedrunPickMode === 'specific' && !cfg.speedrunPickMon && ownedSorted[0]) cfg.speedrunPickMon = ownedSorted[0].name;
+            save();
+            if (cfg.autoPlan === 'speedrun') recomputeAutoPlan(); else render();
+          };
+        });
+        const srMonSel = pickCard.querySelector('#pbl-sr-mon');
+        if (srMonSel) {
+          srMonSel.onchange = () => {
+            cfg.speedrunPickMon = srMonSel.value || '';
+            save();
+            if (cfg.autoPlan === 'speedrun') recomputeAutoPlan(); else render();
+          };
+        }
+        wrap.appendChild(pickCard);
+
         // Regions summary card (Gen 1 Kanto / Gen 2 Johto / Gen 3 Hoenn ...)
         const regOrder = ['kanto', 'johto', 'hoenn', 'sinnoh', 'unova', 'kalos', 'alola', 'galar', 'paldea'];
         const regEntries = Object.values(cache.regions || {});
@@ -4589,8 +4698,10 @@
           byReg.get(rk).push(m);
         }
         const sortedRegs = [...byReg.keys()].sort((a, b) => (regOrder.indexOf(a) - regOrder.indexOf(b)) || a.localeCompare(b));
+        const metaOrder = new Map((cache.meta?.maps || []).map((nm, i) => [normId(nm), i]));
+        const mapOrd = (m) => (Number.isFinite(m.order) ? m.order : (metaOrder.has(m.id) ? 1000 + metaOrder.get(m.id) : 9999));
         for (const rk of sortedRegs) {
-          const list = byReg.get(rk).sort((a, b) => ((GRADE_RANK[a.grade] || 0) - (GRADE_RANK[b.grade] || 0)) || (a.name || '').localeCompare(b.name || ''));
+          const list = byReg.get(rk).sort((a, b) => (mapOrd(a) - mapOrd(b)) || (a.name || '').localeCompare(b.name || ''));
           const hdr = document.createElement('div'); hdr.className = 'lsec';
           hdr.textContent = `${titleCase(rk)} Maps (${list.length})`;
           wrap.appendChild(hdr);
@@ -4598,6 +4709,7 @@
             const c = document.createElement('div');
             const isTuned = cfg.goalMode === 'speedrun' && normId(cfg.leagueTarget?.map || '') === m.id;
             c.className = 'lcard' + (isTuned ? ' tuned' : '');
+            const srPick = pickSpeedrunMon(m, data);
             const diffOrder = ['normal', 'hard', 'nightmare'];
             const diffRows = diffOrder.filter((dk) => m.byDiff?.[dk]).map((dk) => {
               const dv = m.byDiff[dk];
@@ -4608,11 +4720,11 @@
             c.innerHTML = `<div class="lcard-top"><b>🗺️ ${escHtml(m.name)}</b><span class="lacts">` +
               `<button type="button" class="lbtn sm ${isTuned ? 'act' : ''}" data-a="tune">⚡ Tune</button>` +
               `<button type="button" class="lbtn sm pri" data-a="run">▶ Run</button></span></div>` +
-              `<div class="ltags">${gradeBadge(m.grade)}${m.bestTimeText ? `<span class="ltag ok">⏱ ${escHtml(m.bestTimeText)}</span>` : ''}</div>` +
+              `<div class="ltags">${gradeBadge(m.grade)}${m.bestTimeText ? `<span class="ltag ok">⏱ ${escHtml(m.bestTimeText)}</span>` : ''}${srPick.name ? `<span class="ltag ok">Play: ${escHtml(srPick.name)}${srPick.reason ? ` (${escHtml(srPick.reason)})` : ''}</span>` : ''}</div>` +
               diffRows;
             c.querySelector('[data-a="tune"]').onclick = () => {
               if (isTuned) { applyLeagueTune(null, syncBot); render(); return; }
-              applyLeagueTune({ name: m.name, map: m.name, goalMode: 'speedrun', goalLabel: `⚡ Speedrun: ${m.name}`, reqText: `Time Attack Speedrun on ${m.name}`, tags: ['boss', 'clear'], types: [] }, syncBot);
+              applyLeagueTune({ name: m.name, partner: srPick.name || '', map: m.name, goalMode: 'speedrun', goalLabel: `⚡ Speedrun: ${m.name}`, reqText: `Time Attack Speedrun on ${m.name}`, tags: ['boss', 'clear'], types: [] }, syncBot);
               render();
             };
             c.querySelector('[data-a="run"]').onclick = () => {

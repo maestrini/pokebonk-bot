@@ -118,6 +118,9 @@
     overtimeTierMode: 'soft', // Overtime tier selection order: soft (softest first) | hard (hardest first)
     overtimeMaxMin: 0,    // Auto-exit Overtime via Sanctuary portal after N minutes (0 = stay until low HP)
     speedrunDelays: {},   // Per-map|diff adaptive Boss summon wait (sec) for Speedrun mode: starts 0s, bumps up on fails, nudges down on wins
+    speedrunPickMode: 'auto', // Speedrun Pokémon mode: auto (Top #1) | random | cycle | specific (any unlocked) | keep
+    speedrunPickMon: '',  // Specific Pokémon name when speedrunPickMode === 'specific'
+    speedrunCycleIdx: 0,  // Rolling index when speedrunPickMode === 'cycle'
     autoRestart: false,   // Auto-start next run after run ends
     autoDifficulty: true, // Legacy toggle synced with runDifficulty
     runDifficulty: 'highest', // Auto-Run / Auto-Start difficulty: highest | normal | hard | nightmare | current
