@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokéBonk Background AFK Helper (AFK Auto-Player)
 // @namespace    pokebonk-afk
-// @version 2.13.0
+// @version 2.14.0
 // @description  Prevents auto-pause on tab switch, runs continuously in background, auto WASD circling + main menu auto-start + auto modal handling (Psyduck, 1->2->3->4 encounters, Leave Overtime #1, Between-Zones Shiny-priority choice) + Speedrun (Time Attack, 0 seals) + Boss & Rift Ult spam + future-proof unknown/Unown map object discovery + mobile touch pill & Screen Wake Lock (Android/iOS) + 3-incense Fused Rift + Relic Take-none on downgrade + N-consecutive Win/Loss diagnosis & adaptive Difficulty/Boss Seals + Build Plan vs Rarity gap + Sanctuary Overtime & Tier priority + Boss Burst Alignment; F8 toggle, F9 hide/show panel, F2 collapse/expand. Active only on pokebonk.com.
 // @author       ZCode
 // @match        https://pokebonk.com/*
@@ -22,7 +22,7 @@
  * ============================================================ */
 function PB_AFK_CORE() {
   'use strict';
-  var PB_AFK_VERSION = "2.13.0"; // Synced with userscript @version / extension manifest (verified by build.js)
+  var PB_AFK_VERSION = "2.14.0"; // Synced with userscript @version / extension manifest (verified by build.js)
   if (window.__pbg_run) return;
   window.__pbg_run = true;
 
@@ -58,6 +58,8 @@ function PB_AFK_CORE() {
     riftAffixMode: 'smart',                     // v2.9.0: Rift affix choice: smart (Goal & Safe) | stars (Highest Stars) | safe (Safest)
     smartUlt: true,                             // v2.7.6: Smart Ult — press R only when charged and enemies within 10m >= ultMin
     bossRiftUltSpam: true,                      // v2.13.0: Spam Ult (R) immediately whenever ready during Boss & Rift fights
+    autoOrbs: true,                             // v2.14.0: Auto-use carried Orbs via KeyB during crowds, Bosses, or low HP
+    autoReleaseLevels: true,                    // v2.14.0: Auto-release held level-ups via KeyL when 3+ stack or before Boss
     ultMin: 12,                                 // v2.7.6: minimum enemies within 10m to cast R
     smartForm: true,                            // v2.7.6: Auto Mega / Max Form (F) when charged
     formMode: 'smart',                          // smart (Boss + End/Swarm/Low HP) | boss (Boss only) | always (Whenever ready)
@@ -535,6 +537,8 @@ function PB_AFK_CORE() {
     c: { key: 'c', code: 'KeyC', keyCode: 67 },
     x: { key: 'x', code: 'KeyX', keyCode: 88 },
     f: { key: 'f', code: 'KeyF', keyCode: 70 },
+    b: { key: 'b', code: 'KeyB', keyCode: 66 },
+    l: { key: 'l', code: 'KeyL', keyCode: 76 },
     esc: { key: 'Escape', code: 'Escape', keyCode: 27 },
     one: { key: '1', code: 'Digit1', keyCode: 49 }
   };
@@ -2213,15 +2217,43 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     }
     // Pause Space/Shift/R only during compass capture chase (already weakened) or low-HP flee
     var holdAttacks = (catchMode && catchSource === 'compass') || deep.flee;
-    if (!holdAttacks && settings.spaceMode === 'hold') {
+    if (!holdAttacks && settings.spaceMode === 'bonk') {
+      // v2.14.0 Bonk tech (B-hop & Air-Strafe): fast landing-window B-hop taps + gentle alternating strafe without Shift slide drag
+      if (now - lastSpace >= 220) {
+        lastSpace = now; tap(KEY.space, 55, now); want.add(KEY.space.code);
+      }
+      if ((want.has(KEY.w.code) || want.has(KEY.s.code)) && !want.has(KEY.a.code) && !want.has(KEY.d.code)) {
+        want.add((Math.floor(now / 360) % 2 === 0) ? KEY.a.code : KEY.d.code);
+      }
+    } else if (!holdAttacks && settings.spaceMode === 'hold') {
       want.add(KEY.space.code);
     } else if (!holdAttacks && settings.spaceMode === 'tap' && now - lastSpace >= num(settings.spaceEvery, 400)) {
       lastSpace = now; tap(KEY.space, num(settings.spaceHold, 90), now); want.add(KEY.space.code);
     }
-    if (!holdAttacks && settings.shiftMode === 'hold') {
+    if (!holdAttacks && settings.spaceMode !== 'bonk' && settings.shiftMode === 'hold') {
       want.add(KEY.shift.code);
-    } else if (!holdAttacks && settings.shiftMode === 'tap' && now - lastShift >= num(settings.shiftEvery, 2000)) {
+    } else if (!holdAttacks && settings.spaceMode !== 'bonk' && settings.shiftMode === 'tap' && now - lastShift >= num(settings.shiftEvery, 2000)) {
       lastShift = now; tap(KEY.shift, num(settings.shiftHold, 150), now); want.add(KEY.shift.code);
+    }
+    // v2.14.0 Auto-Use Orbs (KeyB): fire carried Orbs when crowds, Boss, or low HP
+    if (settings.autoOrbs !== false && !holdAttacks && now - (window.__pbLastOrbAt || 0) > 2500) {
+      var orbHud = document.querySelector('.orb-slot, .hud-orb, [class*="orb"][class*="ready"], [class*="orb-hud"]');
+      var hasOrbSave = !!(deep.g && Array.isArray(deep.g.orbs) && deep.g.orbs.length > 0);
+      if ((hasOrbSave || (orbHud && orbHud.offsetParent !== null)) && (deep.bossOn || deep.hpR < 0.65 || (deep.a && deep.a.near10 >= 5))) {
+        window.__pbLastOrbAt = now;
+        tap(KEY.b, 80, now);
+        pbToastOnce('autoOrb', 3000, '🔮 Auto-Orb: pressing B', '#a855f7');
+      }
+    }
+    // v2.14.0 Auto-Release Held Level-Ups (KeyL): cash in stacked levels before Boss or at 3+ stacked
+    if (settings.autoReleaseLevels !== false && !holdAttacks && now - (window.__pbLastRelLv || 0) > 2500) {
+      var heldLvEl = document.querySelector('.held-lv, [class*="hold-lv"], [class*="levels-held"]');
+      var heldCount = (deep.g && deep.g.pendingLevels) ? deep.g.pendingLevels : (heldLvEl && heldLvEl.offsetParent !== null ? (parseInt(heldLvEl.textContent, 10) || 1) : 0);
+      if (heldCount >= 3 || (heldCount >= 1 && (deep.bossOn || deep.bossRush))) {
+        window.__pbLastRelLv = now;
+        tap(KEY.l, 80, now);
+        pbToastOnce('relLv', 3000, '⬆️ Released held level-ups (L)', '#4ade80');
+      }
     }
     // Ultimate R: v2.7.6 Smart mode — cast only when charged and enemies within 10m >= ultMin
     if (settings.smartUlt) {
@@ -2674,7 +2706,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         b.appendChild(selRow('Circle Mode', 'circleMode', [['spring', 'Spring Drift (Sweep)'], ['circle', 'Closed Loop']]));
         b.appendChild(selRow('Direction', 'dir', [['cw', 'Clockwise ↻'], ['ccw', 'Counter-CW ↺']]));
         b.appendChild(numRow('Step (ms)', 'phaseMs', 80, 3000, 10));
-        b.appendChild(selRow('Space Attack', 'spaceMode', [['tap', 'Tap'], ['hold', 'Hold'], ['off', 'Off']]));
+        b.appendChild(selRow('Space / Jump', 'spaceMode', [['tap', 'Tap'], ['bonk', 'Bonk tech (B-hop & Strafe)'], ['hold', 'Hold (Glide)'], ['off', 'Off']]));
         b.appendChild(numRow('Space Interval', 'spaceEvery', 100, 5000, 50));
         b.appendChild(selRow('Shift Dash', 'shiftMode', [['tap', 'Tap'], ['hold', 'Hold'], ['off', 'Off']]));
         b.appendChild(numRow('Shift Interval', 'shiftEvery', 300, 10000, 50));
@@ -2682,6 +2714,8 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         b.appendChild(numRow('R Interval', 'ultEvery', 200, 10000, 50));
         b.appendChild(checkRow('Smart Ult (crowds only)', 'smartUlt'));
         b.appendChild(checkRow('Spam Ult (R) in Boss & Rift fights', 'bossRiftUltSpam'));
+        b.appendChild(checkRow('Auto-use Orbs (B)', 'autoOrbs'));
+        b.appendChild(checkRow('Auto-release held level-ups (L)', 'autoReleaseLevels'));
         b.appendChild(numRow('Ult Min Enemies', 'ultMin', 1, 60, 1));
         b.appendChild(checkRow('Auto Mega / Max Form (F)', 'smartForm'));
         b.appendChild(selRow('Mega / Form Mode', 'formMode', [['smart', 'Boss + End/Swarm'], ['boss', 'Boss only'], ['always', 'Whenever ready']]));
