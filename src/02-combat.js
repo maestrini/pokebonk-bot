@@ -25,7 +25,7 @@
   const otFlag = (v) => v === true || (typeof v === 'number' && v > 0)
     || (!!v && typeof v === 'object' && !!(v.active || v.on || v.started || v.running || v.inOvertime || v.time > 0 || v.elapsed > 0 || v.t > 0));
   const isInOvertime = (run) => !!(run && (state.overtimeStarted || otFlag(run.overtime) || otFlag(run.inOvertime) || otFlag(run.sanctuaryOvertime) || (typeof run.overtimeTime === 'number' && run.overtimeTime > 0)));
-  const isSpeedrun = () => cfg.goalMode === 'speedrun';
+  const isSpeedrun = () => cfg.goalMode === 'speedrun' || cfg.autoPlan === 'speedrun';
   const speedrunDelayKey = () => {
     const m = String(state.actualRunMap || cfg.leagueTarget?.map || 'any').toLowerCase().replace(/[^a-z0-9]/g, '') || 'any';
     const rawD = String(state.actualRunDiff || cfg.leagueTarget?.diff || state.autoPlanTarget?.diff || (cfg.speedrunDiff && !/^(?:auto|current)$/i.test(cfg.speedrunDiff) ? cfg.speedrunDiff : '') || 'normal').toLowerCase();
