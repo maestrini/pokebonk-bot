@@ -102,8 +102,10 @@
         #pb-league .bact-pill.lab{background:rgba(155,114,242,.18);border-color:rgba(180,145,255,.45);color:#e9d5ff}
         #pb-league .bact-pill.lab:hover{background:rgba(155,114,242,.32)}
         #pb-league .lgoal-hd{background:linear-gradient(135deg,rgba(47,129,247,.16),rgba(139,92,246,.14));border:1px solid rgba(110,160,255,.35);border-radius:8px;padding:7px 8px;display:flex;flex-direction:column;gap:4px}
-        #pb-league .lgoal-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
-        #pb-league .lgoal-top b{font-size:11.5px;color:#fff}
+        #pb-league .lgoal-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 6px}
+        #pb-league .lgoal-top b{font-size:11.5px;color:#fff;white-space:nowrap}
+        #pb-league .lacts{display:flex;flex-wrap:wrap;align-items:center;gap:4px;justify-content:flex-end}
+        #pb-league .lbar{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
         #pb-league .lchoices{display:flex;flex-direction:column;gap:5px}
         #pb-league .lchoice{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09);border-radius:7px;padding:6px 8px;display:flex;flex-direction:column;gap:3px}
         #pb-league .lchoice.top1{background:linear-gradient(135deg,rgba(47,129,247,.15),rgba(46,160,67,.12));border-color:rgba(92,166,255,.55)}
@@ -1715,24 +1717,54 @@
         }
       };
 
-      // Stage 2: ⭐ Dust (Achievements "All" filter + smooth scroll)
+      // Helper: navigate to Tasks screen, auto-claim any claimable Daily/Weekly tasks & prizes (when allowClaim), harvest Tasks, then call cb()
+      const visitTasksScreen = (allowClaim, cb) => {
+        if (!alive()) return;
+        toMainMenu(() => {
+          if (!alive()) return;
+          const tBtn = findMenuBtn(/\btasks?\b|tareas?|任务|daily\s*tasks?/i);
+          if (!tBtn) { cb(); return; }
+          try { tBtn.click(); } catch {}
+          setTimeout(() => {
+            if (!alive()) return;
+            const claimLoop = (left = 10) => {
+              if (!alive()) return;
+              if (allowClaim && left > 0) {
+                const btns = findClaimableAchButtons(document);
+                if (btns.length) {
+                  try { btns[0].click(); } catch {}
+                  setTimeout(() => claimLoop(left - 1), 240);
+                  return;
+                }
+              }
+              try { harvestTasksDOM(cache); } catch {}
+              saveLeagueCache(cache); render();
+              toMainMenu(cb);
+            };
+            claimLoop(10);
+          }, 550);
+        });
+      };
+
+      // Stage 2: ⭐ Dust (Achievements "All" filter + smooth scroll -> Tasks scan & auto-claim)
       const stageDust = () => {
         if (!alive()) return;
         selectScanTab('dust', 'Achievements');
         toMainMenu(() => {
           const btn = findMenuBtn(/achievements?|logros?|成就/i);
-          if (!btn) { stageBuilds(); return; }
+          if (!btn) { visitTasksScreen(!!cfg.autoClaimAch, stageBuilds); return; }
           try { btn.click(); } catch {}
           setTimeout(() => {
             if (!alive()) return;
             const root = findAchContainer();
-            if (!root) { toMainMenu(stageBuilds); return; }
+            if (!root) { visitTasksScreen(!!cfg.autoClaimAch, stageBuilds); return; }
             const tabs = findAchTabsDOM(root);
             const allTab = tabs.find((t) => /^(all|todos|todas|全部|所有)(\s*[\(\[]?\d+[\)\]]?)?$/i.test((t.innerText || '').trim()));
             const onAll = allTab && isElemActive(allTab);
             const doScroll = () => scrollAndHarvest(findAchContainer() || root, harvestAchDOM, () => {
               saveLeagueCache(cache); render();
-              toMainMenu(stageBuilds);
+              scanStage = 'Tasks'; render();
+              visitTasksScreen(!!cfg.autoClaimAch, stageBuilds);
             });
             if (allTab && allTab.isConnected && !onAll) { try { allTab.click(); } catch {} setTimeout(doScroll, 220); }
             else doScroll();
@@ -2056,10 +2088,33 @@
         let totalNew = achHits0;
 
         const finish = () => {
-          if (myId === scanRunId) { scanning = null; scanStage = ''; }
-          saveLeagueCache(cache);
-          render();
-          log(`Achievements Auto-Scan done: ${Object.keys(cache.achs || {}).length} total (+${totalNew} new)`);
+          const doneAll = () => {
+            if (myId === scanRunId) { scanning = null; scanStage = ''; }
+            saveLeagueCache(cache);
+            render();
+            log(`Dust Auto-Scan done: ${Object.keys(cache.achs || {}).length} total (+${totalNew} new)`);
+          };
+          // Also visit Tasks screen to scan Daily/Weekly Tasks & auto-claim if enabled!
+          navigateToMainMenu(alive, () => {
+            if (!alive()) { doneAll(); return; }
+            const tBtn = findMenuNavBtn(/\btasks?\b|tareas?|任务|daily\s*tasks?/i);
+            if (!tBtn) { doneAll(); return; }
+            scanStage = 'Tasks'; render();
+            try { tBtn.click(); } catch {}
+            setTimeout(() => {
+              if (!alive()) { doneAll(); return; }
+              const claimTasks = (left = 10) => {
+                if (!alive()) { doneAll(); return; }
+                if (cfg.autoClaimAch && left > 0) {
+                  const btns = findClaimableAchButtons(document);
+                  if (btns.length) { try { btns[0].click(); } catch {} setTimeout(() => claimTasks(left - 1), 240); return; }
+                }
+                try { totalNew += harvestTasksDOM(cache); } catch {}
+                doneAll();
+              };
+              claimTasks(10);
+            }, 550);
+          });
         };
 
         const scanScroll = () => {
@@ -2478,19 +2533,35 @@
       let claimedCount = 0;
       const MAX_CLAIMS = 40;
       const finish = (ok) => {
-        if (myId === scanRunId) { scanning = null; scanStage = ''; }
-        try { harvestAchSaveAndBundle(cache); harvestAchDOM(cache); } catch {}
-        saveLeagueCache(cache);
-        render();
-        if (claimedCount > 0) log(`⭐ Auto-Claim: claimed ${claimedCount} achievement reward(s)`);
-        else if (ok) log('⭐ Auto-Claim: no claimable achievements');
-        navigateToMainMenu(() => el.style.display !== 'none', () => {
-          // Small settle delay on Main Menu so the live Stardust HUD reflects newly claimed Stardust
+        const finalizeAll = () => {
+          if (myId === scanRunId) { scanning = null; scanStage = ''; }
+          try { harvestAchSaveAndBundle(cache); harvestAchDOM(cache); } catch {}
+          saveLeagueCache(cache);
+          render();
+          if (claimedCount > 0) log(`⭐ Auto-Claim: claimed ${claimedCount} achievement/task reward(s)`);
+          else if (ok) log('⭐ Auto-Claim: no claimable achievements or tasks');
+          navigateToMainMenu(() => el.style.display !== 'none', () => {
+            setTimeout(() => {
+              readCurrentStardust();
+              render();
+              if (typeof onDone === 'function') onDone(ok, claimedCount);
+            }, 260);
+          });
+        };
+        // Also visit Tasks screen to auto-claim completed Daily/Weekly Tasks & Prize of the Day/Week!
+        navigateToMainMenu(alive, () => {
+          if (!alive()) { finalizeAll(); return; }
+          const tBtn = findMenuNavBtn(/\btasks?\b|tareas?|任务|daily\s*tasks?/i);
+          if (!tBtn) { finalizeAll(); return; }
+          scanStage = 'Claim Tasks'; render();
+          try { tBtn.click(); } catch {}
           setTimeout(() => {
-            readCurrentStardust();
-            render();
-            if (typeof onDone === 'function') onDone(ok, claimedCount);
-          }, 260);
+            if (!alive()) { finalizeAll(); return; }
+            claimVisibleLoop(document, () => {
+              try { harvestTasksDOM(cache); } catch {}
+              finalizeAll();
+            });
+          }, 550);
         });
       };
 
@@ -4370,8 +4441,8 @@
 
         // 1) Scan + Auto-Claim bar
         const aScanBar = document.createElement('div'); aScanBar.className = 'lbar';
-        aScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'ach' ? 'stop' : ''}" title="While on Achievements screen, scrolls through All to capture Stardust rewards">${scanning === 'ach' ? '⏹ Stop Achievement Scan' : '🔍 Auto-Scan Achievements'}</button>` +
-          `<button type="button" class="lbtn sm ${cfg.autoClaimAch ? 'pri' : ''}" id="pbl-ac-tog" title="Automatically claim completed achievements when Achievements opens or between Auto-Runs">Auto-Claim: ${cfg.autoClaimAch ? 'ON' : 'OFF'}</button>`;
+        aScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'ach' ? 'stop' : ''}" title="Scans Achievements &amp; Daily/Weekly Tasks for Stardust rewards">${scanning === 'ach' ? '⏹ Stop Dust Scan' : '🔍 Scan Achievements &amp; Tasks'}</button>` +
+          `<button type="button" class="lbtn sm ${cfg.autoClaimAch ? 'pri' : ''}" id="pbl-ac-tog" title="Automatically claim completed Achievements &amp; Tasks when opened or between Auto-Runs">Auto-Claim: ${cfg.autoClaimAch ? 'ON' : 'OFF'}</button>`;
         aScanBar.querySelector('button').onclick = runAchAutoScan;
         aScanBar.querySelector('#pbl-ac-tog').onclick = () => { cfg.autoClaimAch = !cfg.autoClaimAch; save(); render(); };
         wrap.appendChild(aScanBar);

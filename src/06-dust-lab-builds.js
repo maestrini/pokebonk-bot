@@ -91,7 +91,7 @@
     if (/\btab\b|\bfilter\b|\bheader\b|\bhdr\b|\bnav\b|\bcat\b/.test(cls) || b.getAttribute('role') === 'tab') return false;
     const rawT = (b.innerText || '').replace(/\s+/g, ' ').trim();
     if (!rawT || rawT.length > 48) return false;
-    if (/\b(to\s*claim|por\s*reclamar|待领取|unclaimed|claimed|reclamado|已领取|auto[-\s]*claim)\b/i.test(rawT)) return false;
+    if (/\b(to\s*claim|por\s*reclamar|待领取|unclaimed|claimed|reclamado|已领取|auto[-\s]*claim|change|reroll|swap)\b/i.test(rawT)) return false;
     const cleanT = rawT.replace(/^[\s✦✧✨⭐🌟★🎁🏆🎉•·+\-!]+/, '').trim();
     return /^(claim|reclamar|领取|collect)(\s+all|\s*\(\d+\)|\s*\+?\d[\d,]*.*|\s*reward.*|\s*dust.*|\s*stardust.*|!|$)/i.test(cleanT);
   }
@@ -269,7 +269,71 @@
     return best;
   }
 
+  function isTasksScreenOpen() {
+    try {
+      const txt = String(document.body?.innerText || '');
+      return /\btasks\s+of\s+the\s+day\b|\btasks\s+of\s+week\b|\bprize\s+of\s+the\s+day\b|\bprize\s+of\s+the\s+week\b/i.test(txt);
+    } catch { return false; }
+  }
+
+  function harvestTasksDOM(cache) {
+    if (!isTasksScreenOpen()) return 0;
+    let hits = 0;
+    const seen = new Set();
+    const TASK_TIER_RE = /^(?:easy|medium|hard|perseverance|feat|challenge|daily|weekly|fácil|medio|difícil)\s+/i;
+    try {
+      const nodes = [...document.querySelectorAll('div, li, article, section')];
+      for (const el of nodes) {
+        if (!el.offsetParent || el.closest('#pb-bot, #pb-league')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 180 || r.width > 720 || r.height < 40 || r.height > 190) continue;
+        const txt = (el.innerText || '').trim();
+        if (txt.length < 12 || txt.length > 360) continue;
+        if (/tasks\s+of\s+the\s+day|tasks\s+of\s+week|comes\s+back\s+every\s+day/i.test(txt)) continue;
+        // Must look like a task row (has progress pair, +dust, or Done!/Completed)
+        const hasProg = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)/.test(txt);
+        const hasDust = /\+\s*(\d[\d,]*)/.test(txt);
+        const hasDone = /\bdone!\b|completed\s+and\s+claimed/i.test(txt);
+        if (!hasProg && !hasDust && !hasDone) continue;
+        // Skip parent wrappers containing multiple task rows
+        const childRows = [...el.children].filter((ch) => {
+          const ct = (ch.innerText || '').trim();
+          return ct.length >= 12 && (/\d+\s*\/\s*\d+/.test(ct) || /\+\s*\d+/.test(ct));
+        });
+        if (childRows.length >= 2) continue;
+        const lines = txt.split(/\n/).map((l) => l.trim()).filter(Boolean);
+        if (lines.length < 2) continue;
+        const isPrize = /prize\s+of\s+the\s+(?:day|week)/i.test(txt);
+        const dustM = /\+\s*(\d[\d,]*)/.exec(txt);
+        const dust = dustM ? +dustM[1].replace(/,/g, '') : 0;
+        const pm = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)/.exec(txt);
+        const cur = pm ? +pm[1].replace(/,/g, '') : undefined;
+        const max = pm ? +pm[2].replace(/,/g, '') : undefined;
+        const claimBtn = [...el.querySelectorAll('button, [role="button"]')].find(isRealClaimBtn);
+        const claimable = !!claimBtn;
+        const claimed = /\bclaimed\b|\bdone!\b/i.test(txt);
+        const done = claimed || claimable || (max > 0 && cur >= max);
+        // Extract clean title (strip EASY / MEDIUM / HARD / PERSEVERANCE / FEAT / CHALLENGE prefix)
+        let title = '';
+        for (const l of lines) {
+          if (/^(?:easy|medium|hard|perseverance|feat|challenge|change|done!|claim|stardust|bag|\+\d[\d,]*|\d+\/\d+)$/i.test(l)) continue;
+          title = l.replace(TASK_TIER_RE, '').replace(/[✓✔🔒✨★☆⭐🌟✦✧]/g, '').trim();
+          if (title.length >= 2) break;
+        }
+        if (!title || title.length > 64 || seen.has(normId(title))) continue;
+        seen.add(normId(title));
+        const desc = lines
+          .filter((l) => l !== title && !l.endsWith(title) && !/^(?:easy|medium|hard|perseverance|feat|challenge|change|done!|claim|stardust|bag|\+\d[\d,]*|\d+\/\d+)$/i.test(l))
+          .join(' · ').slice(0, 200);
+        const taskName = isPrize ? title : `[Task] ${title}`;
+        if (upsertAch(cache, { id: `task_${normId(title)}`, name: taskName, desc: desc || title, dust: dust || undefined, cur, max, done, claimed, claimable })) hits++;
+      }
+    } catch {}
+    return hits;
+  }
+
   function harvestAchDOM(cache) {
+    if (isTasksScreenOpen()) return harvestTasksDOM(cache);
     let hits = 0;
     const candidates = findAchCardsDOM();
     const dustTextRe = /(?:\+\s*(\d[\d,]*)\s*(?:stardust|dust|polvo|星尘|✦|✧|✨|⭐|🌟|★))|(?:(\d[\d,]*)\s*(?:stardust|dust|polvo|星尘|✦|✧|✨|⭐|🌟|★))|(?:(?:stardust|dust|polvo|星尘|✦|✧|✨|⭐|🌟|★)\s*\+?\s*(\d[\d,]*))/i;
