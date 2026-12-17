@@ -3193,6 +3193,12 @@ test('Auto-Speedrun advances to next difficulty immediately on Victory before me
   const winRun = { stage: 4, time: 690, victory: true, stageCleared: true, player: { dead: false, hp: 100, maxHp: 100 } };
   bot.state.diagnoseRunOutcome(winRun, { innerText: 'Victory! 11:30' });
   assert.equal(bot.state.autoPlanTarget?.diff, 'Hard', 'Immediately after Victory summary, Speedrun Auto-Run must advance to Hard (not rerun Normal)');
+
+  // Even when a map has NO scanned thresholds for Hard, winning in 13:00 (under Hard Champion fallback 14:30) still advances to Nightmare!
+  bot.state.actualRunDiff = 'hard';
+  const winHardNoTh = { stage: 4, time: 780, victory: true, stageCleared: true, player: { dead: false, hp: 100, maxHp: 100 } };
+  bot.state.diagnoseRunOutcome(winHardNoTh, { innerText: 'Victory! 13:00' });
+  assert.equal(bot.state.autoPlanTarget?.diff, 'Nightmare', 'Winning Hard without scanned thresholds must still advance to Nightmare');
   bot.stop();
 });
 

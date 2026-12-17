@@ -171,7 +171,7 @@
     return { slots, moves, standalone, ready, under8, fused, maxAttacks, allMaxed, rushBillNow, fuseActive, curveMode, rushMode, canFuseNow, needsLeveling, billOnMap, billCooling, billUsedHere, billCdMs, urgency, timerUrgency, timeLeft, topPairSlots };
   }
   const isPurple = (o) => o && ((o.kind === 'altar' && (o.data?.tier === 2 || o.data?.tier === 3)) || o.kind === 'greed'); // Purple (Epic/Gengar) and Golden altars
-  const purpleOk = (run) => !!cfg.usePurpleAltars && !isFinal(run) && !(cfg.adaptiveTempo && state.runTempo?.tier === 'struggling'); // Golden & purple altars (skipped automatically when struggling)
+  const purpleOk = (run) => !isSpeedrun() && !!cfg.usePurpleAltars && !isFinal(run) && !(cfg.adaptiveTempo && state.runTempo?.tier === 'struggling'); // Golden & purple altars (skipped automatically in Speedrun or when struggling)
   function countMissingBuildShopItems(run) {     // How many scanned Build Plan items are still missing from player's inventory
     const names = state.activeBuildItemNames;
     if (!cfg.usePlan || !state.activeBuildObj || !names?.size) return -1; // -1 = no active matched build
@@ -1329,11 +1329,12 @@
 
 
     // ---- Priority 4: Altars & Stand-to-Charge Pillars/Shards/Beacons: once inside the circle, finish charging to 100%; if aborted -> ban for 2 min ----
+    // Skipped completely in Speedrun mode (temples/altars/pillars take too long to charge!)
     const nowA = performance.now(), iaList = run.interactables?.list || [];
-    if (capturing && state.altar) state.altar = null;  // Yield to catching without banning the altar
-    const prePurple = state.purpleTarget && !run.bossSpawned && bossTime(run);    // Charging purple altar before boss summon
+    if ((capturing || isSpeedrun()) && state.altar) state.altar = null;  // Yield to catching or Speedrun without banning
+    const prePurple = !isSpeedrun() && state.purpleTarget && !run.bossSpawned && bossTime(run);    // Charging purple altar before boss summon
     if (urgent && state.altar && !(prePurple && state.altar.o === state.purpleTarget)) banAltar(state.altar.o, 'heading to boss/portal');
-    if (!state.altar && cfg.useMisc && !capturing && (!urgent || prePurple)) {           // Entered a stand-to-charge altar/pillar/shard circle -> lock onto it
+    if (!state.altar && !isSpeedrun() && cfg.useMisc && !capturing && (!urgent || prePurple)) {           // Entered a stand-to-charge altar/pillar/shard circle -> lock onto it
       for (const o of iaList) {
         if (!isStayInteractable(o) || o.used || o.data?.sealed || (state.altarBan.get(o) || 0) > nowA) continue;
         if (isPurple(o) && !purpleOk(run)) continue;                          // Skip purple altars unless allowed
@@ -1406,8 +1407,8 @@
     };
     if (cfg.bossAt3 && bossTime(run) && !run.bossSpawned && !run.stageCleared) {
       // Require >= 65% HP before summoning (otherwise look for heals first); bypass HP check once stageTime >= 360s
-      let g = null;                              // At 7 min: activate purple altar first (before 520s), then summon boss
-      if ((run.stageTime || 0) < 520 && !isFinal(run)) for (const o of ia?.list || []) if (isPurple(o) && !o.used && objectWeight(run, o) > 0 && (!g || Math.hypot(o.x - p.x, o.z - p.z) < Math.hypot(g.x - p.x, g.z - p.z))) g = o;
+      let g = null;                              // At 7 min: activate purple altar first (before 520s), then summon boss (skipped in Speedrun)
+      if (!isSpeedrun() && (run.stageTime || 0) < 520 && !isFinal(run)) for (const o of ia?.list || []) if (isPurple(o) && !o.used && objectWeight(run, o) > 0 && (!g || Math.hypot(o.x - p.x, o.z - p.z) < Math.hypot(g.x - p.x, g.z - p.z))) g = o;
       state.purpleTarget = g;
       const o = nearestObj(['boss', 'shrine']);
       if (g) forced = { x: g.x, z: g.z, label: g.kind === 'greed' ? 'greed' : 'Purple Altar', stay: g.kind === 'altar' };
@@ -1425,24 +1426,26 @@
       // Returns a forced hop while there is loot left, or null once finished / unavailable (never blocks forever).
       const dropCenter = (state.bossDeathPos && state.bossDeathPos.stage === run.stage) ? state.bossDeathPos : null;
       const bossDropStep = () => {
-        if (isSpeedrun() || cfg.campCollectDrops === false || state.campDropsDoneStage === run.stage) return null;
+        if (cfg.campCollectDrops === false || state.campDropsDoneStage === run.stage) return null;
+        const srFast = isSpeedrun();
         const timeOk = isSanctuary(run) || (run.stageTime || 0) < 582;
-        if (sinceClear >= (dropCenter ? 24000 : 14000) || hpPctNow <= leaveHp + 10 || !timeOk) { state.campDropsDoneStage = run.stage; return null; }
+        const maxSweepMs = srFast ? 6000 : (dropCenter ? 24000 : 14000);
+        if (sinceClear >= maxSweepMs || hpPctNow <= leaveHp + 10 || !timeOk) { state.campDropsDoneStage = run.stage; return null; }
         const cxD = dropCenter ? dropCenter.x : (portalObj && pdPortal <= 18 ? portalObj.x : p.x);
         const czD = dropCenter ? dropCenter.z : (portalObj && pdPortal <= 18 ? portalObj.z : p.z);
         const dropPick = findSecondaryTarget({
           mode: 'camp',
           anchorX: cxD, anchorZ: czD,
-          maxAnchorDist: dropCenter ? 22 : 12,
-          maxDist: dropCenter ? 28 : 12.5,
-          maxCrowd: hurt ? 1 : 3,
-          highValueOnly: false,
+          maxAnchorDist: srFast ? (dropCenter ? 14 : 10) : (dropCenter ? 22 : 12),
+          maxDist: srFast ? (dropCenter ? 18 : 10.5) : (dropCenter ? 28 : 12.5),
+          maxCrowd: hurt ? 1 : (srFast ? 4 : 3),
+          highValueOnly: srFast,                 // Speedrun only scoops high-value boss drops (chests/candies/keys/TMs), never stray XP/coins
           ignoreToggle: true,
         });
         if (dropPick) {
           return { x: dropPick.x, z: dropPick.z, label: 'portal', subLabel: `Boss drop: ${cn(dropPick.label)}`, subRaw: { x: dropPick.x, z: dropPick.z }, isSecondary: true, isPortalPrimary: true, sweep: true };
         }
-        if (dropCenter && sinceClear < 3000) {
+        if (dropCenter && sinceClear < (srFast ? 1200 : 3000)) {
           return { x: p.x, z: p.z, label: 'Waiting for boss drops', stay: true, isPortalPrimary: true, sweep: true };
         }
         state.campDropsDoneStage = run.stage;

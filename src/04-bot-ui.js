@@ -353,7 +353,7 @@
           ${swRow('stayAtPortal', 'Stay at portal until low HP')}
           ${swRow('sanctuaryStayAtPortal', 'Sanctuary: stay/camp at portal')}
           <label class="row">Leave portal below HP % <input type="number" id="pb-plhp" min="5" max="95"></label>
-          ${swRow('campCollectDrops', 'Collect boss / portal drops before leaving', '', 'Sweeps boss drops & chests around the boss death spot or portal before leaving or starting Portal Camp (skipped in Speedrun)')}
+          ${swRow('campCollectDrops', 'Collect boss / portal drops before leaving', '', 'Sweeps boss drops & chests around the boss death spot or portal before leaving or starting Portal Camp (fast high-value-only sweep in Speedrun)')}
           ${swRow('campNoDmgExpand', 'Expand camp leash while taking no damage')}
           ${swRow('campReturnOnDamage', 'Return to portal after taking damage')}
           <div class="row" title="Max distance from portal for 2nd goals while camping (0 = strict; 300+ = full map; expands over time at full HP when Expand camp leash is ON)"><span>Portal camp max leash (m)</span><span style="display:flex;align-items:center;gap:4px"><input type="number" id="pb-pleash" min="0" max="400" style="width:52px"><button type="button" id="pb-pleash-full" class="pbtn" style="padding:1px 5px;font-size:10px" title="Set max leash to full map">Full</button></span></div>

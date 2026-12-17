@@ -1754,13 +1754,30 @@
   function runMapSelectStep(plan, now, isVisFn) {
     const h = harvestVisibleMapsDOM(isVisFn);
     if (!h) return false;
-    const { mapList, regionTabs, activeRegion, isElActive, normMapId, REGION_TAB_RE, canonRegionKey } = h;
+    const { mapList, regionTabs, activeRegion, timeAttack, isElActive, normMapId, REGION_TAB_RE, canonRegionKey } = h;
+    const cleanMapKey = (s) => normMapId(String(s || '').replace(/^\s*the\s+/i, ''));
+    // Live Speedrun verification on Prepare Run: harvestVisibleMapsDOM just read the REAL TIME ATTACK medal from the DOM.
+    // Recompute Speedrun Auto-Run right here BEFORE clicking Start! so we NEVER rerun an already-completed map/difficulty!
+    if (cfg.autoPlan === 'speedrun' && timeAttack && state.recomputeAutoPlan) {
+      const prevM = cleanMapKey(plan?.map || '');
+      const prevD = String(plan?.diff || '').toLowerCase();
+      try { state.recomputeAutoPlan(); } catch {}
+      const nextP = state.autoPlanTarget;
+      const nextM = cleanMapKey(nextP?.map || '');
+      const nextD = String(nextP?.diff || '').toLowerCase();
+      if (!cfg.autoPlan || nextM !== prevM || nextD !== prevD) {
+        state.autoPickedMap = null;
+        state.autoPickedMapMissing = '';
+        state.mapProbeTried = null;
+        log(`⚡ Speedrun live check: ${timeAttack.mapName} [${timeAttack.diff || '?'}] is ${timeAttack.grade || 'checked'} → switching to ${nextP?.map || 'done'}${nextP?.diff ? ` [${nextP.diff}]` : ''}`);
+        return true; // Re-run flow with the updated target map/difficulty before clicking Start!
+      }
+    }
     const activeMap = mapList.find((x) => isElActive(x.el));
-    if (activeMap && !state.actualRunMap) state.actualRunMap = activeMap.name;
+    if (activeMap) state.actualRunMap = activeMap.name;
     const mode = cfg.runMapMode || 'auto';
     const challengeMap = plan?.map || cfg.leagueTarget?.map || '';
     const wantMap = mode === 'specific' ? (cfg.runMapName || '') : (mode === 'auto' ? challengeMap : '');
-    const cleanMapKey = (s) => normMapId(String(s || '').replace(/^\s*the\s+/i, ''));
     // If Auto-Run target map changed since our last pick, clear stale state.autoPickedMap so we actually switch to the new map!
     if (state.autoPickedMap && wantMap && cleanMapKey(state.autoPickedMap) !== cleanMapKey(wantMap) && !state.autoPickedMapMissing) {
       state.autoPickedMap = null;
@@ -2370,7 +2387,8 @@
     // Immediately adjust Speedrun Boss summon wait on death/win (covers direct "Play Again" restarts without returning to menu!)
     try {
       if (typeof state.adjustSpeedrunWaitOnEnd === 'function' && (cfg.autoPlan === 'speedrun' || cfg.goalMode === 'speedrun')) {
-        state.adjustSpeedrunWaitOnEnd({ outcome, runSec: sec, stage: stg, runRef: runObj || state.run || null });
+        const smGrade = /\bchampion\b/i.test(smTxt) ? 'champion' : /\bgold\b/i.test(smTxt) ? 'gold' : /\bsilver\b/i.test(smTxt) ? 'silver' : '';
+        state.adjustSpeedrunWaitOnEnd({ outcome, runSec: sec, stage: stg, smGrade, runRef: runObj || state.run || null });
       }
     } catch {}
     if (N <= 0 || d.count < N) return { outcome, cause, causeLabel, adjusted: false };

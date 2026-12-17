@@ -2858,7 +2858,7 @@
     };
     state.computeSpeedrunWaitBudget = computeSpeedrunWaitBudget;
     // Shared per-run Speedrun Boss-summon wait adjuster (called immediately in diagnoseRunOutcome on death/win AND as fallback on menu return; deduplicated per runRef)
-    state.adjustSpeedrunWaitOnEnd = ({ outcome = 'loss', runSec = 0, stage = 1, mapName = '', diff = '', runRef = null } = {}) => {
+    state.adjustSpeedrunWaitOnEnd = ({ outcome = 'loss', runSec = 0, stage = 1, mapName = '', diff = '', smGrade = '', runRef = null } = {}) => {
       if (runRef && state.speedrunAdjustedRunRef === runRef) return null;
       if (runRef) state.speedrunAdjustedRunRef = runRef;
       if (!cfg.speedrunDelays || typeof cfg.speedrunDelays !== 'object') cfg.speedrunDelays = {};
@@ -2876,11 +2876,21 @@
         const cachedDiff = srMapK ? cache.maps?.[srMapK]?.byDiff?.[srDiff] : null;
         const th = cachedDiff?.thresholds || {};
         const parseLim = (s) => { const mm = /(\d+):(\d+(?:\.\d+)?)/.exec(String(s || '')); return mm ? (+mm[1] * 60 + +mm[2]) : null; };
+        const fbLim = {
+          normal:    { silver: 1320, gold: 1020, champion: 780 },
+          hard:      { silver: 1500, gold: 1140, champion: 870 },
+          nightmare: { silver: 1680, gold: 1290, champion: 990 },
+        }[srDiff] || { silver: 1320, gold: 1020, champion: 780 };
         let earnedG = 'bronze';
-        const sLim = parseLim(th.silver), gLim = parseLim(th.gold), cLim = parseLim(th.champion);
-        if (cLim != null && runSec < cLim) earnedG = 'champion';
-        else if (gLim != null && runSec < gLim) earnedG = 'gold';
-        else if (sLim != null && runSec < sLim) earnedG = 'silver';
+        const sLim = parseLim(th.silver) ?? fbLim.silver;
+        const gLim = parseLim(th.gold) ?? fbLim.gold;
+        const cLim = parseLim(th.champion) ?? fbLim.champion;
+        if (runSec > 0) {
+          if (cLim != null && runSec < cLim) earnedG = 'champion';
+          else if (gLim != null && runSec < gLim) earnedG = 'gold';
+          else if (sLim != null && runSec < sLim) earnedG = 'silver';
+        }
+        if (smGrade && (GRADE_RANK[smGrade] || 0) > (GRADE_RANK[earnedG] || 0)) earnedG = smGrade;
         const prevRank = GRADE_RANK[cachedDiff?.grade || 'none'] || 0;
         const nextRank = GRADE_RANK[earnedG] || 1;
         if (srMapNm && srMapNm !== 'any' && typeof state.registerMapTimeAttack === 'function') {
