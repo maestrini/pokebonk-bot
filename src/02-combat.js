@@ -1404,16 +1404,6 @@
             const dObj = (ia?.list || []).find((o) => o.kind === 'ditto' && !o.used && !state.visited.get(o) && Math.hypot(o.x - p.x, o.z - p.z) < 60);
             if (dObj) secPick = { x: dObj.x, z: dObj.z, label: 'Pre-exit Ditto' };
           }
-          // 3) Nearby Free Poké Ball (within 32m; game prompts if unopened nearby)
-          if (!secPick && (run.stageTime || 0) < 568) {
-            const free = (ia?.list || []).filter((o) => !o.used && (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) && Math.hypot(o.x - p.x, o.z - p.z) < 32)
-              .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
-            if (free) secPick = { x: free.x, z: free.z, label: free.kind };
-          }
-          // 3) Brief boss-drop pickup within 14m during the first 8s after boss death
-          if (!secPick && sinceClear < 8000) {
-            secPick = findSecondaryTarget({ mode: 'camp', anchorX: p.x, anchorZ: p.z, maxAnchorDist: 14, maxDist: 14, maxCrowd: 1, highValueOnly: true });
-          }
           if (secPick) {
             forced = { x: secPick.x, z: secPick.z, label: 'portal', subLabel: secPick.label, subRaw: { x: secPick.x, z: secPick.z }, isSecondary: true, isPortalPrimary: true };
           }
@@ -1519,26 +1509,24 @@
           state.subPos = forced.subRaw || { x: forced.x, z: forced.z };
         }
       }
-      // Secondary on-the-way corridor goal while traveling to a distant overarching goal (Boss Summon, Bill, Explore, Portal, Rift, Purple Altar, or long pre-exit hop)
-      // Strictly never interrupts active Boss Fight, Catching Pokémon, Emergency Portal Escape, or Portal Camp itself.
-      const isLongPreExitHop = !!(forced.isSecondary && forced.isPortalPrimary && !state.portalCamp && !lowHp && (run.stageTime || 0) < 570);
-      const isTravelForced = (!forced.isSecondary || isLongPreExitHop) && !state.altar && !capturing && bossIdx < 0 && !state.portalEscape && !state.portalCamp
-        && !/^Fight Boss|^Catch /i.test(forced.label || '') && (run.stageTime || 0) < (forced.isPortalPrimary ? 572 : 578);
+      // Secondary on-the-way corridor goal while traveling to a distant overarching goal (Boss Summon, Bill, Explore, Rift, Purple Altar)
+      // Strictly never interrupts active Boss Fight, Catching Pokémon, Actual Portal Exit, Emergency Portal Escape, or Portal Camp itself.
+      const isTravelForced = !forced.isSecondary && !forced.isPortalPrimary && forced.label !== 'portal' && !state.altar && !capturing && bossIdx < 0 && !state.portalEscape && !state.portalCamp
+        && !/^Fight Boss|^Catch /i.test(forced.label || '') && (run.stageTime || 0) < 578;
       if (isTravelForced) {
         const forcedD = Math.hypot(forced.x - p.x, forced.z - p.z);
-        const minTravelD = isLongPreExitHop ? 18 : (forced.isPortalPrimary ? 10 : forced.stay ? 9 : 13);
+        const minTravelD = forced.stay ? 9 : 13;
         if (forcedD > minTravelD) {
-          const isPortalPath = !!forced.isPortalPrimary || forced.label === 'portal';
-          const tightGoal = isPortalPath || /^(?:boss|shrine|Heading to Rift)/i.test(forced.label || '');
-          const maxDetour = isLongPreExitHop ? 6 : isPortalPath ? 7 : tightGoal ? 10 : 18;
+          const tightGoal = /^(?:boss|shrine|Heading to Rift)/i.test(forced.label || '');
+          const maxDetour = tightGoal ? 10 : 18;
           const onWay = findSecondaryTarget({
             mode: 'corridor',
             goalX: forced.x, goalZ: forced.z,
             maxDetour,
-            maxDist: Math.min(isLongPreExitHop ? 20 : isPortalPath ? 22 : 34, forcedD - 3),
-            maxCrowd: lowHp ? 0 : (isPortalPath || hurt ? 1 : 3),
+            maxDist: Math.min(34, forcedD - 3),
+            maxCrowd: lowHp ? 0 : (hurt ? 1 : 3),
             onlyHeal: lowHp,
-            highValueOnly: isPortalPath,
+            highValueOnly: false,
           });
           if (onWay) {
             best = { x: onWay.x, z: onWay.z, label: forced.label };

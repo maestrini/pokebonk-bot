@@ -278,7 +278,7 @@ test('Portal stays Goal #1 when open and Portal Camp keeps a softened tight leas
   const bot = win.__pbBot;
   const input = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
 
-  // 1) Normal portal exit: Portal stays Goal #1 even when a nearby free chest is picked up as secondary
+  // 1) Normal portal exit (not Portal Camp): Portal stays Goal #1 and ignores any sidegoal (nearby free chest / pickups)
   bot.cfg.stayAtPortal = false;
   const runOpen = {
     state: 'play', stage: 1, stageCleared: true, stageTime: 460, time: 460, gold: 0,
@@ -292,12 +292,12 @@ test('Portal stays Goal #1 when open and Portal Camp keeps a softened tight leas
       ],
       chestCost: () => 50, cageCost: () => 60,
     },
-    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+    pickups: { n: 1, alive: [true], kind: [0], x: [20], z: [0] },
   };
   bot.frame(runOpen, input);
   assert.equal(bot.state.target, 'portal', 'Portal must remain Goal #1 as soon as it spawns');
   assert.equal(bot.state.primaryPos?.x, 50, 'primaryPos must stay anchored to Portal');
-  assert.equal(bot.state.subTarget, 'freechest', 'nearby free chest should run as Secondary Goal');
+  assert.equal(bot.state.subTarget, '', 'actual portal exit must ignore any sidegoal');
 
   // 2) Portal Camp: pickup at 16m from portal is outside the softened 11m leash -> stay anchored to Portal!
   bot.cfg.stayAtPortal = true;
@@ -1263,17 +1263,18 @@ test('Coins, XP orbs, bombs, repels, and healthy heals can never become Goal #1 
   assert.equal(bot.state.target, 'coin', 'with secondaryGoal=false, coins can be picked directly as Goal #1');
   assert.equal(bot.state.subTarget, '', 'with secondaryGoal=false, subTarget must remain empty');
 
+  bot.cfg.smartMagnet = true;
   const runPortalSingle = {
     ...runMinor,
     stageCleared: true, stageTime: 400, time: 400,
     interactables: {
-      list: [{ kind: 'portal', x: 50, z: 0, used: false }, { kind: 'freechest', x: 12, z: 0, used: false }],
+      list: [{ kind: 'portal', x: 50, z: 0, used: false }],
       chestCost: () => 50, cageCost: () => 60,
     },
-    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+    pickups: { n: 1, alive: [true], kind: [3], x: [12], z: [0] }, // 3 = magnet
   };
   bot.frame(runPortalSingle, input);
-  assert.equal(bot.state.target, 'freechest', 'with secondaryGoal=false, pre-exit hop promotes directly to Goal #1 without portal/subTarget split');
+  assert.equal(bot.state.target, 'Pre-exit Magnet', 'with secondaryGoal=false, pre-exit Magnet promotes directly to Goal #1 without portal/subTarget split');
   assert.equal(bot.state.subTarget, '', 'with secondaryGoal=false, subTarget must remain empty on pre-exit hop');
   bot.stop();
 });
