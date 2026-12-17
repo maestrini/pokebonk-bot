@@ -3162,4 +3162,38 @@ test('Auto-Speedrun calculates distinct Boss summon waits for Normal/Hard/Nightm
   bot.stop();
 });
 
+test('Auto-Speedrun advances to next difficulty immediately on Victory before menu auto-start (no stale rerun)', () => {
+  const { win } = createMockBrowser();
+  win.localStorage.setItem('pbBot.leagueCache.v2', JSON.stringify({
+    mons: { charmander: { id: 'charmander', name: 'Charmander', unlocked: true, reqText: 'Speed 95 Attack 100' } },
+    maps: {
+      viridianforest: {
+        id: 'viridianforest', name: 'Viridian Forest', region: 'kanto', order: 0, unlocked: true,
+        byDiff: {
+          normal: { grade: 'none', thresholds: { silver: '22:00', gold: '17:00', champion: '13:00' } },
+          hard: { grade: 'none', thresholds: { silver: '25:00', gold: '19:00', champion: '14:30' } },
+          nightmare: { grade: 'none', thresholds: { silver: '28:00', gold: '21:30', champion: '16:30' } },
+        },
+      },
+    },
+    regions: { kanto: { unlocked: true } },
+  }));
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.speedrunDiff = 'auto';
+  bot.cfg.speedrunTargetGrade = 'champion';
+  bot.cfg.runDifficulty = 'normal'; // Even if global runDifficulty is 'normal', Speedrun plan.diff must advance to Hard!
+  bot.state.toggleAutoPlan('speedrun');
+  assert.equal(bot.state.autoPlanTarget?.diff, 'Normal', 'Should start on Normal');
+
+  // Win Normal in 11:30 (Champion!) -> diagnoseRunOutcome immediately registers grade & advances plan to Hard BEFORE menu auto-start!
+  bot.state.actualRunMap = 'Viridian Forest';
+  bot.state.actualRunDiff = 'normal';
+  const winRun = { stage: 4, time: 690, victory: true, stageCleared: true, player: { dead: false, hp: 100, maxHp: 100 } };
+  bot.state.diagnoseRunOutcome(winRun, { innerText: 'Victory! 11:30' });
+  assert.equal(bot.state.autoPlanTarget?.diff, 'Hard', 'Immediately after Victory summary, Speedrun Auto-Run must advance to Hard (not rerun Normal)');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

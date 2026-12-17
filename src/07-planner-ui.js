@@ -2902,7 +2902,7 @@
         cfg.speedrunDelays[srKey] = nextD;
         save();
         log(`⚡ Speedrun WIN on ${srMapNm} [${titleCase(srDiff)}] (${fmtSec} → ${titleCase(earnedG)})${adjNote}`);
-        if (cfg.autoPlan === 'speedrun') recomputeAutoPlan();
+        if (cfg.autoPlan === 'speedrun') { state.autoPlanRecomputed = false; recomputeAutoPlan(); state.autoPlanRecomputed = true; }
         return { key: srKey, prev: curD, next: nextD, gradeUpText };
       } else {
         // Death backoff: bump wait by difficulty-aware step (extra +10s on Stage 1 early death), up to survCapSec so repeated deaths keep giving more XP time!

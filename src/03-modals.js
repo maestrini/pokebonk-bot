@@ -2126,7 +2126,10 @@
               return idx;
             };
             let pick = -1;
-            if (rd === 'normal' || rd === 'hard' || rd === 'nightmare') {
+            if (cfg.autoPlan === 'speedrun' && plan?.diff) {
+              // Speedrun Auto-Run computes the exact next difficulty per map (respecting cfg.speedrunDiff: auto -> Normal -> Hard -> Nightmare)
+              pick = findTier(plan.diff);
+            } else if (rd === 'normal' || rd === 'hard' || rd === 'nightmare') {
               // User explicitly set a target difficulty for Auto-Run
               pick = findTier(rd);
             } else {
@@ -2324,7 +2327,9 @@
         ? 'loss'
         : ((!runObj?.player?.dead && (runObj?.victory || runObj?.won || runObj?.stageCleared)) ? 'win' : 'loss');
     const stg = runObj?.stage || state.lastRunStats?.stage || 1;
-    const sec = Math.floor(runObj?.time ?? state.lastRunStats?.time ?? 0);
+    const smTimeM = /\b(\d{1,2}):(\d{2})(?:\.\d+)?\b/.exec(smTxt);
+    const smSec = smTimeM ? (+smTimeM[1] * 60 + +smTimeM[2]) : 0;
+    const sec = Math.floor(runObj?.time || state.lastRunStats?.time || smSec || 0);
     const sealsNow = Math.max(0, Math.min(3, Math.round(cfg.bossSeals ?? 3)));
     const bossActive = !!(runObj?.bossSpawned && !runObj?.stageCleared);
     let cause = 'victory';

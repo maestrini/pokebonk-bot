@@ -363,6 +363,7 @@
       // and grab them along the corridor, while skipping slow stand-to-charge Altars, Slots, Dojo, Cursed, Rifts, Portal Camp & Overtime!
       if (o.kind === 'portal') return cfg.portal ? 65 : 0;
       if (o.kind === 'boss' || o.kind === 'shrine') return (!run.bossSpawned && bossTime(run)) ? 48 : 0;
+      if (o.kind === 'ditto' && cfg.startMaxRevive && cfg.useNpc && cfg.dittoMode !== 'skip') return 18;
       if (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) return cfg.openFree ? 15 : 0;
       if (o.kind === 'chest' && cfg.openPaid) {
         let cSr = Infinity; try { cSr = ia.chestCost(); } catch {}
