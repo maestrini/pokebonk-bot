@@ -732,6 +732,7 @@
       return;
     }
     if (m.querySelector('.pz-end')) return;      // Pause menu: never touch
+    if (now - (state.hookHandledModalAt || 0) < 550) return; // Direct CDP hook already resolving this modal cleanly
     // Safety net: if a follow-up "To Overtime!" confirmation modal is open and cfg.enterOvertime is ON, click it cleanly!
     if (cfg.enterOvertime && cfg.goalMode !== 'speedrun' && cfg.autoPlan !== 'speedrun' && !state.portalEscape && now - (state.overtimeConfirmAt || 0) > 1500) {
       const otBtn = findOvertimeConfirmBtn(m);
@@ -2646,4 +2647,105 @@
     state.notifyDecision?.({ cat: 'Recovery', title: `Menu unstuck (${screen})`, sub: skipped ? `Skipped stalled ${skipped}` : 'Reset stalled menu state', fallback: '🛠', accent: '#f2a516' });
     return true;
   };
+
+  // ==================== Direct CDP Modal & Structured Data Hooks (Zero-Regex, Language-Independent) ====================
+  function sanctuaryPath(run, species, cb) {
+    try {
+      if (!run || !checkAllowed(run)[0] || typeof cb !== 'function') return;
+      if (!cfg.autoPick && !cfg.portal) return;
+      state.hookHandledModalAt = performance.now();
+      setTimeout(() => {
+        try {
+          cb('sanct'); // Always choose Classic Shrine path (Legendaries, Great Balls, Seals, Time Attack & Achievements)
+          log(`⛩️ Shrine Portal (hook): Classic Shrine${species ? ` (#${species})` : ''}`);
+        } catch {}
+      }, 180);
+    } catch {}
+  }
+  function seals(run, data, cb) {
+    try {
+      if (!run || !checkAllowed(run)[0] || typeof cb !== 'function') return;
+      if (!cfg.autoPick) return;
+      state.hookHandledModalAt = performance.now();
+      const offers = Array.isArray(data?.offers) ? data.offers : [];
+      const srZero = (cfg.goalMode === 'speedrun' || cfg.autoPlan === 'speedrun') && cfg.speedrunZeroSeals !== false;
+      const wantN = srZero ? 0 : Math.max(0, Math.min(offers.length, Math.round(cfg.bossSeals ?? 3)));
+      const chosen = offers.slice(0, wantN);
+      setTimeout(() => {
+        try {
+          cb(chosen);
+          log(`🔮 Boss Seals (hook): awakened with ${chosen.length}/${offers.length} seal(s)`);
+        } catch {}
+      }, 180);
+    } catch {}
+  }
+  function cashOvertime(run, cb) {
+    try {
+      if (!run || !checkAllowed(run)[0] || typeof cb !== 'function') return;
+      state.hookHandledModalAt = performance.now();
+      setTimeout(() => {
+        try {
+          cb(true); // Option #1: Collect and finish
+          log('🌌 Leave Overtime (hook): Collect and finish');
+        } catch {}
+      }, 180);
+    } catch {}
+  }
+  function leaveSanctuary(run, cb) {
+    try {
+      if (!run || !checkAllowed(run)[0] || typeof cb !== 'function') return;
+      const wantOt = !!(cfg.enterOvertime && cfg.goalMode !== 'speedrun' && cfg.autoPlan !== 'speedrun' && !state.portalEscape);
+      state.hookHandledModalAt = performance.now();
+      setTimeout(() => {
+        try {
+          if (wantOt) {
+            state.overtimeStarted = true;
+            if (!state.overtimeStartAt) state.overtimeStartAt = performance.now();
+            cb('ot');
+            log('🌌 Sanctuary Portal (hook): Starting Overtime');
+          } else {
+            cb('leave');
+            log('🏁 Sanctuary Portal (hook): Finish run with victory');
+          }
+        } catch {}
+      }, 180);
+    } catch {}
+  }
+  function shinySwap(run, newAlly, oldAlly, cb) {
+    try {
+      if (!run || !checkAllowed(run)[0] || typeof cb !== 'function') return;
+      state.hookHandledModalAt = performance.now();
+      const accept = !!cfg.replaceShinyAlly;
+      setTimeout(() => {
+        try {
+          cb(accept);
+          log(`✨ Shiny Swap (hook): ${accept ? `swapped in ${newAlly?.name || 'Shiny Alpha'}` : `kept ${oldAlly?.name || 'current ally'}`}`);
+        } catch {}
+      }, 180);
+    } catch {}
+  }
+  function shopData(run, stock) {
+    try {
+      if (!run) return;
+      state.hookShopStock = { run, stock: Array.isArray(stock) ? stock : [], at: performance.now() };
+    } catch {}
+  }
+  function dittoData(run, list) {
+    try {
+      if (!run) return;
+      state.hookDittoList = { run, list: Array.isArray(list) ? list : [], at: performance.now() };
+    } catch {}
+  }
+  function forgetData(run) {
+    try {
+      if (!run) return;
+      state.hookForgetAt = performance.now();
+    } catch {}
+  }
+  function zoneRouteData(run, offers) {
+    try {
+      if (!run) return;
+      state.hookZoneOffers = { run, offers: Array.isArray(offers) ? offers : [], at: performance.now() };
+    } catch {}
+  }
 

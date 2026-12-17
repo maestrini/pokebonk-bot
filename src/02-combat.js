@@ -2215,6 +2215,10 @@
       const [ok, why] = checkAllowed(run);       // Ranked mode check
       state.allowed = ok; state.reason = why; state.runAllowed = ok;
       if (!ok) return;                           // Not allowed -> do nothing this frame
+      if (run.meta?.profile && now - (state.lastProfileSyncAt || 0) > 3000) {
+        state.lastProfileSyncAt = now;
+        try { state.syncFromProfile?.(run.meta.profile); } catch {}
+      }
       if (run.state !== 'play' || run.player?.dead) return;  // Do nothing while paused or dead
 
       const info = { danger: 0, close: 0, near10: 0, bossNear: false, bossD: null, fleeing: false, escaping: false, hazardNear: false, inTelegraph: false };

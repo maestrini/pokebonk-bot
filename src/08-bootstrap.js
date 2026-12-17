@@ -14,7 +14,12 @@
   every(() => {
     if (typeof window.__pbLauncherBeat === 'number' && Date.now() - window.__pbLauncherBeat > 7500) stop();
   }, 1500);
-  window.__pbBot = { frame, levelUp, itemChoice, blessing, cfg, state, stop }; // Exposed for launcher conditional breakpoints
+  window.__pbBot = {
+    frame, levelUp, itemChoice, blessing,
+    sanctuaryPath, seals, cashOvertime, leaveSanctuary, shinySwap,
+    shopData, dittoData, forgetData, zoneRouteData,
+    cfg, state, stop,
+  }; // Exposed for launcher conditional breakpoints
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', panel); else panel(); // Build panel once DOM is ready
 })();
 

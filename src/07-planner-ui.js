@@ -5803,6 +5803,71 @@
                         : `Loaded: ${data.allMons.length} Mons · ${mapTotalCnt} Maps · ${achTotalCnt} Ach · ${allBuilds.length} Plans · ${allLab.length} Lab${dustTag}`;
     };
 
+    // Live zero-click sync from PokéBonk's native run.meta.profile (exact Stardust, map Time Attack times/medals, unlocked biomes & counters)
+    state.syncFromProfile = (prof) => {
+      if (!prof || typeof prof !== 'object') return false;
+      let changed = false;
+      if (Number.isFinite(prof.stardust) && prof.stardust >= 0) {
+        const amt = Math.floor(prof.stardust);
+        if (state.lastKnownStardust?.amount !== amt) {
+          state.lastKnownStardust = { amount: amt, at: Date.now(), source: 'profile' };
+          changed = true;
+        }
+      }
+      if (prof.counters && typeof prof.counters === 'object') {
+        state.liveProfileCounters = prof.counters;
+      }
+      // Sync Time Attack times & medals into cache.maps (matches existing map entries by biome/map id or key)
+      if ((prof.times && typeof prof.times === 'object') || (prof.medals && typeof prof.medals === 'object')) {
+        cache.maps = cache.maps || {};
+        const normG = (g) => {
+          const s = String(g || '').toLowerCase();
+          if (/champ|campe|冠军|plat/.test(s)) return 'champion';
+          if (/gold|oro|金/.test(s)) return 'gold';
+          if (/silv|plata|银/.test(s)) return 'silver';
+          if (/bronz|bronce|铜/.test(s)) return 'bronze';
+          return '';
+        };
+        const gradeRankP = { '': 0, bronze: 1, silver: 2, gold: 3, champion: 4 };
+        const diffKeys = ['normal', 'hard', 'nightmare'];
+        const applyMapRec = (rawId, diffKey, secVal, medalVal) => {
+          const mk = normId(rawId);
+          if (!mk) return;
+          const existingKey = Object.keys(cache.maps).find((k) => {
+            const nk = normId(k);
+            return nk === mk || nk.includes(mk) || mk.includes(nk);
+          });
+          if (!existingKey) return;
+          const rec = cache.maps[existingKey];
+          rec.diffs = rec.diffs || {};
+          const d = rec.diffs[diffKey] || (rec.diffs[diffKey] = { unlocked: true, grade: '', bestSec: 0 });
+          d.unlocked = true;
+          const ng = normG(medalVal);
+          if (ng && (gradeRankP[ng] || 0) > (gradeRankP[d.grade || ''] || 0)) { d.grade = ng; changed = true; }
+          if (Number.isFinite(secVal) && secVal > 0 && (!d.bestSec || secVal < d.bestSec)) { d.bestSec = Math.round(secVal * 10) / 10; changed = true; }
+        };
+        const scanObj = (obj, isMedal) => {
+          if (!obj || typeof obj !== 'object') return;
+          for (const [k, v] of Object.entries(obj)) {
+            if (v && typeof v === 'object') {
+              for (const dk of diffKeys) {
+                if (v[dk] != null) applyMapRec(k, dk, isMedal ? 0 : Number(v[dk]), isMedal ? v[dk] : '');
+              }
+            } else {
+              const m = /^(.+?)[_:\-/](normal|hard|nightmare)$/i.exec(k);
+              if (m) applyMapRec(m[1], m[2].toLowerCase(), isMedal ? 0 : Number(v), isMedal ? v : '');
+            }
+          }
+        };
+        scanObj(prof.times, false);
+        scanObj(prof.medals, true);
+      }
+      if (changed) {
+        try { savePlannerCache(cache); } catch {}
+      }
+      return changed;
+    };
+
     // Instant auto-scan whenever Achievements or Lab opens (debounced MutationObserver, menu-only; League & Builds are manual-scan only to prevent false positives)
     let mutTimer = null, lastAchToast = 0;
     const obs = new MutationObserver(() => {

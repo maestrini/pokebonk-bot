@@ -3584,4 +3584,70 @@ test('Auto-Orbs (KeyB), Held Level-Up release (KeyL), Exact Swarm Collapse exit,
   bot.stop();
 });
 
+test('Direct CDP modal hooks (sanctuaryPath, seals, cashOvertime, leaveSanctuary, shinySwap, shopData, dittoData) and live meta.profile sync', () => {
+  const { win } = createMockBrowser();
+  const scheduled = [];
+  win.setTimeout = (fn) => { scheduled.push(fn); return scheduled.length; };
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const run = { state: 'play', stage: 4, mode: 'classic', offline: true, player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, moves: [] } };
+
+  // 1) sanctuaryPath -> always 'sanct'
+  let sanctPick = null;
+  bot.sanctuaryPath(run, 145, (v) => { sanctPick = v; });
+  scheduled.pop()();
+  assert.equal(sanctPick, 'sanct', 'sanctuaryPath hook must always pick Classic Shrine ("sanct")');
+
+  // 2) seals -> respects speedrunZeroSeals (0 seals) vs normal cfg.bossSeals (2 seals)
+  let sealsPick = null;
+  bot.cfg.goalMode = 'speedrun';
+  bot.cfg.speedrunZeroSeals = true;
+  bot.seals(run, { species: 145, offers: ['a', 'b', 'c'] }, (v) => { sealsPick = v; });
+  scheduled.pop()();
+  assert.deepEqual(sealsPick, [], 'seals hook must pick 0 seals in Speedrun when speedrunZeroSeals is ON');
+  bot.cfg.goalMode = 'farm';
+  bot.cfg.bossSeals = 2;
+  bot.seals(run, { species: 145, offers: ['a', 'b', 'c'] }, (v) => { sealsPick = v; });
+  scheduled.pop()();
+  assert.deepEqual(sealsPick, ['a', 'b'], 'seals hook must pick cfg.bossSeals offers in normal mode');
+
+  // 3) cashOvertime -> always true (Collect and finish)
+  let cashPick = null;
+  bot.cashOvertime(run, (v) => { cashPick = v; });
+  scheduled.pop()();
+  assert.equal(cashPick, true, 'cashOvertime hook must pick true (Collect and finish)');
+
+  // 4) leaveSanctuary -> 'ot' when enterOvertime is ON in farm mode, 'leave' in speedrun mode
+  let leavePick = null;
+  bot.cfg.enterOvertime = true;
+  bot.cfg.goalMode = 'farm';
+  bot.leaveSanctuary(run, (v) => { leavePick = v; });
+  scheduled.pop()();
+  assert.equal(leavePick, 'ot', 'leaveSanctuary hook must pick "ot" when enterOvertime is ON');
+  bot.cfg.goalMode = 'speedrun';
+  bot.leaveSanctuary(run, (v) => { leavePick = v; });
+  scheduled.pop()();
+  assert.equal(leavePick, 'leave', 'leaveSanctuary hook must pick "leave" in speedrun mode');
+
+  // 5) shinySwap & structured shopData / dittoData / zoneRouteData
+  let swapPick = null;
+  bot.cfg.replaceShinyAlly = true;
+  bot.shinySwap(run, { name: 'Shiny Scizor' }, { name: 'Caterpie' }, (v) => { swapPick = v; });
+  scheduled.pop()();
+  assert.equal(swapPick, true, 'shinySwap hook must accept when replaceShinyAlly is ON');
+  bot.shopData(run, [{ key: 'air-balloon', price: 120, sold: false, rarity: 3 }]);
+  assert.equal(bot.state.hookShopStock.stock[0].key, 'air-balloon', 'shopData must store structured shop stock');
+  bot.dittoData(run, [{ key: 'max-revive', count: 1, rarity: 4 }]);
+  assert.equal(bot.state.hookDittoList.list[0].key, 'max-revive', 'dittoData must store structured Ditto list');
+  bot.zoneRouteData(run, [{ key: 'calm', boon: 'balls' }]);
+  assert.equal(bot.state.hookZoneOffers.offers[0].key, 'calm', 'zoneRouteData must store structured route offers');
+
+  // 6) Live meta.profile sync updates exact Stardust & liveProfileCounters
+  bot.state.syncFromProfile({ stardust: 4321, counters: { kills: 999 } });
+  assert.equal(bot.state.lastKnownStardust.amount, 4321, 'syncFromProfile must sync exact Stardust');
+  assert.equal(bot.state.liveProfileCounters.kills, 999, 'syncFromProfile must sync live counters');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

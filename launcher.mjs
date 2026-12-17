@@ -114,6 +114,37 @@ const HOOKS = [
     } },
   { name: 'Blessing Choice', re: /showBlessing\(([\w$]+),[\w$]+,([\w$]+),[\w$]+,[\w$]+\)\{/, at: 'end',   // 3-choice blessing after charging an altar
     cond: (m) => `(window.__pbBot&&window.__pbBot.blessing(${m[1]},${m[2]}),false)` },
+  // --- Exact Modal & Structured Data Hooks (zero-regex, language-independent) ---
+  { name: 'Sanctuary Path', re: /showSanctuaryPath\(([\w$]+),([\w$]+),([\w$]+)\)\{/, at: 'end',
+    cond: (m) => `(window.__pbBot&&window.__pbBot.sanctuaryPath?.(${m[1]},${m[2]},${m[3]}),false)` },
+  { name: 'Boss Seals', re: /showSeals\(([\w$]+),([\w$]+),([\w$]+)\)\{/, at: 'end',
+    cond: (m) => `(window.__pbBot&&window.__pbBot.seals?.(${m[1]},${m[2]},${m[3]}),false)` },
+  { name: 'Cash Overtime', re: /showCashOvertime\(([\w$]+),([\w$]+)\)\{/, at: 'end',
+    cond: (m) => `(window.__pbBot&&window.__pbBot.cashOvertime?.(${m[1]},${m[2]}),false)` },
+  { name: 'Leave Sanctuary', re: /showLeaveSanctuary\(([\w$]+),([\w$]+)\)\{/, at: 'end',
+    cond: (m) => `(window.__pbBot&&window.__pbBot.leaveSanctuary?.(${m[1]},${m[2]}),false)` },
+  { name: 'Shiny Ally Swap', re: /showShinySwap\(([\w$]+),([\w$]+),([\w$]+),[\w$]+,([\w$]+)\)\{/, at: 'end',
+    cond: (m) => `(window.__pbBot&&window.__pbBot.shinySwap?.(${m[1]},${m[2]},${m[3]},${m[4]}),false)` },
+  { name: 'Meowth Shop', re: /showShop\(([\w$]+),([\w$]+)\)\{/, at: 'end',
+    cond: (m, src) => {
+      const x = /let [\w$]+=([\w$]+)\([\w$]+\),[\w$]+=[\w$]+\.player\.items\.get\([\w$]+\)\?\?0,[\w$]+=([\w$]+)\.get\(/.exec(src);
+      const stock = x
+        ? safe(`(${m[1]}.shop?.stock??[]).map(s=>({key:s.key,price:s.price,sold:!!s.sold,rarity:${x[1]}(s.key)?.rarity??0,stats:(${x[2]}.get(s.key)?.mods??[]).map(q=>q.stat)}))`)
+        : safe(`(${m[1]}.shop?.stock??[]).map(s=>({key:s.key,price:s.price,sold:!!s.sold,rarity:0,stats:[]}))`);
+      return `(window.__pbBot&&window.__pbBot.shopData?.(${m[1]},${stock},${m[2]}),false)`;
+    } },
+  { name: 'Ditto Copy', re: /showDitto\(([\w$]+),([\w$]+)\)\{/, at: 'end',
+    cond: (m, src) => {
+      const x = /let [\w$]+=([\w$]+)\([\w$]+\),[\w$]+=[\w$]+\.player\.items\.get\([\w$]+\)\?\?0,[\w$]+=([\w$]+)\.get\(/.exec(src);
+      const list = x
+        ? safe(`[...(${m[1]}.player?.items??[])].map(([k,c])=>({key:k,count:c,rarity:${x[1]}(k)?.rarity??0,stats:(${x[2]}.get(k)?.mods??[]).map(q=>q.stat)}))`)
+        : safe(`[...(${m[1]}.player?.items??[])].map(([k,c])=>({key:k,count:c,rarity:0,stats:[]}))`);
+      return `(window.__pbBot&&window.__pbBot.dittoData?.(${m[1]},${list},${m[2]}),false)`;
+    } },
+  { name: 'Hypno Forget', re: /showForget\(([\w$]+),([\w$]+)\)\{/, at: 'end',
+    cond: (m) => `(window.__pbBot&&window.__pbBot.forgetData?.(${m[1]},${m[2]}),false)` },
+  { name: 'Between-Zones Route', re: /this\.routeOffer\[Number\(([\w$]+)\)\]/, at: 'start',
+    cond: () => `(window.__pbBot&&window.__pbBot.zoneRouteData?.(this.run,this.routeOffer),false)` },
 ];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
