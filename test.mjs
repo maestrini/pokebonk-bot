@@ -2389,4 +2389,49 @@ test('Map, Generation, and Region parsing (Gen 1/2/3, atop Tin Tower, Ilex Fores
   bot.stop();
 });
 
+test('Johto & Hoenn map mechanics: stand-to-charge pillars, Sootopolis Red/Blue Orbs (E), and wandering Legendary Beasts / Meteorites', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.useMisc = true;
+  bot.cfg.hunt = true;
+
+  // 1) Stand-to-charge Pillar (r: 4, charge: 0.4) -> bot locks onto charging pillar and does NOT spam E
+  const pillar = { kind: 'pillar', x: 1, z: 0, r: 4, charge: 0.4, used: false };
+  let interacted = null;
+  const run1 = {
+    state: 'play', stage: 1, stageTime: 90, time: 90, camYaw: 0,
+    terrain: { walkLim: 100 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 10, grounded: true, moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [] },
+    interactables: { list: [pillar], nearest: pillar, interact(o) { interacted = o; } },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.frame(run1, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.ok(/Charging pillar 40%/i.test(bot.state.target), `Bot must charge stand-at pillar (got "${bot.state.target}")`);
+  assert.equal(interacted, null, 'Stand-to-charge pillar must NOT press E');
+
+  // 2) Sootopolis Red Orb (E-interactable, no stay radius) -> bot prioritizes and interacts with E
+  bot.state.altar = null;
+  const orb = { kind: 'redorb', x: 1, z: 0, used: false };
+  const run2 = {
+    ...run1,
+    interactables: { list: [orb], nearest: orb, interact(o) { interacted = o; } },
+  };
+  bot.frame(run2, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(interacted, orb, 'Bot must interact (E) with Sootopolis Red Orb');
+
+  // 3) Ecruteak City wandering Legendary Beast (Raikou) -> chased as top priority
+  const run3 = {
+    ...run1,
+    interactables: { list: [] },
+    enemies: { n: 1, alive: [1], x: [12], z: [0], radius: [1], flags: [0], name: ['Raikou'], fleeing: [1] },
+  };
+  bot.frame(run3, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.target, 'Chase Legendary Beast', 'Bot must aggressively chase wandering Ecruteak Legendary Beast');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

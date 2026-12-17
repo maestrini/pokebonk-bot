@@ -409,13 +409,36 @@
         if (hc.reason !== 'manual' && gold < Math.max(40, goldFloor + 40)) return 0;
         return hc.weight;
       }
-      default: return 0;                         // Ignore tower/expedition-only objects
+      default: {
+        // Dynamic Johto / Hoenn map-specific mechanics: stand-to-charge pillars, Red/Blue Orbs, meteorites, bells, comet shards, beacons, obelisks, pedestals, etc.
+        if (!cfg.useMisc || run.tower || run.expedition) return 0;
+        if (!isMapEventInteractable(o)) return 0;
+        if (o.data?.sealed || (state.altarBan.get(o) || 0) > performance.now()) return 0;
+        const kLow = String(o.kind || '').toLowerCase();
+        if (!state.seenMapEvents) state.seenMapEvents = new Set();
+        const evSig = `${run.stage}:${kLow}`;
+        if (!state.seenMapEvents.has(evSig)) { state.seenMapEvents.add(evSig); log(`🗺️ Map event: ${o.kind}`); }
+        return /orb|meteor|legend|track|bell|whirl/i.test(kLow) ? 22 : 18;
+      }
     }
   }
   const PAID_KINDS = new Set(['chest', 'cage', 'meowth', 'slots', 'hypno', 'boss', 'shrine', 'portal']); // Paid objects (plus boss/portal which aren't "free interactables")
   const NEEDS_STAY = new Set(['altar']);         // Must stand inside circle instead of pressing E
   const WALK_ONLY = new Set(['bonk']);           // Collected on contact without pressing E
   const NPC_KINDS = new Set(['meowth', 'slots', 'ditto', 'hypno', 'porygon', 'dojo', 'nest', 'bill', 'fossil']); // Persistent NPCs: visit at most once per stage
+  const MAP_EVENT_KIND_RE = /pillar|orb|meteor|comet|shard|bell|seal|totem|obelisk|beacon|crystal|weather|track|legend|tomb|chamber|whirl|geyser|rune|monolith|statue|torch|brazier|gong|pedestal|relay/i;
+  const isStayInteractable = (o) => {
+    if (!o) return false;
+    if (NEEDS_STAY.has(o.kind)) return true;
+    const hasProg = typeof o.charge === 'number' || typeof o.progress === 'number';
+    const explicitStay = !!(o.stay || o.hold || o.data?.stay || o.data?.hold);
+    return !!(o.r > 0 && (hasProg || explicitStay || /pillar|shard|comet|beacon|obelisk|totem|rune|pedestal|circle|zone/i.test(o.kind || '')));
+  };
+  const isMapEventInteractable = (o) => {
+    if (!o || !o.kind) return false;
+    if (MAP_EVENT_KIND_RE.test(o.kind)) return true;
+    return !!(o.r > 0 && (typeof o.charge === 'number' || typeof o.progress === 'number'));
+  };
 
   // ==================== Auto-Movement (Looting + Dodging) ====================
   let wander = Math.random() * Math.PI * 2;      // Random wander heading (radians) when nothing is nearby
@@ -542,8 +565,11 @@
       if (i === capIdx || i === amigoIdx) continue; // Don't dodge the Pokémon we're throwing a ball at
       // Target enemy flags: capture=128, shiny=2048, treasure=16384, elite=1 / alpha=2 / totem=4096
       const f = en.flags?.[i] || 0;
+      const enMeta = `${en.kind?.[i] || ''} ${en.name?.[i] || ''} ${en.species?.[i] || ''} ${en.tag?.[i] || ''}`;
+      const isRoamEvent = !!(en.fleeing?.[i] || en.roaming?.[i] || /raikou|entei|suicune|roam|meteor|comet/i.test(enMeta));
       if (cfg.hunt) {
         if (i === capFight) hunts.push([i, 9.5, 'Weaken to catch', 5]);
+        else if (isRoamEvent) hunts.push([i, 22, /meteor|comet/i.test(enMeta) ? 'Crack Meteorite' : 'Chase Legendary Beast', 4.5]);
         else if (i === bossIdx) hunts.push([i, 6, 'Fight Boss', 11]); // Boss hits hard; kite from farther away
         else if (f & 2048) hunts.push([i, 16, 'Shiny Pokémon', 5]);
         else if (f & 16384) hunts.push([i, 8, 'Treasure Pokémon', 5]);
@@ -789,10 +815,10 @@
         if (prevSub && prevSub.label === label && Math.hypot(prevSub.x - x, prevSub.z - z) < 1.8) sc *= 0.70;
         if (sc < secScore) { secScore = sc; sec = { x, z, d, label }; }
       };
-      // 1) Quick safe map interactables (chests, bonk, berries, cages, rocks — never altars/NPC modals during flee/retreat/corridor)
+      // 1) Quick safe map interactables (chests, bonk, berries, cages, rocks — never altars/pillars/NPC modals during flee/retreat/corridor)
       if (!pickupsOnly) for (const o of ia0?.list || []) {
         if (!o || o.used || o.kind === 'portal' || o.kind === 'boss' || o.kind === 'shrine') continue;
-        if (NEEDS_STAY.has(o.kind) || NPC_KINDS.has(o.kind)) continue;
+        if (isStayInteractable(o) || NPC_KINDS.has(o.kind)) continue;
         if (onlyHeal && o.kind !== 'berry') continue;
         if ((mode === 'flee' || mode === 'retreat') && (o.kind === 'cursed' || o.kind === 'cursedchest' || o.kind === 'rhydon' || o.kind === 'greed')) continue;
         let w = objectWeight(run, o);
@@ -1058,22 +1084,27 @@
     } else state.diveSince = 0;
 
 
-    // ---- Priority 4: Altars: once inside the circle, finish charging to 100%; if aborted (fleeing / >60s / 12s stalled) -> ban altar for 2 min ----
+    // ---- Priority 4: Altars & Stand-to-Charge Pillars/Shards/Beacons: once inside the circle, finish charging to 100%; if aborted -> ban for 2 min ----
     const nowA = performance.now(), iaList = run.interactables?.list || [];
     if (capturing && state.altar) state.altar = null;  // Yield to catching without banning the altar
     const prePurple = state.purpleTarget && !run.bossSpawned && bossTime(run);    // Charging purple altar before boss summon
     if (urgent && state.altar && !(prePurple && state.altar.o === state.purpleTarget)) banAltar(state.altar.o, 'heading to boss/portal');
-    if (!state.altar && cfg.useMisc && !capturing && (!urgent || prePurple)) {           // Entered an altar's circle -> lock onto it
+    if (!state.altar && cfg.useMisc && !capturing && (!urgent || prePurple)) {           // Entered a stand-to-charge altar/pillar/shard circle -> lock onto it
       for (const o of iaList) {
-        if (o.kind !== 'altar' || o.used || o.data?.sealed || (state.altarBan.get(o) || 0) > nowA) continue;
+        if (!isStayInteractable(o) || o.used || o.data?.sealed || (state.altarBan.get(o) || 0) > nowA) continue;
         if (isPurple(o) && !purpleOk(run)) continue;                          // Skip purple altars unless allowed
-        if (Math.hypot(o.x - p.x, o.z - p.z) < (o.r || 3) + 0.5) { state.altar = { o, since: nowA, best: o.charge ?? 0, bestAt: nowA }; log('Started charging altar'); break; }
+        if (Math.hypot(o.x - p.x, o.z - p.z) < (o.r || 3) + 0.5) {
+          const curCh = o.charge ?? o.progress ?? 0;
+          state.altar = { o, since: nowA, best: curCh, bestAt: nowA };
+          log(`Started charging ${cn(o.kind)}`);
+          break;
+        }
       }
     }
     if (state.altar && !capturing) {
-      const A = state.altar, o = A.o, ch = o.charge ?? 0, st0 = run.stageTime || 0;
+      const A = state.altar, o = A.o, ch = o.charge ?? o.progress ?? 0, st0 = run.stageTime || 0;
       if (ch > A.best + 0.005) { A.best = ch; A.bestAt = nowA; }
-      if (o.used || ch >= 1 || !iaList.includes(o)) { state.altar = null; if (o.used || ch >= 1) log('Altar fully charged'); }
+      if (o.used || ch >= 1 || !iaList.includes(o)) { state.altar = null; if (o.used || ch >= 1) log(`${cn(o.kind)} fully charged`); }
       else if (nowA - A.since > 60000) banAltar(o, 'not full after 60s');
       else if (nowA - A.bestAt > 12000) banAltar(o, 'no progress for 12s');
       else if (st0 >= 565 || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned && st0 >= 540)) banAltar(o, 'running out of time');
@@ -1083,7 +1114,7 @@
         if (d > r0 * 0.45) { gx = dx / d * 1.5; gz = dz / d * 1.5; }   // Pull back toward center if drifting out
         const av = Math.hypot(rx, rz);                                  // Allow slight dodging near center
         if (av > 1e-3) { const k = Math.min(1, av) * (d < r0 * 0.45 ? 0.8 : 0.3); gx += rx / av * k; gz += rz / av * k; }
-        state.target = `Charging altar ${Math.round(ch * 100)}%`;
+        state.target = `Charging ${cn(o.kind)} ${Math.round(ch * 100)}%`;
         const gl = Math.hypot(gx, gz);
         return gl > 0.05 ? [gx / gl, gz / gl] : null;
       }
@@ -1430,7 +1461,7 @@
         w *= cfg.iaBoost;                        // Global interactable weight boost (adjustable in panel)
         // Free interactables: higher weight when closer — multiplied by 1 + 2*(1 - d/30), up to 3x at point-blank, 1x beyond 30m
         if (!PAID_KINDS.has(o.kind) || o.data?.gift) w *= 1 + 2 * Math.max(0, 1 - d / 30);
-        consider(o.x, o.z, w, o.kind, NEEDS_STAY.has(o.kind), 0, 0.3, Infinity, nextHop(o)); // Map-wide range; factor in next hop to chain routes
+        consider(o.x, o.z, w, o.kind, isStayInteractable(o), 0, 0.3, Infinity, nextHop(o)); // Map-wide range; factor in next hop to chain routes
       }
       const pk = run.pickups;                    // Ground pickups (when 2nd Goal is ON, coins/XP/bombs/repels & healthy heals stay strictly Goal #2)
       if (cfg.getLoot && pk) {
@@ -1911,7 +1942,7 @@
       const busyForced = state.target === 'boss' || state.target === 'shrine' || state.target === 'portal'; // Rushing to summon boss or enter portal
       const throwingNow = cfg.getMons && (canCapThrow || canAllyThrow); // Prioritize ball throw over nearby interactables
       const useCd = state.portalEscape && near?.kind === 'portal' ? 350 : 800; // Snappier E presses when escaping via portal
-      if (!throwingNow && near && !NEEDS_STAY.has(near.kind) && !WALK_ONLY.has(near.kind) && !(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0 && now - state.lastUse > useCd) {
+      if (!throwingNow && near && !isStayInteractable(near) && !WALK_ONLY.has(near.kind) && !(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0 && now - state.lastUse > useCd) {
         state.lastUse = now;
         state.visited.set(near, now);            // Remember to avoid repeating the same object
         if (near.kind === 'bill') state.billVisitedSig = moveSig(run);
