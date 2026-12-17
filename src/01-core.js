@@ -33,7 +33,7 @@
     smartReroll: true,    // Spend spare rerolls/banishes for matched Build Plans & urgent Lv 8 fusions
     autoPivotChallenge: true, // Auto-pivot mid-run to next unmet challenge as soon as current focused challenge is met
     adaptiveTempo: true,  // Live Run Tempo: dynamically adapts Boss Seals, Rift affixes, risky altars, kiting & sustain to run strength
-    jumpMode: 'always',   // always = jump continuously | stuck = jump only when stuck
+    jumpMode: 'always',   // always = jump continuously | bonk = Megabonk B-hop & Slide-Jump tech | combat = travel/flee/stuck | stuck = only when stuck
     autoUlt: true,        // Auto-cast Ultimate (R): hold until enough enemies are nearby
     bossRiftUltSpam: true, // Spam Ultimate (R) immediately whenever ready during Boss & Rift fights (ignores ultMin)
     autoForm: true,       // Auto-cast Mega Evolution / Forma Máxima (F) when charged
@@ -269,6 +269,7 @@
     stuckFor: 0,               // Consecutive seconds stuck
     sidestep: null,            // Temporary detour direction when stuck { x, z, until }
     holdSpace: false,          // Whether the bot is holding Space (for gliding); only releases its own hold
+    holdShift: false,          // Whether the bot is holding ShiftLeft (for Bonk downhill/momentum slide); only releases its own hold
     actualRunDiff: '',         // Actual difficulty selected for the active/last run (normal | hard | nightmare)
     diagnosedRunRef: null,     // Guard so each finished run is diagnosed exactly once
     outcomeDiag: { streakKind: null, count: 0, causes: [], lastOutcome: '', lastCause: '', lastAction: '' }, // Consecutive Win/Loss diagnosis & adaptive knob adjustment

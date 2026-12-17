@@ -2159,6 +2159,7 @@
         }
       }
       if (state.holdSpace) { input.keys.delete('Space'); state.holdSpace = false; }   // Release Space held by bot on previous frame
+      if (state.holdShift) { input.keys.delete('ShiftLeft'); state.holdShift = false; } // Release ShiftLeft held by Bonk slide on previous frame
       if (state.holdUlt) { input.keys.delete('KeyR'); state.holdUlt = false; }       // Release Ult / Mega keys held by Portal Camp spam mode on previous frame
       if (state.holdForm) { input.keys.delete('KeyF'); state.holdForm = false; }
       const [ok, why] = checkAllowed(run);       // Ranked mode check
@@ -2526,18 +2527,81 @@
         : cfg.jumpMode === 'combat'
           ? (airUrgent || (!nearGroundGoal && !!(state.curTarget && Math.hypot(state.curTarget.x - pos.x, state.curTarget.z - pos.z) > 10)))
           : stuck;
+      // --- Bonk Movement Tech (Megabonk-style B-hop, Downhill Slide-Jump Slingshot & Momentum Preservation) ---
+      // Active when jumpMode === 'bonk' (merged into Jump mode so constant-jump never fights uphill/slide timing!)
+      const useBonk = cfg.autoJump && (cfg.jumpMode === 'bonk' || cfg.bonkMove === true);
+      let bonkHandledGround = false;
+      const curY = Number.isFinite(pos.y) ? pos.y : 0;
+      const prevY = Number.isFinite(state.bonkPrevY) ? state.bonkPrevY : curY;
+      const bonkDt = state.bonkPrevAt ? Math.max(0.008, Math.min(0.1, (now - state.bonkPrevAt) / 1000)) : (1 / 60);
+      const slopeVy = (curY - prevY) / bonkDt;
+      state.bonkPrevY = curY;
+      state.bonkPrevAt = now;
+      if (useBonk && moveDir && !state.altar && !state.portalCamp && !info.fleeing && !info.inTelegraph && !info.hazardNear) {
+        const tgtDistB = state.curTarget ? Math.hypot(state.curTarget.x - pos.x, state.curTarget.z - pos.z) : 99;
+        const longTravel = tgtDistB > 7.5 && !nearGroundGoal;
+        const straightHead = !state.smoothDir || (moveDir[0] * state.smoothDir[0] + moveDir[1] * state.smoothDir[1]) >= 0.92; // <23° turn so slide doesn't bleed speed
+        const bndB = getArenaBounds(run);
+        const landBX = pos.x + moveDir[0] * 9, landBZ = pos.z + moveDir[1] * 9;
+        let slideSafe = !isPastWall(landBX, landBZ, bndB, bndB.radial ? 0.86 : 0.89);
+        const bIdxB = run.boss?.alive ? run.boss.bossIndex : -1;
+        if (slideSafe && bIdxB >= 0 && run.enemies?.alive?.[bIdxB]) {
+          const bbx = run.enemies.x[bIdxB] - pos.x, bbz = run.enemies.z[bIdxB] - pos.z, bbd = Math.hypot(bbx, bbz) || 1;
+          if (bbd < 16 && (moveDir[0] * bbx + moveDir[1] * bbz) / bbd > 0.25) slideSafe = false;
+        }
+        const downhill = pl.grounded && slopeVy < -0.75;
+        const uphill = pl.grounded && slopeVy > 1.1;
+        bonkHandledGround = !stuck;
+        // 1) Continue active momentum slide (210–300ms) then launch into a Slide-Jump!
+        if (state.bonkSlideUntil && now < state.bonkSlideUntil && pl.grounded && longTravel && straightHead && slideSafe) {
+          input.keys.add('ShiftLeft');
+          state.holdShift = true;
+        } else if (state.bonkSlideUntil && now >= state.bonkSlideUntil) {
+          // Slide finished -> frame-perfect Jump out of the slide to preserve peak velocity!
+          state.bonkSlideUntil = 0;
+          if (pl.grounded && longTravel && !uphill) {
+            input.pressed.add('Space');
+            state.lastAirJump = now;
+          }
+        } else if (pl.grounded && longTravel && straightHead && slideSafe && (downhill || (tgtDistB > 16 && now - (state.lastBonkSlide || 0) > 2200))) {
+          // Start a fresh downhill slingshot slide or flat-ground slide-jump burst
+          const slideDur = downhill ? 300 : 210;
+          state.bonkSlideUntil = now + slideDur;
+          state.lastBonkSlide = now;
+          input.pressed.add('ShiftLeft');
+          input.keys.add('ShiftLeft');
+          state.holdShift = true;
+        } else if (pl.grounded && longTravel && !uphill) {
+          // 2) Frame-perfect Bunny-Hop on landing (skips uphill inclines that sap horizontal speed)
+          input.pressed.add('Space');
+          state.lastAirJump = now;
+        }
+        // 3) Gentle air-strafe curve while airborne to preserve & build Source-style horizontal momentum
+        if (!pl.grounded && longTravel && straightHead && !airUrgent) {
+          if (now - (state.bonkStrafeAt || 0) > 650) {
+            state.bonkStrafeSign = -(state.bonkStrafeSign || 1);
+            state.bonkStrafeAt = now;
+          }
+          const angS = 0.22 * (state.bonkStrafeSign || 1); // ~12.5° gentle air-strafe arc
+          const csB = Math.cos(angS), snB = Math.sin(angS);
+          moveDir = [moveDir[0] * csB - moveDir[1] * snB, moveDir[0] * snB + moveDir[1] * csB];
+        }
+      } else {
+        state.bonkSlideUntil = 0;
+      }
+
       if (cfg.autoJump && moveDir) {
-        if (pl.grounded && wantJumpNow) {
+        if (pl.grounded && wantJumpNow && !bonkHandledGround) {
           input.pressed.add('Space');                                                // Grounded: jump
           state.lastAirJump = now;
         } else if (!pl.grounded) {
           const vy = pl.vel?.y ?? -1;
           const allowMulti = cfg.autoMultiJump !== false && (pl.jumpsLeft || 0) > 0 && vy <= 0 && (now - (state.lastAirJump || 0) >= 180);
-          if (allowMulti && (airUrgent || (wantJumpNow && !nearGroundGoal) || (hasAirBalloon && !nearGroundGoal))) {
+          if (allowMulti && (airUrgent || ((wantJumpNow || useBonk) && !nearGroundGoal) || (hasAirBalloon && !nearGroundGoal))) {
             input.pressed.add('Space');                                              // Air Balloon / extra mid-air jump
             state.lastAirJump = now;
           }
-          if (cfg.autoGlide !== false && canGlide && vy <= 0.25 && (airUrgent || (wantJumpNow && !nearGroundGoal)) && !input.keys.has('Space')) {
+          if (cfg.autoGlide !== false && canGlide && vy <= 0.25 && (airUrgent || ((wantJumpNow || useBonk) && !nearGroundGoal)) && !input.keys.has('Space')) {
             input.keys.add('Space'); state.holdSpace = true;                         // Flying / floating Pokémon (e.g. Charizard) or Air Balloon: hold Space to glide!
           }
         }

@@ -274,6 +274,7 @@ async function main() {
   let reloadTimer = null;
   let docScriptId = null;
   let reloading = false;
+  let queuedReload = null;
   let closing = false;
   const cleanupWatchers = () => {
     if (beatTimer) { clearInterval(beatTimer); beatTimer = null; }
@@ -350,7 +351,8 @@ async function main() {
 
   // Live Hot-Reload: re-assemble src/ in memory, syntax-check, and re-inject cleanly without restarting PokéBonk
   const hotReload = async (reason = 'src/') => {
-    if (closing || reloading || ws.readyState !== 1) return;
+    if (closing || ws.readyState !== 1) return;
+    if (reloading) { queuedReload = reason; return; }
     reloading = true;
     try {
       const nextBot = assembleBot(here);
@@ -367,6 +369,11 @@ async function main() {
       console.log(`  ✗ Hot-reload skipped (${reason}): ${e.message}`);
     } finally {
       reloading = false;
+      if (queuedReload && !closing && ws.readyState === 1) {
+        const nextReason = queuedReload;
+        queuedReload = null;
+        hotReload(nextReason);
+      }
     }
   };
   const srcDir = join(here, 'src');

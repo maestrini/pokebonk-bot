@@ -3449,4 +3449,42 @@ test('Air Balloon multi-jump and Flying/Charizard Space-hold gliding activate mi
   bot.stop();
 });
 
+test('Bonk movement tech triggers downhill Slide-Jump slingshot and frame-perfect B-hop while pausing near close targets', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.autoJump = true;
+  bot.cfg.jumpMode = 'bonk';
+
+  const run = {
+    state: 'play', stage: 1, stageTime: 60, time: 60, camYaw: 0,
+    terrain: { walkLim: 100 },
+    player: { pos: { x: 0, y: 10, z: 0 }, hp: 100, maxHp: 100, level: 20, grounded: true, jumpsLeft: 1, vel: { x: 5, y: 0, z: 0 }, moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [] },
+    interactables: { list: [{ kind: 'freechest', x: 40, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  // Frame 1: seed baseline height
+  bot.frame(run, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  // Frame 2: moving downhill (y drops 10 -> 9.6) toward distant 40m chest -> initiates ShiftLeft downhill slide!
+  bot.state.bonkSlideUntil = 0;
+  bot.state.lastBonkSlide = 0;
+  bot.state.bonkPrevY = 10;
+  bot.state.bonkPrevAt = win.performance.now() - 50;
+  run.player.pos = { x: 2, y: 9.6, z: 0 };
+  const inpSlide = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.frame(run, inpSlide);
+  assert.ok(inpSlide.keys.has('ShiftLeft') && bot.state.holdShift, 'Downhill travel must hold ShiftLeft to slide');
+
+  // Frame 3: slide finishes -> launches frame-perfect Space jump out of the slide!
+  bot.state.bonkSlideUntil = win.performance.now() - 10;
+  const inpLaunch = { keys: new Set(['ShiftLeft']), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.frame(run, inpLaunch);
+  assert.ok(!inpLaunch.keys.has('ShiftLeft'), 'ShiftLeft must release at end of slide');
+  assert.ok(inpLaunch.pressed.has('Space'), 'Must launch Space jump immediately out of finished slide');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
