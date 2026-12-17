@@ -37,6 +37,7 @@
     if (mode !== 'auto' && Number.isFinite(Number(mode))) {
       const fixed = Math.max(0, Math.min(360, Number(mode)));
       const st = run?.stage || 1;
+      if (cfg.speedrunInstantS23 && st >= 2) return 0;
       const mult = st <= 1 ? 1 : (st === 2 ? 0.65 : 0.5);
       return Math.round(fixed * mult);
     }
@@ -50,6 +51,7 @@
     const clamped = Number.isFinite(base) ? Math.max(0, Math.min(cap, base)) : 0;
     // Stage 1 starts at Lv 1 so it gets the full suggested wait; Stage 2/3 are already leveled up so they summon faster
     const st = run?.stage || 1;
+    if (cfg.speedrunInstantS23 && st >= 2) return 0;
     const mult = st <= 1 ? 1 : (st === 2 ? 0.65 : 0.5);
     return Math.round(clamped * mult);
   };
@@ -364,16 +366,33 @@
       // and grab them along the corridor, while skipping slow stand-to-charge Altars, Slots, Dojo, Cursed, Rifts, Portal Camp & Overtime!
       if (o.kind === 'portal') return cfg.portal ? 65 : 0;
       if (o.kind === 'boss' || o.kind === 'shrine') return (!run.bossSpawned && bossTime(run)) ? 48 : 0;
-      if (o.kind === 'ditto' && cfg.startMaxRevive && cfg.useNpc && cfg.dittoMode !== 'skip') return 18;
+      if (o.kind === 'bill' && cfg.speedrunUseBillNear !== false && cfg.useNpc && fuseReady(run)) {
+        const bp = run.player?.pos;
+        const maxBillD = Math.max(8, Math.min(120, Number(cfg.speedrunBillDist) || 28));
+        if (bp && Math.hypot(o.x - bp.x, o.z - bp.z) <= maxBillD) return 24;
+        return 0;
+      }
+      if (o.kind === 'ditto' && cfg.useNpc && cfg.dittoMode !== 'skip') {
+        if (cfg.startMaxRevive) return 18;
+        if (cfg.speedrunUseDittoNear && (run.player?.items?.size || 0) > 0) {
+          const dp = run.player?.pos;
+          const maxD = Math.max(8, Math.min(120, Number(cfg.speedrunBillDist) || 28));
+          if (dp && Math.hypot(o.x - dp.x, o.z - dp.z) <= maxD) return 16;
+        }
+        return 0;
+      }
+      if (o.kind === 'altar' && cfg.speedrunSkipAltars === false && cfg.useMisc && !o.data?.sealed && !isPurple(o) && !((state.altarBan.get(o) || 0) > performance.now())) return 14;
       if (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) return cfg.openFree ? 15 : 0;
-      if (o.kind === 'chest' && cfg.openPaid) {
+      if (o.kind === 'chest' && cfg.openPaid && !cfg.speedrunSkipPaidBalls) {
         let cSr = Infinity; try { cSr = ia.chestCost(); } catch {}
         return gold >= cSr ? 14 : 0;
       }
-      if (o.kind === 'rock' && cfg.useMisc) return 14;
-      if (o.kind === 'snorlax' && cfg.useMisc) return 14;
-      if ((o.kind === 'porygon' || o.kind === 'nest') && cfg.useNpc) return 14;
-      if (o.kind === 'psyduck' && cfg.useNpc && cfg.psyduckMode !== 'skip') return (hp < 0.6 || cfg.psyduckMode === 'calm') ? 14 : 0;
+      if (!cfg.speedrunSkipNpcs) {
+        if (o.kind === 'rock' && cfg.useMisc) return 14;
+        if (o.kind === 'snorlax' && cfg.useMisc) return 14;
+        if ((o.kind === 'porygon' || o.kind === 'nest') && cfg.useNpc) return 14;
+        if (o.kind === 'psyduck' && cfg.useNpc && cfg.psyduckMode !== 'skip') return (hp < 0.6 || cfg.psyduckMode === 'calm') ? 14 : 0;
+      }
       if (o.kind === 'magnet' && cfg.useMisc) return 13;
       if (o.kind === 'berry' && hp < 0.55) return 15;
       return 0;
@@ -623,7 +642,7 @@
       }
     }
     const bossInField = bossIdx >= 0;
-    const capturing = cfg.getMons && !bossInField && (capIdx >= 0 || capFight >= 0 || !!amigoPos || alphaIdx >= 0) && (isInOvertime(run) || isEndless(run) || (run.stageTime || 0) < 565);
+    const capturing = cfg.getMons && !bossInField && !(isSpeedrun() && (bossTime(run) || run.stageCleared || !isDownedAlphaShiny(al, en))) && (capIdx >= 0 || capFight >= 0 || !!amigoPos || alphaIdx >= 0) && (isInOvertime(run) || isEndless(run) || (run.stageTime || 0) < 565);
     info.bossIdx = bossIdx;
     info.bossAlive = bossInField;
     if (bossIdx >= 0 && en.alive[bossIdx]) {
@@ -667,13 +686,14 @@
       const enMeta = `${en.kind?.[i] || ''} ${en.name?.[i] || ''} ${en.species?.[i] || ''} ${en.tag?.[i] || ''}`;
       const isRoamEvent = !!(en.fleeing?.[i] || en.roaming?.[i] || /raikou|entei|suicune|roam|meteor|comet/i.test(enMeta));
       if (cfg.hunt) {
-        if (i === capFight) hunts.push([i, 9.5, 'Weaken to catch', 5]);
-        else if (isRoamEvent) hunts.push([i, 22, /meteor|comet/i.test(enMeta) ? 'Crack Meteorite' : 'Chase Legendary Beast', 4.5]);
+        const srNoSideHunt = isSpeedrun() && cfg.speedrunSkipHunts !== false;
+        if (i === capFight && !srNoSideHunt) hunts.push([i, 9.5, 'Weaken to catch', 5]);
+        else if (isRoamEvent && !srNoSideHunt) hunts.push([i, 22, /meteor|comet/i.test(enMeta) ? 'Crack Meteorite' : 'Chase Legendary Beast', 4.5]);
         else if (i === bossIdx) hunts.push([i, 6, 'Fight Boss', 11]); // Boss hits hard; kite from farther away
         else if (f & 2048) hunts.push([i, 16, 'Shiny Pokémon', 5]);
-        else if (f & 16384) hunts.push([i, 8, 'Treasure Pokémon', 5]);
-        else if (f & 2) hunts.push([i, cfg.fightW + 0.5, teamFull(run) ? 'Fight Alpha (team full, loot only)' : 'Fight Alpha (for Friend Ball)', 6]); // Alpha: slightly above regular fighting
-        else if (f & (1 | 4096)) hunts.push([i, cfg.fightW, 'Elite Pokémon', 6]);
+        else if ((f & 16384) && !srNoSideHunt) hunts.push([i, 8, 'Treasure Pokémon', 5]);
+        else if ((f & 2) && !srNoSideHunt) hunts.push([i, cfg.fightW + 0.5, teamFull(run) ? 'Fight Alpha (team full, loot only)' : 'Fight Alpha (for Friend Ball)', 6]); // Alpha: slightly above regular fighting
+        else if ((f & (1 | 4096)) && !srNoSideHunt) hunts.push([i, cfg.fightW, 'Elite Pokémon', 6]);
       }
       if (d < nearD) { nearD = d; nx = -dx; nz = -dz; }
       if (d < 2.5) close++;                      // Within 2.5m counts as point-blank
@@ -1260,8 +1280,9 @@
     // Priority 2: Summon boss at bossAtMin / fuse moves before leaving / enter portal after boss -> skip ult dive and altars
     const fp = getFusionPlan(run);
     const billMaxTime = fp.fuseActive ? 588 : 560;
-    const billObj = !isSpeedrun() && cfg.useNpc && (run.stageTime || 0) < billMaxTime && fp.canFuseNow ?
-      (run.interactables?.list || []).find((o) => o.kind === 'bill' && objectWeight(run, o) > 0) : null; // Moves ready to fuse and Bill's Machine is on the map
+    const srBillOk = isSpeedrun() && cfg.speedrunUseBillNear !== false;
+    const billObj = (!isSpeedrun() || srBillOk) && cfg.useNpc && (run.stageTime || 0) < billMaxTime && fp.canFuseNow ?
+      (run.interactables?.list || []).find((o) => o.kind === 'bill' && objectWeight(run, o) > 0) : null; // Moves ready to fuse and Bill's Machine is on the map (within speedrunBillDist in Speedrun)
     // Basic Boss-Convergence Path Planner:
     //   Before boss summon: clear far-from-boss sectors first, then smoothly funnel exploration & looting into the boss-containing region as bossStartSec(run) nears.
     //   After boss defeat: converge remaining exploration/looting toward the exit portal as zone time runs down.
@@ -1331,10 +1352,11 @@
     // ---- Priority 4: Altars & Stand-to-Charge Pillars/Shards/Beacons: once inside the circle, finish charging to 100%; if aborted -> ban for 2 min ----
     // Skipped completely in Speedrun mode (temples/altars/pillars take too long to charge!)
     const nowA = performance.now(), iaList = run.interactables?.list || [];
-    if ((capturing || isSpeedrun()) && state.altar) state.altar = null;  // Yield to catching or Speedrun without banning
+    const srSkipAlt = isSpeedrun() && cfg.speedrunSkipAltars !== false;
+    if ((capturing || srSkipAlt) && state.altar) state.altar = null;  // Yield to catching or Speedrun without banning
     const prePurple = !isSpeedrun() && state.purpleTarget && !run.bossSpawned && bossTime(run);    // Charging purple altar before boss summon
     if (urgent && state.altar && !(prePurple && state.altar.o === state.purpleTarget)) banAltar(state.altar.o, 'heading to boss/portal');
-    if (!state.altar && !isSpeedrun() && cfg.useMisc && !capturing && (!urgent || prePurple)) {           // Entered a stand-to-charge altar/pillar/shard circle -> lock onto it
+    if (!state.altar && !srSkipAlt && cfg.useMisc && !capturing && (!urgent || prePurple)) {           // Entered a stand-to-charge altar/pillar/shard circle -> lock onto it
       for (const o of iaList) {
         if (!isStayInteractable(o) || o.used || o.data?.sealed || (state.altarBan.get(o) || 0) > nowA) continue;
         if (isPurple(o) && !purpleOk(run)) continue;                          // Skip purple altars unless allowed
@@ -1426,8 +1448,9 @@
       // Returns a forced hop while there is loot left, or null once finished / unavailable (never blocks forever).
       const dropCenter = (state.bossDeathPos && state.bossDeathPos.stage === run.stage) ? state.bossDeathPos : null;
       const bossDropStep = () => {
-        if (cfg.campCollectDrops === false || state.campDropsDoneStage === run.stage) return null;
         const srFast = isSpeedrun();
+        const dropsOn = srFast ? (cfg.speedrunBossDrops !== false && cfg.campCollectDrops !== false) : (cfg.campCollectDrops !== false);
+        if (!dropsOn || state.campDropsDoneStage === run.stage) return null;
         const timeOk = isSanctuary(run) || (run.stageTime || 0) < 582;
         const maxSweepMs = srFast ? 6000 : (dropCenter ? 24000 : 14000);
         if (sinceClear >= maxSweepMs || hpPctNow <= leaveHp + 10 || !timeOk) { state.campDropsDoneStage = run.stage; return null; }
@@ -1807,7 +1830,7 @@
       // Crowd clear (>= clearMin enemies within 15m): orbit the outer edge of the pack safely while keeping dodge repulsion active
       // Never hijack high-priority Shiny / Treasure / Alpha / Catch hunts!
       const isPriorityHuntGoal = !!(best && /Shiny|Treasure|Alpha|Catch|Boss/i.test(best.label || ''));
-      if (cfg.clearMob && !lowHp && hp >= 0.4 && !isPriorityHuntGoal) {
+      if (cfg.clearMob && !isSpeedrun() && !lowHp && hp >= 0.4 && !isPriorityHuntGoal) {
         let cx = 0, cz = 0, cn = 0;
         for (let j = 0; j < foes.length; j += 2) if (Math.hypot(foes[j] - p.x, foes[j + 1] - p.z) < 15) { cx += foes[j]; cz += foes[j + 1]; cn++; }
         if (cn >= cfg.clearMin) {

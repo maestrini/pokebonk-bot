@@ -733,7 +733,7 @@
     }
     if (m.querySelector('.pz-end')) return;      // Pause menu: never touch
     // Safety net: if a follow-up "To Overtime!" confirmation modal is open and cfg.enterOvertime is ON, click it cleanly!
-    if (cfg.enterOvertime && cfg.goalMode !== 'speedrun' && !state.portalEscape && now - (state.overtimeConfirmAt || 0) > 1500) {
+    if (cfg.enterOvertime && cfg.goalMode !== 'speedrun' && cfg.autoPlan !== 'speedrun' && !state.portalEscape && now - (state.overtimeConfirmAt || 0) > 1500) {
       const otBtn = findOvertimeConfirmBtn(m);
       if (otBtn) {
         state.overtimeConfirmAt = now;
@@ -750,7 +750,8 @@
     if (/挑战封印|唤醒|seal|sello|awaken|despertar/i.test(modalHeadTxt)) {
       const sbtns = [...m.querySelectorAll('button')].filter(visible);
       const baseSeals = Math.max(0, Math.min(3, Number.isFinite(+cfg.bossSeals) ? Math.round(+cfg.bossSeals) : 3));
-      const wantSeals = (cfg.adaptiveTempo && state.runTempo?.tier === 'struggling' && baseSeals > 1) ? 1 : baseSeals;
+      const isSrSeal = (cfg.goalMode === 'speedrun' || cfg.autoPlan === 'speedrun') && cfg.speedrunZeroSeals !== false;
+      const wantSeals = isSrSeal ? 0 : ((cfg.adaptiveTempo && state.runTempo?.tier === 'struggling' && baseSeals > 1) ? 1 : baseSeals);
       const numbered = [];
       let anySealBtn = null, noSeal = null, laterSeal = null;
       for (const b of sbtns) {
@@ -1310,7 +1311,7 @@
         if (isSanctuaryPath) {
           sanctPick = 0;  // Always enter Sanctuary / Legendary boss before Overtime
           sanctPickLabel = 'Sanctuary / Legendary';
-        } else if (cfg.enterOvertime && cfg.goalMode !== 'speedrun' && !state.portalEscape && !(run && isInOvertime(run))) {
+        } else if (cfg.enterOvertime && cfg.goalMode !== 'speedrun' && cfg.autoPlan !== 'speedrun' && !state.portalEscape && !(run && isInOvertime(run))) {
           sanctPick = otIdx >= 0 ? otIdx : 0; // Enter Overtime
           sanctPickLabel = 'Enter Overtime';
           sanctStartsOvertime = true;

@@ -368,6 +368,18 @@
             <option value="hard">Hard first (max reward)</option></select></label>
           <label class="row">Max Overtime min (0 = off) <input type="number" id="pb-otmax" min="0" max="60" title="Auto-cash out via Sanctuary portal after N minutes in Overtime (0 = stay until low HP)"></label>
         </div></div>
+        <div class="sec" data-sec="Speedrun"><h4><span>⚡ Speedrun</span><i>▾</i></h4><div class="sec-b">
+          ${swRow('speedrunUseBillNear', "Use Bill's Machine if nearby &amp; ready", '', 'In Speedrun: fuse Lv 8+ moves at Bill when within max detour distance (big DPS boost for faster Boss kills)')}
+          <label class="row" title="Max distance (m) to detour to Bill's Machine during Speedrun">Bill max detour (m) <input type="number" id="pb-srbilld" min="8" max="120"></label>
+          ${swRow('speedrunZeroSeals', 'Force 0 Boss Seals in Speedrun', '', 'Awaken Bosses with 0 Challenge Seals in Speedrun for the fastest kills')}
+          ${swRow('speedrunSkipAltars', 'Skip Altars / Temples in Speedrun', '', 'Ignore stand-to-charge Altars and Temples during Speedrun')}
+          ${swRow('speedrunBossDrops', 'Loot Boss / Portal drops in Speedrun', '', 'Quick high-value-only drop sweep (max 6s) around Boss / Portal before entering portal')}
+          ${swRow('speedrunSkipHunts', 'Skip side hunts (Alphas / Treasure / Elites)', '', 'Ignore Alpha, Treasure, and Elite side hunts during Speedrun (still fights Boss & Shinies)')}
+          ${swRow('speedrunInstantS23', 'Instant Stage 2 &amp; 3 Boss summon (0s)', '', 'Only wait on Stage 1 for early levels/items; summon Stage 2 and 3 Bosses immediately at 0s')}
+          ${swRow('speedrunSkipPaidBalls', 'Skip Paid Poké Balls (Free Great Balls only)', '', 'Skip paid Poké Ball detours during Speedrun for pure forward speed')}
+          ${swRow('speedrunSkipNpcs', 'Skip NPC power-ups (Snorlax/Porygon/Nest/Rocks)', '', 'Pure Boss-rush: skip Snorlax, Porygon, Nest, Psyduck, and Rocks during Speedrun')}
+          ${swRow('speedrunUseDittoNear', 'Allow nearby Ditto without Max Revive', '', 'Duplicate a strong item at a nearby Ditto (within Bill detour distance) during Speedrun even when Start with Max Revive is OFF')}
+        </div></div>
         <div class="sec" data-sec="Cards & Build Plan"><h4><span>🃏 Cards &amp; Build Plan</span><i>▾</i></h4><div class="sec-b">
           ${swRow('autoPick', 'Auto-pick level-up cards', 'F9')}
           <label class="row">Card preference <select id="pb-pref">
@@ -904,7 +916,7 @@
     if (nRstBtn) nRstBtn.onclick = () => { cfg.notifX = null; cfg.notifY = null; save(); placeNotifs(); };
     placeNotifs();
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
-    const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), plhpIn = num('pb-plhp', 'portalLeaveHp', 5, 95, 40), pleashIn = num('pb-pleash', 'portalCampLeash', 0, 400, 11), otmaxIn = num('pb-otmax', 'overtimeMaxMin', 0, 60, 0), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
+    const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), plhpIn = num('pb-plhp', 'portalLeaveHp', 5, 95, 40), pleashIn = num('pb-pleash', 'portalCampLeash', 0, 400, 11), otmaxIn = num('pb-otmax', 'overtimeMaxMin', 0, 60, 0), srBillDIn = num('pb-srbilld', 'speedrunBillDist', 8, 120, 28), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
       kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), xpRadIn = num('pb-xprad', 'xpDensityRadius', 8, 35, 18), magXpIn = num('pb-magxp', 'smartMagnetMinXp', 0, 1000, 150), coneIn = num('pb-cone', 'secGoalConeDeg', 25, 120, 65), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2);
     const pleashFullBtn = $('pb-pleash-full');
     if (pleashFullBtn) pleashFullBtn.onclick = () => { cfg.portalCampLeash = 400; save(); sync(); };
@@ -915,7 +927,7 @@
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
       pref.value = cfg.prefer; planwSel.value = String(cfg.planWeight ?? '1'); ottierSel.value = cfg.overtimeTierMode || 'soft'; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); adjSel.value = String(cfg.autoAdjustStreak ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; mstageSel.value = String(cfg.megaMinStage ?? 1); dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; hypnoSel.value = cfg.hypnoMode || 'smart'; psyduckSel.value = cfg.psyduckMode || 'auto'; raffixSel.value = cfg.riftAffixMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
-      fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; pleashIn.value = cfg.portalCampLeash ?? 11; otmaxIn.value = cfg.overtimeMaxMin ?? 0; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; xpRadIn.value = cfg.xpDensityRadius ?? 18; magXpIn.value = cfg.smartMagnetMinXp ?? 150; coneIn.value = cfg.secGoalConeDeg ?? 65; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
+      fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; pleashIn.value = cfg.portalCampLeash ?? 11; otmaxIn.value = cfg.overtimeMaxMin ?? 0; srBillDIn.value = cfg.speedrunBillDist ?? 28; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; xpRadIn.value = cfg.xpDensityRadius ?? 18; magXpIn.value = cfg.smartMagnetMinXp ?? 150; coneIn.value = cfg.secGoalConeDeg ?? 65; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       if (nTogSw) nTogSw.classList.toggle('y', !!cfg.notifEnabled);
       if (nStoreSw) nStoreSw.classList.toggle('y', cfg.storeDecisions !== false);
       if (logGSw) logGSw.classList.toggle('y', !!cfg.logGoals);

@@ -133,6 +133,16 @@
     speedrunDiff: 'auto', // Speedrun difficulty override: auto (use global Diff) | normal | hard | nightmare | current
     speedrunTargetGrade: 'champion', // Speedrun Auto-Run target grade: 'any' | 'bronze' | 'silver' | 'gold' | 'champion'
     speedrunWaitMode: 'auto', // Speedrun Boss summon wait: 'auto' (math budget + adaptive) | '0' | '45' | '90' | '120'
+    speedrunUseBillNear: true, // In Speedrun: use Bill's Fusion Machine if two Lv 8+ moves are ready and Bill is within speedrunBillDist
+    speedrunBillDist: 28, // Max distance (m) to detour to Bill's Machine during Speedrun (8..120)
+    speedrunZeroSeals: true, // In Speedrun: awaken Boss with 0 Challenge Seals for fastest kills
+    speedrunSkipAltars: true, // In Speedrun: skip stand-to-charge Altars / Temples (too slow)
+    speedrunBossDrops: true, // In Speedrun: fast high-value-only loot sweep around Boss / Portal before leaving
+    speedrunSkipHunts: true, // In Speedrun: skip Alpha / Treasure / Elite side hunts (still fights Boss & Shinies)
+    speedrunInstantS23: false, // In Speedrun: summon Stage 2 & 3 Bosses immediately at 0s (only wait on Stage 1)
+    speedrunSkipPaidBalls: false, // In Speedrun: skip paid Poké Balls (free Great Balls only)
+    speedrunSkipNpcs: false, // In Speedrun: skip Snorlax / Porygon / Nest / Psyduck / Rocks for pure Boss-rush
+    speedrunUseDittoNear: false, // In Speedrun: also visit nearby Ditto (within Bill detour range) even without Max Revive
     tryUnknown: true,     // Future-proof: automatically approach & try newly added / unrecognized map interactables (E or stand-to-charge), skipping safely if unresponsive
     hpScaledEvasion: true, // Scale mob & projectile evasion down at high HP and the longer you stay untouched at full HP (snaps back on hit)
     ignoreDangerFullHp: true, // Completely ignore projectiles & hazard AoEs while at full HP (snaps back on hit)

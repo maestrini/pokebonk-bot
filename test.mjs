@@ -3236,4 +3236,56 @@ test('Random Pokémon 4-step map encounter presses 1 -> 2 -> 3 -> 4 in sequence 
   bot.stop();
 });
 
+test('Speedrun uses Bill when nearby & ready, skips far Bill, and respects speedrunUseBillNear toggle', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.goalMode = 'speedrun';
+  bot.cfg.speedrunWaitMode = '90';
+  bot.cfg.speedrunUseBillNear = true;
+  bot.cfg.speedrunBillDist = 25;
+  bot.cfg.useNpc = true;
+
+  const mkRun = (billX) => ({
+    state: 'play', stage: 1, stageTime: 30, time: 30, camYaw: 0, gold: 0,
+    terrain: { walkLim: 100 },
+    player: {
+      pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 20, grounded: true,
+      moves: [
+        { def: { id: 'm1', name: 'Ember', arch: 'proj' }, level: 8 },
+        { def: { id: 'm2', name: 'Slash', arch: 'melee' }, level: 8 },
+      ],
+    },
+    enemies: { n: 0, alive: [], x: [], z: [] },
+    interactables: { list: [{ kind: 'bill', x: billX, z: 0, used: false }, { kind: 'freechest', x: 18, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  });
+
+  // 1) Bill within 25m (at 15m) & fusion ready -> targets Bill!
+  bot.frame(mkRun(15), { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.match(bot.state.target, /^bill/i, 'Speedrun must use nearby Bill when fusion is ready');
+
+  // 2) Bill too far (at 60m > 25m) -> skips Bill and takes freechest instead!
+  bot.frame(mkRun(60), { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.target, 'freechest', 'Speedrun must skip far Bill beyond speedrunBillDist');
+
+  // 3) Toggle OFF -> skips even nearby Bill!
+  bot.cfg.speedrunUseBillNear = false;
+  bot.frame(mkRun(15), { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.target, 'freechest', 'With speedrunUseBillNear OFF, must skip Bill in Speedrun');
+
+  // 4) Instant Stage 2/3 Boss summon (default OFF -> 59s on Stage 2; ON -> 0s on Stage 2)
+  assert.equal(bot.cfg.speedrunSkipHunts, true, 'speedrunSkipHunts defaults to true');
+  assert.equal(bot.cfg.speedrunInstantS23, false, 'speedrunInstantS23 defaults to false');
+  assert.equal(bot.cfg.speedrunSkipPaidBalls, false, 'speedrunSkipPaidBalls defaults to false');
+  assert.equal(bot.cfg.speedrunSkipNpcs, false, 'speedrunSkipNpcs defaults to false');
+  assert.equal(bot.cfg.speedrunUseDittoNear, false, 'speedrunUseDittoNear defaults to false');
+  assert.equal(bot.state.getSpeedrunBossWaitSec({ stage: 2 }), 59, 'Stage 2 uses 65% wait when speedrunInstantS23 is OFF');
+  bot.cfg.speedrunInstantS23 = true;
+  assert.equal(bot.state.getSpeedrunBossWaitSec({ stage: 2 }), 0, 'Stage 2 summons at 0s when speedrunInstantS23 is ON');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
