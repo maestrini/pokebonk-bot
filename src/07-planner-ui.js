@@ -186,7 +186,7 @@
           <button type="button" class="ltab" data-tab="lab">🧪 Lab</button>
         </div>
         <div class="lrun-sec" id="pbl-run-sec">
-          <div class="lrun-hd" id="pbl-run-hd" title="Expand / collapse Run selectors (Diff, Map, Pick)"><b>⚙ Run</b><span class="lrun-sum" id="pbl-run-sum"></span><i id="pbl-run-arr">▾</i></div>
+          <div class="lrun-hd" id="pbl-run-hd" title="Expand / collapse Run selectors (Diff, Map/Goal, Pick, Boss wait)"><b>⚙ Run</b><span class="lrun-sum" id="pbl-run-sum"></span><i id="pbl-run-arr">▾</i></div>
           <div class="lrun-body">
             <div class="ldiff-bar" title="Difficulty selected when Auto-Run starts Classic matches">
               <span class="ldiff-lbl">Diff</span>
@@ -196,6 +196,16 @@
                 <button type="button" class="ldiff-btn" data-d="hard" title="Always select Hard">Hard</button>
                 <button type="button" class="ldiff-btn" data-d="nightmare" title="Always select Nightmare">Nightmare</button>
                 <button type="button" class="ldiff-btn" data-d="current" title="Leave difficulty unchanged">Keep</button>
+              </div>
+            </div>
+            <div class="ldiff-bar" id="pbl-sr-goal-bar" style="display:none" title="Target Time Attack medal for Speedrun Auto-Run (always runs as fast as possible)">
+              <span class="ldiff-lbl">Goal</span>
+              <div class="ldiff-seg" id="pbl-sr-goal">
+                <button type="button" class="ldiff-btn" data-g="any" title="Continuously run lowest-graded maps to improve any medal / best time">Any</button>
+                <button type="button" class="ldiff-btn" data-g="bronze" title="Target Bronze (any win) on all unlocked maps">Bronze</button>
+                <button type="button" class="ldiff-btn" data-g="silver" title="Target Silver medal on all unlocked maps">Silver</button>
+                <button type="button" class="ldiff-btn" data-g="gold" title="Target Gold medal on all unlocked maps">Gold</button>
+                <button type="button" class="ldiff-btn" data-g="champion" title="Target Champion medal on all unlocked maps">Champ</button>
               </div>
             </div>
             <div class="ldiff-bar" title="Map selected when Auto-Run starts Classic matches (Pick also filters League/Dust recommendations to that map)">
@@ -220,6 +230,16 @@
               </div>
             </div>
             <div class="lmap-pick" id="pbl-rpick-list"></div>
+            <div class="ldiff-bar" id="pbl-rboss-bar" title="Minimum wait time before summoning the Zone Boss">
+              <span class="ldiff-lbl">Boss</span>
+              <div class="ldiff-seg" id="pbl-rboss">
+                <button type="button" class="ldiff-btn" data-idx="0">Auto</button>
+                <button type="button" class="ldiff-btn" data-idx="1">0s</button>
+                <button type="button" class="ldiff-btn" data-idx="2">45s</button>
+                <button type="button" class="ldiff-btn" data-idx="3">90s</button>
+                <button type="button" class="ldiff-btn" data-idx="4">2m</button>
+              </div>
+            </div>
           </div>
         </div>
         <div id="pbl-tgt"></div>
@@ -4778,23 +4798,11 @@
           })()
           : (unlockedMapList.length ? `<div class="ltags" style="margin-top:2px"><span class="ltag ok">✓ All ${unlockedMapList.length} unlocked map(s) reached ${srGoalMeta[0]} ${srGoalMeta[1]}+</span></div>` : '');
         const srBanner = document.createElement('div'); srBanner.className = 'lgoal-hd';
-        const gradeBtnsHtml = [['any', '⚡ Any'], ['bronze', '🥉 Bronze'], ['silver', '🥈 Silver'], ['gold', '🥇 Gold'], ['champion', '👑 Champ']].map(([gk, glbl]) =>
-          `<button type="button" class="lpill${srGoalGrade === gk ? ' on' : ''}" data-srg="${gk}" title="${gk === 'any' ? 'Continuously run lowest-graded maps to improve any medal / best time' : `Target ${escHtml(titleCase(gk))} medal on all unlocked maps in region order`}">${glbl}</button>`
-        ).join('');
         srBanner.innerHTML = `<div class="lgoal-top"><b>⚡ Time Attack Speedrun</b><span class="lacts">` +
           `<button type="button" class="lbtn sm ${srBannerRunning ? 'stop' : 'run'}" id="pbl-sr-auto" title="Auto-Run unlocked maps below ${escHtml(titleCase(srGoalGrade))} on the selected difficulty">${srBannerRunning ? `⏹ Stop (${srGoalMeta[1]})` : `${srGoalMeta[0]} Auto-Run ${srGoalMeta[1]}`}</button>` +
           `</span></div>` +
-          `<div class="lpills" style="margin-top:2px"><span class="leq-lbl" style="margin-right:2px">Target:</span>${gradeBtnsHtml}</div>` +
           nextSrHtml +
           `<div class="lsub">${unlockedMapList.length} unlocked · ${goldCnt} Gold+ · ${champCnt} Champion · Rushes Boss Shrine &amp; Portal immediately, skips slow NPCs/altars/overtime, drafts pure DPS &amp; Speed.</div>`;
-        srBanner.querySelectorAll('[data-srg]').forEach((b) => {
-          b.onclick = () => {
-            cfg.speedrunTargetGrade = b.dataset.srg || 'champion';
-            save();
-            if (cfg.autoPlan === 'speedrun') recomputeAutoPlan();
-            else render();
-          };
-        });
         srBanner.querySelector('#pbl-sr-auto').onclick = () => { state.autoPlanPinSig = ''; toggleAutoPlan('speedrun', { targetGrade: cfg.speedrunTargetGrade || 'champion' }); };
         wrap.appendChild(srBanner);
 
@@ -4880,9 +4888,12 @@
             const cardDk = mapDiffKey(m) || 'normal';
             const cardBudget = computeSpeedrunWaitBudget(m, cardDk, srGoalGrade);
             const delayKey = `${m.id}|${cardDk}`;
-            const activeWait = (cfg.speedrunDelays && Object.prototype.hasOwnProperty.call(cfg.speedrunDelays, delayKey))
-              ? Math.min(cardBudget.maxWaitSec, Math.max(0, Number(cfg.speedrunDelays[delayKey]) || 0))
-              : cardBudget.suggestedSec;
+            const srWMode = cfg.speedrunWaitMode ?? 'auto';
+            const activeWait = (srWMode !== 'auto' && Number.isFinite(Number(srWMode)))
+              ? Math.max(0, Math.min(360, Number(srWMode)))
+              : ((cfg.speedrunDelays && Object.prototype.hasOwnProperty.call(cfg.speedrunDelays, delayKey))
+                ? Math.min(cardBudget.maxWaitSec, Math.max(0, Number(cfg.speedrunDelays[delayKey]) || 0))
+                : cardBudget.suggestedSec);
             c.innerHTML = `<div class="lcard-top"><b>🗺️ ${escHtml(m.name)}</b><span class="lacts">` +
               `<button type="button" class="lbtn sm ${isTuned ? 'act' : ''}" data-a="tune">${isTuned ? 'Tuned ✓' : '⚡ Tune'}</button>` +
               `<button type="button" class="lbtn sm ${isPinnedRun ? 'stop' : 'run'}" data-a="run">${isPinnedRun ? '⏹ Stop' : '▶ Run'}</button></span></div>` +
@@ -5378,26 +5389,78 @@
       const curPickMode = isMapsTab ? (cfg.speedrunPickMode || 'auto') : (cfg.runPickMode || 'auto');
       const curPickName = isMapsTab ? (cfg.speedrunPickMon || '') : (cfg.runPickMon || '');
       const runSecEl = L('pbl-run-sec');
+      const curSrGoal = ['any', 'bronze', 'silver', 'gold', 'champion'].includes(cfg.speedrunTargetGrade) ? cfg.speedrunTargetGrade : 'champion';
+      const curSrWait = String(cfg.speedrunWaitMode ?? 'auto');
+      const curBossMin = Number.isFinite(+cfg.bossAtMin) ? +cfg.bossAtMin : 4;
+      const BOSS_PRESETS_SR = [['auto', 'Auto', 'Mathematical suggested wait + adaptive backoff'], ['0', '0s', 'Rush Boss immediately (0s wait)'], ['45', '45s', 'Wait 45s on Stage 1 (65%/50% on Stage 2/3)'], ['90', '90s', 'Wait 90s on Stage 1 (65%/50% on Stage 2/3)'], ['120', '2m', 'Wait 2m on Stage 1 (65%/50% on Stage 2/3)']];
+      const BOSS_PRESETS_NORM = [['10', '0m', 'Summon Boss immediately (0m wait)'], ['8', '2m', 'Wait 2m before summoning Boss (8:00 left)'], ['6', '4m', 'Wait 4m before summoning Boss (6:00 left)'], ['4', '6m', 'Wait 6m before summoning Boss (4:00 left)'], ['2', '8m', 'Wait 8m before summoning Boss (2:00 left)']];
       if (runSecEl) {
         const runOpen = cfg.runOptsOpen !== false;
         runSecEl.classList.toggle('closed', !runOpen);
         const hdTitle = runSecEl.querySelector('#pbl-run-hd b');
         if (hdTitle) hdTitle.textContent = isMapsTab ? '⚙ Run · Speedrun' : '⚙ Run';
+        const srGoalBarEl = L('pbl-sr-goal-bar');
+        if (srGoalBarEl) srGoalBarEl.style.display = isMapsTab ? '' : 'none';
+        el.querySelectorAll('#pbl-sr-goal .ldiff-btn').forEach((b) => b.classList.toggle('on', b.dataset.g === curSrGoal));
         const mapBarEl = L('pbl-rmap')?.closest?.('.ldiff-bar');
         if (mapBarEl) mapBarEl.style.display = isMapsTab ? 'none' : '';
         const mapListEl = L('pbl-rmap-list');
         if (mapListEl && isMapsTab) mapListEl.classList.remove('show');
+        const bossPresets = isMapsTab ? BOSS_PRESETS_SR : BOSS_PRESETS_NORM;
+        el.querySelectorAll('#pbl-rboss .ldiff-btn').forEach((b, idx) => {
+          const [val, lbl, tip] = bossPresets[idx] || [];
+          if (!val) return;
+          b.dataset.b = val;
+          b.textContent = lbl;
+          b.title = tip;
+          b.classList.toggle('on', isMapsTab ? (curSrWait === val) : (Math.round(curBossMin) === Number(val)));
+        });
         const arrEl = L('pbl-run-arr');
         if (arrEl) arrEl.textContent = runOpen ? '▾' : '▸';
         const sumEl = L('pbl-run-sum');
         if (sumEl) {
           const dLbl = { highest: 'Auto', normal: 'Normal', hard: 'Hard', nightmare: 'Nightmare', current: 'Keep' }[curDiff] || 'Auto';
+          const gLbl = { any: 'Any', bronze: 'Bronze', silver: 'Silver', gold: 'Gold', champion: 'Champ' }[curSrGoal] || 'Champ';
           const mLbl = curMapMode === 'specific' && cfg.runMapName ? cfg.runMapName : ({ auto: 'Auto', random: 'Random', cycle: 'Cycle', specific: 'Pick', keep: 'Keep' }[curMapMode] || 'Auto');
           const pLbl = curPickMode === 'specific' && curPickName ? curPickName : ({ auto: 'Auto', random: 'Random', cycle: 'Cycle', specific: 'Pick', keep: 'Keep' }[curPickMode] || 'Auto');
-          sumEl.textContent = isMapsTab ? `${dLbl} · ${pLbl}` : `${dLbl} · ${mLbl} · ${pLbl}`;
+          const bLbl = isMapsTab
+            ? (curSrWait === 'auto' ? 'Auto' : (curSrWait === '120' ? '2m' : `${curSrWait}s`))
+            : (curBossMin >= 10 ? '0m' : `${Math.max(0, 10 - Math.round(curBossMin))}m`);
+          sumEl.textContent = isMapsTab ? `${dLbl} · ${gLbl} · ${pLbl} · ${bLbl}` : `${dLbl} · ${mLbl} · ${pLbl} · ${bLbl}`;
         }
       }
-      el.querySelectorAll('#pbl-rmap .ldiff-btn').forEach((b) => {
+      el.querySelectorAll('#pbl-sr-goal .ldiff-btn').forEach((b) => {
+      b.onclick = () => {
+        cfg.speedrunTargetGrade = b.dataset.g || 'champion';
+        save();
+        if (cfg.autoPlan === 'speedrun') recomputeAutoPlan();
+        else render();
+        log(`Speedrun target: ${b.textContent}`);
+      };
+    });
+    el.querySelectorAll('#pbl-rboss .ldiff-btn').forEach((b) => {
+      b.onclick = () => {
+        const val = b.dataset.b;
+        if (!val) return;
+        if (cfg.leagueTab === 'maps') {
+          cfg.speedrunWaitMode = val;
+          save();
+          if (typeof syncBot === 'function') syncBot();
+          render();
+          log(`Speedrun Boss wait: ${b.textContent}`);
+          return;
+        }
+        const n = Number(val);
+        if (Number.isFinite(n)) {
+          cfg.bossAtMin = n;
+          save();
+          if (typeof syncBot === 'function') syncBot();
+          render();
+          log(`Boss summon wait: ${b.textContent}`);
+        }
+      };
+    });
+    el.querySelectorAll('#pbl-rmap .ldiff-btn').forEach((b) => {
         b.classList.toggle('on', b.dataset.m === curMapMode);
         if (b.dataset.m === 'specific') {
           const picked = curMapMode === 'specific' && cfg.runMapName ? cfg.runMapName : '';
@@ -5564,6 +5627,37 @@
         if (typeof syncBot === 'function') syncBot();
         render();
         log(`Auto-Run difficulty: ${b.textContent}`);
+      };
+    });
+    el.querySelectorAll('#pbl-sr-goal .ldiff-btn').forEach((b) => {
+      b.onclick = () => {
+        cfg.speedrunTargetGrade = b.dataset.g || 'champion';
+        save();
+        if (cfg.autoPlan === 'speedrun') recomputeAutoPlan();
+        else render();
+        log(`Speedrun target: ${b.textContent}`);
+      };
+    });
+    el.querySelectorAll('#pbl-rboss .ldiff-btn').forEach((b) => {
+      b.onclick = () => {
+        const val = b.dataset.b;
+        if (!val) return;
+        if (cfg.leagueTab === 'maps') {
+          cfg.speedrunWaitMode = val;
+          save();
+          if (typeof syncBot === 'function') syncBot();
+          render();
+          log(`Speedrun Boss wait: ${b.textContent}`);
+          return;
+        }
+        const n = Number(val);
+        if (Number.isFinite(n)) {
+          cfg.bossAtMin = n;
+          save();
+          if (typeof syncBot === 'function') syncBot();
+          render();
+          log(`Boss summon wait: ${b.textContent}`);
+        }
       };
     });
     el.querySelectorAll('#pbl-rmap .ldiff-btn').forEach((b) => {

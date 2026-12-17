@@ -28,6 +28,13 @@
   const isSpeedrun = () => cfg.goalMode === 'speedrun';
   const speedrunDelayKey = () => `${String(state.actualRunMap || cfg.leagueTarget?.map || 'any').toLowerCase().replace(/[^a-z0-9]/g, '') || 'any'}|${String(state.actualRunDiff || 'normal').toLowerCase()}`;
   const getSpeedrunBossWaitSec = (run = null) => {
+    const mode = cfg.speedrunWaitMode ?? 'auto';
+    if (mode !== 'auto' && Number.isFinite(Number(mode))) {
+      const fixed = Math.max(0, Math.min(360, Number(mode)));
+      const st = run?.stage || 1;
+      const mult = st <= 1 ? 1 : (st === 2 ? 0.65 : 0.5);
+      return Math.round(fixed * mult);
+    }
     const mapObj = cfg.speedrunDelays && typeof cfg.speedrunDelays === 'object' ? cfg.speedrunDelays : null;
     const k = speedrunDelayKey();
     const hasOverride = !!(mapObj && Object.prototype.hasOwnProperty.call(mapObj, k) && Number.isFinite(Number(mapObj[k])));
