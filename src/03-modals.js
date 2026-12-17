@@ -1228,6 +1228,24 @@
         }
         return;
       }
+      // ---- "Leave Overtime?" modal (Card [1] = Collect and finish, Card [2] = Keep playing): always pick #1 (Collect and finish) ----
+      const cardsTxtArr = cards.map((c) => c.textContent || '');
+      const isLeaveOvertime = cards.length >= 2 && (
+        /leave\s*overtime|salir.*pr[oó]rroga|离开加时|退出加时/i.test(headText) ||
+        (cardsTxtArr.some((x) => /collect\s*and\s*finish|cobrar.*terminar|收下.*结束/i.test(x)) &&
+         cardsTxtArr.some((x) => /keep\s*playing|keep\s*going|seguir\s*jugando|继续/i.test(x)))
+      );
+      if (isLeaveOvertime) {
+        const collectCard = cards.find((c) => /collect\s*and\s*finish|\bcollect\b|cobrar|finish|terminar|收下|结束/i.test(c.textContent || '')) || cards[0];
+        if (collectCard) {
+          const nm = (collectCard.querySelector('.bd h3, h3')?.textContent || (collectCard.textContent || '').trim().split(/\n/)[0] || 'Collect and finish').trim().slice(0, 26);
+          state.notifyDecision?.({ cat: 'Overtime', title: nm || 'Collect and finish', sub: 'Leave Overtime (#1)', el: collectCard, fallback: '🌀', accent: '#b97cff' });
+          collectCard.click();
+          log(`Leave Overtime: picked #1 (${nm || 'Collect and finish'})`);
+        }
+        return;
+      }
+
       // Sanctuary modals:
       //   showSanctuaryPath:  cards[0]=sanctuary/legendary, cards[1]=direct overtime -> always pick Sanctuary/Legendary (0)
       //   showLeaveSanctuary: cards[0]=overtime, cards[1]=leave -> pick Overtime if cfg.enterOvertime, else Leave

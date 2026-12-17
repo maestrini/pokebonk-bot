@@ -3089,4 +3089,37 @@ test('Portal Camp max leash extends to full map and scales with full-HP duration
   bot.stop();
 });
 
+test('"Leave Overtime?" modal always picks Option #1 (Collect and finish), never Keep playing', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.enterOvertime = true;
+  bot.cfg.overtimeTierMode = 'hard'; // Even with hard tier mode, Leave Overtime must NOT be misclassified as a tier modal!
+
+  const clicks = [];
+  const mkCard = (txt) => ({
+    textContent: txt, className: 'card path', disabled: false, style: {}, isConnected: true,
+    classList: { contains: (c) => c === 'card' || c === 'path' },
+    querySelector: () => null,
+    click() { clicks.push(txt); },
+  });
+  const c1 = mkCard('Collect\nCollect and finish\nThe run ends here and you take +12,314,740 KOs [1]');
+  const c2 = mkCard('Keep going\nKeep playing\nRound 18, now at x17.3 [2]');
+  const modal = {
+    textContent: 'Leave Overtime? This portal collects Overtime and ends the run.',
+    classList: { contains: () => false },
+    querySelector: (sel) => (/h1, h2/.test(sel) ? { textContent: 'Leave Overtime?' } : (/\.sub, p/.test(sel) ? { textContent: 'This portal collects Overtime and ends the run.' } : null)),
+    querySelectorAll: (sel) => (/card/.test(sel) ? [c1, c2] : []),
+  };
+  win.document.querySelector = (sel) => (sel === '.modal' ? modal : null);
+  const run = { state: 'play', stage: 4, sanctuary: true, overtime: true, stageTime: 599, player: { pos: { x: 0, z: 0 }, hp: 87, maxHp: 100, level: 1617, moves: [] } };
+
+  bot.state.handleModal(run, 1000);
+  bot.state.handleModal(run, 4000);
+  assert.equal(clicks.length, 1, 'must click exactly one card');
+  assert.match(clicks[0], /Collect and finish/i, 'must click Option #1 (Collect and finish), never Keep playing');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
