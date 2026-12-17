@@ -15,7 +15,8 @@
         #pb-league .lhd button{flex:0 0 auto;background:none;border:0;color:#c9d6f5;font-size:13px;cursor:pointer;padding:0 4px}
         #pb-league.closed .lbody{display:none}
         #pb-league .lbody{padding:8px 10px;display:flex;flex-direction:column;gap:7px;overflow-y:auto;max-height:calc(100vh - 76px)}
-        #pb-league .lbar{display:flex;gap:5px;align-items:center}
+        #pb-league #pbl-tgt:empty,#pb-league #pbl-note:empty{display:none}
+        #pb-league .lbar{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
         #pb-league .lbtn{padding:4px 8px;border-radius:6px;border:1px solid #445070;background:#252c40;color:#dce8ff;font-size:11px;cursor:pointer;flex:1 1 auto}
         #pb-league .lbtn:hover{background:#313b56;border-color:#6d84bd}
         #pb-league .lbtn.pri{background:#1d5e36;border-color:#2f9e5a;color:#eafff0;font-weight:600}
@@ -28,9 +29,9 @@
         #pb-league .lbtn.sm{flex:0 0 auto;width:auto;padding:2px 8px;font-size:10.5px;border-radius:5px}
         #pb-league .lbtn.icon{padding:2px 6px;min-width:24px;font-size:11px;line-height:1.2}
         #pb-league .lbtn.run.stk-on{background:#7c3aed;border-color:#c4b5fd;color:#fff;box-shadow:0 0 8px rgba(167,139,250,.45)}
-        #pb-league .lacts{display:inline-flex;gap:4px;align-items:center;flex:0 0 auto}
-        #pb-league .ltabs{display:flex;flex-wrap:wrap;gap:3px;background:rgba(255,255,255,.04);padding:3px;border-radius:7px}
-        #pb-league .ltab{flex:0 0 auto;padding:4px 7px;border-radius:5px;border:0;background:transparent;color:#9aa5c4;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+        #pb-league .lacts{display:inline-flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:flex-end;flex:0 0 auto}
+        #pb-league .ltabs{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px;background:rgba(255,255,255,.04);padding:3px;border-radius:7px}
+        #pb-league .ltab{flex:0 0 auto;padding:4px 6px;border-radius:5px;border:0;background:transparent;color:#9aa5c4;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap}
         #pb-league .ltab.on{background:#2c3652;color:#fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
         #pb-league .lpills{display:flex;flex-wrap:wrap;gap:4px}
         #pb-league .lpill{padding:2px 7px;border-radius:12px;border:1px solid #3c4663;background:#202638;color:#b2bddb;font-size:10.5px;cursor:pointer}
@@ -51,8 +52,8 @@
         #pb-league .lcard{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:7px;padding:6px 8px;display:flex;flex-direction:column;gap:3px}
         #pb-league .lcard.hi{border-color:rgba(110,168,255,.42);background:rgba(66,120,255,.1)}
         #pb-league .lcard.tuned{border-color:rgba(63,215,105,.55);background:rgba(47,158,90,.12)}
-        #pb-league .lcard-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
-        #pb-league .lcard-top b{flex:1;min-width:0;font-size:12px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-league .lcard-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 6px}
+        #pb-league .lcard-top b{flex:1 1 110px;min-width:0;font-size:12px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         #pb-league .lstep{display:flex;gap:6px;align-items:flex-start;padding:5px 7px;border-radius:6px;background:rgba(255,255,255,.035);border-left:3px solid #445070}
         #pb-league .lstep.now{border-left-color:#3fd769;background:rgba(47,158,90,.09)}
         #pb-league .lstep.done{border-left-color:#6ea8ff;opacity:.75}
@@ -82,7 +83,7 @@
         #pb-league .bsheet-ttl{flex:1;min-width:0}
         #pb-league .bsheet-ttl b{display:block;font-size:12.5px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         #pb-league .bsheet-ttl span{display:block;font-size:10.5px;color:#9eb0d8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-        #pb-league .bsec{font-size:9.5px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:#8fa6d4;margin-top:3px;display:flex;align-items:center;justify-content:space-between}
+        #pb-league .bsec{font-size:9.5px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:#8fa6d4;margin-top:3px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 6px}
         #pb-league .bgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
         #pb-league .btile{display:flex;align-items:center;gap:5px;padding:4px 6px;border-radius:5px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.08);border-left:3px solid #445070;min-width:0}
         #pb-league .btile.ok{border-left-color:#3fd769}
@@ -103,9 +104,7 @@
         #pb-league .bact-pill.lab:hover{background:rgba(155,114,242,.32)}
         #pb-league .lgoal-hd{background:linear-gradient(135deg,rgba(47,129,247,.16),rgba(139,92,246,.14));border:1px solid rgba(110,160,255,.35);border-radius:8px;padding:7px 8px;display:flex;flex-direction:column;gap:4px}
         #pb-league .lgoal-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 6px}
-        #pb-league .lgoal-top b{font-size:11.5px;color:#fff;white-space:nowrap}
-        #pb-league .lacts{display:flex;flex-wrap:wrap;align-items:center;gap:4px;justify-content:flex-end}
-        #pb-league .lbar{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+        #pb-league .lgoal-top b{flex:1 1 110px;min-width:0;font-size:11.5px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         #pb-league .lchoices{display:flex;flex-direction:column;gap:5px}
         #pb-league .lchoice{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09);border-radius:7px;padding:6px 8px;display:flex;flex-direction:column;gap:3px}
         #pb-league .lchoice.top1{background:linear-gradient(135deg,rgba(47,129,247,.15),rgba(46,160,67,.12));border-color:rgba(92,166,255,.55)}
@@ -113,7 +112,7 @@
         #pb-league .lchoice-hd{display:flex;align-items:center;gap:6px}
         #pb-league .lrank{flex:0 0 auto;font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:8px;background:rgba(255,255,255,.1);color:#d7e2ff}
         #pb-league .lchoice.top1 .lrank{background:linear-gradient(90deg,#f59e0b,#eab308);color:#141720}
-        #pb-league .lchoice-hd b{flex:1;font-size:11px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-league .lchoice-hd b{flex:1;min-width:0;font-size:11px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         #pb-league .ltl{position:relative;display:flex;flex-direction:column;gap:0;padding-left:16px;margin-top:2px}
         #pb-league .ltl:before{content:'';position:absolute;left:6px;top:8px;bottom:10px;width:2px;background:linear-gradient(180deg,rgba(92,166,255,.55),rgba(255,255,255,.12))}
         #pb-league .ltl-item{position:relative;padding:0 0 6px 0}
@@ -176,7 +175,7 @@
       <div class="lbody">
         <div class="lstats" id="pbl-stats"></div>
         <div class="lbar">
-          <button type="button" class="lbtn pri" id="pbl-scan" title="Auto-cycle League -> Dust (Achievements) -> Builds -> Lab and return to menu">🔍 Scan All Screens</button>
+          <button type="button" class="lbtn pri" id="pbl-scan" title="Auto-cycle League -> Maps &amp; Grades -> Dust (Achievements &amp; Tasks) -> Builds -> Lab and return to menu">🔍 Scan All Screens</button>
           <button type="button" class="lbtn sm" id="pbl-clear" title="Click twice to clear cached scan data">↺</button>
         </div>
         <div class="ltabs" id="pbl-tabs">
@@ -3925,7 +3924,7 @@
         };
 
         const lScanBar = document.createElement('div'); lScanBar.className = 'lbar';
-        lScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'league' ? 'stop' : ''}" id="pbl-lscan" title="Navigates to The League / Classic roster if needed and scans all Pokémon challenges">${scanning === 'league' ? '⏹ Stop League Scan' : '🔍 Auto-Scan League'}</button>` +
+        lScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'league' ? 'stop' : ''}" id="pbl-lscan" title="Navigates to The League (if needed) and scans all Pokémon challenges">${scanning === 'league' ? '⏹ Stop League' : '🔍 Scan League'}</button>` +
           `<button type="button" class="lbtn sm ${fullDet ? 'pri' : ''}" id="pbl-det-tog" title="Switch League lists between concise Summary and Full Detail (all separated criteria & cross-matches)">${fullDet ? '🔎 Full Detail' : '📋 Summary'}</button>`;
         lScanBar.querySelector('#pbl-lscan').onclick = runLeagueAutoScan;
         lScanBar.querySelector('#pbl-det-tog').onclick = () => { cfg.leagueDetail = !cfg.leagueDetail; save(); render(); };
@@ -4448,7 +4447,7 @@
 
         // 1) Scan + Auto-Claim bar
         const aScanBar = document.createElement('div'); aScanBar.className = 'lbar';
-        aScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'ach' ? 'stop' : ''}" title="Scans Achievements &amp; Daily/Weekly Tasks for Stardust rewards">${scanning === 'ach' ? '⏹ Stop Dust Scan' : '🔍 Scan Achievements &amp; Tasks'}</button>` +
+        aScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'ach' ? 'stop' : ''}" title="Navigates to Achievements &amp; Daily/Weekly Tasks (if needed) and scans all Stardust rewards">${scanning === 'ach' ? '⏹ Stop Dust' : '🔍 Scan Dust &amp; Tasks'}</button>` +
           `<button type="button" class="lbtn sm ${cfg.autoClaimAch ? 'pri' : ''}" id="pbl-ac-tog" title="Automatically claim completed Achievements &amp; Tasks when opened or between Auto-Runs">Auto-Claim: ${cfg.autoClaimAch ? 'ON' : 'OFF'}</button>`;
         aScanBar.querySelector('button').onclick = runAchAutoScan;
         aScanBar.querySelector('#pbl-ac-tog').onclick = () => { cfg.autoClaimAch = !cfg.autoClaimAch; save(); render(); };
@@ -4582,7 +4581,7 @@
           dList.innerHTML = '';
           const dq = (s) => !dustQuery || String(s || '').toLowerCase().includes(dustQuery);
           if (!achData.all.length) {
-            dList.innerHTML = '<div class="lcard"><div class="lsub">No achievements scanned yet. Click <b>Scan All Screens</b> above or open <b>Achievements</b> and click <b>Auto-Scan Achievements</b>.</div></div>';
+            dList.innerHTML = '<div class="lcard"><div class="lsub">No achievements scanned yet. Click <b>Scan All Screens</b> above or <b>Scan Dust &amp; Tasks</b>.</div></div>';
             return;
           }
           if (dSort === 'muted') {
@@ -4667,7 +4666,7 @@
       } else if (tab === 'maps') {
         const wrap = document.createElement('div'); wrap.className = 'llist';
         const mapScanBar = document.createElement('div'); mapScanBar.className = 'lbar';
-        mapScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'maps' ? 'stop' : ''}" title="Navigates to Choose Map (if needed), cycles Gen 1/2/3 region tabs, and reads every unlocked map's Time Attack best time &amp; grade">${scanning === 'maps' ? `⏹ Stop (${escHtml(scanStage || 'Maps')})` : '🔍 Scan Maps &amp; Grades'}</button>`;
+        mapScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'maps' ? 'stop' : ''}" title="Navigates to Choose Map (if needed), cycles Gen 1/2/3 region tabs, and reads every unlocked map's Time Attack best time &amp; grade">${scanning === 'maps' ? '⏹ Stop Maps' : '🔍 Scan Maps'}</button>`;
         mapScanBar.querySelector('button').onclick = runMapsAutoScan;
         wrap.appendChild(mapScanBar);
         const mapByKey = { ...(cache.maps || {}) };
@@ -4689,9 +4688,9 @@
         const srAutoOn = cfg.autoPlan === 'speedrun';
         const goldCnt = unlockedMapList.filter((m) => (GRADE_RANK[mapDispGrade(m)] || 0) >= 3).length;
         const champCnt = unlockedMapList.filter((m) => (GRADE_RANK[mapDispGrade(m)] || 0) >= 4).length;
-        const srBanner = document.createElement('div'); srBanner.className = 'lcard ' + (srAutoOn ? 'tuned' : 'hi');
-        srBanner.innerHTML = `<div class="lcard-top"><b>⚡ Time Attack Speedrun Mode</b><span class="lacts">` +
-          `<button type="button" class="lbtn sm ${srAutoOn ? 'stop' : 'pri'}" id="pbl-sr-auto" title="Auto-Run unlocked maps in Speedrun mode (immediate Boss rush, zero portal camping, pure DPS + Speed drafting)">${srAutoOn ? '⏹ Stop Speedrun' : '▶ Auto-Run Speedrun'}</button>` +
+        const srBanner = document.createElement('div'); srBanner.className = 'lgoal-hd';
+        srBanner.innerHTML = `<div class="lgoal-top"><b>⚡ Time Attack Speedrun</b><span class="lacts">` +
+          `<button type="button" class="lbtn sm ${srAutoOn ? 'stop' : 'run'}" id="pbl-sr-auto" title="Auto-Run unlocked maps in Speedrun mode (immediate Boss rush, zero portal camping, pure DPS + Speed drafting)">${srAutoOn ? '⏹ Stop Speedrun' : '▶ Auto-Run Speedrun'}</button>` +
           `</span></div>` +
           `<div class="lsub">${unlockedMapList.length} unlocked · ${goldCnt} Gold+ · ${champCnt} Champion · Rushes Boss Shrine &amp; Portal immediately, skips slow NPCs/altars/overtime, drafts pure DPS &amp; Speed.</div>`;
         srBanner.querySelector('#pbl-sr-auto').onclick = () => { state.autoPlanPinSig = ''; toggleAutoPlan('speedrun'); };
@@ -4702,9 +4701,9 @@
         const curSrMode = cfg.speedrunPickMode || 'auto';
         if (top3Mons.length) {
           const pickCard = document.createElement('div'); pickCard.className = 'lcard';
-          const top3Html = `<div class="ltags" style="margin-top:4px">${top3Mons.map((t, i) => {
+          const top3Html = `<div class="lpills" style="margin-top:2px">${top3Mons.map((t, i) => {
             const isSel = curSrMode === 'specific' && normId(cfg.speedrunPickMon) === normId(t.name);
-            return `<button type="button" class="lbtn sm ${isSel ? 'act' : ''}" data-top3="${escHtml(t.name)}" title="Click to pin #${i + 1} (${escHtml(t.reason)})">#${i + 1} ${escHtml(t.name)}${t.reason ? ` · ${escHtml(t.reason)}` : ''}</button>`;
+            return `<button type="button" class="lpill${isSel ? ' on' : ''}" style="max-width:100%;overflow:hidden;text-overflow:ellipsis" data-top3="${escHtml(t.name)}" title="Click to pin #${i + 1} (${escHtml(t.reason)})">#${i + 1} ${escHtml(t.name)}${t.reason ? ` · ${escHtml(t.reason)}` : ''}</button>`;
           }).join('')}</div>`;
           pickCard.innerHTML = `<div class="lcard-top"><b>🏅 Top 3 Speedrun Picks</b><span class="lsub">${escHtml(curSrMode === 'specific' && cfg.speedrunPickMon ? cfg.speedrunPickMon : titleCase(curSrMode))}</span></div>${top3Html}`;
           pickCard.querySelectorAll('[data-top3]').forEach((b) => {
@@ -4757,13 +4756,14 @@
         const mapOrd = (m) => (Number.isFinite(m.order) ? m.order : (metaOrder.has(m.id) ? 1000 + metaOrder.get(m.id) : 9999));
         for (const rk of sortedRegs) {
           const list = byReg.get(rk).sort((a, b) => (mapOrd(a) - mapOrd(b)) || (a.name || '').localeCompare(b.name || ''));
-          const hdr = document.createElement('div'); hdr.className = 'lsec';
-          hdr.textContent = `${titleCase(rk)} Maps (${list.length})`;
+          const hdr = document.createElement('div'); hdr.className = 'bsec';
+          hdr.innerHTML = `<span>${escHtml(titleCase(rk))} Maps (${list.length})</span>`;
           wrap.appendChild(hdr);
           for (const m of list) {
             const c = document.createElement('div');
             const isTuned = cfg.goalMode === 'speedrun' && normId(cfg.leagueTarget?.map || '') === m.id;
-            c.className = 'lcard' + (isTuned ? ' tuned' : '');
+            const isPinnedRun = srAutoOn && state.autoPlanPinSig === `map:${m.id}`;
+            c.className = 'lcard' + (isTuned || isPinnedRun ? ' tuned' : '');
             const srPick = pickSpeedrunMon(m, data);
             const diffOrder = ['normal', 'hard', 'nightmare'];
             const diffRows = diffOrder.filter((dk) => m.byDiff?.[dk]).map((dk) => {
@@ -4775,8 +4775,8 @@
             const cardG = mapDispGrade(m);
             const cardT = mapDispTime(m);
             c.innerHTML = `<div class="lcard-top"><b>🗺️ ${escHtml(m.name)}</b><span class="lacts">` +
-              `<button type="button" class="lbtn sm ${isTuned ? 'act' : ''}" data-a="tune">⚡ Tune</button>` +
-              `<button type="button" class="lbtn sm pri" data-a="run">▶ Run</button></span></div>` +
+              `<button type="button" class="lbtn sm ${isTuned ? 'act' : ''}" data-a="tune">${isTuned ? 'Tuned ✓' : '⚡ Tune'}</button>` +
+              `<button type="button" class="lbtn sm ${isPinnedRun ? 'stop' : 'run'}" data-a="run">${isPinnedRun ? '⏹ Stop' : '▶ Run'}</button></span></div>` +
               `<div class="ltags">${gradeBadge(cardG)}${cardT ? `<span class="ltag ok">⏱ ${escHtml(cardT)}</span>` : ''}${srPick.name ? `<span class="ltag ok">Play: ${escHtml(srPick.name)}${srPick.reason ? ` (${escHtml(srPick.reason)})` : ''}</span>` : ''}</div>` +
               diffRows;
             c.querySelector('[data-a="tune"]').onclick = () => {
@@ -4785,6 +4785,7 @@
               render();
             };
             c.querySelector('[data-a="run"]').onclick = () => {
+              if (isPinnedRun) { toggleAutoPlan('speedrun'); return; }
               state.autoPlanPinSig = `map:${m.id}`;
               if (cfg.autoPlan === 'speedrun') recomputeAutoPlan();
               else toggleAutoPlan('speedrun', { pinSig: `map:${m.id}` });
@@ -4851,8 +4852,8 @@
         const bScanBar = document.createElement('div'); bScanBar.className = 'lbar';
         const scanActOn = scanning === 'builds' && buildsScanMode === 'active';
         const scanAllOn = scanning === 'builds' && buildsScanMode === 'all';
-        bScanBar.innerHTML = `<button type="button" class="lbtn ${scanActOn ? 'stop' : 'pri'}" id="pbl-bscan-active" title="Scan only the currently active Pokémon's build popup inside My Builds">${scanActOn ? '⏹ Stop Scan' : '🔍 Scan Active Pokémon'}</button>` +
-          `<button type="button" class="lbtn ${scanAllOn ? 'stop' : ''}" id="pbl-bscan-all" title="Clicks 'With a build', then opens & scans each Pokémon from the 0th entry">${scanAllOn ? `⏹ Stop (${escHtml(scanStage || 'Scan')})` : '🔍 Scan All Pokémon'}</button>`;
+        bScanBar.innerHTML = `<button type="button" class="lbtn ${scanActOn ? 'stop' : ''}" id="pbl-bscan-active" title="Scan only the currently active Pokémon's build popup inside My Builds">${scanActOn ? '⏹ Stop Active' : '🔍 Scan Active Build'}</button>` +
+          `<button type="button" class="lbtn ${scanAllOn ? 'stop' : ''}" id="pbl-bscan-all" title="Navigates to My Builds (if needed), filters 'With a build', and scans every Pokémon's plans">${scanAllOn ? '⏹ Stop Builds' : '🔍 Scan All Builds'}</button>`;
         bScanBar.querySelector('#pbl-bscan-active').onclick = () => runBuildsAutoScan('active');
         bScanBar.querySelector('#pbl-bscan-all').onclick = () => runBuildsAutoScan('all');
         wrap.appendChild(bScanBar);
@@ -5043,14 +5044,14 @@
             }
           } else {
             const noIt = document.createElement('div'); noIt.className = 'lsub';
-            noIt.textContent = 'No items/moves captured for this plan yet — open My Builds and click "Scan Active Pokémon".';
+            noIt.textContent = 'No items/moves captured for this plan yet — click "Scan Active Build" above.';
             sheet.appendChild(noIt);
           }
           wrap.appendChild(sheet);
         } else {
           const empty = document.createElement('div'); empty.className = 'lcard';
           empty.innerHTML = `<b>No Scanned Builds Yet</b>` +
-            `<div class="lsub">Click <b>Scan All Screens</b> above, or open <b>My Builds</b> in-game and click <b>Scan All Pokémon</b> (auto-clicks "With a build") to load every Pokémon's plans, moves, vitamins, fusions, items, and relics.</div>`;
+            `<div class="lsub">Click <b>Scan All Screens</b> above, or click <b>Scan All Builds</b> to load every Pokémon's plans, moves, vitamins, fusions, items, and relics.</div>`;
           wrap.appendChild(empty);
         }
         pane.appendChild(wrap);
@@ -5063,7 +5064,7 @@
 
         // 0) Dedicated Lab Auto-Scan bar (matches League / Dust / Builds)
         const labScanBar = document.createElement('div'); labScanBar.className = 'lbar';
-        labScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'lab' ? 'stop' : ''}" title="While on the Lab screen, cycles tabs & scrolls to harvest all upgrades and Stardust costs">${scanning === 'lab' ? '⏹ Stop Lab Scan' : '🔍 Auto-Scan Lab'}</button>`;
+        labScanBar.innerHTML = `<button type="button" class="lbtn ${scanning === 'lab' ? 'stop' : ''}" title="Navigates to Lab (if needed), cycles tabs &amp; scrolls to harvest all upgrades and Stardust costs">${scanning === 'lab' ? '⏹ Stop Lab' : '🔍 Scan Lab'}</button>`;
         labScanBar.querySelector('button').onclick = runLabAutoScan;
         wrap.appendChild(labScanBar);
 
@@ -5186,6 +5187,7 @@
           `<div class="lrow"><span>Goal</span><select id="pbl-goal">
             <option value="auto">Auto Build Synergy (Phys/Spec/Lv8)</option>
             <option value="stardust">⭐ Stardust Grind (Achievements + Boss Dust)</option>
+            <option value="speedrun">⚡ Speedrun (Time Attack)</option>
             <option value="heal">League: Sustain / Heal Run</option>
             <option value="gold">League: Gold Hoarder (No Spend)</option>
             <option value="fusion">League: Fusion / Lv 8 Push</option>
@@ -5296,7 +5298,7 @@
       });
       const mapPickEl = L('pbl-rmap-list');
       if (mapPickEl) {
-        const showPick = curMapMode === 'specific' && mapPickOpen;
+        const showPick = !isMapsTab && curMapMode === 'specific' && mapPickOpen;
         mapPickEl.classList.toggle('show', showPick);
         if (showPick) {
           const maps = data.knownMaps || [];
@@ -5325,9 +5327,9 @@
       el.querySelectorAll('#pbl-rpick .ldiff-btn').forEach((b) => {
         b.classList.toggle('on', b.dataset.p === curPickMode);
         if (b.dataset.p === 'specific') {
-          const picked = curPickMode === 'specific' && cfg.runPickMon ? cfg.runPickMon : '';
+          const picked = curPickMode === 'specific' && curPickName ? curPickName : '';
           b.textContent = picked ? (picked.length > 9 ? picked.slice(0, 8) + '…' : picked) : 'Pick';
-          b.title = picked ? `Picked: ${picked} — click to change Pokémon` : 'Pick a specific Pokémon from the suggested equal challenge Pokémon';
+          b.title = picked ? `Picked: ${picked} — click to change Pokémon` : (isMapsTab ? 'Pick any unlocked Pokémon for Speedrun' : 'Pick a specific Pokémon from the suggested equal challenge Pokémon');
         }
       });
       const pickMonEl = L('pbl-rpick-list');
@@ -5381,25 +5383,28 @@
         clrBtn.className = 'lbtn sm' + (armed ? ' stop' : '');
       }
       const achTotalCnt = Object.keys(cache.achs || {}).length;
+      const mapTotalCnt = Object.keys(cache.maps || {}).length;
       const liveDust = state.run ? (state.lastKnownStardust?.amount ?? -1) : readCurrentStardust();
       const dustTag = liveDust >= 0 ? ` · ✨ ${liveDust.toLocaleString()} Dust` : '';
       L('pbl-note').textContent = scanning === 'all'
         ? `Scanning all screens: ${scanStage}${liveScanInfo ? ` (${liveScanInfo.done}/${liveScanInfo.total}${liveScanInfo.lastName ? ` · ${liveScanInfo.lastName}` : ''})` : ''}…`
         : scanning === 'league'
           ? `Scanning League${liveScanInfo ? ` ${liveScanInfo.done}/${liveScanInfo.total}${liveScanInfo.lastName ? ` · ${liveScanInfo.lastName}` : ''}` : ''}…`
-          : scanning === 'ach'
-            ? 'Auto-scanning Achievements (All)…'
-            : scanning === 'claim'
-              ? 'Auto-claiming Achievements…'
-              : scanning === 'builds'
-                ? `Auto-scanning Builds${scanStage ? `: ${scanStage}` : ''}…`
-                : scanning === 'lab'
-                  ? 'Auto-scanning Lab upgrades…'
-                  : scanning === 'wanted'
-                    ? `Marking ${scanStage}…`
-                    : scanning === 'build_upgrade' || scanning === 'lab_upgrade'
-                      ? `${scanStage || 'Upgrading Build & Lab'}…`
-                      : `Loaded: ${data.allMons.length} Mons · ${achTotalCnt} Ach · ${allBuilds.length} Plans · ${allLab.length} Lab${dustTag}`;
+          : scanning === 'maps'
+            ? `Auto-scanning Maps & Grades${scanStage ? `: ${scanStage}` : ''}…`
+            : scanning === 'ach'
+              ? 'Auto-scanning Achievements & Tasks…'
+              : scanning === 'claim'
+                ? 'Auto-claiming Achievements & Tasks…'
+                : scanning === 'builds'
+                  ? `Auto-scanning Builds${scanStage ? `: ${scanStage}` : ''}…`
+                  : scanning === 'lab'
+                    ? 'Auto-scanning Lab upgrades…'
+                    : scanning === 'wanted'
+                      ? `Marking ${scanStage}…`
+                      : scanning === 'build_upgrade' || scanning === 'lab_upgrade'
+                        ? `${scanStage || 'Upgrading Build & Lab'}…`
+                        : `Loaded: ${data.allMons.length} Mons · ${mapTotalCnt} Maps · ${achTotalCnt} Ach · ${allBuilds.length} Plans · ${allLab.length} Lab${dustTag}`;
     };
 
     // Instant auto-scan whenever Achievements or Lab opens (debounced MutationObserver, menu-only; League & Builds are manual-scan only to prevent false positives)
