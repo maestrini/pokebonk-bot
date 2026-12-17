@@ -3449,7 +3449,7 @@ test('Air Balloon multi-jump and Flying/Charizard Space-hold gliding activate mi
   bot.stop();
 });
 
-test('Bonk movement tech triggers downhill Slide-Jump slingshot and frame-perfect B-hop while pausing near close targets', () => {
+test('Bonk movement tech v2 uses PokéBonk Quake air-strafe (+70% speed), frame-1 B-hop, ice slide tap, and suppresses glide braking', () => {
   const { win } = createMockBrowser();
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
@@ -3460,30 +3460,38 @@ test('Bonk movement tech triggers downhill Slide-Jump slingshot and frame-perfec
 
   const run = {
     state: 'play', stage: 1, stageTime: 60, time: 60, camYaw: 0,
-    terrain: { walkLim: 100 },
-    player: { pos: { x: 0, y: 10, z: 0 }, hp: 100, maxHp: 100, level: 20, grounded: true, jumpsLeft: 1, vel: { x: 5, y: 0, z: 0 }, moves: [] },
+    terrain: { walkLim: 100, heightAt: () => 10 },
+    player: {
+      pos: { x: 0, y: 10, z: 0 }, hp: 100, maxHp: 100, level: 20, grounded: true, jumpsLeft: 1,
+      vel: { x: 6.5, y: 0, z: 0 }, stats: { moveSpeed: 1 }, slideCd: 0, slideT: 0, slip: 0,
+      types: ['fire', 'flying'], moves: [],
+    },
     enemies: { n: 0, alive: [], x: [], z: [] },
     interactables: { list: [{ kind: 'freechest', x: 40, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
     pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
   };
-  // Frame 1: seed baseline height
-  bot.frame(run, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
-  // Frame 2: moving downhill (y drops 10 -> 9.6) toward distant 40m chest -> initiates ShiftLeft downhill slide!
-  bot.state.bonkSlideUntil = 0;
-  bot.state.lastBonkSlide = 0;
-  bot.state.bonkPrevY = 10;
-  bot.state.bonkPrevAt = win.performance.now() - 50;
-  run.player.pos = { x: 2, y: 9.6, z: 0 };
-  const inpSlide = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
-  bot.frame(run, inpSlide);
-  assert.ok(inpSlide.keys.has('ShiftLeft') && bot.state.holdShift, 'Downhill travel must hold ShiftLeft to slide');
+  // 1) Normal ground at running speed -> frame-perfect B-hop (Space), NO ShiftLeft spam
+  const inpGround = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.frame(run, inpGround);
+  assert.ok(inpGround.pressed.has('Space'), 'Grounded B-hop must press Space immediately');
+  assert.ok(!inpGround.pressed.has('ShiftLeft') && !inpGround.keys.has('ShiftLeft'), 'Normal-ground B-hop must not waste ShiftLeft slide while already at running speed');
 
-  // Frame 3: slide finishes -> launches frame-perfect Space jump out of the slide!
-  bot.state.bonkSlideUntil = win.performance.now() - 10;
-  const inpLaunch = { keys: new Set(['ShiftLeft']), pressed: new Set(), stickX: 0, stickY: 0 };
-  bot.frame(run, inpLaunch);
-  assert.ok(!inpLaunch.keys.has('ShiftLeft'), 'ShiftLeft must release at end of slide');
-  assert.ok(inpLaunch.pressed.has('Space'), 'Must launch Space jump immediately out of finished slide');
+  // 2) Airborne at 1.35x speed (8.5 vs baseA=6.3) -> optimal Quake air-strafe angle + suppress Flying glide braking!
+  run.player.grounded = false;
+  run.player.vel = { x: 8.5, y: -2.0, z: 0 };
+  const inpAir = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.frame(run, inpAir);
+  // With camYaw=0: stickX = dir.x, stickY = -dir.z. Pure +X would be stickX=1, stickY=0; Quake strafe angles off-axis!
+  assert.ok(Math.abs(inpAir.stickY) > 0.45, `Airborne Quake strafe must steer off-axis to accelerate (got stickX=${inpAir.stickX.toFixed(2)}, stickY=${inpAir.stickY.toFixed(2)})`);
+  assert.ok(!inpAir.keys.has('Space'), 'Must suppress Flying Space-hold glide while carrying B-hop speed so glide does not brake velocity back to 1.0x');
+
+  // 3) On ice (slip=1, grounded, slideCd=0) -> single-frame ShiftLeft tap (2.3x speed), never held
+  run.player.grounded = true;
+  run.player.slip = 1;
+  run.player.vel = { x: 6.3, y: 0, z: 0 };
+  const inpIce = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.frame(run, inpIce);
+  assert.ok(inpIce.pressed.has('ShiftLeft') && !inpIce.keys.has('ShiftLeft'), 'Ice travel must tap ShiftLeft once (2.3x slide) without holding it');
   bot.stop();
 });
 

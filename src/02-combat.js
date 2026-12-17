@@ -2527,20 +2527,39 @@
         : cfg.jumpMode === 'combat'
           ? (airUrgent || (!nearGroundGoal && !!(state.curTarget && Math.hypot(state.curTarget.x - pos.x, state.curTarget.z - pos.z) > 10)))
           : stuck;
-      // --- Bonk Movement Tech (Megabonk-style B-hop, Downhill Slide-Jump Slingshot & Momentum Preservation) ---
-      // Active when jumpMode === 'bonk' (merged into Jump mode so constant-jump never fights uphill/slide timing!)
+      // --- Bonk Movement Tech v2 (Calibrated to PokéBonk's real physics engine!) ---
+      // Engine facts:
+      //  • Airborne Quake/Source air-accel: addSpeed = max(0, min(0.9*A - dot(vel, wish), 5*A*dt)), capped at 1.7*A (+70% speed!)
+      //  • Landing with vel.y < -8 grants landBuffer = 0.12s (preserves 97% horizontal momentum on frame-1 B-hop!)
+      //  • ShiftLeft is a TAP (never hold): sets vel = 1.9*A (2.3*A on ice) with slideT=0.55s (0.9s ice) & exp(-2.2*dt) decay
+      //    -> On normal ground, slideT decays to 0.57*A so DON'T spam slide during B-hop; DO tap slide on ice (1.71*A avg) or from standstill!
+      //    -> NEVER tap ShiftLeft while airborne (triggers ground-slam dive: vel *= 0.35!)
+      //  • Flying/Charizard Space-hold gliding lerps vel back to 1.0*A and caps vel.y = -2 (preventing landBuffer), so skip glide during fast B-hop!
       const useBonk = cfg.autoJump && (cfg.jumpMode === 'bonk' || cfg.bonkMove === true);
       let bonkHandledGround = false;
+      let bonkAirStrafeActive = false;
+      let bonkPreStrafeDir = null;
+      let bonkSuppressGlide = false;
       const curY = Number.isFinite(pos.y) ? pos.y : 0;
       const prevY = Number.isFinite(state.bonkPrevY) ? state.bonkPrevY : curY;
-      const bonkDt = state.bonkPrevAt ? Math.max(0.008, Math.min(0.1, (now - state.bonkPrevAt) / 1000)) : (1 / 60);
-      const slopeVy = (curY - prevY) / bonkDt;
+      const bonkDt = state.bonkPrevAt ? Math.max(0.008, Math.min(0.05, (now - state.bonkPrevAt) / 1000)) : (1 / 60);
+      const rawSlopeVy = (curY - prevY) / bonkDt;
+      state.bonkSlopeEma = Number.isFinite(state.bonkSlopeEma) ? (state.bonkSlopeEma * 0.65 + rawSlopeVy * 0.35) : rawSlopeVy;
       state.bonkPrevY = curY;
       state.bonkPrevAt = now;
+      const moveSpdStat = (pl.stats?.moveSpeed > 0 ? pl.stats.moveSpeed : (run.stats?.moveSpeed > 0 ? run.stats.moveSpeed : 1));
+      const statBaseA = 6.3 * moveSpdStat; // Exact PokéBonk base speed constant (Zc = 6.3)
+      const vxB = Number.isFinite(pl.vel?.x) ? pl.vel.x : 0;
+      const vzB = Number.isFinite(pl.vel?.z) ? pl.vel.z : 0;
+      const velSpdB = Math.hypot(vxB, vzB);
+      if (pl.grounded && !(pl.slideT > 0) && !(pl.landBuffer > 0) && !(pl.slip > 0.5) && velSpdB > statBaseA * 0.9 && velSpdB < statBaseA * 1.45) {
+        state.bonkBaseA = state.bonkBaseA ? (state.bonkBaseA * 0.85 + velSpdB * 0.15) : velSpdB;
+      }
+      const baseA = Math.max(statBaseA, state.bonkBaseA || statBaseA);
       if (useBonk && moveDir && !state.altar && !state.portalCamp && !info.fleeing && !info.inTelegraph && !info.hazardNear) {
         const tgtDistB = state.curTarget ? Math.hypot(state.curTarget.x - pos.x, state.curTarget.z - pos.z) : 99;
         const longTravel = tgtDistB > 7.5 && !nearGroundGoal;
-        const straightHead = !state.smoothDir || (moveDir[0] * state.smoothDir[0] + moveDir[1] * state.smoothDir[1]) >= 0.92; // <23° turn so slide doesn't bleed speed
+        const straightHead = !state.smoothDir || (moveDir[0] * state.smoothDir[0] + moveDir[1] * state.smoothDir[1]) >= 0.88;
         const bndB = getArenaBounds(run);
         const landBX = pos.x + moveDir[0] * 9, landBZ = pos.z + moveDir[1] * 9;
         let slideSafe = !isPastWall(landBX, landBZ, bndB, bndB.radial ? 0.86 : 0.89);
@@ -2549,45 +2568,46 @@
           const bbx = run.enemies.x[bIdxB] - pos.x, bbz = run.enemies.z[bIdxB] - pos.z, bbd = Math.hypot(bbx, bbz) || 1;
           if (bbd < 16 && (moveDir[0] * bbx + moveDir[1] * bbz) / bbd > 0.25) slideSafe = false;
         }
-        const downhill = pl.grounded && slopeVy < -0.75;
-        const uphill = pl.grounded && slopeVy > 1.1;
+        // Lookahead slope via terrain.heightAt if available, else smoothed EMA
+        let steepUphill = pl.grounded && state.bonkSlopeEma > 1.4;
+        if (pl.grounded && typeof run.terrain?.heightAt === 'function') {
+          try {
+            const hAhead = run.terrain.heightAt(pos.x + moveDir[0] * 3.5, pos.z + moveDir[1] * 3.5, curY);
+            if (Number.isFinite(hAhead)) steepUphill = (hAhead - curY) > 1.35;
+          } catch {}
+        }
+        const onIce = (pl.slip || 0) > 0.5;
+        const slidingNow = (pl.slideT || 0) > 0.02;
+        const slideReady = (pl.slideCd || 0) <= 0 && !slidingNow;
+        const hasSlideProc = !!(pl.items && typeof pl.items.has === 'function' && (pl.items.has('soda-pop') || pl.items.has('shed-shell')));
         bonkHandledGround = !stuck;
-        // 1) Continue active momentum slide (210–300ms) then launch into a Slide-Jump!
-        if (state.bonkSlideUntil && now < state.bonkSlideUntil && pl.grounded && longTravel && straightHead && slideSafe) {
-          input.keys.add('ShiftLeft');
-          state.holdShift = true;
-        } else if (state.bonkSlideUntil && now >= state.bonkSlideUntil) {
-          // Slide finished -> frame-perfect Jump out of the slide to preserve peak velocity!
-          state.bonkSlideUntil = 0;
-          if (pl.grounded && longTravel && !uphill) {
-            input.pressed.add('Space');
-            state.lastAirJump = now;
-          }
-        } else if (pl.grounded && longTravel && straightHead && slideSafe && (downhill || (tgtDistB > 16 && now - (state.lastBonkSlide || 0) > 2200))) {
-          // Start a fresh downhill slingshot slide or flat-ground slide-jump burst
-          const slideDur = downhill ? 300 : 210;
-          state.bonkSlideUntil = now + slideDur;
-          state.lastBonkSlide = now;
+        // 1) Ice Slide (2.3x speed, 1.71x avg over 0.9s) or Standstill/Proc launch tap (single-frame ShiftLeft tap, never held, never airborne!)
+        if (pl.grounded && longTravel && straightHead && slideSafe && slideReady && (onIce || (velSpdB < baseA * 0.55 && tgtDistB > 12) || (hasSlideProc && velSpdB < baseA * 1.15 && tgtDistB > 14))) {
           input.pressed.add('ShiftLeft');
-          input.keys.add('ShiftLeft');
-          state.holdShift = true;
-        } else if (pl.grounded && longTravel && !uphill) {
-          // 2) Frame-perfect Bunny-Hop on landing (skips uphill inclines that sap horizontal speed)
+          state.lastBonkSlide = now;
+        } else if (pl.grounded && longTravel && !steepUphill && !slidingNow && !onIce) {
+          // 2) Frame-perfect Bunny-Hop on landing (catches PokéBonk's 120ms landBuffer = 0.12 momentum window!)
           input.pressed.add('Space');
           state.lastAirJump = now;
         }
-        // 3) Gentle air-strafe curve while airborne to preserve & build Source-style horizontal momentum
-        if (!pl.grounded && longTravel && straightHead && !airUrgent) {
-          if (now - (state.bonkStrafeAt || 0) > 650) {
-            state.bonkStrafeSign = -(state.bonkStrafeSign || 1);
-            state.bonkStrafeAt = now;
+        // 3) Exact Quake/Source Optimal Air-Strafing: steers wishDir at acos((0.9*A - 5*A*dt)/spd) to accelerate up to 1.70*A (+70% speed!)
+        if (!pl.grounded && longTravel && !slidingNow && !airUrgent && velSpdB > baseA * 0.65) {
+          const tgtAng = Math.atan2(moveDir[1], moveDir[0]);
+          const velAng = Math.atan2(vzB, vxB);
+          const angErr = Math.atan2(Math.sin(tgtAng - velAng), Math.cos(tgtAng - velAng));
+          if (Math.abs(angErr) < 1.35) {
+            if (angErr > 0.18) state.bonkStrafeSign = 1;
+            else if (angErr < -0.18) state.bonkStrafeSign = -1;
+            else if (!state.bonkStrafeSign) state.bonkStrafeSign = 1;
+            const cosOpt = Math.max(-0.5, Math.min(0.98, (0.9 * baseA - 5 * baseA * bonkDt) / velSpdB));
+            const wishAng = velAng + Math.acos(cosOpt) * state.bonkStrafeSign;
+            bonkPreStrafeDir = [moveDir[0], moveDir[1]];
+            moveDir = [Math.cos(wishAng), Math.sin(wishAng)];
+            bonkAirStrafeActive = true;
           }
-          const angS = 0.22 * (state.bonkStrafeSign || 1); // ~12.5° gentle air-strafe arc
-          const csB = Math.cos(angS), snB = Math.sin(angS);
-          moveDir = [moveDir[0] * csB - moveDir[1] * snB, moveDir[0] * snB + moveDir[1] * csB];
+          // Suppress Space-hold gliding while carrying B-hop momentum (>1.05x) so glide doesn't brake vel back to 1.0x or skip landBuffer!
+          if (velSpdB > baseA * 1.05) bonkSuppressGlide = true;
         }
-      } else {
-        state.bonkSlideUntil = 0;
       }
 
       if (cfg.autoJump && moveDir) {
@@ -2601,7 +2621,7 @@
             input.pressed.add('Space');                                              // Air Balloon / extra mid-air jump
             state.lastAirJump = now;
           }
-          if (cfg.autoGlide !== false && canGlide && vy <= 0.25 && (airUrgent || ((wantJumpNow || useBonk) && !nearGroundGoal)) && !input.keys.has('Space')) {
+          if (cfg.autoGlide !== false && canGlide && !bonkSuppressGlide && vy <= 0.25 && (airUrgent || ((wantJumpNow || useBonk) && !nearGroundGoal)) && !input.keys.has('Space')) {
             input.keys.add('Space'); state.holdSpace = true;                         // Flying / floating Pokémon (e.g. Charizard) or Air Balloon: hold Space to glide!
           }
         }
@@ -2618,10 +2638,10 @@
       if (smPos) state.lastSmoothPos = { x: smPos.x, z: smPos.z };
       state.lastSmoothAt = now;
       if (cfg.smoothMove !== false) {
-        const urgentTurn = !!(teleported || info.escaping || info.inTelegraph || info.hazardNear || info.fleeing || (state.sidestep && now < state.sidestep.until) || (now - (state.lastDodge || 0) < 350));
+        const urgentTurn = !!(teleported || bonkAirStrafeActive || info.escaping || info.inTelegraph || info.hazardNear || info.fleeing || (state.sidestep && now < state.sidestep.until) || (now - (state.lastDodge || 0) < 350));
         const ambientSweep = !!(SECONDARY_ONLY_PICKUPS.has(state.subTarget) || /^Roam map|^Seek enemies/i.test(state.target || ''));
         if (urgentTurn || !state.smoothDir) {
-          state.smoothDir = [dir[0], dir[1]];
+          state.smoothDir = bonkPreStrafeDir ? bonkPreStrafeDir : [dir[0], dir[1]];
         } else {
           const cx = state.smoothDir[0], cz = state.smoothDir[1];
           const dAng = Math.atan2(cx * dir[1] - cz * dir[0], cx * dir[0] + cz * dir[1]);

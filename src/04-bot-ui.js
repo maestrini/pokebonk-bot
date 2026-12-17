@@ -238,7 +238,7 @@
           ${swRow('ignoreDangerFullHp', 'Ignore hazards &amp; projectiles on full HP', '', 'Completely skip projectile, beam, and AoE dodging while at full HP (snaps back immediately on any hit)')}
           ${swRow('relaxEvasiveFullHp', 'Relax dashes &amp; kiting at full HP', '', 'Tone down evasive Shift-dashes and extra repulsion after staying untouched at full HP for 8+ seconds (snaps back on hit)')}
           ${swRow('autoJump', 'Auto-jump (anti-stuck)', 'F6')}
-          <label class="row" title="Always jump | Bonk tech (Megabonk B-hop, downhill Shift-slide → Space slingshot, uphill suppression, air-strafe) | Travel/Flee/Stuck | Only when stuck">Jump mode <select id="pb-jump">
+          <label class="row" title="Always jump | Bonk tech (true PokéBonk Quake air-strafe up to 1.7x speed, frame-1 landBuffer B-hop, 2.3x ice slide tap, glide-brake suppression) | Travel/Flee/Stuck | Only when stuck">Jump mode <select id="pb-jump">
             <option value="always">Always jump</option><option value="bonk">Bonk tech (B-hop / Slide)</option><option value="combat">Travel / Flee / Stuck</option><option value="stuck">Only when stuck</option></select></label>
           ${swRow('autoMultiJump', 'Air Balloon / extra mid-air jumps', '', 'Automatically chain extra mid-air jumps (Air Balloon / multi-jump) while traveling, fleeing, or climbing')}
           ${swRow('autoGlide', 'Hold Space to glide (Flying / Air Balloon)', '', 'Hold Space while airborne with Charizard / Flying / floating Pokémon or Air Balloon to glide over mobs (drops cleanly onto close chests/portals)')}
