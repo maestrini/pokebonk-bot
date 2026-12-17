@@ -41,4 +41,5 @@ exit /b 1
 
 :run
 chcp 65001 >nul
+if exist "update.mjs" "%NODE%" update.mjs %*
 "%NODE%" launcher.mjs %*

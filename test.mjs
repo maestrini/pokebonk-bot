@@ -1,6 +1,7 @@
 // Zero-dependency smoke test suite for PokéBonk Auto-Bot & Progression Planner.
 // Run with: node test.mjs
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { Script, createContext } from 'node:vm';
 import { existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -3375,6 +3376,11 @@ test('"The shrine portal" modal always picks Option #1 (Classic path / Shrine), 
   assert.equal(clicks.length, 1, 'must click exactly one card');
   assert.match(clicks[0], /Classic path[\s\S]*Shrine/i, 'must always pick Shrine (#1), never Straight to Overtime');
   bot.stop();
+});
+
+test('update.mjs compiles cleanly and exits 0 with --no-update', () => {
+  const res = execFileSync(process.execPath, ['update.mjs', '--no-update'], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(typeof res, 'string');
 });
 
 console.log(`\nPassed ${passed} smoke test(s).`);
