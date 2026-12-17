@@ -1669,24 +1669,30 @@
                 try { mp.el.click(); } catch {}
                 setTimeout(() => {
                   if (!alive()) return;
-                  const tiers = [...document.querySelectorAll('.rg-tier')].filter((t) => isVisBtn(t) && !t.classList?.contains('locked'));
-                  const origTier = tiers.find((t) => t.classList?.contains('on')) || null;
+                  const getUnlockedTiers = () => [...document.querySelectorAll('.rg-tier')].filter((t) => isVisBtn(t) && !t.classList?.contains('locked') && !t.disabled);
+                  const initTiers = getUnlockedTiers();
+                  const origTierIdx = initTiers.findIndex((t) => t.classList?.contains('on'));
+                  const totalTiers = initTiers.length;
                   let ti = 0;
                   const stepTier = () => {
-                    if (!alive() || ti >= tiers.length) {
-                      if (origTier?.isConnected && !origTier.classList?.contains('on')) { try { origTier.click(); } catch {} }
+                    if (!alive() || ti >= totalTiers) {
+                      const endTiers = getUnlockedTiers();
+                      if (origTierIdx >= 0 && endTiers[origTierIdx] && !endTiers[origTierIdx].classList?.contains('on')) {
+                        try { endTiers[origTierIdx].click(); } catch {}
+                      }
                       stepPill();
                       return;
                     }
-                    const tr = tiers[ti++];
+                    const curTiers = getUnlockedTiers();
+                    const tr = curTiers[ti++];
                     if (tr?.isConnected && !tr.classList?.contains('on')) { try { tr.click(); } catch {} }
                     setTimeout(() => {
                       if (!alive()) return;
                       state.harvestVisibleMaps?.(wantKey);
                       stepTier();
-                    }, 90);
+                    }, 110);
                   };
-                  if (tiers.length) stepTier();
+                  if (totalTiers) stepTier();
                   else { state.harvestVisibleMaps?.(wantKey); stepPill(); }
                 }, 140);
               };
@@ -1924,24 +1930,30 @@
               try { mp.el.click(); } catch {}
               setTimeout(() => {
                 if (!alive()) return;
-                const tiers = [...document.querySelectorAll('.rg-tier')].filter((t) => isVisBtn(t) && !t.classList?.contains('locked'));
-                const origTier = tiers.find((t) => t.classList?.contains('on')) || null;
+                const getUnlockedTiers = () => [...document.querySelectorAll('.rg-tier')].filter((t) => isVisBtn(t) && !t.classList?.contains('locked') && !t.disabled);
+                const initTiers = getUnlockedTiers();
+                const origTierIdx = initTiers.findIndex((t) => t.classList?.contains('on'));
+                const totalTiers = initTiers.length;
                 let ti = 0;
                 const stepTier = () => {
-                  if (!alive() || ti >= tiers.length) {
-                    if (origTier?.isConnected && !origTier.classList?.contains('on')) { try { origTier.click(); } catch {} }
+                  if (!alive() || ti >= totalTiers) {
+                    const endTiers = getUnlockedTiers();
+                    if (origTierIdx >= 0 && endTiers[origTierIdx] && !endTiers[origTierIdx].classList?.contains('on')) {
+                      try { endTiers[origTierIdx].click(); } catch {}
+                    }
                     stepPill();
                     return;
                   }
-                  const tr = tiers[ti++];
+                  const curTiers = getUnlockedTiers();
+                  const tr = curTiers[ti++];
                   if (tr?.isConnected && !tr.classList?.contains('on')) { try { tr.click(); } catch {} }
                   setTimeout(() => {
                     if (!alive()) return;
                     state.harvestVisibleMaps?.(wantKey);
                     stepTier();
-                  }, 90);
+                  }, 110);
                 };
-                if (tiers.length) stepTier();
+                if (totalTiers) stepTier();
                 else { state.harvestVisibleMaps?.(wantKey); stepPill(); }
               }, 140);
             };

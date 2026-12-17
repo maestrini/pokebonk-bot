@@ -1845,7 +1845,10 @@
         const activeM = mapList.find((x) => isElActive(x.el)) || null;
         const regTitleM = /\bregion\s*\n([^\n]{3,36})/i.exec(bodyTxt);
         const mapName = activeM?.name || (regTitleM ? regTitleM[1].trim() : '');
-        const diff = (diffM ? diffM[1].toLowerCase() : '') || (state.actualRunDiff || 'normal');
+        const activeTierEl = [...document.querySelectorAll('.rg-tier.on')].find((el) => isVis(el));
+        const activeTierTxt = String(activeTierEl?.textContent || '').toLowerCase();
+        const activeTierDiff = /nightmare|pesadilla|噩梦/.test(activeTierTxt) ? 'nightmare' : /hard|dif[íi]cil|困难/.test(activeTierTxt) ? 'hard' : /normal|普通/.test(activeTierTxt) ? 'normal' : '';
+        const diff = (diffM ? diffM[1].toLowerCase() : '') || activeTierDiff || (state.actualRunDiff || 'normal');
         // Also harvest UNOWN GLYPHS / Danger / Master Rank status from Prepare Run sidebar
         let unown = null;
         const uIdx = bodyTxt.search(/unown\s+glyphs?/i);
