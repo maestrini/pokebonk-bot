@@ -1019,6 +1019,7 @@
       // Consider it bot-opened if it appeared within 3s of an interaction or 1.5s after a previous bot modal closed (shop refresh)
       const ours = !!ses && (now - ses.start < 3000 || now - (state.oursGoneAt || 0) < 1500);
       state.modalEl = m; state.modalSeen = now; state.modalStep = 0; state.modalOurs = ours; state.exitTry = 0;
+      state.seqModal = null;
     }
     const ours = state.modalOurs;
     const age = now - state.modalSeen;
@@ -1140,6 +1141,52 @@
       } else if (state.modalStep === 0 && age > 1200) {
         state.modalStep = 1;
         state.modalSeen = now - 4000;
+      }
+    }
+    // ---- Sequential 1 -> 2 -> 3 -> 4 Random Pokémon Map Encounter Handler ----
+    // Handles map Pokémon interactions that require pressing 1, then 2, then 3, then 4 in sequence (keeps modal open until all 4 steps complete!)
+    const inSeqActive = !!(state.seqModal && state.seqModal.el === m);
+    if (!isShop && !isHypnoModal && !isSlots && state.modalStep === 0 && (inSeqActive || age > 700)) {
+      const headSeq = `${(m.querySelector('h1, h2')?.textContent || '')} ${(m.querySelector('.sub, p')?.textContent || '')}`.slice(0, 300);
+      const isKnownSingle = (ours && ['ditto', 'fossil', 'psyduck', 'dojo', 'porygon', 'nest'].includes(ses?.kind))
+        || /ditto|aerodactyl|fossil|psyduck|dojo|porygon|nest|pact|sanctuary|overtime|replace.*ally|team.*full|百变怪|化石|道馆|多边兽/i.test(headSeq);
+      if (!isKnownSingle) {
+        const leaveSkipRe = /^(?:leave|cancel|close|back|exit|later|done|salir|cerrar|volver|离开|取消|关闭)$/i;
+        const seqOpts = [...m.querySelectorAll('.cards button.card, .cards .card:not(.offer), button.opt, .opt, .pg-opt, button:not(.ghost):not(.close)')]
+          .filter((b) => visible(b) && !isCardMaxed(b) && !b.classList.contains('locked') && !leaveSkipRe.test((b.textContent || '').trim()));
+        const has1234 = seqOpts.length === 4 && seqOpts.every((b, idx) => new RegExp(`(?:^|[\\s\\[(<])${idx + 1}(?:$|[\\s\\])>.:])`).test((b.textContent || '').trim()));
+        const inSeq = state.seqModal && state.seqModal.el === m;
+        if (inSeq || (seqOpts.length === 4 && (has1234 || (ours && ses?.isUnknown)))) {
+          const seq = inSeq ? state.seqModal : (state.seqModal = { el: m, step: 0, lastAt: 0 });
+          if (seq.step < 4 && (seq.step === 0 || now - seq.lastAt >= 600)) {
+            const wantNum = seq.step + 1;
+            const numRe = new RegExp(`(?:^|[\\s\\[(<])${wantNum}(?:$|[\\s\\])>.:])`);
+            const targetBtn = seqOpts.find((b) => numRe.test((b.textContent || '').trim())) || seqOpts[seq.step] || seqOpts[0];
+            seq.step++;
+            seq.lastAt = now;
+            state.modalSeen = now;               // Keep modal open until all 4 steps complete
+            if (targetBtn) {
+              const nm = (targetBtn.querySelector('.bd h3, h3')?.textContent || (targetBtn.textContent || '').trim().split(/\n/)[0] || `Step ${wantNum}`).trim().slice(0, 26);
+              if (wantNum === 1) {
+                const titleSeq = (m.querySelector('h1, h2')?.textContent || cn(ses?.kind || 'Encounter')).trim().slice(0, 28);
+                state.notifyDecision?.({ cat: 'Encounter', title: titleSeq || 'Pokémon Encounter', sub: 'Sequence 1 → 2 → 3 → 4', el: targetBtn, fallback: '🐾', accent: '#56d364' });
+              }
+              targetBtn.click();
+              try {
+                const code = `Digit${wantNum}`, key = String(wantNum), kc = 48 + wantNum;
+                const ev = new KeyboardEvent('keydown', { key, code, keyCode: kc, which: kc, bubbles: true });
+                document.dispatchEvent(ev);
+                window.dispatchEvent(new KeyboardEvent('keyup', { key, code, keyCode: kc, which: kc, bubbles: true }));
+              } catch {}
+              log(`Encounter sequence: pressed ${wantNum}/4 (${nm})`);
+            }
+            if (seq.step >= 4) {
+              state.modalStep = 1;
+              if (ours && ses) ses.acted = true;
+            }
+          }
+          return;
+        }
       }
     }
     if (!isShop && state.modalStep === 0 && age > 2500) {

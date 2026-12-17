@@ -2274,7 +2274,7 @@
         state.lastUse = now;
         state.visited.set(near, now);            // Remember to avoid repeating the same object
         if (near.kind === 'bill') state.billVisitedSig = moveSig(run);
-        state.session = { kind: near.kind, start: now, acted: false }; // Track who opened the modal and whether we acted
+        state.session = { kind: near.kind, start: now, acted: false, isUnknown: isUnknownInteractable(near) }; // Track who opened the modal and whether we acted
         if (near.kind === 'boss' || near.kind === 'shrine') state.escapeFrom = { x: near.x, z: near.z, until: now + 4000 }; // Retreat after summoning boss
         let okUse = false;
         if (typeof ia.interact === 'function') { try { ia.interact(near); okUse = true; } catch {} }

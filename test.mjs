@@ -3202,4 +3202,38 @@ test('Auto-Speedrun advances to next difficulty immediately on Victory before me
   bot.stop();
 });
 
+test('Random Pokémon 4-step map encounter presses 1 -> 2 -> 3 -> 4 in sequence without closing early', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  const clicks = [];
+  const mkBtn = (txt) => ({
+    textContent: txt, disabled: false, style: {}, isConnected: true,
+    classList: { contains: () => false },
+    querySelector: () => null,
+    click() { clicks.push(txt); },
+  });
+  const btns = [mkBtn('[1] Approach'), mkBtn('[2] Offer Berry'), mkBtn('[3] Pet'), mkBtn('[4] Bond')];
+  const modal = {
+    textContent: 'Wild Eevee appeared! Press 1, 2, 3, 4',
+    classList: { contains: () => false },
+    querySelector: (sel) => (/h1, h2/.test(sel) ? { textContent: 'Wild Eevee' } : null),
+    querySelectorAll: (sel) => (/card|opt|button/.test(sel) ? btns : []),
+  };
+  win.document.querySelector = (sel) => (sel === '.modal' ? modal : null);
+  const run = { state: 'play', stage: 1, stageTime: 90, player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 15, moves: [] } };
+
+  bot.state.session = { kind: 'eevee_event', start: 1000, acted: false, isUnknown: true };
+  bot.state.handleModal(run, 1000); // first sight
+  bot.state.handleModal(run, 1800); // step 1
+  bot.state.handleModal(run, 2500); // step 2
+  bot.state.handleModal(run, 3200); // step 3
+  bot.state.handleModal(run, 3900); // step 4
+  assert.deepEqual(clicks, ['[1] Approach', '[2] Offer Berry', '[3] Pet', '[4] Bond'], 'Must press 1, 2, 3, 4 in exact order');
+  assert.equal(bot.state.modalStep, 1, 'After step 4, modalStep should advance to 1 so modal can close');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
