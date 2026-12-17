@@ -543,8 +543,36 @@
   function banAltar(o, why) {                   // Failed altar charge: ignore this altar for 2 minutes
     state.altarBan.set(o, performance.now() + 120000); state.altar = null; log(`Abandoned altar (${why}), skipping for now`);
   }
+  // Dynamic arena boundary helper: normal maps are square (`walkLim`), while the Shrine / Sanctuary boss arena is circular.
+  // Reads explicit runtime arena/sanctuary radius fields when present, or self-calibrates `state.learnedArenaR` on first outward wall contact.
+  function getArenaBounds(run) {
+    const walkLim = Number(run?.terrain?.walkLim) || 0;
+    if (!isSanctuary(run)) return { lim: walkLim, radial: false };
+    const explicitR = Number(
+      run?.sanctuary?.radius ?? run?.sanctuary?.r ?? run?.sanctuary?.arenaRadius
+      ?? run?.arenaRadius ?? run?.arena?.radius ?? run?.arena?.r
+      ?? run?.terrain?.arenaRadius ?? run?.terrain?.sanctuaryLim ?? run?.terrain?.radius
+    );
+    if (Number.isFinite(explicitR) && explicitR >= 10) return { lim: explicitR, radial: true };
+    if (state.learnedArenaR && state.learnedArenaStage === run.stage) {
+      return { lim: state.learnedArenaR, radial: true };
+    }
+    const est = walkLim > 0 ? Math.min(walkLim, 40) : 36;
+    return { lim: est, radial: true };
+  }
+  function wallPenalty(x, z, b, startFrac = 0.78) {
+    if (!b || !(b.lim > 0)) return 0;
+    const denom = Math.max(1, (1 - startFrac) * b.lim);
+    if (b.radial) return Math.max(0, Math.hypot(x, z) - startFrac * b.lim) / denom;
+    return (Math.max(0, Math.abs(x) - startFrac * b.lim) + Math.max(0, Math.abs(z) - startFrac * b.lim)) / denom;
+  }
+  function isPastWall(x, z, b, frac = 0.92) {
+    if (!b || !(b.lim > 0)) return false;
+    if (b.radial) return Math.hypot(x, z) > frac * b.lim;
+    return Math.abs(x) > frac * b.lim || Math.abs(z) > frac * b.lim;
+  }
   function breakoutDir(run) {                    // Trapped at map edge: find an inward direction with fewest enemies
-    const p = run.player.pos, en = run.enemies, lim = run.terrain?.walkLim || 1e9;
+    const p = run.player.pos, en = run.enemies, bnd = getArenaBounds(run);
     const cl = Math.hypot(p.x, p.z) || 1;
     let best = null, bestT = Infinity;
     for (let a = 0; a < 16; a++) {
@@ -554,7 +582,7 @@
       let t = -inward * 2;
       for (const ahead of [6, 14]) {                                    // Check if this heading hits another edge soon
         const ax = p.x + ux * ahead, az = p.z + uz * ahead;
-        if (Math.abs(ax) > 0.92 * lim || Math.abs(az) > 0.92 * lim) t += 5;
+        if (isPastWall(ax, az, bnd, 0.92)) t += 5;
       }
       if (en) for (let i = 0; i < en.n; i++) {                          // Penalize enemies directly ahead (closer = worse)
         if (!en.alive[i] || en.dying?.[i] > 0 || en.charm?.[i] > 0) continue;
@@ -770,16 +798,12 @@
     const hazEvasionMul = cfg.hpScaledEvasion !== false ? Math.max(0.25, mobEvasionMul) : 1;
     if (cfg.dodgeHazards !== false && !skipHazardsFullHp) {
       try {
-        const limH = run.terrain?.walkLim || 0;
+        const bndH = getArenaBounds(run);
         const pickOpenSide = (ax, az, bx, bz) => {
           const scoreSide = (sx, sz) => {
             const tx = p.x + sx * 4.5, tz = p.z + sz * 4.5;
             let pen = crowd(tx, tz) * 1.5;
-            if (limH > 0) {
-              const ex = Math.max(0, Math.abs(tx) - 0.80 * limH) / Math.max(1, 0.20 * limH);
-              const ez = Math.max(0, Math.abs(tz) - 0.80 * limH) / Math.max(1, 0.20 * limH);
-              pen += (ex + ez) * 8.0;
-            }
+            if (bndH.lim > 0) pen += wallPenalty(tx, tz, bndH, 0.80) * 8.0;
             return pen;
           };
           return scoreSide(ax, az) <= scoreSide(bx, bz) ? [ax, az] : [bx, bz];
@@ -1198,7 +1222,8 @@
     }
 
     // ---- Survival protection: HP below threshold with nearby enemies -> heal or flee safely toward a secondary goal ----
-    const lim0 = run.terrain?.walkLim || 1e9;
+    const bnd0 = getArenaBounds(run);
+    const lim0 = bnd0.lim || 1e9;
     const fleeAt = bossIdx >= 0 ? Math.max(cfg.fleeHp, 45) : cfg.fleeHp; // Start fleeing at >=45% HP during boss fights
     const effFleeAt = state.portalCamp ? Math.min(fleeAt, cfg.portalLeaveHp) : fleeAt; // While camping at portal, let portalLeaveHp exit before fleeing away
     if (cfg.flee && hp < effFleeAt / 100 && nearD < 15) {
@@ -1246,9 +1271,9 @@
             const c = (ex * ux + ez * uz) / d;   // Alignment with enemy (1 = directly toward enemy)
             if (c > 0) t += c * c / Math.max(1, d);
           }
-          for (const ahead of [10, 25]) {                                  // Penalize directions heading into map edges
+          for (const ahead of [10, 25]) {                                  // Penalize directions heading into map/shrine edges
             const ax = p.x + ux * ahead, az = p.z + uz * ahead;
-            if (Math.abs(ax) > 0.85 * lim0 || Math.abs(az) > 0.85 * lim0) t += ahead === 10 ? 6 : 3;
+            if (isPastWall(ax, az, bnd0, 0.85)) t += ahead === 10 ? 6 : 3;
           }
           const pr = Math.hypot(p.x, p.z) / lim0;                          // Near map edge: strongly bias back toward center
           if (pr > 0.6) t -= ((-p.x * ux - p.z * uz) / (Math.hypot(p.x, p.z) || 1)) * (pr - 0.6) * 8;
@@ -1921,16 +1946,12 @@
           : (d > best.keep + (best.noOrbit ? 0.5 : 1.5) ? 1.2 : d < best.keep - 1.5 ? -1 : 0); // Approach if too far, back off if too close
         let orbitSign = state.orbitDir || 1;
         if (!best.noOrbit) {
-          const limO = run.terrain?.walkLim || 0;
+          const bndO = getArenaBounds(run);
           const evalOrbit = (sgn) => {
             const tx = -uz * sgn, tz = ux * sgn;
             const pxO = p.x + tx * 5.5, pzO = p.z + tz * 5.5;
             let pen = best.steadyCircle ? 0 : crowd(pxO, pzO) * 1.4;
-            if (limO > 0) {
-              const ex = Math.max(0, Math.abs(pxO) - 0.78 * limO) / Math.max(1, 0.22 * limO);
-              const ez = Math.max(0, Math.abs(pzO) - 0.78 * limO) / Math.max(1, 0.22 * limO);
-              pen += (ex + ez) * 5.0;
-            }
+            if (bndO.lim > 0) pen += wallPenalty(pxO, pzO, bndO, bndO.radial ? 0.72 : 0.78) * (bndO.radial ? 7.5 : 5.0);
             if (!best.steadyCircle) {
               const hazDot = tx * rx + tz * rz;
               if (hazDot < 0) pen += (-hazDot) * 0.9;
@@ -1966,16 +1987,27 @@
       const ox = p.x - o.x, oz = p.z - o.z, od = Math.hypot(ox, oz) || 1, rr = (o.r || 4.5) + 1.5;
       if (od < rr) { gx += ox / od * 2; gz += oz / od * 2; }
     }
-    // Keep away from map edges during combat kiting / wandering — NEVER fight an explicit goal (Portal, Altar, Chest, NPC, Catch, Pickup) located near that wall!
-    const lim = run.terrain?.walkLim;
+    // Keep away from map/Shrine edges during combat kiting / wandering — NEVER fight an explicit goal (Portal, Altar, Chest, NPC, Catch, Pickup) located near that wall!
+    const bnd = getArenaBounds(run);
+    const lim = bnd.lim;
     const isExplicitPointGoal = !!(best && (!best.keep || best.noOrbit || capturing) && !/^Fight |^Clear mob|^Roam map|^Seek enemies/i.test(best.label || ''));
     const goalDNow = best ? Math.hypot(best.x - p.x, best.z - p.z) : Infinity;
     const edge = lim ? (bossIdx >= 0 ? 0.7 : 0.85) * lim : Infinity;
-    const goalNearWallX = !!(lim && isExplicitPointGoal && goalDNow < 28 && Math.sign(best.x) === Math.sign(p.x) && Math.abs(best.x) > edge * 0.9);
-    const goalNearWallZ = !!(lim && isExplicitPointGoal && goalDNow < 28 && Math.sign(best.z) === Math.sign(p.z) && Math.abs(best.z) > edge * 0.9);
+    const pRad = Math.hypot(p.x, p.z);
+    const goalNearWallR = !!(lim && bnd.radial && isExplicitPointGoal && goalDNow < 28 && Math.hypot(best.x, best.z) > edge * 0.9);
+    const goalNearWallX = !!(lim && !bnd.radial && isExplicitPointGoal && goalDNow < 28 && Math.sign(best.x) === Math.sign(p.x) && Math.abs(best.x) > edge * 0.9);
+    const goalNearWallZ = !!(lim && !bnd.radial && isExplicitPointGoal && goalDNow < 28 && Math.sign(best.z) === Math.sign(p.z) && Math.abs(best.z) > edge * 0.9);
     if (lim) {
-      if (Math.abs(p.x) > edge && !goalNearWallX) gx -= Math.sign(p.x) * (Math.abs(p.x) - edge) / (lim - edge) * 2;
-      if (Math.abs(p.z) > edge && !goalNearWallZ) gz -= Math.sign(p.z) * (Math.abs(p.z) - edge) / (lim - edge) * 2;
+      if (bnd.radial) {
+        if (pRad > edge && !goalNearWallR && pRad > 0.1) {
+          const pushR = ((pRad - edge) / Math.max(1, lim - edge)) * (bossIdx >= 0 ? 3.2 : 2.2);
+          gx -= (p.x / pRad) * pushR;
+          gz -= (p.z / pRad) * pushR;
+        }
+      } else {
+        if (Math.abs(p.x) > edge && !goalNearWallX) gx -= Math.sign(p.x) * (Math.abs(p.x) - edge) / (lim - edge) * 2;
+        if (Math.abs(p.z) > edge && !goalNearWallZ) gz -= Math.sign(p.z) * (Math.abs(p.z) - edge) / (lim - edge) * 2;
+      }
     }
     // Dodging: always blend enemy repulsion with target attraction; stronger when low HP, toned down after staying at full HP
     let k = lowHp ? 3 : capturing ? 0.4 : bossIdx >= 0 ? 1.8 : hurt ? 1.8 : best ? 1.2 : 1.6;
@@ -1984,10 +2016,19 @@
     }
     let dx = gx + rx * k, dz = gz + rz * k;      // Final vector = attraction + repulsion
     if (lim) {                                   // Hugging boundary: remove outward component unless reaching an explicit goal inside walkLim
-      const clampX = goalNearWallX ? 0.985 * lim : 0.93 * lim;
-      const clampZ = goalNearWallZ ? 0.985 * lim : 0.93 * lim;
-      if (Math.abs(p.x) > clampX && Math.sign(dx) === Math.sign(p.x)) dx = -Math.sign(p.x) * 0.3;
-      if (Math.abs(p.z) > clampZ && Math.sign(dz) === Math.sign(p.z)) dz = -Math.sign(p.z) * 0.3;
+      if (bnd.radial) {
+        const clampR = goalNearWallR ? 0.985 * lim : 0.90 * lim;
+        if (pRad > clampR && pRad > 0.1) {
+          const rxU = p.x / pRad, rzU = p.z / pRad;
+          const outDot = dx * rxU + dz * rzU;
+          if (outDot > 0) { dx -= rxU * (outDot + 0.35); dz -= rzU * (outDot + 0.35); }
+        }
+      } else {
+        const clampX = goalNearWallX ? 0.985 * lim : 0.93 * lim;
+        const clampZ = goalNearWallZ ? 0.985 * lim : 0.93 * lim;
+        if (Math.abs(p.x) > clampX && Math.sign(dx) === Math.sign(p.x)) dx = -Math.sign(p.x) * 0.3;
+        if (Math.abs(p.z) > clampZ && Math.sign(dz) === Math.sign(p.z)) dz = -Math.sign(p.z) * 0.3;
+      }
     }
     const len = Math.hypot(dx, dz);
     if (!(len > 1e-3)) return null;              // Near-zero (or NaN): stand still
@@ -2058,6 +2099,8 @@
         state.lastGuideSpecies = '';
         try { state.syncActiveBuildItems?.(state.runStarterSpecies, true); } catch {}
         state.altar = null;
+        state.learnedArenaR = 0;
+        state.learnedArenaStage = -1;
         state.wantRift = null;
         state.escapeFrom = null;
         state.sidestep = null;
@@ -2363,10 +2406,10 @@
       if (cfg.autoDodge && run.player.grounded && wantDash && now - state.lastDodge > dodgeCd) {
         let dashOk = true;
         if (cfg.safeDash !== false && dir && run.player?.pos) {
-          const dp = run.player.pos, limD = run.terrain?.walkLim || 1e9;
+          const dp = run.player.pos, bndD = getArenaBounds(run);
           const landX = dp.x + dir[0] * 7.5, landZ = dp.z + dir[1] * 7.5;
-          // Don't dash straight into a map wall
-          if (Math.abs(landX) > 0.93 * limD || Math.abs(landZ) > 0.93 * limD) dashOk = false;
+          // Don't dash straight into a map/Shrine wall
+          if (isPastWall(landX, landZ, bndD, bndD.radial ? 0.90 : 0.93)) dashOk = false;
           // Don't dash straight toward an active close Boss
           const bIdxD = run.boss?.alive ? run.boss.bossIndex : -1;
           if (dashOk && bIdxD >= 0 && run.enemies?.alive?.[bIdxD]) {
@@ -2392,8 +2435,19 @@
         const moved = Math.hypot(pos.x - state.stuckX, pos.z - state.stuckZ);
         state.stuckFor = dir && moved < 0.4 ? state.stuckFor + 0.5 : 0; // Trying to move with negligible displacement -> stuck
         state.stuckX = pos.x; state.stuckZ = pos.z; state.stuckAt = now;
-        const limE = run.terrain?.walkLim || 1e9;
-        const atEdge = Math.abs(pos.x) > 0.88 * limE || Math.abs(pos.z) > 0.88 * limE;   // At map edge
+        const bndE = getArenaBounds(run);
+        // Self-calibrate circular Shrine arena radius if we hit an invisible wall while pushing radially outward!
+        if (isSanctuary(run) && state.stuckFor >= 0.5 && dir) {
+          const rNow = Math.hypot(pos.x, pos.z);
+          if (rNow >= 12 && (pos.x * dir[0] + pos.z * dir[1]) / rNow > 0.4) {
+            if (!state.learnedArenaR || state.learnedArenaStage !== run.stage || rNow < state.learnedArenaR) {
+              state.learnedArenaR = Math.round((rNow + 1.5) * 10) / 10;
+              state.learnedArenaStage = run.stage;
+              log(`🧭 Shrine wall calibrated (~${Math.round(state.learnedArenaR)}m radius)`);
+            }
+          }
+        }
+        const atEdge = isPastWall(pos.x, pos.z, getArenaBounds(run), bndE.radial ? 0.84 : 0.88);   // At map/Shrine edge
         const atExplicitEdgeTarget = !!(state.curTarget && !/^Fight |^Clear mob|^Roam map|^Seek enemies/i.test(state.curTarget.label || '') && Math.hypot(state.curTarget.x - pos.x, state.curTarget.z - pos.z) < 4.5);
         if (atEdge && !atExplicitEdgeTarget && state.stuckFor >= 1 && dir) { // Stuck at map edge for 1s (and not standing at an explicit goal): break out inward
           const b = breakoutDir(run);

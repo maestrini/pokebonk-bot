@@ -3383,4 +3383,32 @@ test('update.mjs compiles cleanly and exits 0 with --no-update', () => {
   assert.equal(typeof res, 'string');
 });
 
+test('Shrine boss fight uses circular wall awareness (pushes inward on diagonal wall & blocks outward dash)', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.safeDash = true;
+  bot.cfg.autoDodge = true;
+
+  // Player at diagonal (25, 25) => radius 35.3m inside a 38m circular Shrine arena (walkLim=100 on outer terrain, sanctuary.radius=38).
+  // Boss is at (16, 16) pushing player outward toward (+X, +Z) wall -> circular wall awareness must clamp outward push & steer inward/tangentially!
+  const inp = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  const run = {
+    state: 'play', stage: 4, sanctuary: { radius: 38 }, stageCleared: false, stageTime: 40, time: 500, camYaw: 0,
+    terrain: { walkLim: 100 },
+    player: { pos: { x: 25, z: 25 }, hp: 100, maxHp: 100, level: 45, grounded: true, moves: [] },
+    boss: { alive: true, bossIndex: 0 },
+    enemies: { n: 1, alive: [1], x: [16], z: [16], radius: [1.5], flags: [4], dying: [0], charm: [0] },
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.frame(run, inp);
+  // camYaw=0: stickX = +X, stickY = -Z => world vector = (stickX, -stickY); outward radial unit = (0.707, 0.707)
+  const outDot = inp.stickX * 0.7071 + (-inp.stickY) * 0.7071;
+  assert.ok(outDot <= 0.05, `At diagonal circular Shrine wall, must NOT push outward into wall (outDot=${outDot})`);
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
