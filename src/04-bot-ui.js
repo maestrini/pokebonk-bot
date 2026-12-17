@@ -230,6 +230,7 @@
           ${swRow('exploreAfterClear', 'Explore after active enemies are cleared')}
           ${swRow('noExploreSanctuary', "Don't explore map in Sanctuary")}
           ${swRow('secondaryGoal', 'Secondary goals (loot/open on the way)')}
+          ${swRow('tryUnknown', 'Try unknown map objects', '', 'Future-proof: automatically approach and try newly added / unrecognized interactables on the map (E or stand-to-charge), skipping safely if unresponsive')}
         </div></div>
         <div class="sec" data-sec="Combat"><h4><span>⚔️ Combat</span><i>▾</i></h4><div class="sec-b">
           ${swRow('fight', 'Fight to level up (approach &amp; orbit)')}

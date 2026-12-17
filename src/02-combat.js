@@ -440,18 +440,38 @@
         return hc.weight;
       }
       default: {
-        // Dynamic Johto / Hoenn map-specific mechanics: stand-to-charge pillars, Red/Blue Orbs, meteorites, bells, comet shards, beacons, obelisks, pedestals, etc.
-        if (!cfg.useMisc || run.tower || run.expedition) return 0;
-        if (!isMapEventInteractable(o)) return 0;
-        if (o.data?.sealed || (state.altarBan.get(o) || 0) > performance.now()) return 0;
-        const kLow = String(o.kind || '').toLowerCase();
-        if (!state.seenMapEvents) state.seenMapEvents = new Set();
-        const evSig = `${run.stage}:${kLow}`;
-        if (!state.seenMapEvents.has(evSig)) { state.seenMapEvents.add(evSig); log(`🗺️ Map event: ${o.kind}`); }
-        return /orb|meteor|legend|track|bell|whirl/i.test(kLow) ? 22 : 18;
+        // Dynamic Johto / Hoenn / Unown map-specific mechanics: stand-to-charge pillars, Red/Blue Orbs, meteorites, bells, comet shards, beacons, obelisks, pedestals, Unown altars, etc.
+        if (run.tower || run.expedition) return 0;
+        if (o.data?.sealed) return 0;
+        const nowW = performance.now();
+        if (isMapEventInteractable(o)) {
+          if (!cfg.useMisc) return 0;
+          if ((state.altarBan.get(o) || 0) > nowW) return 0;
+          const kLow = String(o.kind || '').toLowerCase();
+          if (!state.seenMapEvents) state.seenMapEvents = new Set();
+          const evSig = `${run.stage}:${kLow}`;
+          if (!state.seenMapEvents.has(evSig)) { state.seenMapEvents.add(evSig); log(`🗺️ Map event: ${o.kind}`); }
+          return /orb|meteor|legend|track|bell|whirl/i.test(kLow) ? 22 : 18;
+        }
+        // Future-proof discovery: try newly added / unrecognized map interactables safely (skipped in Speedrun or if banned/unaffordable)
+        if (!cfg.tryUnknown || isSpeedrun()) return 0;
+        const kRaw = String(o.kind || '').trim();
+        if (!kRaw || /^(?:wall|decor|prop|tree|bush|fence|water|rock_decor|ground)$/i.test(kRaw)) return 0;
+        if (o.cost > 0 && gold < o.cost) return 0;
+        if (state.unknownBan && (state.unknownBan.get(o) || 0) > nowW) return 0;
+        if (!state.seenUnknown) state.seenUnknown = new Set();
+        const uSig = `${run.stage}:${kRaw.toLowerCase()}`;
+        if (!state.seenUnknown.has(uSig)) { state.seenUnknown.add(uSig); log(`❓ Trying unknown object: ${kRaw}`); }
+        return 14;
       }
     }
   }
+  const KNOWN_INTERACTABLE_KINDS = new Set([
+    'freechest', 'chest', 'cage', 'altar', 'challenge', 'bonk', 'berry', 'rock', 'snorlax',
+    'cursed', 'cursedchest', 'greed', 'rhydon', 'meowth', 'slots', 'ditto', 'hypno', 'porygon',
+    'dojo', 'nest', 'bill', 'fossil', 'boss', 'shrine', 'portal',
+  ]);
+  const isUnknownInteractable = (o) => !!(o && o.kind && !KNOWN_INTERACTABLE_KINDS.has(o.kind) && !String(o.kind).startsWith('tm-') && !isMapEventInteractable(o));
   const PAID_KINDS = new Set(['chest', 'cage', 'meowth', 'slots', 'hypno', 'boss', 'shrine', 'portal']); // Paid objects (plus boss/portal which aren't "free interactables")
   const NEEDS_STAY = new Set(['altar']);         // Must stand inside circle instead of pressing E
   const WALK_ONLY = new Set(['bonk']);           // Collected on contact without pressing E
@@ -2038,6 +2058,45 @@
         if (typeof ia.interact === 'function') { try { ia.interact(near); okUse = true; } catch {} }
         if (!okUse) tapKey(input, 'e', 'KeyE', 69);
         log('Interact: ' + cn(near.kind));
+        // Anti-softlock for future-proof unknown objects: ban for 2 min after 3 unresponsive E attempts
+        if (isUnknownInteractable(near)) {
+          if (!state.unknownTry) state.unknownTry = new WeakMap();
+          if (!state.unknownBan) state.unknownBan = new WeakMap();
+          const rec = state.unknownTry.get(near) || { tries: 0, firstAt: now };
+          rec.tries++;
+          state.unknownTry.set(near, rec);
+          if (rec.tries >= 3 && !near.used) {
+            state.unknownBan.set(near, now + 120000);
+            if (state.target === near.kind) state.target = null;
+            log(`❓ Unknown "${near.kind}" unresponsive — skipping`);
+          }
+        }
+      }
+      // Also handle unknown stand-near objects that aren't reported via ia.nearest (e.g. walk-up/charge objects with no E prompt)
+      if (cfg.tryUnknown && !isSpeedrun() && !throwingNow && ia?.list?.length && run.player?.pos) {
+        const up = run.player.pos;
+        for (const uo of ia.list) {
+          if (!uo || uo.used || !isUnknownInteractable(uo)) continue;
+          if (state.unknownBan && (state.unknownBan.get(uo) || 0) > now) continue;
+          const ud = Math.hypot(uo.x - up.x, uo.z - up.z);
+          if (ud > Math.max(2.8, uo.r || 0)) continue;
+          if (!state.unknownTry) state.unknownTry = new WeakMap();
+          if (!state.unknownBan) state.unknownBan = new WeakMap();
+          const curProg = uo.charge ?? uo.progress ?? null;
+          const rec = state.unknownTry.get(uo) || { tries: 0, firstAt: now, initProg: curProg };
+          if (curProg != null && rec.initProg != null && curProg > rec.initProg) {
+            rec.initProg = curProg; rec.firstAt = now; rec.tries = 0; // Actively charging!
+          } else if (now - rec.firstAt >= 3500 && rec.tries < 2 && now - state.lastUse > 900) {
+            state.lastUse = now; rec.tries++;
+            tapKey(input, 'e', 'KeyE', 69);
+          } else if (now - rec.firstAt >= 5500 && !uo.used) {
+            state.unknownBan.set(uo, now + 120000);
+            if (state.target === uo.kind) state.target = null;
+            log(`❓ Unknown "${uo.kind}" unresponsive — skipping`);
+          }
+          state.unknownTry.set(uo, rec);
+          break;
+        }
       }
 
       // --- Watchdog: if player hasn't moved >3m in watchMin minutes -> genuinely stuck, restart run ---

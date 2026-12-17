@@ -2611,4 +2611,48 @@ test('Speedrun (Time Attack) mode rushes Boss & Portal immediately, skips slow N
   bot.stop();
 });
 
+test('Future-proof unknown map object discovery targets new interactables, skips unresponsive ones, and respects tryUnknown toggle', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.on = true;
+  bot.cfg.autoMove = true;
+  bot.cfg.tryUnknown = true;
+  bot.cfg.chests = false;
+  const unkObj = { kind: 'future_shrine_v99', x: 10, z: 0, used: false };
+  const disabledChest = { kind: 'chest', x: 5, z: 0, cost: 0, used: false };
+  let interactCalls = 0;
+  const baseRun = {
+    state: 'play', stage: 1, stageTime: 40, time: 40, camYaw: 0, bossSpawned: false, stageCleared: false,
+    gold: 200,
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 8, species: 'Charmander', moves: [] },
+    enemies: { count: 0, alive: [], x: [], z: [] },
+    pickups: { list: [] },
+    interactables: { list: [disabledChest, unkObj], nearest: null, interact: () => { interactCalls++; } },
+    terrain: { walkLim: 100 },
+  };
+  // 1) With tryUnknown=true, bot targets the unknown object and never hijacks disabled known chests
+  bot.frame(baseRun, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.target, 'future_shrine_v99', 'Bot must target unknown future map object when tryUnknown is ON');
+
+  // 2) After 3 unresponsive E attempts, unknown object is banned so bot never softlocks
+  const nearRun = { ...baseRun, player: { ...baseRun.player, pos: { x: 9.5, z: 0 } }, interactables: { ...baseRun.interactables, nearest: unkObj } };
+  for (let i = 0; i < 3; i++) {
+    bot.state.lastUse = 0;
+    bot.state.visited.delete(unkObj);
+    bot.frame(nearRun, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  }
+  assert.equal(interactCalls, 3, 'Bot should try interacting with unknown object up to 3 times');
+  bot.frame(baseRun, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.notEqual(bot.state.target, 'future_shrine_v99', 'Unresponsive unknown object must be skipped after 3 failed tries');
+
+  // 3) With tryUnknown=false, a fresh unknown object is completely ignored
+  bot.cfg.tryUnknown = false;
+  const unkObj2 = { kind: 'another_new_thing_v100', x: 8, z: 0, used: false };
+  bot.frame({ ...baseRun, interactables: { list: [unkObj2], nearest: null } }, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.notEqual(bot.state.target, 'another_new_thing_v100', 'Unknown objects must be ignored when tryUnknown is OFF');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
