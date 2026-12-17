@@ -2362,6 +2362,12 @@
     d.lastCause = causeLabel;
     const N = Math.max(0, Math.floor(cfg.autoAdjustStreak ?? 3));
     log(`${outcome === 'win' ? '🏆 Win' : '💀 Loss'} [${d.count}${N > 0 ? `/${N}` : ''}]: ${causeLabel}`);
+    // Immediately adjust Speedrun Boss summon wait on death/win (covers direct "Play Again" restarts without returning to menu!)
+    try {
+      if (typeof state.adjustSpeedrunWaitOnEnd === 'function' && (cfg.autoPlan === 'speedrun' || cfg.goalMode === 'speedrun')) {
+        state.adjustSpeedrunWaitOnEnd({ outcome, runSec: sec, stage: stg, runRef: runObj || state.run || null });
+      }
+    } catch {}
     if (N <= 0 || d.count < N) return { outcome, cause, causeLabel, adjusted: false };
 
     const DIFF_ORDER = ['normal', 'hard', 'nightmare'];

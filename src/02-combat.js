@@ -26,7 +26,12 @@
     || (!!v && typeof v === 'object' && !!(v.active || v.on || v.started || v.running || v.inOvertime || v.time > 0 || v.elapsed > 0 || v.t > 0));
   const isInOvertime = (run) => !!(run && (state.overtimeStarted || otFlag(run.overtime) || otFlag(run.inOvertime) || otFlag(run.sanctuaryOvertime) || (typeof run.overtimeTime === 'number' && run.overtimeTime > 0)));
   const isSpeedrun = () => cfg.goalMode === 'speedrun';
-  const speedrunDelayKey = () => `${String(state.actualRunMap || cfg.leagueTarget?.map || 'any').toLowerCase().replace(/[^a-z0-9]/g, '') || 'any'}|${String(state.actualRunDiff || 'normal').toLowerCase()}`;
+  const speedrunDelayKey = () => {
+    const m = String(state.actualRunMap || cfg.leagueTarget?.map || 'any').toLowerCase().replace(/[^a-z0-9]/g, '') || 'any';
+    const rawD = String(state.actualRunDiff || cfg.leagueTarget?.diff || state.autoPlanTarget?.diff || (cfg.speedrunDiff && !/^(?:auto|current)$/i.test(cfg.speedrunDiff) ? cfg.speedrunDiff : '') || 'normal').toLowerCase();
+    const d = /nightmare/i.test(rawD) ? 'nightmare' : /hard/i.test(rawD) ? 'hard' : 'normal';
+    return `${m}|${d}`;
+  };
   const getSpeedrunBossWaitSec = (run = null) => {
     const mode = cfg.speedrunWaitMode ?? 'auto';
     if (mode !== 'auto' && Number.isFinite(Number(mode))) {
@@ -40,7 +45,8 @@
     const hasOverride = !!(mapObj && Object.prototype.hasOwnProperty.call(mapObj, k) && Number.isFinite(Number(mapObj[k])));
     const base = hasOverride ? Number(mapObj[k]) : Number(cfg.leagueTarget?.speedrunWaitSec ?? 0);
     const maxCap = Number(cfg.leagueTarget?.speedrunMaxWaitSec);
-    const cap = Number.isFinite(maxCap) && maxCap >= 0 ? Math.min(360, maxCap) : 360;
+    // Respect adaptive death-backoff overrides up to 360s (don't clamp them back down to tight target maxWaitSec!)
+    const cap = hasOverride ? 360 : (Number.isFinite(maxCap) && maxCap >= 0 ? Math.min(360, maxCap) : 360);
     const clamped = Number.isFinite(base) ? Math.max(0, Math.min(cap, base)) : 0;
     // Stage 1 starts at Lv 1 so it gets the full suggested wait; Stage 2/3 are already leveled up so they summon faster
     const st = run?.stage || 1;

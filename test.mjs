@@ -3122,4 +3122,44 @@ test('"Leave Overtime?" modal always picks Option #1 (Collect and finish), never
   bot.stop();
 });
 
+test('Auto-Speedrun calculates distinct Boss summon waits for Normal/Hard/Nightmare and bumps wait immediately on death', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.goalMode = 'speedrun';
+  bot.cfg.autoPlan = 'speedrun';
+  bot.cfg.speedrunWaitMode = 'auto';
+  bot.cfg.speedrunDelays = {};
+
+  // 1) Distinct suggested Boss waits for Normal < Hard < Nightmare (even without scanned thresholds)
+  const bNorm = bot.state.computeSpeedrunWaitBudget(null, 'normal', 'champion');
+  const bHard = bot.state.computeSpeedrunWaitBudget(null, 'hard', 'champion');
+  const bNight = bot.state.computeSpeedrunWaitBudget(null, 'nightmare', 'champion');
+  assert.ok(bNorm.suggestedSec < bHard.suggestedSec, `Hard wait (${bHard.suggestedSec}s) must exceed Normal (${bNorm.suggestedSec}s)`);
+  assert.ok(bHard.suggestedSec < bNight.suggestedSec, `Nightmare wait (${bNight.suggestedSec}s) must exceed Hard (${bHard.suggestedSec}s)`);
+
+  // 2) Death on Hard via diagnoseRunOutcome (simulating direct "Play Again" without returning to menu) immediately bumps viridianforest|hard!
+  bot.state.actualRunMap = 'Viridian Forest';
+  bot.state.actualRunDiff = 'hard';
+  const deadHardRun = { stage: 1, time: 95, player: { dead: true, hp: 0, maxHp: 100 }, bossSpawned: true, stageCleared: false };
+  bot.state.diagnoseRunOutcome(deadHardRun, { innerText: 'Defeat - Game Over' });
+  const hardAfterDeath1 = bot.cfg.speedrunDelays['viridianforest|hard'];
+  assert.ok(hardAfterDeath1 > bHard.suggestedSec, `Hard death must raise Boss wait above ${bHard.suggestedSec}s (got ${hardAfterDeath1}s)`);
+
+  // 3) Deduplication: calling adjustSpeedrunWaitOnEnd again for the same runRef must NOT double-bump!
+  bot.state.adjustSpeedrunWaitOnEnd({ outcome: 'loss', runSec: 95, stage: 1, mapName: 'Viridian Forest', diff: 'hard', runRef: deadHardRun });
+  assert.equal(bot.cfg.speedrunDelays['viridianforest|hard'], hardAfterDeath1, 'Same runRef must not double-bump Boss wait');
+
+  // 4) Independent Nightmare death bumps viridianforest|nightmare without touching viridianforest|hard!
+  bot.cfg.goalMode = 'speedrun';
+  bot.state.actualRunDiff = 'nightmare';
+  const deadNightRun = { stage: 2, time: 210, player: { dead: true, hp: 0, maxHp: 100 }, bossSpawned: true, stageCleared: false };
+  bot.state.diagnoseRunOutcome(deadNightRun, { innerText: 'Defeat - Game Over' });
+  const nightAfterDeath = bot.cfg.speedrunDelays['viridianforest|nightmare'];
+  assert.ok(nightAfterDeath > bNight.suggestedSec, `Nightmare death must raise Boss wait above ${bNight.suggestedSec}s (got ${nightAfterDeath}s)`);
+  assert.equal(bot.cfg.speedrunDelays['viridianforest|hard'], hardAfterDeath1, 'Nightmare death must not overwrite Hard wait');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

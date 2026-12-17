@@ -2828,26 +2828,93 @@
       }
       return diffs[diffs.length - 1];
     };
-    // Mathematical Speedrun Boss-summon wait budget from Time Attack target clocks:
+    // Mathematical Speedrun Boss-summon wait budget from Time Attack target clocks, differentiated by difficulty (Normal / Hard / Nightmare):
     // 3 regular zones + 1 final Sanctuary boss; reserve max 120s (2 min) per boss + 30s travel/portal per regular zone.
-    //   W_max = max(0, floor((T_target - 120) / 3 - 150))
-    //   Suggested Stage-1 min wait = 50% of W_max, clamped to [30s, 120s] (rounded to 5s) and <= W_max.
+    //   Hard (+70% enemies) & Nightmare (+160% enemies) get higher starting wait ratios, distinct fallback clocks, and larger death-backoff steps & survival caps.
+    const normSrDiff = (raw) => {
+      const s = String(raw || '').toLowerCase();
+      return /nightmare/i.test(s) ? 'nightmare' : /hard/i.test(s) ? 'hard' : 'normal';
+    };
     const computeSpeedrunWaitBudget = (mapObj, diffKey, wantGrade = 'champion') => {
       const parseLim = (s) => { const mm = /(\d+):(\d+(?:\.\d+)?)/.exec(String(s || '')); return mm ? (+mm[1] * 60 + +mm[2]) : null; };
-      const dk = String(diffKey || '').toLowerCase();
-      const th = (dk && mapObj?.byDiff?.[dk]?.thresholds)
-        || mapObj?.byDiff?.hard?.thresholds
-        || mapObj?.byDiff?.normal?.thresholds
-        || mapObj?.byDiff?.nightmare?.thresholds
-        || {};
+      const dk = normSrDiff(diffKey);
+      const th = (mapObj?.byDiff?.[dk]?.thresholds) || {};
       const g = ['any', 'bronze', 'silver', 'gold', 'champion'].includes(wantGrade) ? wantGrade : 'champion';
-      if (g === 'bronze') return { suggestedSec: 90, maxWaitSec: 360, targetSec: null };
-      const fallbackSec = { silver: 1440, gold: 1110, champion: 840, any: 840 }[g] || 840;
-      const targetSec = parseLim(th[g === 'any' ? 'champion' : g]) ?? fallbackSec;
+      const diffProf = {
+        normal:    { ratio: 0.45, minFloor: 25, maxSug: 105, bronze: 60,  deathStep: 30, survFloor: 150, fb: { silver: 1320, gold: 1020, champion: 780, any: 780 } },
+        hard:      { ratio: 0.60, minFloor: 45, maxSug: 150, bronze: 105, deathStep: 35, survFloor: 210, fb: { silver: 1500, gold: 1140, champion: 870, any: 870 } },
+        nightmare: { ratio: 0.75, minFloor: 75, maxSug: 210, bronze: 150, deathStep: 45, survFloor: 270, fb: { silver: 1680, gold: 1290, champion: 990, any: 990 } },
+      }[dk];
+      if (g === 'bronze') return { suggestedSec: diffProf.bronze, maxWaitSec: 360, survCapSec: 360, deathStep: diffProf.deathStep, targetSec: null, diff: dk };
+      const targetSec = parseLim(th[g === 'any' ? 'champion' : g]) ?? (diffProf.fb[g] || 840);
       const BOSS_MAX = 120, ZONE_OVERHEAD = 30;
       const maxWaitSec = Math.max(0, Math.floor((targetSec - BOSS_MAX) / 3 - (BOSS_MAX + ZONE_OVERHEAD)));
-      const suggestedSec = maxWaitSec < 25 ? 0 : Math.min(maxWaitSec, Math.max(30, Math.min(120, Math.round((maxWaitSec * 0.5) / 5) * 5)));
-      return { suggestedSec, maxWaitSec, targetSec };
+      const survCapSec = Math.min(360, Math.max(maxWaitSec + (dk === 'nightmare' ? 120 : dk === 'hard' ? 90 : 60), diffProf.survFloor));
+      const rawSug = Math.round((maxWaitSec * diffProf.ratio) / 5) * 5;
+      const suggestedSec = maxWaitSec < 20
+        ? (dk === 'nightmare' ? 45 : dk === 'hard' ? 25 : 0)
+        : Math.min(survCapSec, Math.max(Math.min(maxWaitSec, diffProf.minFloor), Math.min(diffProf.maxSug, Math.min(maxWaitSec, rawSug))));
+      return { suggestedSec, maxWaitSec, survCapSec, deathStep: diffProf.deathStep, targetSec, diff: dk };
+    };
+    state.computeSpeedrunWaitBudget = computeSpeedrunWaitBudget;
+    // Shared per-run Speedrun Boss-summon wait adjuster (called immediately in diagnoseRunOutcome on death/win AND as fallback on menu return; deduplicated per runRef)
+    state.adjustSpeedrunWaitOnEnd = ({ outcome = 'loss', runSec = 0, stage = 1, mapName = '', diff = '', runRef = null } = {}) => {
+      if (runRef && state.speedrunAdjustedRunRef === runRef) return null;
+      if (runRef) state.speedrunAdjustedRunRef = runRef;
+      if (!cfg.speedrunDelays || typeof cfg.speedrunDelays !== 'object') cfg.speedrunDelays = {};
+      const srMapNm = mapName || state.actualRunMap || state.autoPlanTarget?.map || cfg.leagueTarget?.map || 'any';
+      const srDiff = normSrDiff(diff || state.actualRunDiff || state.autoPlanTarget?.diff || cfg.leagueTarget?.diff || (cfg.speedrunDiff && !/^(?:auto|current)$/i.test(cfg.speedrunDiff) ? cfg.speedrunDiff : 'normal'));
+      const srMapK = normId(srMapNm);
+      const srKey = `${srMapK || 'any'}|${srDiff}`;
+      const srMapObj = srMapK ? (cache.maps?.[srMapK] || null) : null;
+      const srBudget = computeSpeedrunWaitBudget(srMapObj, srDiff, cfg.speedrunTargetGrade || 'champion');
+      const hasSavedD = Object.prototype.hasOwnProperty.call(cfg.speedrunDelays, srKey) && Number.isFinite(Number(cfg.speedrunDelays[srKey]));
+      const curD = Math.max(0, Math.min(360, hasSavedD ? Number(cfg.speedrunDelays[srKey]) : srBudget.suggestedSec));
+      let gradeUpText = '';
+      if (outcome === 'win') {
+        const fmtSec = `${Math.floor(runSec / 60)}:${String(Math.floor(runSec % 60)).padStart(2, '0')}`;
+        const cachedDiff = srMapK ? cache.maps?.[srMapK]?.byDiff?.[srDiff] : null;
+        const th = cachedDiff?.thresholds || {};
+        const parseLim = (s) => { const mm = /(\d+):(\d+(?:\.\d+)?)/.exec(String(s || '')); return mm ? (+mm[1] * 60 + +mm[2]) : null; };
+        let earnedG = 'bronze';
+        const sLim = parseLim(th.silver), gLim = parseLim(th.gold), cLim = parseLim(th.champion);
+        if (cLim != null && runSec < cLim) earnedG = 'champion';
+        else if (gLim != null && runSec < gLim) earnedG = 'gold';
+        else if (sLim != null && runSec < sLim) earnedG = 'silver';
+        const prevRank = GRADE_RANK[cachedDiff?.grade || 'none'] || 0;
+        const nextRank = GRADE_RANK[earnedG] || 1;
+        if (srMapNm && srMapNm !== 'any' && typeof state.registerMapTimeAttack === 'function') {
+          state.registerMapTimeAttack({ mapName: srMapNm, diff: srDiff, grade: earnedG, bestTimeSec: runSec, bestTimeText: fmtSec });
+        }
+        if (nextRank > prevRank) gradeUpText = `⚡ ${srMapNm} (${titleCase(earnedG)} · ${fmtSec})`;
+        let nextD = curD;
+        let adjNote = '';
+        if (srBudget.targetSec != null && runSec > srBudget.targetSec) {
+          const overSec = Math.ceil(runSec - srBudget.targetSec);
+          const cut = Math.max(15, Math.min(45, Math.ceil((overSec / 3) / 5) * 5));
+          nextD = Math.max(0, curD - cut);
+          const tgtFmt = `${Math.floor(srBudget.targetSec / 60)}:${String(Math.floor(srBudget.targetSec % 60)).padStart(2, '0')}`;
+          adjNote = ` — too slow by ${overSec}s (target ${tgtFmt}), cutting Boss wait (${curD}s → ${nextD}s)`;
+        } else {
+          nextD = Math.max(0, curD - 10);
+          if (nextD < curD) adjNote = ` — pushing Boss summon earlier (${curD}s → ${nextD}s)`;
+        }
+        cfg.speedrunDelays[srKey] = nextD;
+        save();
+        log(`⚡ Speedrun WIN on ${srMapNm} [${titleCase(srDiff)}] (${fmtSec} → ${titleCase(earnedG)})${adjNote}`);
+        if (cfg.autoPlan === 'speedrun') recomputeAutoPlan();
+        return { key: srKey, prev: curD, next: nextD, gradeUpText };
+      } else {
+        // Death backoff: bump wait by difficulty-aware step (extra +10s on Stage 1 early death), up to survCapSec so repeated deaths keep giving more XP time!
+        const step = (srBudget.deathStep || 30) + ((stage || 1) <= 1 ? 10 : 0);
+        const cap = srBudget.survCapSec || Math.min(360, Math.max(srBudget.maxWaitSec + 60, 150));
+        const nextD = Math.min(cap, curD + step);
+        cfg.speedrunDelays[srKey] = nextD;
+        save();
+        log(`⚡ Speedrun death (Stage ${stage || 1}) on ${srMapNm} [${titleCase(srDiff)}] — raising Boss wait (${curD}s → ${nextD}s / cap ${cap}s) for more XP/levels`);
+        if (cfg.autoPlan === 'speedrun') recomputeAutoPlan();
+        return { key: srKey, prev: curD, next: nextD, gradeUpText: '' };
+      }
     };
     // Rank all unlocked Pokémon for Speedrun (Time Attack) on a given map (or globally when mapObj is null)
     const rankSpeedrunMons = (mapObj, ld) => {
@@ -4874,7 +4941,7 @@
             const nWaitSec = (nWMode !== 'auto' && Number.isFinite(Number(nWMode)))
               ? Math.max(0, Math.min(360, Number(nWMode)))
               : ((cfg.speedrunDelays && Object.prototype.hasOwnProperty.call(cfg.speedrunDelays, nWaitKey))
-                ? Math.min(nBudget.maxWaitSec, Math.max(0, Number(cfg.speedrunDelays[nWaitKey]) || 0))
+                ? Math.min(360, Math.max(0, Number(cfg.speedrunDelays[nWaitKey]) || 0))
                 : nBudget.suggestedSec);
             const goalPart = srGoalGrade === 'any' ? `${ngLbl} → Best Time` : `${ngLbl} → ${srGoalMeta[0]} ${srGoalMeta[1]}`;
             return `<div class="ltags" style="margin-top:2px"><span class="ltag ok" style="background:linear-gradient(90deg,#f59e0b,#eab308);color:#141720;font-weight:700">★ Next</span><span class="ltag ok">${escHtml(nextSrMap.name)}${escHtml(nDiffTxt)}</span><span class="ltag">${goalPart}</span><span class="ltag" title="Active Stage-1 Boss wait for next run (Stage 2: 65%, Stage 3: 50%; max ${nBudget.maxWaitSec}s)">⏳ ${nWaitSec}s</span>${srGoalGrade !== 'any' && srPending.length > 1 ? `<span class="ltag">${srPending.length} left</span>` : ''}</div>`;
@@ -4981,7 +5048,7 @@
             const activeWait = (srWMode !== 'auto' && Number.isFinite(Number(srWMode)))
               ? Math.max(0, Math.min(360, Number(srWMode)))
               : ((cfg.speedrunDelays && Object.prototype.hasOwnProperty.call(cfg.speedrunDelays, delayKey))
-                ? Math.min(cardBudget.maxWaitSec, Math.max(0, Number(cfg.speedrunDelays[delayKey]) || 0))
+                ? Math.min(360, Math.max(0, Number(cfg.speedrunDelays[delayKey]) || 0))
                 : cardBudget.suggestedSec);
             const unownBadge = m.unown
               ? (m.unown.masterRank
@@ -5506,7 +5573,7 @@
           const nk = `${nextM.id}|${nDk}`;
           autoSrMaxSec = nb.maxWaitSec;
           autoSrWaitSec = (cfg.speedrunDelays && Object.prototype.hasOwnProperty.call(cfg.speedrunDelays, nk) && Number.isFinite(Number(cfg.speedrunDelays[nk])))
-            ? Math.min(nb.maxWaitSec, Math.max(0, Number(cfg.speedrunDelays[nk])))
+            ? Math.min(360, Math.max(0, Number(cfg.speedrunDelays[nk])))
             : nb.suggestedSec;
         }
       }
@@ -5953,7 +6020,7 @@
               ts: Date.now(),
               partner: state.run?.player?.species || state.autoPlanTarget?.partner || cfg.leagueTarget?.partner || '',
               map: state.actualRunMap || (cfg.runMapMode === 'specific' ? cfg.runMapName : '') || state.autoPlanTarget?.map || cfg.leagueTarget?.map || '',
-              diff: state.autoPlanTarget?.diff || '',
+              diff: state.actualRunDiff || state.autoPlanTarget?.diff || cfg.leagueTarget?.diff || '',
               mode: cfg.autoPlan || cfg.goalMode || 'manual',
               title: state.autoPlanTarget?.title || cfg.leagueTarget?.name || '',
             };
@@ -6010,60 +6077,20 @@
                   shinies: newShinies,
                 });
                 saveRunHistory(histList);
-                // Adaptive Speedrun Boss-summon backoff: starts from the mathematical suggested wait, bumps up on fails (capped at maxWaitSec so target clock stays beatable), nudges faster on wins!
+                // Adaptive Speedrun Boss-summon backoff (deduplicated per run so it works on BOTH direct "Play Again" restarts & menu returns!)
                 if (preRunMeta.mode === 'speedrun' || cfg.goalMode === 'speedrun') {
-                  if (!cfg.speedrunDelays || typeof cfg.speedrunDelays !== 'object') cfg.speedrunDelays = {};
-                  const srMapNm = preRunMeta.map || state.actualRunMap || cfg.leagueTarget?.map || 'any';
-                  const srDiff = String(preRunMeta.diff || state.actualRunDiff || 'normal').toLowerCase();
-                  const srKey = `${normId(srMapNm) || 'any'}|${srDiff}`;
-                  const srMapObj = cache.maps?.[normId(srMapNm)] || null;
-                  const srBudget = computeSpeedrunWaitBudget(srMapObj, srDiff, cfg.speedrunTargetGrade || 'champion');
-                  const hasSavedD = Object.prototype.hasOwnProperty.call(cfg.speedrunDelays, srKey) && Number.isFinite(Number(cfg.speedrunDelays[srKey]));
-                  const curD = Math.max(0, Math.min(srBudget.maxWaitSec, hasSavedD ? Number(cfg.speedrunDelays[srKey]) : srBudget.suggestedSec));
-                  if (state.lastRunStats?.outcome === 'win') {
-                    const runSec = (state.lastRunStats?.time > 0) ? state.lastRunStats.time : durSec;
-                    const fmtSec = `${Math.floor(runSec / 60)}:${String(Math.floor(runSec % 60)).padStart(2, '0')}`;
-                    const srMapK = normId(srMapNm);
-                    const cachedDiff = srMapK ? cache.maps?.[srMapK]?.byDiff?.[srDiff] : null;
-                    const th = cachedDiff?.thresholds || {};
-                    const parseLim = (s) => { const mm = /(\d+):(\d+(?:\.\d+)?)/.exec(String(s || '')); return mm ? (+mm[1] * 60 + +mm[2]) : null; };
-                    let earnedG = 'bronze';
-                    const sLim = parseLim(th.silver), gLim = parseLim(th.gold), cLim = parseLim(th.champion);
-                    if (cLim != null && runSec < cLim) earnedG = 'champion';
-                    else if (gLim != null && runSec < gLim) earnedG = 'gold';
-                    else if (sLim != null && runSec < sLim) earnedG = 'silver';
-                    const prevRank = GRADE_RANK[cachedDiff?.grade || 'none'] || 0;
-                    const nextRank = GRADE_RANK[earnedG] || 1;
-                    if (srMapNm && srMapNm !== 'any' && typeof state.registerMapTimeAttack === 'function') {
-                      state.registerMapTimeAttack({ mapName: srMapNm, diff: srDiff, grade: earnedG, bestTimeSec: runSec, bestTimeText: fmtSec });
-                    }
-                    if (nextRank > prevRank) {
-                      parts.push(`⚡ ${srMapNm} (${titleCase(earnedG)} · ${fmtSec})`);
-                      state.lastRunSummary = { text: parts.join(' · '), madeProgress: true, ts: Date.now() };
-                    }
-                    // Smart Speedrun wait adjustment: if WIN was too slow for the target medal, cut wait aggressively across the 3 zones; otherwise nudge gently faster!
-                    let nextD = curD;
-                    let adjNote = '';
-                    if (srBudget.targetSec != null && runSec > srBudget.targetSec) {
-                      const overSec = Math.ceil(runSec - srBudget.targetSec);
-                      const cut = Math.max(15, Math.min(45, Math.ceil((overSec / 3) / 5) * 5));
-                      nextD = Math.max(0, curD - cut);
-                      const tgtFmt = `${Math.floor(srBudget.targetSec / 60)}:${String(Math.floor(srBudget.targetSec % 60)).padStart(2, '0')}`;
-                      adjNote = ` — too slow by ${overSec}s (target ${tgtFmt}), cutting Boss wait (${curD}s → ${nextD}s)`;
-                    } else {
-                      nextD = Math.max(0, curD - 10);
-                      if (nextD < curD) adjNote = ` — pushing Boss summon earlier (${curD}s → ${nextD}s)`;
-                    }
-                    cfg.speedrunDelays[srKey] = nextD;
-                    save();
-                    log(`⚡ Speedrun WIN on ${srMapNm} [${titleCase(srDiff)}] (${fmtSec} → ${titleCase(earnedG)})${adjNote}`);
-                  } else {
-                    const nextD = Math.min(srBudget.maxWaitSec, curD + 30);
-                    cfg.speedrunDelays[srKey] = nextD;
-                    save();
-                    log(`⚡ Speedrun death on ${srMapNm} [${titleCase(srDiff)}] — raising Boss wait (${curD}s → ${nextD}s / max ${srBudget.maxWaitSec}s) for more XP/levels`);
+                  const res = state.adjustSpeedrunWaitOnEnd?.({
+                    outcome: state.lastRunStats?.outcome === 'win' ? 'win' : 'loss',
+                    runSec: (state.lastRunStats?.time > 0) ? state.lastRunStats.time : durSec,
+                    stage: state.lastRunStats?.stage || state.lastBuild?.stage || 1,
+                    mapName: preRunMeta.map || state.actualRunMap || cfg.leagueTarget?.map || 'any',
+                    diff: preRunMeta.diff || state.actualRunDiff || cfg.leagueTarget?.diff || 'normal',
+                    runRef: state.run || null,
+                  });
+                  if (res?.gradeUpText) {
+                    parts.push(res.gradeUpText);
+                    state.lastRunSummary = { text: parts.join(' · '), madeProgress: true, ts: Date.now() };
                   }
-                  if (cfg.autoPlan === 'speedrun') recomputeAutoPlan();
                 }
               }
               if (cfg.autoPlan && preRunTargetSig) {
