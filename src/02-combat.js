@@ -26,9 +26,17 @@
     || (!!v && typeof v === 'object' && !!(v.active || v.on || v.started || v.running || v.inOvertime || v.time > 0 || v.elapsed > 0 || v.t > 0));
   const isInOvertime = (run) => !!(run && (state.overtimeStarted || otFlag(run.overtime) || otFlag(run.inOvertime) || otFlag(run.sanctuaryOvertime) || (typeof run.overtimeTime === 'number' && run.overtimeTime > 0)));
   const isSpeedrun = () => cfg.goalMode === 'speedrun';
+  const speedrunDelayKey = () => `${String(state.actualRunMap || cfg.leagueTarget?.map || 'any').toLowerCase().replace(/[^a-z0-9]/g, '') || 'any'}|${String(state.actualRunDiff || 'normal').toLowerCase()}`;
+  const getSpeedrunBossWaitSec = () => {
+    const mapObj = cfg.speedrunDelays && typeof cfg.speedrunDelays === 'object' ? cfg.speedrunDelays : null;
+    if (!mapObj) return 0;
+    const k = speedrunDelayKey();
+    const v = Number(mapObj[k] ?? 0);
+    return Number.isFinite(v) ? Math.max(0, Math.min(360, v)) : 0;
+  };
   const wantsPortalCamp = (run) => !isSpeedrun() && !!(cfg.stayAtPortal || (cfg.sanctuaryStayAtPortal && isSanctuary(run)));
   const needStartOvertime = (run) => !isSpeedrun() && !!(cfg.enterOvertime && isSanctuary(run) && !isInOvertime(run)); // Must enter Sanctuary portal first to start Overtime before Portal Camping
-  const bossStartSec = () => { if (isSpeedrun()) return 0; const m = Number.isFinite(+cfg.bossAtMin) ? +cfg.bossAtMin : 4; return m >= 10 ? 0 : Math.max(0, 600 - m * 60); };
+  const bossStartSec = () => { if (isSpeedrun()) return getSpeedrunBossWaitSec(); const m = Number.isFinite(+cfg.bossAtMin) ? +cfg.bossAtMin : 4; return m >= 10 ? 0 : Math.max(0, 600 - m * 60); };
   const bossTime = (run) => !isEndless(run) && !run.tower && !run.expedition && ((run.stageTime || 0) >= bossStartSec() || isFinal(run)); // Configurable boss summon timing; final stage summons immediately.
 
   // Whether fusion is ready: at least two standalone moves (non-fusion, unlinked, not random/weather) at level 8+ (Bill's Machine requirement)
@@ -331,9 +339,9 @@
     const goldFloor = state.activeGoldTarget > 0 ? state.activeGoldTarget : 0;
     if (o.kind === 'bonk' || o.data?.lead) return cfg.getMeta ? 16 : 0;         // Meta resources: Bonk tokens, quest leads
     if (isSpeedrun()) {
-      // Speedrun (Time Attack) mode: sprint straight to Boss Shrine & Portal; skip slow NPCs, altars, and optional detours!
+      // Speedrun (Time Attack) mode: rush Boss Shrine once adaptive wait elapses & Portal immediately; skip slow NPCs, altars, and optional detours!
       if (o.kind === 'portal') return cfg.portal ? 65 : 0;
-      if (o.kind === 'boss' || o.kind === 'shrine') return !run.bossSpawned ? 48 : 0;
+      if (o.kind === 'boss' || o.kind === 'shrine') return (!run.bossSpawned && bossTime(run)) ? 48 : 0;
       if (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) return cfg.openFree ? 10 : 0;
       if (o.kind === 'berry' && hp < 0.45) return 14;
       return 0;

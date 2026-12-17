@@ -3026,8 +3026,9 @@
           if (startNextQueuedGoal(rm.title)) return;
           cfg.autoPlan = null; cfg.autoRestart = false;
           state.autoPlanTarget = null;
+          applyLeagueTune(null, syncBot); // Restore normal pre-tune settings when Auto-Run finishes
           save(); if (typeof syncBot === 'function') syncBot();
-          log(`🏆 Target complete (${rm.title}) — Auto-Run stopped!`);
+          log(`🏆 Target complete (${rm.title}) — Auto-Run finished & normal settings restored!`);
           render();
           return;
         }
@@ -3161,8 +3162,10 @@
         const targetMap = (pinMapK ? allMapObjs.find((m) => m.id === pinMapK) : null) || allMapObjs[0] || null;
         if (!targetMap) {
           cfg.autoPlan = null; cfg.autoRestart = false; state.autoPlanTarget = null;
-          save(); render();
-          log('Speedrun Auto-Run: no unlocked maps scanned yet — click Scan All Screens first');
+          applyLeagueTune(null, syncBot); // Restore normal pre-tune settings
+          save(); if (typeof syncBot === 'function') syncBot();
+          render();
+          log('Speedrun Auto-Run: no unlocked maps scanned yet — click Scan Maps & Grades first');
           return;
         }
         // Pick strongest unlocked Pokémon (prefer complete Build Plan partner -> first unlocked)
@@ -3204,7 +3207,8 @@
         const res = resolveTargetBuild(cache);
         const bld = res.build;
         if (!bld) {
-          cfg.autoPlan = null; state.autoPlanTarget = null;
+          cfg.autoPlan = null; cfg.autoRestart = false; state.autoPlanTarget = null;
+          applyLeagueTune(null, syncBot); // Restore normal pre-tune settings
           save(); if (typeof syncBot === 'function') syncBot();
           log('🔧 Complete Build Auto-Run: no scanned build selected — scan a build first.');
           render();
@@ -3215,8 +3219,9 @@
           const doneNm = `${res.monName || bld.partner} · ${bld.name}`;
           if (startNextQueuedGoal(`Build: ${doneNm}`)) return;
           cfg.autoPlan = null; cfg.autoRestart = false; state.autoPlanTarget = null;
+          applyLeagueTune(null, syncBot); // Restore normal pre-tune settings when Build finishes
           save(); if (typeof syncBot === 'function') syncBot();
-          log(`🔧 Build complete (${doneNm}) — Auto-Run stopped!`);
+          log(`🔧 Build complete (${doneNm}) — Auto-Run finished & normal settings restored!`);
           render();
           return;
         }
@@ -5433,6 +5438,26 @@
                   shinies: newShinies,
                 });
                 saveRunHistory(histList);
+                // Adaptive Speedrun Boss-summon backoff: starts at 0s (immediate rush), bumps back on fails for more XP/levels, nudges faster on wins!
+                if (preRunMeta.mode === 'speedrun' || cfg.goalMode === 'speedrun') {
+                  if (!cfg.speedrunDelays || typeof cfg.speedrunDelays !== 'object') cfg.speedrunDelays = {};
+                  const srMapNm = preRunMeta.map || state.actualRunMap || cfg.leagueTarget?.map || 'any';
+                  const srDiff = String(preRunMeta.diff || state.actualRunDiff || 'normal').toLowerCase();
+                  const srKey = `${normId(srMapNm) || 'any'}|${srDiff}`;
+                  const curD = Math.max(0, Math.min(360, Number(cfg.speedrunDelays[srKey] || 0)));
+                  const steps = [0, 45, 90, 150, 210, 270, 330, 360];
+                  if (state.lastRunStats?.outcome === 'win') {
+                    const nextD = Math.max(0, curD - 20);
+                    cfg.speedrunDelays[srKey] = nextD;
+                    save();
+                    if (nextD < curD) log(`⚡ Speedrun WIN on ${srMapNm} (${Math.floor(durSec / 60)}:${String(Math.floor(durSec % 60)).padStart(2, '0')}) — pushing Boss summon earlier (${curD}s → ${nextD}s)`);
+                  } else {
+                    const nextD = steps.find((s) => s > curD) ?? 360;
+                    cfg.speedrunDelays[srKey] = nextD;
+                    save();
+                    log(`⚡ Speedrun failed on ${srMapNm} — bumping Boss summon wait (${curD}s → ${nextD}s) for more XP/levels`);
+                  }
+                }
               }
               if (cfg.autoPlan && preRunTargetSig) {
                 if (madeProgress) {

@@ -2575,6 +2575,18 @@ test('Speedrun (Time Attack) mode rushes Boss & Portal immediately, skips slow N
   bot.frame(run1, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
   assert.equal(bot.state.target, 'boss', 'Speedrun mode must rush Boss Shrine immediately at t=5s');
 
+  // 1b) After a failed Speedrun bumps speedrunDelays to 90s -> at t=30s bot farms XP/free chests first instead of rushing Boss early!
+  bot.state.actualRunMap = 'Viridian Forest';
+  bot.state.actualRunDiff = 'hard';
+  bot.cfg.speedrunDelays = { 'viridianforest|hard': 90 };
+  const run1b = { ...run1, stageTime: 30, time: 30, interactables: { list: [{ kind: 'freechest', x: 8, z: 0, used: false }, { kind: 'boss', x: 40, z: 0, used: false }] } };
+  bot.frame(run1b, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.target, 'freechest', 'With 90s adaptive backoff, Speedrun must farm before summoning Boss at t=30s');
+  const run1c = { ...run1b, stageTime: 95, time: 95 };
+  bot.frame(run1c, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.target, 'boss', 'Once adaptive backoff (90s) elapses, Speedrun must rush Boss Shrine');
+  bot.cfg.speedrunDelays = {};
+
   // 2) After boss dies in Sanctuary -> Speedrun must enter Portal immediately (no Portal Camp, no Overtime!)
   const run2 = {
     ...run1,
