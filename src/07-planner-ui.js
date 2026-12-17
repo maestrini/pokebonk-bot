@@ -2953,7 +2953,8 @@
         if ((GRADE_RANK[dObj.grade] || 0) > (GRADE_RANK[bestG] || 0)) bestG = dObj.grade;
         if (dObj.bestTimeSec != null && (bestSec == null || dObj.bestTimeSec < bestSec)) { bestSec = dObj.bestTimeSec; bestTxt = dObj.bestTimeText || ''; }
       }
-      const next = { ...prev, name: ta.mapName, region: ta.region || prev.region || cache.meta?.mapRegions?.[k] || '', unlocked: true, grade: bestG, bestTimeSec: bestSec, bestTimeText: bestTxt, byDiff };
+      const nextUnown = ta.unown ? { ...(prev.unown || {}), ...ta.unown } : (prev.unown || null);
+      const next = { ...prev, name: ta.mapName, region: ta.region || prev.region || cache.meta?.mapRegions?.[k] || '', unlocked: true, grade: bestG, bestTimeSec: bestSec, bestTimeText: bestTxt, byDiff, ...(nextUnown ? { unown: nextUnown } : {}) };
       if (JSON.stringify(next) !== JSON.stringify(prev)) {
         cache.maps[k] = next;
         cache.__rev = (cache.__rev || 0) + 1;
@@ -4894,10 +4895,15 @@
               : ((cfg.speedrunDelays && Object.prototype.hasOwnProperty.call(cfg.speedrunDelays, delayKey))
                 ? Math.min(cardBudget.maxWaitSec, Math.max(0, Number(cfg.speedrunDelays[delayKey]) || 0))
                 : cardBudget.suggestedSec);
+            const unownBadge = m.unown
+              ? (m.unown.masterRank
+                  ? `<span class="ltag dust" title="Earned Unown Master Rank on this map">🔮 ${escHtml(m.unown.masterRank)}</span>`
+                  : (m.unown.masterRankNeed ? `<span class="ltag" title="Win with Unown Glyphs at Danger ${m.unown.masterRankNeed.danger} for ${escHtml(m.unown.masterRankNeed.rank)}">🔮 Danger ${m.unown.masterRankNeed.danger} → ${escHtml(m.unown.masterRankNeed.rank.replace(/^Master\s+Rank\s+/i, 'MR '))}</span>` : ''))
+              : '';
             c.innerHTML = `<div class="lcard-top"><b>🗺️ ${escHtml(m.name)}</b><span class="lacts">` +
               `<button type="button" class="lbtn sm ${isTuned ? 'act' : ''}" data-a="tune">${isTuned ? 'Tuned ✓' : '⚡ Tune'}</button>` +
               `<button type="button" class="lbtn sm ${isPinnedRun ? 'stop' : 'run'}" data-a="run">${isPinnedRun ? '⏹ Stop' : '▶ Run'}</button></span></div>` +
-              `<div class="ltags">${isNextAuto ? '<span class="ltag ok" style="background:linear-gradient(90deg,#f59e0b,#eab308);color:#141720;font-weight:700">★ Next</span>' : ''}${gradeBadge(cardG)}${cardT ? `<span class="ltag ok">⏱ ${escHtml(cardT)}</span>` : ''}<span class="ltag" title="Suggested Stage-1 Boss summon wait (Stage 2: 65%, Stage 3: 50%; max ${cardBudget.maxWaitSec}s for ${titleCase(srGoalGrade)} assuming ≤2m/boss)">⏳ Wait ${activeWait}s</span>${srPick.name ? `<span class="ltag ok">Play: ${escHtml(srPick.name)}${srPick.reason ? ` (${escHtml(srPick.reason)})` : ''}</span>` : ''}</div>` +
+              `<div class="ltags">${isNextAuto ? '<span class="ltag ok" style="background:linear-gradient(90deg,#f59e0b,#eab308);color:#141720;font-weight:700">★ Next</span>' : ''}${gradeBadge(cardG)}${cardT ? `<span class="ltag ok">⏱ ${escHtml(cardT)}</span>` : ''}${unownBadge}<span class="ltag" title="Suggested Stage-1 Boss summon wait (Stage 2: 65%, Stage 3: 50%; max ${cardBudget.maxWaitSec}s for ${titleCase(srGoalGrade)} assuming ≤2m/boss)">⏳ Wait ${activeWait}s</span>${srPick.name ? `<span class="ltag ok">Play: ${escHtml(srPick.name)}${srPick.reason ? ` (${escHtml(srPick.reason)})` : ''}</span>` : ''}</div>` +
               diffRows;
             c.querySelector('[data-a="tune"]').onclick = () => {
               if (isTuned) { applyLeagueTune(null, syncBot); render(); return; }

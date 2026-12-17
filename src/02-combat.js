@@ -456,13 +456,13 @@
   const NEEDS_STAY = new Set(['altar']);         // Must stand inside circle instead of pressing E
   const WALK_ONLY = new Set(['bonk']);           // Collected on contact without pressing E
   const NPC_KINDS = new Set(['meowth', 'slots', 'ditto', 'hypno', 'porygon', 'dojo', 'nest', 'bill', 'fossil']); // Persistent NPCs: visit at most once per stage
-  const MAP_EVENT_KIND_RE = /pillar|orb|meteor|comet|shard|bell|seal|totem|obelisk|beacon|crystal|weather|track|legend|tomb|chamber|whirl|geyser|rune|monolith|statue|torch|brazier|gong|pedestal|relay/i;
+  const MAP_EVENT_KIND_RE = /pillar|orb|meteor|comet|shard|bell|seal|totem|obelisk|beacon|crystal|weather|track|legend|tomb|chamber|whirl|geyser|rune|monolith|statue|torch|brazier|gong|pedestal|relay|unown|glyph|ruin/i;
   const isStayInteractable = (o) => {
     if (!o) return false;
     if (NEEDS_STAY.has(o.kind)) return true;
     const hasProg = typeof o.charge === 'number' || typeof o.progress === 'number';
     const explicitStay = !!(o.stay || o.hold || o.data?.stay || o.data?.hold);
-    return !!(o.r > 0 && (hasProg || explicitStay || /pillar|shard|comet|beacon|obelisk|totem|rune|pedestal|circle|zone/i.test(o.kind || '')));
+    return !!(o.r > 0 && (hasProg || explicitStay || /pillar|shard|comet|beacon|obelisk|totem|rune|pedestal|circle|zone|unown|glyph/i.test(o.kind || '')));
   };
   const isMapEventInteractable = (o) => {
     if (!o || !o.kind) return false;

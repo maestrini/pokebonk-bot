@@ -1671,8 +1671,24 @@
         const regTitleM = /\bregion\s*\n([^\n]{3,36})/i.exec(bodyTxt);
         const mapName = activeM?.name || (regTitleM ? regTitleM[1].trim() : '');
         const diff = (diffM ? diffM[1].toLowerCase() : '') || (state.actualRunDiff || 'normal');
+        // Also harvest UNOWN GLYPHS / Danger / Master Rank status from Prepare Run sidebar
+        let unown = null;
+        const uIdx = bodyTxt.search(/unown\s+glyphs?/i);
+        if (uIdx >= 0) {
+          const uSlice = bodyTxt.slice(uIdx, uIdx + 360);
+          const hasGlyphs = !/no\s+glyphs/i.test(uSlice);
+          const needM = /win\s+at\s+danger\s+(\d+)\s+for\s+(?:its\s+)?(master\s+rank\s+[IVX\d]+)/i.exec(uSlice);
+          const curDangerM = hasGlyphs ? /\bdanger\s+(\d+)/i.exec(uSlice.replace(/win\s+at\s+danger\s+\d+/i, '')) : null;
+          const curRankM = /\b(master\s+rank\s+[IVX\d]+)/i.exec(uSlice.replace(/for\s+(?:its\s+)?master\s+rank\s+[IVX\d]+/i, ''));
+          unown = {
+            hasGlyphs,
+            danger: curDangerM ? Number(curDangerM[1]) : 0,
+            masterRank: curRankM ? curRankM[1].trim() : '',
+            masterRankNeed: needM ? { danger: Number(needM[1]), rank: needM[2].trim() } : null,
+          };
+        }
         if (mapName) {
-          timeAttack = { mapName, region: activeRegion?.key || '', diff, bestTimeText, bestTimeSec, grade, thresholds, nextGrade, nextNeed };
+          timeAttack = { mapName, region: activeRegion?.key || '', diff, bestTimeText, bestTimeSec, grade, thresholds, nextGrade, nextNeed, unown };
           try { state.registerMapTimeAttack?.(timeAttack); } catch {}
         }
       }
