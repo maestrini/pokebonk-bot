@@ -1124,6 +1124,7 @@
           const stkTag = cfg.autoPlanStacked ? 'Stacked ' : '';
           stopApBtn.textContent = cfg.autoPlan === 'stardust' ? `⏹ Stop ${stkTag}Dust Auto-Run`
             : cfg.autoPlan === 'build' ? '⏹ Stop Build Auto-Run'
+            : cfg.autoPlan === 'tasks' ? '⏹ Stop Tasks Auto-Run'
             : cfg.autoPlan === 'speedrun' ? `⏹ Stop Speedrun (${({ any: 'Any', bronze: 'Bronze', silver: 'Silver', gold: 'Gold', champion: 'Champion' })[cfg.speedrunTargetGrade] || 'Champion'})`
             : `⏹ Stop ${stkTag}League Auto-Run`;
         }
@@ -1140,7 +1141,7 @@
           const normK = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
           const isStackedRun = !!(cfg.autoPlanStacked || ap?.stacked || (tgt?.totalStacked || 0) >= 2);
           const modeLbl = cfg.autoPlan
-            ? (cfg.autoPlan === 'stardust' ? (cfg.autoPlanStacked ? '📚 Dust Stack' : '🔄 Dust') : cfg.autoPlan === 'build' ? '🔄 Build' : cfg.autoPlan === 'speedrun' ? '⚡ Speedrun' : (cfg.autoPlanStacked ? '📚 Stacked' : '🔄 Auto'))
+            ? (cfg.autoPlan === 'stardust' ? (cfg.autoPlanStacked ? '📚 Dust Stack' : '🔄 Dust') : cfg.autoPlan === 'tasks' ? '📋 Tasks' : cfg.autoPlan === 'build' ? '🔄 Build' : cfg.autoPlan === 'speedrun' ? '⚡ Speedrun' : (cfg.autoPlanStacked ? '📚 Stacked' : '🔄 Auto'))
             : (tgt ? ((tgt.totalStacked || 0) >= 2 ? '📚 Stacked' : cfg.goalMode === 'speedrun' ? '⚡ Speedrun' : '🎯 Tuned') : '🧭 Plan');
           const modeCls = cfg.autoPlan ? 'gh-mode' : (tgt ? 'gh-mode tuned' : 'gh-mode plan');
           const goalLabel = ap?.goalLabel || tgt?.goalLabel || snap?.goalLabel || tgt?.name || ap?.title || 'Active Goal';

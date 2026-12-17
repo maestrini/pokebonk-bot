@@ -14,7 +14,7 @@
         #pb-league .lhd .lbadge{flex:0 0 auto;font-size:10.5px;padding:1px 6px;border-radius:10px;background:rgba(47,158,90,.28);color:#b9f6cd;border:1px solid rgba(47,158,90,.45);white-space:nowrap}
         #pb-league .lhd button{flex:0 0 auto;background:none;border:0;color:#c9d6f5;font-size:13px;cursor:pointer;padding:0 4px}
         #pb-league.closed .lbody{display:none}
-        #pb-league .lbody{padding:8px 10px;display:flex;flex-direction:column;gap:7px;overflow-y:auto;max-height:calc(100vh - 76px)}
+        #pb-league .lbody{padding:8px 10px;display:flex;flex-direction:column;gap:7px;overflow-y:auto;overflow-x:hidden;max-height:calc(100vh - 76px)}
         #pb-league #pbl-tgt:empty,#pb-league #pbl-note:empty{display:none}
         #pb-league .lbar{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
         #pb-league .lbtn{padding:4px 8px;border-radius:6px;border:1px solid #445070;background:#252c40;color:#dce8ff;font-size:11px;cursor:pointer;flex:1 1 auto}
@@ -26,10 +26,10 @@
         #pb-league .lbtn.run:hover{background:#6d45b3}
         #pb-league .lbtn.stop{background:#8c2828;border-color:#e05252;color:#ffe6e6;font-weight:600}
         #pb-league .lbtn.stop:hover{background:#a83232}
-        #pb-league .lbtn.sm{flex:0 0 auto;width:auto;padding:2px 8px;font-size:10.5px;border-radius:5px}
+        #pb-league .lbtn.sm{flex:0 1 auto;width:auto;max-width:100%;padding:2px 7px;font-size:10.5px;border-radius:5px;overflow:hidden;text-overflow:ellipsis}
         #pb-league .lbtn.icon{padding:2px 6px;min-width:24px;font-size:11px;line-height:1.2}
         #pb-league .lbtn.run.stk-on{background:#7c3aed;border-color:#c4b5fd;color:#fff;box-shadow:0 0 8px rgba(167,139,250,.45)}
-        #pb-league .lacts{display:inline-flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:flex-end;flex:0 0 auto}
+        #pb-league .lacts{display:flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:flex-end;flex:0 1 auto;min-width:0;max-width:100%}
         #pb-league .ltabs{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px;background:rgba(255,255,255,.04);padding:3px;border-radius:7px}
         #pb-league .ltab{flex:0 0 auto;padding:4px 6px;border-radius:5px;border:0;background:transparent;color:#9aa5c4;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap}
         #pb-league .ltab.on{background:#2c3652;color:#fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
@@ -3318,6 +3318,66 @@
         }
         syncActiveBuildItems(partnerName);
         log(`Auto-Run (${cfg.autoPlanStacked ? 'Dust Stacked' : 'Dust'}): Play ${state.autoPlanTarget.partner || 'Current'}${eqPool.length > 1 ? ` (${cfg.runPickMode || 'auto'} of ${eqPool.length})` : ''}${dustCap.requireWanted && dustCap.wantMon ? ` · Look for ${dustCap.wantMon}` : ''} → ${state.autoPlanTarget.title}`);
+      } else if (cfg.autoPlan === 'tasks') {
+        const ad = analyzeAchievements(cache, ld);
+        const isTaskItem = (it) => !!(it && (String(it.key || it.ach?.id || '').startsWith('task_') || /^\[task\]/i.test(it.ach?.name || '')) && !/prize\s+of\s+the\s+(?:day|week)/i.test(it.ach?.name || ''));
+        const pendingTasks = (ad.incomplete || [])
+          .filter(isTaskItem)
+          .sort((a, b) => ((b.status === 'doable' ? 1 : 0) - (a.status === 'doable' ? 1 : 0)) || (b.pct - a.pct) || ((b.ach.dust || 0) - (a.ach.dust || 0)));
+        if (!pendingTasks.length) {
+          cfg.autoPlan = null; cfg.autoRestart = false; state.autoPlanTarget = null;
+          applyLeagueTune(null, syncBot); // Restore normal pre-tune settings
+          save(); if (typeof syncBot === 'function') syncBot();
+          render();
+          log('📋 Auto-Run (Tasks): all scanned Daily & Weekly Tasks complete!');
+          if (Array.isArray(cfg.goalQueue) && cfg.goalQueue.length) startNextQueuedGoal('Daily & Weekly Tasks');
+          return;
+        }
+        const topTask = ((cfg.autoRotateStuck && stuckTracker.skippedSigs.size)
+          ? pendingTasks.find((it) => !stuckTracker.skippedSigs.has(`tasks::${it.bestMon?.name || ''}::${it.ach.name}`))
+          : null) || pendingTasks[0];
+        startStardustGrind(ld, ad, syncBot, topTask);
+        const eqPool = topTask.bestMons?.length ? topTask.bestMons.map((m) => m.name) : [topTask.bestMon?.name || ld.owned[0]?.name].filter(Boolean);
+        const partnerName = resolveRunPick(eqPool, topTask.bestMon?.name || ld.owned[0]?.name || '', true);
+        const taskCap = resolveCaptureWantedMon({
+          parsed: topTask.p || null,
+          tags: pendingTasks.flatMap((it) => it.p?.tags || []),
+          goalMode: topTask.p?.goalMode || '',
+          title: topTask.ach?.name || '',
+          map: topTask.p?.reqMap || '',
+        });
+        const taskMap = topTask.p?.reqMap || (taskCap.wantMon ? (cache.mons?.[normId(taskCap.wantMon)]?.habitats?.[0] || '') : '');
+        const taskLabel = `📋 Finish Tasks (${pendingTasks.length} left)`;
+        if (cfg.leagueTarget) {
+          cfg.leagueTarget.goalLabel = taskLabel;
+          cfg.leagueTarget.partner = partnerName || cfg.leagueTarget.partner;
+          cfg.leagueTarget.equalPartners = eqPool;
+          if (taskMap) cfg.leagueTarget.map = taskMap;
+          if (taskCap.wantMon) cfg.leagueTarget.wantedMon = taskCap.wantMon;
+          cfg.leagueTarget.targets = pendingTasks.slice(0, 6).map((it) => ({
+            id: `dust:${it.key}`, kind: 'dust', name: it.ach.name, reqText: it.ach.desc || it.ach.name,
+            cur: it.ach.cur || 0, max: it.ach.max || 0, dust: it.ach.dust || 0,
+            oneRun: !!it.p?.oneRun, tags: it.p?.tags || [], types: it.p?.reqTypes || [], goalMode: it.p?.goalMode || 'stardust',
+          }));
+          save();
+        }
+        state.autoPlanTarget = {
+          mode: 'tasks',
+          partner: partnerName,
+          equalPartners: eqPool,
+          wantedMon: taskCap.wantMon || '',
+          map: taskMap,
+          diff: topTask.p?.reqDiff || '',
+          buildPlanName: pickBuildPlanNameFor(partnerName),
+          goalLabel: taskLabel,
+          title: `${topTask.ach.name}${topTask.ach.dust ? ` (+${topTask.ach.dust})` : ''}`,
+        };
+        if (taskCap.requireWanted && taskCap.wantMon && state.wantedVerifiedKey !== normId(taskCap.wantMon)) {
+          state.preRunWantedPending = taskCap.wantMon;
+          state.preRunWantedForce = true;
+        }
+        syncActiveBuildItems(partnerName);
+        log(`Auto-Run (Tasks): Play ${state.autoPlanTarget.partner || 'Current'}${taskCap.requireWanted && taskCap.wantMon ? ` · Look for ${taskCap.wantMon}` : ''} → ${state.autoPlanTarget.title} (${pendingTasks.length} task(s) left)`);
       } else if (cfg.autoPlan === 'speedrun') {
         // Speedrun (Time Attack) Auto-Run: pick the lowest-graded unlocked map (or pinned map) and run fastest DPS/Speed build!
         const allMapObjs = Object.values(cache.maps || {}).filter((m) => m && m.unlocked);
@@ -3611,6 +3671,7 @@
       // Only auto-scan all screens if Auto-Run is missing the scanned data it needs
       const needScan = (mode === 'league' && Object.keys(cache.mons || {}).length < 5)
         || (mode === 'stardust' && Object.keys(cache.achs || {}).length < 3)
+        || (mode === 'tasks' && !Object.values(cache.achs || {}).some((a) => String(a?.id || '').startsWith('task_') || /^\[task\]/i.test(a?.name || '')))
         || (mode === 'build' && (!Object.keys(cache.builds || {}).length || Object.keys(cache.mons || {}).length < 5))
         || (cfg.autoLab && Object.keys(cache.lab || {}).length < 2);
       if (needScan && !scanning) {
@@ -4533,12 +4594,15 @@
         wrap.appendChild(aScanBar);
 
         // 2) Stardust Grind Options & Auto-Run Header Banner (matches League visual style!)
+        const isTaskRow = (it) => !!(it && (String(it.key || it.ach?.id || '').startsWith('task_') || /^\[task\]/i.test(it.ach?.name || '')) && !/prize\s+of\s+the\s+(?:day|week)/i.test(it.ach?.name || ''));
+        const pendingTaskCnt = (achData.incomplete || []).filter(isTaskRow).length;
         const dustAutoOn = cfg.autoPlan === 'stardust';
+        const tasksAutoOn = cfg.autoPlan === 'tasks';
         const dustStackedOn = dustAutoOn && !!cfg.autoPlanStacked;
         const gCard = document.createElement('div'); gCard.className = 'lgoal-hd';
-        gCard.innerHTML = `<div class="lgoal-top"><b>⭐ Stardust Grind</b><span class="lacts">` +
-          `<span class="ltag dust">+${achData.totalAvailDust.toLocaleString()} Dust</span>` +
+        gCard.innerHTML = `<div class="lgoal-top"><b style="flex:0 1 auto">⭐ Stardust Grind</b><span class="ltag dust">+${achData.totalAvailDust.toLocaleString()} Dust</span><span class="lacts">` +
           `<button type="button" class="lbtn sm" id="pbl-dust-q" title="Append Stardust Grind to the Multi-Goal Queue">+Queue</button>` +
+          `<button type="button" class="lbtn sm ${tasksAutoOn ? 'stop' : 'run'}" id="pbl-tasks-auto" title="${tasksAutoOn ? 'Stop Tasks Auto-Run' : 'Auto-Run Classic matches focused on finishing Daily & Weekly Tasks first'}">${tasksAutoOn ? '⏹ Stop Tasks' : `📋 Tasks${pendingTaskCnt ? ` (${pendingTaskCnt})` : ''}`}</button>` +
           `${dustAutoOn && !dustStackedOn ? '<span class="ltag ok">Running</span>' : `<button type="button" class="lbtn sm run" id="pbl-dust-auto" title="Auto-Run Classic matches always picking the #1 optimal Dust target (ignoring muted achievements)">▶ Auto-Run #1</button>`}` +
           `<button type="button" class="lbtn sm run icon${dustStackedOn ? ' stk-on' : ''}" id="pbl-dust-auto-stack" title="${dustStackedOn ? 'Stop Stacked Dust Auto-Run' : 'Auto-Run Stacked: prioritize multi-achievement Dust combos (2+ stacked achievements per run)'}">📚</button></span></div>` +
           `<div class="lrow"><span>Focus</span><select id="pbl-dust-strat">` +
@@ -4554,6 +4618,8 @@
           `<button type="button" class="lpill ${cfg.dustSort === 'muted' ? 'on' : ''}" id="pbl-show-muted" title="View & restore muted achievements">🔇 Muted (${achData.mutedItems.length})</button></div>`;
         const daBtn = gCard.querySelector('#pbl-dust-auto');
         if (daBtn) daBtn.onclick = () => toggleAutoPlan('stardust', { stacked: false });
+        const dtBtn = gCard.querySelector('#pbl-tasks-auto');
+        if (dtBtn) dtBtn.onclick = () => toggleAutoPlan('tasks');
         const daStkBtn = gCard.querySelector('#pbl-dust-auto-stack');
         if (daStkBtn) daStkBtn.onclick = () => toggleAutoPlan('stardust', { stacked: true });
         const dqBtn = gCard.querySelector('#pbl-dust-q');
@@ -4639,7 +4705,7 @@
         }
 
         // 5) Sort / View Pills + Searchable Achievement Browser (with Mute / Unmute on every row)
-        const dSorts = [['value', 'Best Value'], ['dust', 'Most Dust'], ['progress', 'Almost Done'], ['byMon', 'By Pokémon'], ['muted', `🔇 Muted (${achData.mutedItems.length})`]];
+        const dSorts = [['value', 'Best Value'], ['tasks', `📋 Tasks (${pendingTaskCnt})`], ['dust', 'Most Dust'], ['progress', 'Almost Done'], ['byMon', 'By Pokémon'], ['muted', `🔇 Muted (${achData.mutedItems.length})`]];
         const dBar = document.createElement('div'); dBar.className = 'lpills';
         const dSort = cfg.dustSort || 'value';
         dSorts.forEach(([k, lbl]) => {
@@ -4707,14 +4773,16 @@
             return;
           }
           let items = achData.incomplete.filter((it) => {
+            if (dSort === 'tasks' && !isTaskRow(it)) return false;
             if (cfg.dustOnlyDoable && it.status !== 'doable') return false;
             if (cfg.dustSkipOneRun && it.p.oneRun) return false;
             return dq(`${it.ach.name} ${it.ach.desc} ${it.bestMon?.name || ''} ${it.ach.dust}`);
           });
-          if (dSort === 'dust') items = [...items].sort((a, b) => ((b.ach.dust || 0) - (a.ach.dust || 0)) || (b.pct - a.pct));
+          if (dSort === 'tasks') items = [...items].sort((a, b) => (b.pct - a.pct) || ((b.ach.dust || 0) - (a.ach.dust || 0)));
+          else if (dSort === 'dust') items = [...items].sort((a, b) => ((b.ach.dust || 0) - (a.ach.dust || 0)) || (b.pct - a.pct));
           else if (dSort === 'progress') items = [...items].sort((a, b) => (b.pct - a.pct) || ((b.ach.dust || 0) - (a.ach.dust || 0)));
           else items = [...items].sort((a, b) => (b.valueScore - a.valueScore) || ((b.ach.dust || 0) - (a.ach.dust || 0)));
-          if (!items.length) dList.innerHTML = '<div class="lcard"><div class="lsub">No matching incomplete achievements!</div></div>';
+          if (!items.length) dList.innerHTML = `<div class="lcard"><div class="lsub">${dSort === 'tasks' ? 'No pending Daily/Weekly Tasks scanned yet — click <b>Scan Dust &amp; Tasks</b> above.' : 'No matching incomplete achievements!'}</div></div>`;
           for (const it of items.slice(0, 50)) {
             const a = it.ach, act = cfg.goalMode === 'stardust' && cfg.leagueTarget?.achKey === it.key;
             const c = document.createElement('div'); c.className = 'lcard' + (act ? ' tuned' : '');
