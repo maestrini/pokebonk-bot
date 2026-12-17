@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PokéBonk Background AFK Helper (AFK Auto-Player)
 // @namespace    pokebonk-afk
-// @version 2.10.0
-// @description  Prevents auto-pause on tab switch, runs continuously in background, auto WASD circling + main menu auto-start + auto modal handling + save 3 incense & press X for Fused Rift (goal/safe affix scoring) + N-consecutive Win/Loss diagnosis & adaptive Difficulty/Boss Seals adjuster + configurable Build Plan vs Rarity gap + Sanctuary Overtime & Tier priority (soft/hard first) + Boss Burst Alignment; F8 toggle, F9 hide/show panel, F2 collapse/expand. Active only on pokebonk.com.
+// @version 2.12.0
+// @description  Prevents auto-pause on tab switch, runs continuously in background, auto WASD circling + main menu auto-start + auto modal handling + Speedrun (Time Attack) mode + future-proof unknown/Unown map object discovery + 3-incense Fused Rift + Relic Take-none on downgrade + N-consecutive Win/Loss diagnosis & adaptive Difficulty/Boss Seals + Build Plan vs Rarity gap + Sanctuary Overtime & Tier priority + Boss Burst Alignment; F8 toggle, F9 hide/show panel, F2 collapse/expand. Active only on pokebonk.com.
 // @author       ZCode
 // @match        https://pokebonk.com/*
 // @match        https://*.pokebonk.com/*
@@ -22,7 +22,7 @@
  * ============================================================ */
 function PB_AFK_CORE() {
   'use strict';
-  var PB_AFK_VERSION = "2.10.0"; // Synced with userscript @version / extension manifest (verified by build.js)
+  var PB_AFK_VERSION = "2.12.0"; // Synced with userscript @version / extension manifest (verified by build.js)
   if (window.__pbg_run) return;
   window.__pbg_run = true;
 
@@ -40,7 +40,7 @@ function PB_AFK_CORE() {
     pickMode: 'quality',                                // Modal pick mode: quality = highest rarity / index = fixed slot
     usePlan: true,                                      // v2.7.4: pick cards & relics by Plan > Fav > Goal > Priority Stats > Rarity
     planWeight: '1',                                    // v2.10.0: rarity tiers Build Plan can overcome: '0' (tie-break) | '1' (1 gap, default) | '2' | '3' | 'always'
-    goalMode: 'auto',                                   // v2.8.6: In-run goal bias: auto | heal | gold | catch | fusion | clear | off (gold skips Meowth Shop)
+    goalMode: 'auto',                                   // v2.12.0: In-run goal bias: auto | speedrun | heal | gold | catch | fusion | clear | off (gold skips Meowth Shop; speedrun rushes Boss immediately)
     prioStats: [],                                      // Priority stats to boost in card/shop picking (e.g. ['luck', 'xpGain'])
     allowCurse: false,                                  // Allow Difficulty/Curse cards without penalty
     skillFirst: true,                                   // New moves first: pick "new move" cards on level-up until move slots are full, then resume rarity priority
@@ -64,6 +64,7 @@ function PB_AFK_CORE() {
     enterOvertime: false,                       // v2.10.0: Enter Overtime after Sanctuary boss instead of leaving
     overtimeTierMode: 'soft',                   // v2.10.0: Overtime tier choice order: soft (softest first) | hard (hardest first)
     relicTakeNone: true,                        // v2.11.0: Click "Take none" on Rift Relic swap when replacing would be a downgrade
+    tryUnknown: true,                           // v2.12.0: Future-proof: try unrecognized / Unown / Glyph map labels automatically (skipped in Speedrun)
     smartFlee: true,                            // v2.7.6: Low-HP Flee — when HP < fleeHp%, seek heal orb or flee safely
     fleeHp: 30,                                 // v2.7.6: low-HP threshold % (automatically raised to 45 during boss fights)
     autoReroll: true,                           // v2.7.6: auto-reroll when all 3 level-up cards are junk and rerolls > keepReroll
@@ -183,6 +184,10 @@ function PB_AFK_CORE() {
     if (gm === 'catch' && /\bluck\b|catch|capture|shiny|suerte|幸运|捕获/i.test(text)) return 3200;
     if (gm === 'fusion' && /\bxp\b|\bexp\b|fusion|经验|融合/i.test(text)) return 2400;
     if (gm === 'clear' && /damage|attack\s*speed|crit|area|projectile|max\s*hp|armor|daño|伤害|护甲/i.test(text)) return 1600;
+    if (gm === 'speedrun') {
+      if (/damage|attack\s*speed|move\s*speed|speed|crit|cooldown|area|projectile|daño|velocidad|伤害|移速/i.test(text)) return 2600;
+      if (/\bgold\b|coin|luck|oro|suerte|金币/i.test(text)) return -800;
+    }
     return 0;
   }
 
@@ -1761,8 +1766,9 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       if (settings.bossAt3 && !hudVisible('.bossbar')) {
         var tm = (/(\d+):(\d\d)/.exec(hudText('.timer')) || []);
         var secs = tm.length ? (+tm[1] * 60 + +tm[2]) : 9999;
-        var bossMinCfg = num(settings.bossAtMin, 4);
-        var bossRemainSec = bossMinCfg >= 10 ? 9999 : Math.max(60, bossMinCfg * 60);
+        var isSrMode = settings.goalMode === 'speedrun';
+        var bossMinCfg = isSrMode ? 10 : num(settings.bossAtMin, 4);
+        var bossRemainSec = bossMinCfg >= 10 ? 9999 : Math.max(0, bossMinCfg * 60);
         if (secs > 0 && secs <= bossRemainSec) {
           var gl = document.querySelectorAll('.wlabel');
           var guard = null, gd = 1e9, gcx = window.innerWidth / 2, gcy = window.innerHeight / 2;
@@ -2015,8 +2021,9 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       var zRemain = ztm ? (+ztm[1] * 60 + +ztm[2]) : 9999;
       var zStage = deep.g && deep.g.stageTime != null ? deep.g.stageTime : -1;
       var zFinal = (function(){ try { return /3\s*\/\s*3/.test(hudText('.ht-zone')); } catch(e){ return false; } })();
-      var bossMin2 = num(settings.bossAtMin, 4);
-      var bossRemain2 = bossMin2 >= 10 ? 9999 : Math.max(60, bossMin2 * 60);
+      var isSrMode2 = settings.goalMode === 'speedrun';
+      var bossMin2 = isSrMode2 ? 10 : num(settings.bossAtMin, 4);
+      var bossRemain2 = bossMin2 >= 10 ? 9999 : Math.max(0, bossMin2 * 60);
       var bossStage2 = bossMin2 >= 10 ? 0 : Math.max(0, 600 - bossMin2 * 60);
       var zTimeUp = (zRemain > 0 && zRemain <= bossRemain2) || (zStage >= 0 && zStage >= bossStage2);
       // v2.10.0 Boss Burst Alignment: hold Ult/Mega ONLY while actively planning to summon Boss until Boss dies
@@ -2575,7 +2582,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       } },
       { key: 'auto', name: 'Modals & Automation', defOpen: false, build: function (b) {
         b.appendChild(selRow('Modal Pick', 'pickMode', [['quality', 'Highest Rarity'], ['index', 'By Index']]));
-        b.appendChild(selRow('Goal Mode', 'goalMode', [['auto', 'Auto (Default)'], ['heal', 'Sustain / Heal'], ['gold', 'Gold Hoarder (No Shop)'], ['catch', 'Catch & Shiny'], ['fusion', 'Fusion / XP'], ['clear', 'Boss / DPS Clear'], ['off', 'Off']]));
+        b.appendChild(selRow('Goal Mode', 'goalMode', [['auto', 'Auto (Default)'], ['speedrun', '⚡ Speedrun (Time Attack)'], ['heal', 'Sustain / Heal'], ['gold', 'Gold Hoarder (No Shop)'], ['catch', 'Catch & Shiny'], ['fusion', 'Fusion / XP'], ['clear', 'Boss / DPS Clear'], ['off', 'Off']]));
         b.appendChild(checkRow('Cards & Relics: Plan > Fav > Goal > Prio', 'usePlan'));
         b.appendChild(selRow('Build Plan vs Rarity', 'planWeight', [['0', 'Same rarity (tie-break)'], ['1', 'Up to 1 rarity gap'], ['2', 'Up to 2 rarity gaps'], ['3', 'Up to 3 rarity gaps'], ['always', 'Always Build Plan']]));
         var prioLb = document.createElement('div'); prioLb.className = 'pb-lb'; prioLb.style.fontSize = '11px'; prioLb.textContent = 'Priority Stats (boosted on cards & shop):';
@@ -2612,7 +2619,8 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         b.appendChild(checkRow('Hunt shiny / elite Pokémon', 'hunt'));
         b.appendChild(checkRow('Auto stuck/edge breakout', 'edgeEscape'));
         b.appendChild(checkRow('Auto boss summon / rush', 'bossRush'));
-        b.appendChild(selRow('Summon Boss At', 'bossAtMin', [['10', 'Immediately'], ['5', '5 min left'], ['4', '4 min left'], ['3', '3 min left'], ['2', '2 min left'], ['1', '1 min left']]));
+        b.appendChild(selRow('Summon Boss At', 'bossAtMin', [['10', 'Immediately (0m wait)'], ['9', '9m left (1m wait)'], ['8', '8m left (2m wait)'], ['7', '7m left (3m wait)'], ['6', '6m left (4m wait)'], ['5', '5m left (5m wait)'], ['4', '4m left (6m wait)'], ['3', '3m left (7m wait)'], ['2', '2m left (8m wait)'], ['1', '1m left (9m wait)'], ['0', '0m left (10m wait)']]));
+        b.appendChild(checkRow('Try unknown / Unown map objects', 'tryUnknown'));
         b.appendChild(selRow('Boss Seals', 'bossSeals', [['0', '0 seals'], ['1', '1 seal'], ['2', '2 seals'], ['3', '3 seals']]));
         b.appendChild(selRow('Auto-Adjust Diff/Seals', 'autoAdjustStreak', [['0', 'Off'], ['1', 'After 1 run'], ['2', 'After 2 same'], ['3', 'After 3 same'], ['4', 'After 4 same'], ['5', 'After 5 same']]));
         b.appendChild(checkRow('Chase Guardian at boss time', 'bossAt3'));
