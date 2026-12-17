@@ -1469,7 +1469,7 @@
             const timedZone = !isEndless(run) && !run.tower && !run.expedition;
             let metaHtml = '';
             if (timedZone) {
-              const bossSecLeft = Math.max(0, bossStartSec() - (run.stageTime || 0));
+              const bossSecLeft = Math.max(0, bossStartSec(run) - (run.stageTime || 0));
               const bossTxt = run.boss?.alive
                 ? '⚔ Boss Active'
                 : run.stageCleared
@@ -1533,7 +1533,17 @@
           const pPos = state.primaryPos || state.curTarget;
           const pDist = ppA && pPos && Number.isFinite(pPos.x) ? `${Math.round(Math.hypot(pPos.x - ppA.x, pPos.z - ppA.z))}m` : '';
           const am = actionMeta(state.target);
-          let htmlA = `<div class="tg-pri"><span class="tg-ico">${am.ico}</span><span class="tg-lbl">${escA(am.tag)}</span><span class="tg-name">${escA(cn(state.target))}</span>${pDist ? `<span class="tg-dist">${pDist}</span>` : ''}</div>`;
+          const TIER_META = [
+            ['T0 Reflex', 'rgba(248,113,113,.24)', '#ffb4b4'],
+            ['T1 Hunt', 'rgba(74,222,128,.24)', '#bdf5c9'],
+            ['T2 Milestone', 'rgba(185,124,255,.26)', '#e9d5ff'],
+            ['T3 Objective', 'rgba(90,169,255,.24)', '#cce3ff'],
+            ['T4 Meanwhile', 'rgba(251,191,36,.22)', '#ffe49c'],
+            ['T5 Ambient', 'rgba(148,163,184,.2)', '#cbd5e1'],
+          ];
+          const gTier = Number.isInteger(state.goalTier) ? Math.max(0, Math.min(5, state.goalTier)) : 3;
+          const [tLbl, tBg, tFg] = TIER_META[gTier];
+          let htmlA = `<div class="tg-pri"><span class="tg-ico">${am.ico}</span><span class="tg-lbl" style="background:${tBg};color:${tFg}" title="Goal Stack Tier: ${tLbl}">T${gTier}</span><span class="tg-lbl">${escA(am.tag)}</span><span class="tg-name">${escA(cn(state.target))}</span>${pDist ? `<span class="tg-dist">${pDist}</span>` : ''}</div>`;
           if (state.subTarget) {
             const sDist = ppA && state.subPos && Number.isFinite(state.subPos.x) ? `${Math.round(Math.hypot(state.subPos.x - ppA.x, state.subPos.z - ppA.z))}m` : '';
             htmlA += `<div class="tg-sec"><span>↳</span><span class="tg-lbl">2nd</span><span class="tg-name">${escA(cn(state.subTarget))}</span>${sDist ? `<span class="tg-dist">${sDist}</span>` : ''}</div>`;

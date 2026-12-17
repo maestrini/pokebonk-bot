@@ -906,11 +906,14 @@
         }
         let detour = 0;
         if (mode === 'corridor') {
-          if (d >= goalD - 2.5) return;          // Never overshoot past the main goal
-          const toGoal = Math.hypot(goalX - x, goalZ - z);
-          detour = d + toGoal - goalD;
-          const effDetour = isAmbient ? Math.min(maxDetour, 4.5) : maxDetour;
-          if (detour > effDetour) return;
+          const inReach = d <= (isAmbient ? 4.5 : 6.5); // Items right next to the player are always worth grabbing in 0.5s
+          if (!inReach) {
+            if (d >= goalD - 1.5) return;        // Never overshoot past the main goal
+            const toGoal = Math.hypot(goalX - x, goalZ - z);
+            detour = d + toGoal - goalD;
+            const effDetour = isAmbient ? Math.min(maxDetour, 9.0) : maxDetour;
+            if (detour > effDetour) return;
+          }
         }
         let sc = (d + 2 + detour * 1.5) / w * (1 + 0.5 * cr);
         // Gentle heading tie-breaker so equidistant orbs don't flip-flop frame-to-frame (without skipping pickups)
@@ -971,6 +974,7 @@
       if (state.portalEscape) {
         const pdx = portalObj.x - p.x, pdz = portalObj.z - p.z, pd = Math.hypot(pdx, pdz) || 1;
         info.escaping = true;
+        state.goalTier = 0;
         state.target = 'portal';
         state.primaryPos = { x: portalObj.x, z: portalObj.z };
         // Slight dodging only while far from portal; within 4m push straight onto the portal so enemies can't body-block exit
@@ -1009,6 +1013,7 @@
       let ux = ex / ed, uz = ez / ed;
       if (ed < 0.5) { ux = -p.x / (Math.hypot(p.x, p.z) || 1); uz = -p.z / (Math.hypot(p.x, p.z) || 1); } // Standing right on summon point: run toward map center
       info.escaping = true;
+      state.goalTier = 0;
       if (state.portalCamp && portalObj) {
         // Portal Camp remains Goal #1; Ult retreat is only a tethered Secondary Goal so we never leave the portal!
         state.target = 'Portal Camp';
@@ -1048,6 +1053,7 @@
     const effFleeAt = state.portalCamp ? Math.min(fleeAt, cfg.portalLeaveHp) : fleeAt; // While camping at portal, let portalLeaveHp exit before fleeing away
     if (cfg.flee && hp < effFleeAt / 100 && nearD < 15) {
       info.fleeing = true;
+      state.goalTier = 0;
       updateRunTempo(run, hp, fpEarly, true);
       if (state.altar) banAltar(state.altar.o, 'low HP, fleeing');  // Abandon altar charge if fleeing
       // 1) Safe heal pickup (heal orb / berry with no nearby enemies) within 25m -> go grab it
@@ -1222,6 +1228,7 @@
         if (d > r0 * 0.45) { gx = dx / d * 1.5; gz = dz / d * 1.5; }   // Pull back toward center if drifting out
         const av = Math.hypot(rx, rz);                                  // Allow slight dodging near center
         if (av > 1e-3) { const k = Math.min(1, av) * (d < r0 * 0.45 ? 0.8 : 0.3); gx += rx / av * k; gz += rz / av * k; }
+        state.goalTier = 3;
         state.target = `Charging ${cn(o.kind)} ${Math.round(ch * 100)}%`;
         const gl = Math.hypot(gx, gz);
         return gl > 0.05 ? [gx / gl, gz / gl] : null;
@@ -1508,22 +1515,21 @@
           state.subPos = forced.subRaw || { x: forced.x, z: forced.z };
         }
       }
-      // Secondary on-the-way corridor goal while traveling to a distant overarching goal (Boss Summon, Bill, Explore, Rift, Purple Altar)
-      // Strictly never interrupts active Boss Fight, Catching Pokémon, Actual Portal Exit, Emergency Portal Escape, or Portal Camp itself.
-      const isTravelForced = !forced.isSecondary && !forced.isPortalPrimary && forced.label !== 'portal' && !state.altar && !capturing && bossIdx < 0 && !state.portalEscape && !state.portalCamp
-        && !/^Fight Boss|^Catch /i.test(forced.label || '') && (run.stageTime || 0) < 578;
+      // Direct-trajectory goals (Summon Boss, Portal Exit, Rift Entrance, Active Boss Fight, Catching, Emergency Escape)
+      // NEVER allow any sidegoal to modify their trajectory — head straight there!
+      const isDirectTrajectoryGoal = !!(forced.isPortalPrimary || /^(?:portal|boss|shrine|Heading to Rift|Fight Boss|Catch )/i.test(forced.label || ''));
+      const isTravelForced = !forced.isSecondary && !isDirectTrajectoryGoal && !state.altar && !capturing && bossIdx < 0 && !state.portalEscape && !state.portalCamp
+        && (run.stageTime || 0) < 578;
       if (isTravelForced) {
         const forcedD = Math.hypot(forced.x - p.x, forced.z - p.z);
-        const minTravelD = forced.stay ? 9 : 13;
+        const minTravelD = forced.stay ? 7 : 8;
         if (forcedD > minTravelD) {
-          const tightGoal = /^(?:boss|shrine|Heading to Rift)/i.test(forced.label || '');
-          const maxDetour = tightGoal ? 10 : 18;
           const onWay = findSecondaryTarget({
             mode: 'corridor',
             goalX: forced.x, goalZ: forced.z,
-            maxDetour,
-            maxDist: Math.min(34, forcedD - 3),
-            maxCrowd: lowHp ? 0 : (hurt ? 1 : 3),
+            maxDetour: 18,
+            maxDist: Math.min(34, forcedD - 1.5),
+            maxCrowd: lowHp ? 0 : (hurt ? 2 : 6),
             onlyHeal: lowHp,
             highValueOnly: false,
           });
@@ -1549,13 +1555,20 @@
       if (ia?.list) for (const o of ia.list) { const w = objectWeight(run, o); if (w) iaW.set(o, w); }
       const iaPts = [...iaW.keys()];
       const nextHop = (o) => { let m = Infinity; for (const q of iaPts) if (q !== o) { const dd = Math.hypot(q.x - o.x, q.z - o.z); if (dd < m) m = dd; } return m === Infinity ? 0 : Math.min(m, 60); };
+      // Goal-aware "Meanwhile" multipliers during dead time before Boss Summon or in Overtime
+      const meanwhileNeedXp = !!(fp.needsLeveling && fp.urgency > 0.15);
+      const meanwhileNeedGold = !!(cfg.goalMode === 'gold' || state.activeGoldTarget > 0);
       for (const o of iaPts) {                   // Map interactables
         let w = iaW.get(o);
         const d = Math.hypot(o.x - p.x, o.z - p.z);
         w *= cfg.iaBoost;                        // Global interactable weight boost (adjustable in panel)
         // Free interactables: higher weight when closer — multiplied by 1 + 2*(1 - d/30), up to 3x at point-blank, 1x beyond 30m
         if (!PAID_KINDS.has(o.kind) || o.data?.gift) w *= 1 + 2 * Math.max(0, 1 - d / 30);
-        consider(o.x, o.z, w, o.kind, isStayInteractable(o), 0, 0.3, Infinity, nextHop(o)); // Map-wide range; factor in next hop to chain routes
+        if (meanwhileNeedXp && (o.kind === 'freechest' || o.kind === 'altar')) w *= 1.2;
+        if (meanwhileNeedGold && (o.kind === 'freechest' || o.kind === 'bonk' || o.kind === 'greed')) w *= 1.25;
+        const nh = nextHop(o);
+        if (nh > 0 && nh <= 24) w *= 1.12;       // 2-hop cluster bonus: favor dense objective clusters to reduce cross-map backtracking
+        consider(o.x, o.z, w, o.kind, isStayInteractable(o), 0, 0.3, Infinity, nh); // Map-wide range; factor in next hop to chain routes
       }
       const pk = run.pickups;                    // Ground pickups (when 2nd Goal is ON, coins/XP/bombs/repels & healthy heals stay strictly Goal #2)
       if (cfg.getLoot && pk) {
@@ -1586,18 +1599,19 @@
       if (best && !state.altar && !capturing && bossIdx < 0 && best.label !== 'heal' && best.label !== 'berry'
         && !/^Fight enemies|^Clear mob|^Catch /i.test(best.label || '')) {
         const bestD = Math.hypot(best.x - p.x, best.z - p.z);
-        const isDistantHunt = !!(best.keep && !best.noOrbit && bestD > best.keep + 12);
-        const isDistantTravel = !best.keep && bestD > (best.stay || best.label === 'altar' ? 9 : 12);
-        if (isDistantTravel || isDistantHunt) {
+        const isDistantHunt = !!(best.keep && !best.noOrbit && bestD > best.keep + 8);
+        const isDistantTravel = !best.keep && bestD > 7;
+        const isCloseReach = !best.keep && bestD > 2.5 && bestD <= 7;
+        if (isDistantTravel || isDistantHunt || isCloseReach) {
           const isExplore = /^Explore map/i.test(best.label || '');
-          const maxDet = isDistantHunt ? 5 : isExplore ? 15 : (best.stay || best.label === 'altar') ? 12 : 13;
+          const maxDet = isDistantHunt ? 6 : isExplore ? 16 : (best.stay || best.label === 'altar') ? 13 : 14;
           state.primaryPos = { x: best.x, z: best.z };
           const onWayG = findSecondaryTarget({
             mode: 'corridor',
             goalX: best.x, goalZ: best.z,
             maxDetour: maxDet,
-            maxDist: Math.min(isDistantHunt ? 20 : 28, bestD - 3),
-            maxCrowd: lowHp ? 0 : (isDistantHunt || hurt ? 1 : 2),
+            maxDist: isCloseReach ? 5.5 : Math.min(isDistantHunt ? 22 : 30, bestD - 1.5),
+            maxCrowd: lowHp ? 0 : (hurt ? 2 : (isDistantHunt ? 3 : 6)),
             onlyHeal: lowHp,
             highValueOnly: isDistantHunt,
           });
@@ -1658,7 +1672,42 @@
       }
     }
 
-    if (!forced?.isPortalPrimary && stageMem.route?.length) stageMem.route = []; // Clear finished pre-exit route so stale nextTarget never leaks
+    // Lightweight 3-hop objective micro-router: chains nearby map objectives (e.g. Chest -> Altar -> Shop) to cut backtracking and feed HUD breadcrumbs
+    let builtObjRoute = false;
+    if (!forced && best && !best.keep && !lowHp && !capturing && bossIdx < 0 && ia?.list?.length >= 2) {
+      const routePool = [];
+      for (const o of ia.list) {
+        if (!o || o.used || o.kind === 'portal') continue;
+        const w = objectWeight(run, o);
+        if (w > 0) routePool.push({ o, w });
+      }
+      const startIdx = routePool.findIndex((x) => x.o.kind === best.label && Math.hypot(x.o.x - (state.primaryPos?.x ?? best.x), x.o.z - (state.primaryPos?.z ?? best.z)) < 2.5);
+      if (startIdx >= 0 && routePool.length >= 2) {
+        const first = routePool.splice(startIdx, 1)[0];
+        const hops = [{ x: first.o.x, z: first.o.z, label: first.o.kind }];
+        let curX = first.o.x, curZ = first.o.z;
+        for (let step = 0; step < 2 && routePool.length; step++) {
+          let bestIdx = -1, bestSc = Infinity;
+          for (let ri = 0; ri < routePool.length; ri++) {
+            const cand = routePool[ri];
+            const dd = Math.hypot(cand.o.x - curX, cand.o.z - curZ);
+            if (dd > 55) continue;
+            const dAnch = goalAnchor ? Math.hypot(cand.o.x - goalAnchor.x, cand.o.z - goalAnchor.z) : 0;
+            const sc = (dd + 0.2 * dAnch) / Math.sqrt(Math.max(1, cand.w));
+            if (sc < bestSc) { bestSc = sc; bestIdx = ri; }
+          }
+          if (bestIdx < 0) break;
+          const picked = routePool.splice(bestIdx, 1)[0];
+          hops.push({ x: picked.o.x, z: picked.o.z, label: picked.o.kind });
+          curX = picked.o.x; curZ = picked.o.z;
+        }
+        if (hops.length >= 2) {
+          stageMem.route = hops;
+          builtObjRoute = true;
+        }
+      }
+    }
+    if (!forced?.isPortalPrimary && !builtObjRoute && stageMem.route?.length) stageMem.route = []; // Clear finished route so stale nextTarget never leaks
     if (!state.subTarget) {
       const memRoute = state.stageMemory?.stage === run.stage && state.stageMemory.route?.length >= 2 ? state.stageMemory.route : null;
       if (memRoute && memRoute[1]) {
@@ -1669,6 +1718,18 @@
         state.nextPos = { x: runnerUp.x, z: runnerUp.z };
       }
     }
+    // 6-Tier Goal Stack classification (0=Reflex, 1=Encounter, 2=Zone Milestone, 3=Map Objective, 4=Meanwhile, 5=Ambient/Fallback)
+    const classifyGoalTier = (lbl) => {
+      const s = String(lbl || '');
+      if (!s) return 5;
+      if (/^Low HP|^Retreating/i.test(s) || state.portalEscape) return 0;
+      if (/^Fight Boss|^Catch |Shiny|Treasure|Alpha/i.test(s)) return 1;
+      if (/^(?:portal|boss|shrine|Purple Altar|greed|Waiting for boss drops)$/i.test(s) || forced?.sweep) return 2;
+      if (/^Explore map|^Portal Camp|^Clear mob/i.test(s)) return 4;
+      if (/^Fight enemies|^Seek enemies|^Roam map/i.test(s)) return 5;
+      return 3;
+    };
+    state.goalTier = classifyGoalTier(best ? best.label : '');
     state.curTarget = best ? { x: best.x, z: best.z, label: best.label } : null; // Save for next-frame target hysteresis
     state.lastSubPos = state.subPos && state.subTarget ? { x: state.subPos.x, z: state.subPos.z, label: state.subTarget } : null;
     let gx = 0, gz = 0;                          // Attraction vector toward target

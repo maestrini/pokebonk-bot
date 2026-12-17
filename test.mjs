@@ -173,7 +173,7 @@ test('tracks map exploration, dodges boss AoE telegraphs, and picks corridor sec
     ...overrides,
   });
 
-  // 1) Overarching Boss Summon at (60, 0) with a Free Great Ball on the way at (15, 2) -> secondary corridor target!
+  // 1) Overarching Boss Summon at (60, 0) with a Free Great Ball at (15, 2) -> Direct-trajectory goal: must NOT detour for sidegoals!
   const run1 = makeRun({
     interactables: {
       list: [
@@ -186,9 +186,8 @@ test('tracks map exploration, dodges boss AoE telegraphs, and picks corridor sec
   bot.frame(run1, input);
   assert.ok(bot.state.exploredSeen.size >= 1, 'should mark visited map sector(s) on frame 1');
   assert.equal(bot.state.target, 'boss', 'primary target should remain boss summon');
-  assert.equal(bot.state.subTarget, 'freechest', 'secondary target should pick on-the-way freechest');
-  assert.ok(bot.state.subPos && bot.state.subPos.x === 15, 'subPos should expose secondary coordinates for radar');
-  assert.ok(input.stickX > 0.5, 'should steer toward +X corridor');
+  assert.equal(bot.state.subTarget, '', 'direct-trajectory Boss Summon must not detour for sidegoals');
+  assert.ok(input.stickX > 0.5, 'should steer straight toward +X Boss Shrine');
 
   // 2) Boss AoE telegraph right on top of player -> triggers hazard escape dash
   bot.state.lastDodge = 0;
@@ -2772,6 +2771,55 @@ test('Overtime play never touches portal until ready to leave, and Speedrun neve
   const srSanct = { ...otRun, overtime: false, player: { ...otRun.player, hp: 100 }, interactables: { ...otRun.interactables, nearest: null } };
   bot.frame(srSanct, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
   assert.equal(bot.state.target, 'portal', 'Speedrun in Sanctuary must head straight to portal to leave');
+  bot.stop();
+});
+
+test('6-Tier Goal Stack & 3-Hop Objective Micro-Routing chain nearby map objectives and classify tiers', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.useNpc = true;
+  bot.cfg.useMisc = true;
+
+  // 1) 3-Hop objective chain: Free Poké Ball (10m) -> Altar (24m) -> Meowth Shop (42m)
+  const runChain = {
+    state: 'play', stage: 1, stageTime: 60, time: 60, camYaw: 0, bossSpawned: false, stageCleared: false, gold: 250,
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 10, species: 'Charmander', moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: {
+      list: [
+        { kind: 'freechest', x: 10, z: 0, used: false },
+        { kind: 'altar', x: 24, z: 0, r: 3, used: false },
+        { kind: 'meowth', x: 42, z: 0, used: false },
+      ],
+      chestCost: () => 50, cageCost: () => 60,
+    },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+    terrain: { walkLim: 100 },
+  };
+  bot.frame(runChain, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.target, 'freechest', 'Nearest objective should be hop #1');
+  assert.equal(bot.state.goalTier, 3, 'Map objective must classify as Tier 3');
+  assert.equal(bot.state.stageMemory?.route?.length, 3, '3-hop micro-router must build 3-stop chain');
+  assert.equal(bot.state.stageMemory.route.map((h) => h.label).join('>'), 'freechest>altar>meowth', 'Route must chain in nearest-hop order');
+  assert.equal(bot.state.nextTarget, 'altar', 'nextTarget must show hop #2 (altar)');
+
+  // 2) Tier 5 fallback when only trash enemies exist
+  const runFallback = {
+    ...runChain,
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    enemies: { n: 1, alive: [true], x: [8], z: [0], radius: [0.5], flags: [0], dying: [false], charm: [false] },
+  };
+  bot.frame(runFallback, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.target, 'Fight enemies', 'With no map objectives, fallback must be Fight enemies');
+  assert.equal(bot.state.goalTier, 5, 'Fallback Fight enemies must classify as Tier 5');
+  assert.equal(bot.state.stageMemory?.route?.length || 0, 0, 'Route must clear when no longer chaining objectives');
+
+  // 3) Tier 0 reflex at low HP
+  bot.frame({ ...runFallback, player: { ...runFallback.player, hp: 15 } }, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.goalTier, 0, 'Low-HP fleeing must classify as Tier 0');
   bot.stop();
 });
 
