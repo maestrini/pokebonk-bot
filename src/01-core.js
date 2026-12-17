@@ -26,6 +26,10 @@
     focusLock: true,      // Lock run.lockTarget onto active Boss, Shiny, Treasure, or Elite so you & all allies focus-fire priority targets
     itemSlideTech: true,  // Use Shed Shell i-frame slides on imminent AoEs, Mach Bike ramming slides through crowds, Iron Ball quake landings, and high-altitude Dive-Slam
     megaAggro: true,      // Relax crowd repulsion while Mega/Max Form (run.forms.on) grants crowd-push immunity
+    autoOrbs: true,       // Auto-use consumable Orbs (KeyB): Light immediately, Heal <65% HP, Magnet on high XP/post-boss, Blast/Sleep/Stun on crowds/Boss
+    autoReleaseLevels: true, // Auto-release held level-ups (KeyL) when PokéBonk's "Hold level-ups" is on before Boss/Portal or at 3+ stacked levels
+    smartCollapse: true,  // Exit Portal Camp / Overtime automatically using PokéBonk's exact Final Swarm collapseIn() countdown & tideHealK() heal-throttle
+    bossGimmicks: true,   // Play Boss arena weak-point gimmicks (e.g. lure Charizard over steam vents, hold high-ground mesa against Groudon quakes)
     exploreMap: false,    // Systematically explore all 25 sectors of the map in every zone before leaving
     exploreAfterClear: false, // Start exploring the remaining map after the active enemies in the zone are cleared
     noExploreSanctuary: true, // Skip map exploration while inside Sanctuary (Stage 4)

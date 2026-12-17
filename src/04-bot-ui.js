@@ -260,6 +260,8 @@
           ${swRow('focusLock', 'Focus-fire target lock (Boss / Shiny)', '', 'Sets PokéBonk target lock onto active Boss, Shiny, Treasure, or Elite so you and all allies focus-fire priority enemies')}
           ${swRow('itemSlideTech', 'Item &amp; Dive-Slam combat tech', '', 'Uses Shed Shell i-frame slides against AoEs, Mach Bike ramming slides through crowds, Iron Ball quake landings, and airborne Dive-Slam with Air Balloon / dive relics')}
           ${swRow('megaAggro', 'Mega Form crowd-push immunity', '', 'Relaxes crowd-repulsion while Mega/Max Form is active (enemies cannot push you), keeping full DPS uptime on Bosses & objectives')}
+          ${swRow('autoOrbs', 'Auto-use Orbs (B)', '', 'Automatically fires carried Orbs via KeyB: Light immediately, Heal below 65% HP, Magnet on high XP/post-boss, Blast/Sleep/Stun on crowds & Bosses')}
+          ${swRow('bossGimmicks', 'Boss arena weak-point gimmicks', '', 'Automatically plays boss arena mechanics such as luring Charizard over steam vents and taking high-ground mesas against Groudon quakes')}
           ${swRow('clearMob', 'Clear large crowds (orbit edge)')}
           <label class="row">Clear mob: min within 15m <input type="number" id="pb-clr" min="5" max="200"></label>
         </div></div>
@@ -280,6 +282,8 @@
         <div class="sec" data-sec="Survival"><h4><span>🛡️ Survival</span><i>▾</i></h4><div class="sec-b">
           ${swRow('flee', 'Flee + seek heal at low HP')}
           <label class="row">Flee below HP % <input type="number" id="pb-flee" min="5" max="90"></label>
+          ${swRow('smartCollapse', 'Exact Swarm Collapse &amp; Heal-Throttle exit', '', 'Uses PokéBonk exact collapseIn() countdown and tideHealK() heal-throttle to leave Portal Camp / Overtime safely right before collapse')}
+          ${swRow('autoReleaseLevels', 'Auto-release held level-ups (L)', '', 'If PokéBonk in-game Hold Level-Ups is enabled, presses KeyL to cash in stacked levels before Bosses, Portals, or at 3+ stacked levels')}
           ${swRow('adaptiveTempo', 'Adaptive Run Tempo (seals/rifts/risk)')}
         </div></div>
         <div class="sec" data-sec="Loot & Catching"><h4><span>🧲 Loot &amp; Catching</span><i>▾</i></h4><div class="sec-b">

@@ -3547,4 +3547,41 @@ test('Engine optimizations: focusLock, smartTerrain (lava/arenaR), smartClimb, i
   bot.stop();
 });
 
+test('Auto-Orbs (KeyB), Held Level-Up release (KeyL), Exact Swarm Collapse exit, and Boss Arena Gimmicks', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.stayAtPortal = true;
+  bot.cfg.portalLeaveHp = 35;
+
+  // 1) Auto-Orbs: 'light' orb fires immediately via KeyB; held level-ups release via KeyL when 3+ stacked
+  const run = {
+    state: 'play', stage: 1, stageTime: 300, time: 300, camYaw: 0, stageCleared: true,
+    pendingLevels: 4, levelsHeld: () => true,
+    collapseIn: () => 8, tideHealK: () => 1,
+    novel: { orbs: ['light'] },
+    terrain: { walkLim: 100 },
+    player: { pos: { x: 0, y: 0, z: 0 }, hp: 100, maxHp: 100, level: 25, grounded: true, vel: { x: 0, y: 0, z: 0 }, moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [] },
+    interactables: { list: [{ kind: 'portal', x: 20, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  const inp1 = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.frame(run, inp1);
+  assert.ok(inp1.pressed.has('KeyB'), 'autoOrbs must press KeyB immediately for Light orb');
+  assert.ok(inp1.pressed.has('KeyL'), 'autoReleaseLevels must press KeyL when 3+ held level-ups are stacked');
+  assert.equal(bot.state.portalEscape, true, 'smartCollapse must abort Portal Camp and trigger portalEscape when collapseIn() <= 12s');
+
+  // 2) Boss Arena Gimmick: Charizard steam-vent lure positions player at safe steam vent
+  run.stageCleared = false;
+  run.collapseIn = () => 999;
+  run.boss = { alive: true, bossIndex: 0, S: { lure: true, vents: [{ x: 10, z: 0 }] } };
+  run.enemies = { n: 1, alive: [1], dying: [0], flags: [0], x: [-12], z: [0], radius: [1.5] };
+  bot.frame(run, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.match(bot.state.target || '', /Steam Lure/i, 'bossGimmicks must steer to safe Charizard steam-vent lure');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

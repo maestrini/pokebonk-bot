@@ -1146,12 +1146,19 @@
       ? Math.max((typeof run.overtimeTime === 'number' && run.overtimeTime > 0) ? run.overtimeTime : 0, (performance.now() - state.overtimeStartAt) / 1000)
       : 0;
     const otTimedOut = !!(otCapMin > 0 && inOtPortal && otElapsedSec >= otCapMin * 60);
+    const collapseIn = (cfg.smartCollapse !== false && typeof run.collapseIn === 'function') ? run.collapseIn() : Infinity;
+    const healK = (cfg.smartCollapse !== false && typeof run.tideHealK === 'function') ? run.tideHealK() : 1;
+    const collapseUrgent = !!(cfg.smartCollapse !== false && ((Number.isFinite(collapseIn) && collapseIn <= 12) || (Number.isFinite(healK) && healK <= 0.35 && hp <= 0.55)));
     if ((!run.stageCleared && !inOtPortal) || !portalObj) { state.portalEscape = false; state.portalCamp = false; }
-    else if ((wantsPortalCamp(run) || inOtPortal || otTimedOut) && !needStartOvertime(run)) {
-      if (!state.portalEscape && (hp * 100 <= cfg.portalLeaveHp || otTimedOut)) {
+    else if ((wantsPortalCamp(run) || inOtPortal || otTimedOut || collapseUrgent) && !needStartOvertime(run)) {
+      if (!state.portalEscape && (hp * 100 <= cfg.portalLeaveHp || otTimedOut || collapseUrgent)) {
         state.portalEscape = true;
         state.portalCamp = false;
-        log(otTimedOut ? `Overtime ${otCapMin}m cap reached, cashing out via portal!` : `HP ${Math.round(hp * 100)}% <= ${cfg.portalLeaveHp}%, leaving via portal!`);
+        log(otTimedOut
+          ? `Overtime ${otCapMin}m cap reached, cashing out via portal!`
+          : collapseUrgent
+            ? (Number.isFinite(collapseIn) && collapseIn <= 12 ? `Swarm collapse in ${Math.max(0, Math.round(collapseIn))}s — rushing portal!` : `Heal throttled (${Math.round(healK * 100)}%) at ${Math.round(hp * 100)}% HP — leaving via portal!`)
+            : `HP ${Math.round(hp * 100)}% <= ${cfg.portalLeaveHp}%, leaving via portal!`);
       }
       // Emergency portal exit: override low-HP flee & Ult retreat and rush straight into the portal
       if (state.portalEscape) {
@@ -1664,6 +1671,39 @@
     }
     if (bossIdx >= 0 && en.alive[bossIdx]) {
       forced = { x: en.x[bossIdx], z: en.z[bossIdx], label: 'Fight Boss (Stage Progress)', keep: bossKeepDist };
+      // Boss Arena Weak-Point Gimmicks (e.g. Charizard steam-vent lure, Groudon high-ground mesa)
+      if (cfg.bossGimmicks !== false && run.boss) {
+        const b = run.boss, bx = en.x[bossIdx], bz = en.z[bossIdx];
+        const vents = b.S?.vents || b.vents || b.geysers || b.steamVents;
+        if ((b.S?.lure || (Array.isArray(vents) && vents.length)) && !b.downed && !(b.daze > 0)) {
+          const listV = Array.isArray(vents) ? vents : (b.S?.x != null ? [b.S] : []);
+          let bestV = null, bestVD = Infinity;
+          for (const v of listV) {
+            if (!v || !Number.isFinite(v.x) || !Number.isFinite(v.z)) continue;
+            if (Math.hypot(v.x - bx, v.z - bz) < 4.5) continue; // Don't walk directly into Boss hitbox
+            const dv = Math.hypot(v.x - p.x, v.z - p.z);
+            if (dv < bestVD) { bestVD = dv; bestV = v; }
+          }
+          if (bestV) forced = { x: bestV.x, z: bestV.z, label: 'Boss Gimmick: Steam Lure' };
+        } else if (typeof b.onMesa === 'function' && !b.onMesa() && typeof run.terrain?.heightAt === 'function') {
+          let bestM = null, bestMD = Infinity;
+          const bndM = getArenaBounds(run);
+          for (const rad of [6, 12, 18]) {
+            for (let k = 0; k < 12; k++) {
+              const ang = (k / 12) * Math.PI * 2;
+              const mx = p.x + Math.cos(ang) * rad, mz = p.z + Math.sin(ang) * rad;
+              if (isPastWall(mx, mz, bndM, 0.90)) continue;
+              if (Math.hypot(mx - bx, mz - bz) < 6.0) continue;
+              try {
+                const mh = run.terrain.heightAt(mx, mz, p.y || 0);
+                if (Number.isFinite(mh) && mh > 2.6 && rad < bestMD) { bestMD = rad; bestM = { x: mx, z: mz }; }
+              } catch {}
+            }
+            if (bestM) break;
+          }
+          if (bestM) forced = { x: bestM.x, z: bestM.z, label: 'Boss Gimmick: High Mesa' };
+        }
+      }
     }
     // Priority 2: Fuse moves at Bill's Machine (or explore map to find Bill when ready at max attacks / urgent).
     // Strictly yields to active Bosses, Boss Summon window, and Catching Pokémon! When Portal is Goal #1, Bill runs as Secondary Goal so Portal stays Goal #1.
@@ -2448,6 +2488,45 @@
       } else if (state.botLockedTarget && 'lockTarget' in run) {
         run.lockTarget = -1;
         state.botLockedTarget = false;
+      }
+
+      // --- Auto-Use Consumable Orbs (KeyB -> run.novel.orbs[0] / run.orbs[0]) ---
+      if (cfg.autoOrbs !== false && now - (state.lastOrbAt || 0) > 900) {
+        const orbs = run.novel?.orbs || run.orbs;
+        if (Array.isArray(orbs) && orbs.length > 0) {
+          const orbType = String(orbs[0] || '').toLowerCase();
+          const hpFracO = run.player.hp / Math.max(1, run.player.maxHp);
+          const xpGround = (run.pickups && run.pickups.n) ? (() => {
+            let c = 0; for (let i = 0; i < run.pickups.n; i++) if (run.pickups.alive[i] && run.pickups.kind[i] === 'xp') c++; return c;
+          })() : 0;
+          const portalOpenO = !!(run.interactables?.list?.some?.((o) => o.kind === 'portal' && !o.used));
+          const magThreshold = Math.max(15, Number(cfg.smartMagnetMinXp ?? 150) || 150);
+          const wantOrb =
+            orbType === 'light' ||
+            (orbType === 'heal' && hpFracO < 0.65) ||
+            (orbType === 'magnet' && (portalOpenO || xpGround >= magThreshold || (run.stageTime || 0) > 480)) ||
+            (orbType === 'blast' && (info.near10 >= 5 || (info.bossD != null && info.bossD < 10))) ||
+            ((orbType === 'sleep' || orbType === 'stun') && (info.near10 >= 6 || info.close >= 3 || info.fleeing));
+          if (wantOrb) {
+            state.lastOrbAt = now;
+            input.pressed.add('KeyB');
+            log(`🔮 Used ${orbType} orb (B)`);
+          }
+        }
+      }
+
+      // --- Auto-Release Held Level-Ups (KeyL -> openHeldLevels) ---
+      if (cfg.autoReleaseLevels !== false && (run.pendingLevels || 0) > 0 && now - (state.lastReleaseLvAt || 0) > 1500) {
+        const held = typeof run.levelsHeld === 'function' ? !!run.levelsHeld() : false;
+        if (held) {
+          const bossOrPortalNear = !!(run.boss?.alive || state.portalCamp || run.interactables?.list?.some?.((o) => (o.kind === 'portal' || o.kind === 'boss' || o.kind === 'shrine') && !o.used && Math.hypot(o.x - wp.x, o.z - wp.z) < 14));
+          const safeStack = (run.pendingLevels >= 3) && !info.fleeing && !info.inTelegraph;
+          if (bossOrPortalNear || safeStack) {
+            state.lastReleaseLvAt = now;
+            input.pressed.add('KeyL');
+            log(`⬆️ Released ${run.pendingLevels} held level-up(s) (L)`);
+          }
+        }
       }
 
       if (!cfg.autoMove) return;                 // Auto-move disabled -> do not take over movement
