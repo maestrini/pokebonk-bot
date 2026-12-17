@@ -2,6 +2,9 @@
 // Runs only in offline / unranked solo runs; automatically pauses in ranked, co-op, or duel matches (cannot be disabled).
 (() => {                                         // IIFE: keep all variables in a private scope without polluting the game
   if (window.__pbBot && !window.__pbReload) return; // Skip if already injected (e.g. page reload or repeated launcher run)
+  const isHotReload = !!(window.__pbReload && window.__pbBot);
+  const prevReloadCfg = isHotReload ? window.__pbBot.cfg : null;
+  const prevReloadState = isHotReload ? window.__pbBot.state : null;
   if (window.__pbBot?.stop) window.__pbBot.stop(); // Hot-reload (when window.__pbReload = true): stop previous instance first
   window.__pbReload = false;
   const timers = [], keyHandlers = [];          // Timers and hotkey listeners created by this instance; cleared in stop()
@@ -185,9 +188,16 @@
     if (!savedCfg.fuseUrgency && savedCfg.fuseBeforeLeave === false) cfg.fuseUrgency = 'off';
     cfg.fuseBeforeLeave = cfg.fuseUrgency !== 'off';
   } catch {} // Load saved settings over defaults
-  cfg.autoPlan = null;                           // Must be explicitly reactivated on startup (never auto-launches or auto-scans on launch)
-  cfg.autoPlanStacked = false;                   // Must be explicitly reactivated on startup
-  cfg.autoRestart = false;                       // Must be explicitly reactivated on startup
+  if (isHotReload && prevReloadCfg) {
+    // Hot-reload: preserve active Auto-Run & Auto-Restart seamlessly instead of aborting mid-session!
+    cfg.autoPlan = prevReloadCfg.autoPlan || null;
+    cfg.autoPlanStacked = !!prevReloadCfg.autoPlanStacked;
+    cfg.autoRestart = !!prevReloadCfg.autoRestart;
+  } else {
+    cfg.autoPlan = null;                           // Must be explicitly reactivated on cold startup (never auto-launches or auto-scans on launch)
+    cfg.autoPlanStacked = false;                   // Must be explicitly reactivated on cold startup
+    cfg.autoRestart = false;                       // Must be explicitly reactivated on cold startup
+  }
   if (cfg.xpW === 4 && !cfg.xpWSet) cfg.xpW = 2;
   if (cfg.fightW === 6 && !cfg.fightWSet) cfg.fightW = 3;  // Migrate old defaults (fightW 6->3, xpW 4->2) unless user customized them
   // Migrate legacy tab/view names cleanly
@@ -244,7 +254,24 @@
     archivedRuns: [],          // Last 5 completed runs' full logs & stored decisions (included in JSON export)
     bossBurstHeld: false,      // Live flag: holding Ult / Mega for imminent Boss burst (shown in Action HUD)
     autoPlanPinSig: '',        // Optional pinned stacked timeline signature to run first during Stacked Auto-Run
+    wasHotReload: isHotReload, // True when this instance was created via launcher hot-reload
   };
+  if (isHotReload && prevReloadState) {
+    // Carry over live map exploration, stage memory, portal/overtime state, active Auto-Run target, and logs across hot-reload!
+    const carryKeys = [
+      'exploredCells', 'exploredStage', 'stageMemory', 'visited', 'altarBan', 'unknownBan', 'unknownTry',
+      'seenMapEvents', 'seenUnknown', 'billVisitedSig', 'run', 'actualRunMap', 'actualRunDiff', 'runStarterSpecies',
+      'lastKnownStardust', 'overtimeStarted', 'portalCamp', 'portalEscape', 'campNoDmgSince', 'campDropsDoneStage',
+      'clearedAt', 'autoPivotedIds', 'runTempo', 'activeGoldTarget', 'historyWeakRun', 'diagnosedRunRef',
+      'outcomeDiag', 'lastRunSummary', 'lastRunStats', 'lastBuild', 'autoPlanTarget', 'autoPlanPinSig',
+      'autoPlanRecomputed', 'autoPickedStarter', 'autoPickedMap', 'autoPickedPlan', 'wantedVerifiedKey',
+      'userToggledStay', 'lastRandomPickMon', 'lastSpeedrunMon', 'mapRegions', 'preRunWantedPending',
+      'preRunWantedForce', 'postRunClaimPending', 'log', 'runDecisions', 'archivedRuns',
+    ];
+    for (const k of carryKeys) {
+      if (prevReloadState[k] !== undefined) state[k] = prevReloadState[k];
+    }
+  }
   const MAX_RUN_LOG = 2000;
   const log = (msg) => {
     const line = new Date().toLocaleTimeString() + ' ' + msg;

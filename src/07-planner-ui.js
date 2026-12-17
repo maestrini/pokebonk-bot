@@ -5914,6 +5914,10 @@
     });
     for (const ev of ['mousedown', 'mouseup', 'click', 'keydown', 'pointerdown', 'wheel']) el.addEventListener(ev, (e) => e.stopPropagation());
     placeLeague();
+    if (state.wasHotReload) {
+      if (cfg.autoPlan && !state.autoPlanTarget) recomputeAutoPlan();
+      log(`♻ Hot-reloaded — preserved live map & run progress${cfg.autoPlan ? ` (resumed Auto-Run: ${cfg.autoPlan})` : ''}`);
+    }
     render();
     return {
       toggleOpen: () => {

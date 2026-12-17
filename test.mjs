@@ -2656,4 +2656,36 @@ test('Future-proof unknown map object discovery targets new interactables, skips
   bot.stop();
 });
 
+test('Hot-reload preserves active Auto-Run, map exploration progress, stage memory, and logs', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot1 = win.__pbBot;
+  bot1.cfg.autoPlan = 'speedrun';
+  bot1.cfg.autoPlanStacked = true;
+  bot1.cfg.autoRestart = true;
+  bot1.state.exploredCells = new Set(['0,0', '1,0', '2,0']);
+  bot1.state.exploredStage = 2;
+  bot1.state.stageMemory = { stage: 2, berries: [{ x: 10, z: 5 }], magnets: [], route: [] };
+  bot1.state.autoPlanTarget = { mode: 'speedrun', map: 'Viridian Forest', diff: 'Normal', title: '⚡ Speedrun' };
+  bot1.state.portalCamp = true;
+  bot1.state.log.unshift('12:00:00 Test log before reload');
+
+  // Trigger hot-reload
+  win.__pbReload = true;
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot2 = win.__pbBot;
+  assert.notEqual(bot2, bot1, 'Hot-reload must create a fresh bot instance');
+  assert.equal(bot2.cfg.autoPlan, 'speedrun', 'Hot-reload must preserve active cfg.autoPlan');
+  assert.equal(bot2.cfg.autoPlanStacked, true, 'Hot-reload must preserve cfg.autoPlanStacked');
+  assert.equal(bot2.cfg.autoRestart, true, 'Hot-reload must preserve cfg.autoRestart');
+  assert.equal(bot2.state.exploredStage, 2, 'Hot-reload must preserve exploredStage');
+  assert.equal(bot2.state.exploredCells?.size, 3, 'Hot-reload must preserve exploredCells map progress');
+  assert.equal(bot2.state.stageMemory?.berries?.length, 1, 'Hot-reload must preserve stageMemory');
+  assert.equal(bot2.state.autoPlanTarget?.map, 'Viridian Forest', 'Hot-reload must preserve autoPlanTarget');
+  assert.equal(bot2.state.portalCamp, true, 'Hot-reload must preserve portalCamp state');
+  assert.ok(bot2.state.log.some((l) => l.includes('Test log before reload')), 'Hot-reload must preserve run log');
+  bot2.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
