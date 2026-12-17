@@ -2821,8 +2821,8 @@
       if (dp === 'normal' || dp === 'hard' || dp === 'nightmare') return dp;
       if (dp === 'current') return state.actualRunDiff ? String(state.actualRunDiff).toLowerCase() : '';
       const wantRank = wantGrade === 'any' ? 4 : (GRADE_RANK[wantGrade] || 4);
-      const present = ['normal', 'hard', 'nightmare'].filter((dk) => m?.byDiff?.[dk]);
-      const diffs = present.length ? present : ['normal'];
+      // Every map has Normal -> Hard -> Nightmare (beating Normal unlocks Hard; beating Hard unlocks Nightmare)
+      const diffs = ['normal', 'hard', 'nightmare'];
       for (const dk of diffs) {
         if ((GRADE_RANK[gradeOfDiff(m, dk)] || 0) < wantRank) return dk;
       }
@@ -5043,8 +5043,14 @@
             c.className = 'lcard' + (isTuned || isPinnedRun ? ' tuned' : isNextAuto ? ' hi' : '');
             const srPick = pickSpeedrunMon(m, data);
             const diffOrder = ['normal', 'hard', 'nightmare'];
-            const diffRows = diffOrder.filter((dk) => m.byDiff?.[dk]).map((dk) => {
-              const dv = m.byDiff[dk];
+            const normCleared = (GRADE_RANK[gradeOfDiff(m, 'normal')] || 0) >= 1;
+            const hardCleared = (GRADE_RANK[gradeOfDiff(m, 'hard')] || 0) >= 1;
+            const diffRows = diffOrder.map((dk) => {
+              const dv = m.byDiff?.[dk];
+              if (!dv) {
+                const isLocked = (dk === 'hard' && !normCleared) || (dk === 'nightmare' && !hardCleared);
+                return `<div class="lsub" style="opacity:.68"><b>${escHtml(titleCase(dk))}:</b> ${isLocked ? '🔒 Locked' : 'Unranked (not scanned)'}</div>`;
+              }
               const gLbl = dv.grade && dv.grade !== 'none' ? titleCase(dv.grade) : 'Unranked';
               const needTxt = dv.nextGrade ? ` → Need ${titleCase(dv.nextGrade)}${dv.nextNeed ? ` (${dv.nextNeed === 'any win' ? 'any win' : `< ${dv.nextNeed}`})` : ''}` : ' · ✓ MAX';
               return `<div class="lsub"><b>${escHtml(titleCase(dk))}:</b> ${escHtml(gLbl)}${dv.bestTimeText ? ` (⏱ ${escHtml(dv.bestTimeText)})` : ''}${escHtml(needTxt)}</div>`;
