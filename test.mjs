@@ -3043,4 +3043,50 @@ test('Boss & Rift Ult spam toggle fires Ult immediately in Boss and Rift fights 
   bot.stop();
 });
 
+test('Portal Camp max leash extends to full map and scales with full-HP duration (snapping back on hit)', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.portal = true;
+  bot.cfg.stayAtPortal = true;
+  bot.cfg.campCollectDrops = false;
+  bot.cfg.campNoDmgExpand = true;
+  bot.cfg.portalCampLeash = 400; // Full map
+  bot.cfg.portalLeaveHp = 35;
+
+  const run = {
+    state: 'play', stage: 1, stageCleared: true, stageTime: 550, time: 550, camYaw: 0, gold: 0,
+    terrain: { walkLim: 110 },
+    player: { pos: { x: 0, z: 0 }, hp: 85, maxHp: 100, level: 25, grounded: true, moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], radius: [], flags: [], dying: [], charm: [] },
+    interactables: { list: [{ kind: 'portal', x: 0, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 1, alive: [1], kind: [6], x: [140], z: [0] }, // Far 140m Rare Candy across map
+  };
+  const inp = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.frame(run, inp);
+
+  // 1) Injured (85% HP) even after 60s undamaged -> stays capped conservatively at <=45m (does NOT chase 140m candy)
+  bot.state.lastDmgAt = win.performance.now() - 60000;
+  bot.frame(run, inp);
+  assert.ok(bot.state.campEffLeash <= 45, `Below full HP, camp leash must stay conservative <=45m (got ${bot.state.campEffLeash})`);
+  assert.equal(bot.state.subTarget, '', 'Below full HP, must not chase 140m far pickup');
+
+  // 2) Full HP for 65s -> expands all the way to full map (>=260m) and grabs the 140m Rare Candy!
+  run.player.hp = 100;
+  bot.state.fullHpSince = win.performance.now() - 65000;
+  bot.state.lastDmgAt = win.performance.now() - 65000;
+  bot.frame(run, inp);
+  assert.ok(bot.state.campEffLeash >= 260, `At full HP for 65s with leash=400, must expand to full map >=260m (got ${bot.state.campEffLeash})`);
+  assert.equal(bot.state.subTarget, 'candy', 'Full-map expanded leash must reach far 140m pickup');
+
+  // 3) Take damage -> snaps right back to tight 5m leash!
+  run.player.hp = 90;
+  bot.frame(run, inp);
+  assert.ok(bot.state.campEffLeash <= 5.5, `Taking damage must snap full-map camp leash back to <=5m (got ${bot.state.campEffLeash})`);
+  assert.equal(bot.state.subTarget, '', 'After snapping back on damage, far pickup must be dropped');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

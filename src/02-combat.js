@@ -1452,20 +1452,35 @@
               log(`Camping at portal (leave <= ${leaveHp}% HP)${isInOvertime(run) ? ' · Overtime' : ''}`);
               if (isSanctuary(run) && !isInOvertime(run) && !cfg.enterOvertime) log('Sanctuary: Overtime not started because "Enter Overtime after Sanctuary" is OFF');
             }
-            // Softened secondary goal while Portal Camping: uses cfg.portalCampLeash as max distance (0..60m, 0 = strict).
-            // When cfg.campNoDmgExpand is ON, starts tight (<=5m) and ramps up to portalCampLeash over 25s of taking no damage, snapping back on any hit!
+            // Softened secondary goal while Portal Camping: uses cfg.portalCampLeash (0..400m; >=300 = full map; 0 = strict).
+            // When cfg.campNoDmgExpand is ON, starts tight (<=5m), ramps to 60m over 25s undamaged, and at full HP continues expanding all the way to full map over 60s (snapping back on any hit)!
             const sanctStrict = !!(cfg.sanctuaryStrictCamp && isSanctuary(run));
-            const rawMaxLeash = Math.max(0, Math.min(60, Math.round(cfg.portalCampLeash ?? 11)));
+            const fullMapLeash = Math.max(260, Math.round((run.terrain?.walkLim || 120) * 2.85));
+            const cfgLeash = Math.max(0, Math.min(400, Math.round(cfg.portalCampLeash ?? 11)));
+            const rawMaxLeash = cfgLeash >= 300 ? fullMapLeash : cfgLeash;
             const maxLeash = sanctStrict ? 0 : rawMaxLeash;
             const noDmgSec = Math.max(0, (performance.now() - (state.lastDmgAt || performance.now())) / 1000);
-            const noDmgFrac = Math.min(1, noDmgSec / 25);
+            const calmSec = atFullHp ? Math.max(noDmgSec, fullHpSec) : noDmgSec;
+            const noDmgFrac = Math.min(1, calmSec / 25);
             const baseLeash = Math.min(maxLeash, 5);
-            const campLeash = (cfg.campNoDmgExpand !== false && maxLeash > baseLeash)
-              ? Math.round((baseLeash + (maxLeash - baseLeash) * noDmgFrac) * 10) / 10
-              : maxLeash;
+            let campLeash = maxLeash;
+            if (cfg.campNoDmgExpand !== false && maxLeash > baseLeash) {
+              if (maxLeash <= 60) {
+                campLeash = Math.round((baseLeash + (maxLeash - baseLeash) * noDmgFrac) * 10) / 10;
+              } else if (!atFullHp) {
+                // Injured / below full HP: expand conservatively up to 45m while undamaged, saving full-map roam for full HP
+                const safeCap = Math.min(maxLeash, 45);
+                campLeash = Math.round((baseLeash + (safeCap - baseLeash) * Math.min(1, noDmgSec / 25)) * 10) / 10;
+              } else if (calmSec <= 25) {
+                campLeash = Math.round((baseLeash + (60 - baseLeash) * (calmSec / 25)) * 10) / 10;
+              } else {
+                const fullMapFrac = Math.min(1, (calmSec - 25) / 35);
+                campLeash = Math.round((60 + (maxLeash - 60) * fullMapFrac) * 10) / 10;
+              }
+            }
             state.campEffLeash = campLeash;
             const useCircle = !sanctStrict && (cfg.portalCampCircle || (cfg.sanctuaryCampCircle && isSanctuary(run)));
-            const circleMax = Math.max(3, Math.min(24, rawMaxLeash || 3));
+            const circleMax = Math.max(3, Math.min(45, rawMaxLeash || 3));
             const circleBase = Math.min(circleMax, 3);
             const circleR = (cfg.campNoDmgExpand !== false && circleMax > circleBase)
               ? Math.round((circleBase + (circleMax - circleBase) * noDmgFrac) * 10) / 10
@@ -1473,15 +1488,18 @@
             if (useCircle) state.campCircleR = circleR;
             const actualDmgSec = state.lastActualDmgAt ? Math.max(0, (performance.now() - state.lastActualDmgAt) / 1000) : Infinity;
             const recentCampDamage = cfg.campReturnOnDamage !== false && actualDmgSec < 2.0 && pdPortal > 3.5;
-            const campSec = !recentCampDamage && campLeash > 0 && hpPctNow > leaveHp + 15 && pdPortal <= Math.max(campLeash, 4) && danger < 2.0
-              ? findSecondaryTarget({ mode: 'camp', anchorX: portalObj.x, anchorZ: portalObj.z, maxAnchorDist: campLeash, maxDist: Math.min(70, campLeash + pdPortal + 1.5), maxCrowd: hurt ? 0 : 1, highValueOnly: campLeash <= 11 })
+            const campDangerLim = atFullHp ? (2.0 + evasiveRelax * 4.5) : 2.0;
+            const campMaxCrowd = hurt ? 0 : (atFullHp && evasiveRelax > 0.35 ? 4 : 1);
+            const campSec = !recentCampDamage && campLeash > 0 && hpPctNow > leaveHp + 15 && pdPortal <= Math.max(campLeash, 4) && danger < campDangerLim
+              ? findSecondaryTarget({ mode: 'camp', anchorX: portalObj.x, anchorZ: portalObj.z, maxAnchorDist: campLeash, maxDist: campLeash + pdPortal + 2, maxCrowd: campMaxCrowd, highValueOnly: campLeash <= 11 })
               : null;
             if (recentCampDamage) {
               forced = { x: portalObj.x, z: portalObj.z, label: 'Portal Camp (returning after damage)' };
             } else if (campSec) {
-              // Soft tether only near outer leash edge so pickups up to campLeash are cleanly reachable
-              const tx = pdPortal > Math.max(5, campLeash * 0.88) ? (campSec.x * 0.72 + portalObj.x * 0.28) : campSec.x;
-              const tz = pdPortal > Math.max(5, campLeash * 0.88) ? (campSec.z * 0.72 + portalObj.z * 0.28) : campSec.z;
+              // Soft tether only near outer leash edge (skip tether when roaming full map at full HP so far chests are cleanly reached)
+              const fullRoam = campLeash >= fullMapLeash * 0.85;
+              const tx = (!fullRoam && pdPortal > Math.max(5, campLeash * 0.88)) ? (campSec.x * 0.72 + portalObj.x * 0.28) : campSec.x;
+              const tz = (!fullRoam && pdPortal > Math.max(5, campLeash * 0.88)) ? (campSec.z * 0.72 + portalObj.z * 0.28) : campSec.z;
               forced = { x: tx, z: tz, label: 'Portal Camp', subLabel: campSec.label, subRaw: { x: campSec.x, z: campSec.z }, isSecondary: true };
             } else if (useCircle) {
               // Circle (any map via portalCampCircle, or Sanctuary-only via sanctuaryCampCircle; Sanctuary strict camp always wins).

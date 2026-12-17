@@ -344,7 +344,7 @@
           ${swRow('campCollectDrops', 'Collect boss / portal drops before leaving', '', 'Sweeps boss drops & chests around the boss death spot or portal before leaving or starting Portal Camp (skipped in Speedrun)')}
           ${swRow('campNoDmgExpand', 'Expand camp leash while taking no damage')}
           ${swRow('campReturnOnDamage', 'Return to portal after taking damage')}
-          <label class="row">Portal camp max leash (m) <input type="number" id="pb-pleash" min="0" max="60" title="Max distance from portal for 2nd goals while camping (0 = strict; scales up while taking no damage if Expand camp leash is ON)"></label>
+          <div class="row" title="Max distance from portal for 2nd goals while camping (0 = strict; 300+ = full map; expands over time at full HP when Expand camp leash is ON)"><span>Portal camp max leash (m)</span><span style="display:flex;align-items:center;gap:4px"><input type="number" id="pb-pleash" min="0" max="400" style="width:52px"><button type="button" id="pb-pleash-full" class="pbtn" style="padding:1px 5px;font-size:10px" title="Set max leash to full map">Full</button></span></div>
           ${swRow('sanctuaryStrictCamp', 'Sanctuary: ignore camp leash (stay at portal, no circle)')}
           ${swRow('sanctuaryCampCircle', 'Sanctuary: portal camp run in circle')}
           ${swRow('portalCampCircle', 'Portal camp: run in circle (any map)')}
@@ -892,8 +892,10 @@
     if (nRstBtn) nRstBtn.onclick = () => { cfg.notifX = null; cfg.notifY = null; save(); placeNotifs(); };
     placeNotifs();
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
-    const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), plhpIn = num('pb-plhp', 'portalLeaveHp', 5, 95, 40), pleashIn = num('pb-pleash', 'portalCampLeash', 0, 60, 11), otmaxIn = num('pb-otmax', 'overtimeMaxMin', 0, 60, 0), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
+    const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), plhpIn = num('pb-plhp', 'portalLeaveHp', 5, 95, 40), pleashIn = num('pb-pleash', 'portalCampLeash', 0, 400, 11), otmaxIn = num('pb-otmax', 'overtimeMaxMin', 0, 60, 0), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
       kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), xpRadIn = num('pb-xprad', 'xpDensityRadius', 8, 35, 18), coneIn = num('pb-cone', 'secGoalConeDeg', 25, 120, 65), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2);
+    const pleashFullBtn = $('pb-pleash-full');
+    if (pleashFullBtn) pleashFullBtn.onclick = () => { cfg.portalCampLeash = 400; save(); sync(); };
     fwIn.addEventListener('change', () => { cfg.fightWSet = true; save(); });
     xpIn.addEventListener('change', () => { cfg.xpWSet = true; save(); });   // Mark user-customized weights; numeric inputs auto-clamp
     function sync() {                            // Sync settings to panel controls

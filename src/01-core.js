@@ -115,7 +115,7 @@
     campNoDmgExpand: true, // Gradually expand Portal Camp leash up to portalCampLeash while taking no damage (resets on hit)
     campReturnOnDamage: true, // Return to the portal briefly after taking damage while Portal Camping
     portalLeaveHp: 40,    // HP % threshold to stop camping and immediately enter the portal
-    portalCampLeash: 11,  // Max distance (m) from portal for secondary goals while Portal Camping (0 = strict hug, 0..60)
+    portalCampLeash: 11,  // Max distance (m) from portal for secondary goals while Portal Camping (0 = strict hug, 0..400, >=300 = full map)
     sanctuaryStrictCamp: false, // In Sanctuary, ignore portalCampLeash / expansion and stay strictly at normal portal camping
     sanctuaryCampCircle: false, // In Sanctuary Portal Camp, run in a smooth continuous circle around the portal to kite Overtime swarms
     portalCampCircle: false, // Portal Camp on ANY map: run in a smooth circle around the portal (radius follows the no-damage leash expansion)
