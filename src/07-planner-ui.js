@@ -2786,6 +2786,27 @@
       saveLeagueCache(cache);
     };
     const GRADE_RANK = { none: 0, bronze: 1, silver: 2, gold: 3, champion: 4, platinum: 4, master: 4 };
+    // Mathematical Speedrun Boss-summon wait budget from Time Attack target clocks:
+    // 3 regular zones + 1 final Sanctuary boss; reserve max 120s (2 min) per boss + 30s travel/portal per regular zone.
+    //   W_max = max(0, floor((T_target - 120) / 3 - 150))
+    //   Suggested Stage-1 min wait = 50% of W_max, clamped to [30s, 120s] (rounded to 5s) and <= W_max.
+    const computeSpeedrunWaitBudget = (mapObj, diffKey, wantGrade = 'champion') => {
+      const parseLim = (s) => { const mm = /(\d+):(\d+(?:\.\d+)?)/.exec(String(s || '')); return mm ? (+mm[1] * 60 + +mm[2]) : null; };
+      const dk = String(diffKey || '').toLowerCase();
+      const th = (dk && mapObj?.byDiff?.[dk]?.thresholds)
+        || mapObj?.byDiff?.hard?.thresholds
+        || mapObj?.byDiff?.normal?.thresholds
+        || mapObj?.byDiff?.nightmare?.thresholds
+        || {};
+      const g = ['any', 'bronze', 'silver', 'gold', 'champion'].includes(wantGrade) ? wantGrade : 'champion';
+      if (g === 'bronze') return { suggestedSec: 90, maxWaitSec: 360, targetSec: null };
+      const fallbackSec = { silver: 1440, gold: 1110, champion: 840, any: 840 }[g] || 840;
+      const targetSec = parseLim(th[g === 'any' ? 'champion' : g]) ?? fallbackSec;
+      const BOSS_MAX = 120, ZONE_OVERHEAD = 30;
+      const maxWaitSec = Math.max(0, Math.floor((targetSec - BOSS_MAX) / 3 - (BOSS_MAX + ZONE_OVERHEAD)));
+      const suggestedSec = maxWaitSec < 25 ? 0 : Math.min(maxWaitSec, Math.max(30, Math.min(120, Math.round((maxWaitSec * 0.5) / 5) * 5)));
+      return { suggestedSec, maxWaitSec, targetSec };
+    };
     // Rank all unlocked Pokémon for Speedrun (Time Attack) on a given map (or globally when mapObj is null)
     const rankSpeedrunMons = (mapObj, ld) => {
       const owned = ld?.owned || Object.values(cache.mons || {}).filter((m) => m?.unlocked);
@@ -3338,14 +3359,17 @@
         const gradeLbl = curDiffGrade && curDiffGrade !== 'none' ? titleCase(curDiffGrade) : 'Unranked';
         const diffTagLbl = targetDiffKey ? ` [${titleCase(targetDiffKey)}]` : '';
         const goalTagLbl = { any: '⚡ Any', bronze: '🥉 Bronze', silver: '🥈 Silver', gold: '🥇 Gold', champion: '👑 Champ' }[wantGrade] || '👑 Champ';
+        const srBudget = computeSpeedrunWaitBudget(targetMap, targetDiffKey || 'normal', wantGrade);
         const srTitle = `⚡ Speedrun (${goalTagLbl}): ${targetMap.name}${diffTagLbl} (${gradeLbl}${curDiffTime ? ` · ${curDiffTime}` : ''})`;
         applyLeagueTune({
           name: targetMap.name,
           partner: bestSp,
           map: targetMap.name,
           diff: targetDiffKey ? titleCase(targetDiffKey) : '',
-          reqText: `Time Attack Speedrun (${titleCase(wantGrade)} target) on ${targetMap.name} (${titleCase(targetMap.region || 'region')}) — rush Boss & Portal`,
+          reqText: `Time Attack Speedrun (${titleCase(wantGrade)} target) on ${targetMap.name} (${titleCase(targetMap.region || 'region')}) — min Boss wait ${srBudget.suggestedSec}s (max ${srBudget.maxWaitSec}s)`,
           goalMode: 'speedrun',
+          speedrunWaitSec: srBudget.suggestedSec,
+          speedrunMaxWaitSec: srBudget.maxWaitSec,
           goalLabel: srTitle,
           tags: ['boss', 'clear'],
           types: [],
@@ -4853,14 +4877,20 @@
             }).join('');
             const cardG = mapDispGrade(m);
             const cardT = mapDispTime(m);
+            const cardDk = mapDiffKey(m) || 'normal';
+            const cardBudget = computeSpeedrunWaitBudget(m, cardDk, srGoalGrade);
+            const delayKey = `${m.id}|${cardDk}`;
+            const activeWait = (cfg.speedrunDelays && Object.prototype.hasOwnProperty.call(cfg.speedrunDelays, delayKey))
+              ? Math.min(cardBudget.maxWaitSec, Math.max(0, Number(cfg.speedrunDelays[delayKey]) || 0))
+              : cardBudget.suggestedSec;
             c.innerHTML = `<div class="lcard-top"><b>🗺️ ${escHtml(m.name)}</b><span class="lacts">` +
               `<button type="button" class="lbtn sm ${isTuned ? 'act' : ''}" data-a="tune">${isTuned ? 'Tuned ✓' : '⚡ Tune'}</button>` +
               `<button type="button" class="lbtn sm ${isPinnedRun ? 'stop' : 'run'}" data-a="run">${isPinnedRun ? '⏹ Stop' : '▶ Run'}</button></span></div>` +
-              `<div class="ltags">${isNextAuto ? '<span class="ltag ok" style="background:linear-gradient(90deg,#f59e0b,#eab308);color:#141720;font-weight:700">★ Next</span>' : ''}${gradeBadge(cardG)}${cardT ? `<span class="ltag ok">⏱ ${escHtml(cardT)}</span>` : ''}${srPick.name ? `<span class="ltag ok">Play: ${escHtml(srPick.name)}${srPick.reason ? ` (${escHtml(srPick.reason)})` : ''}</span>` : ''}</div>` +
+              `<div class="ltags">${isNextAuto ? '<span class="ltag ok" style="background:linear-gradient(90deg,#f59e0b,#eab308);color:#141720;font-weight:700">★ Next</span>' : ''}${gradeBadge(cardG)}${cardT ? `<span class="ltag ok">⏱ ${escHtml(cardT)}</span>` : ''}<span class="ltag" title="Suggested Stage-1 Boss summon wait (Stage 2: 65%, Stage 3: 50%; max ${cardBudget.maxWaitSec}s for ${titleCase(srGoalGrade)} assuming ≤2m/boss)">⏳ Wait ${activeWait}s</span>${srPick.name ? `<span class="ltag ok">Play: ${escHtml(srPick.name)}${srPick.reason ? ` (${escHtml(srPick.reason)})` : ''}</span>` : ''}</div>` +
               diffRows;
             c.querySelector('[data-a="tune"]').onclick = () => {
               if (isTuned) { applyLeagueTune(null, syncBot); render(); return; }
-              applyLeagueTune({ name: m.name, partner: srPick.name || '', map: m.name, diff: activeSrDiff ? titleCase(activeSrDiff) : '', goalMode: 'speedrun', goalLabel: `⚡ Speedrun: ${m.name}`, reqText: `Time Attack Speedrun on ${m.name}`, tags: ['boss', 'clear'], types: [] }, syncBot);
+              applyLeagueTune({ name: m.name, partner: srPick.name || '', map: m.name, diff: activeSrDiff ? titleCase(activeSrDiff) : '', goalMode: 'speedrun', speedrunWaitSec: cardBudget.suggestedSec, speedrunMaxWaitSec: cardBudget.maxWaitSec, goalLabel: `⚡ Speedrun: ${m.name}`, reqText: `Time Attack Speedrun on ${m.name} (Boss wait ${cardBudget.suggestedSec}s, max ${cardBudget.maxWaitSec}s)`, tags: ['boss', 'clear'], types: [] }, syncBot);
               render();
             };
             c.querySelector('[data-a="run"]').onclick = () => {
@@ -5733,16 +5763,18 @@
                   shinies: newShinies,
                 });
                 saveRunHistory(histList);
-                // Adaptive Speedrun Boss-summon backoff: starts at 0s (immediate rush), bumps back on fails for more XP/levels, nudges faster on wins!
+                // Adaptive Speedrun Boss-summon backoff: starts from the mathematical suggested wait, bumps up on fails (capped at maxWaitSec so target clock stays beatable), nudges faster on wins!
                 if (preRunMeta.mode === 'speedrun' || cfg.goalMode === 'speedrun') {
                   if (!cfg.speedrunDelays || typeof cfg.speedrunDelays !== 'object') cfg.speedrunDelays = {};
                   const srMapNm = preRunMeta.map || state.actualRunMap || cfg.leagueTarget?.map || 'any';
                   const srDiff = String(preRunMeta.diff || state.actualRunDiff || 'normal').toLowerCase();
                   const srKey = `${normId(srMapNm) || 'any'}|${srDiff}`;
-                  const curD = Math.max(0, Math.min(360, Number(cfg.speedrunDelays[srKey] || 0)));
-                  const steps = [0, 45, 90, 150, 210, 270, 330, 360];
+                  const srMapObj = cache.maps?.[normId(srMapNm)] || null;
+                  const srBudget = computeSpeedrunWaitBudget(srMapObj, srDiff, cfg.speedrunTargetGrade || 'champion');
+                  const hasSavedD = Object.prototype.hasOwnProperty.call(cfg.speedrunDelays, srKey) && Number.isFinite(Number(cfg.speedrunDelays[srKey]));
+                  const curD = Math.max(0, Math.min(srBudget.maxWaitSec, hasSavedD ? Number(cfg.speedrunDelays[srKey]) : srBudget.suggestedSec));
                   if (state.lastRunStats?.outcome === 'win') {
-                    const nextD = Math.max(0, curD - 20);
+                    const nextD = Math.max(0, curD - 15);
                     cfg.speedrunDelays[srKey] = nextD;
                     save();
                     const runSec = (state.lastRunStats?.time > 0) ? state.lastRunStats.time : durSec;
@@ -5767,10 +5799,10 @@
                     }
                     log(`⚡ Speedrun WIN on ${srMapNm} [${titleCase(srDiff)}] (${fmtSec} → ${titleCase(earnedG)})${nextD < curD ? ` — pushing Boss summon earlier (${curD}s → ${nextD}s)` : ''}`);
                   } else {
-                    const nextD = steps.find((s) => s > curD) ?? 360;
+                    const nextD = Math.min(srBudget.maxWaitSec, curD + 30);
                     cfg.speedrunDelays[srKey] = nextD;
                     save();
-                    log(`⚡ Speedrun failed on ${srMapNm} — bumping Boss summon wait (${curD}s → ${nextD}s) for more XP/levels`);
+                    log(`⚡ Speedrun failed on ${srMapNm} — bumping Boss summon wait (${curD}s → ${nextD}s / max ${srBudget.maxWaitSec}s) for more XP/levels`);
                   }
                 }
               }

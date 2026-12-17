@@ -2343,6 +2343,8 @@
       reqText: target.reqText || '',
       tags, types, oneRun: !!target.oneRun,
       goalMode: target.goalMode || 'auto',
+      speedrunWaitSec: Number.isFinite(Number(target.speedrunWaitSec)) ? Number(target.speedrunWaitSec) : undefined,
+      speedrunMaxWaitSec: Number.isFinite(Number(target.speedrunMaxWaitSec)) ? Number(target.speedrunMaxWaitSec) : undefined,
       targets: Array.isArray(target.targets) ? target.targets.slice(0, 15) : [],
       focusedId: target.focusedId || target.targets?.[0]?.id || '',
       totalStacked: target.totalStacked || (Array.isArray(target.targets) ? target.targets.length : 0),

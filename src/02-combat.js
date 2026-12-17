@@ -27,17 +27,23 @@
   const isInOvertime = (run) => !!(run && (state.overtimeStarted || otFlag(run.overtime) || otFlag(run.inOvertime) || otFlag(run.sanctuaryOvertime) || (typeof run.overtimeTime === 'number' && run.overtimeTime > 0)));
   const isSpeedrun = () => cfg.goalMode === 'speedrun';
   const speedrunDelayKey = () => `${String(state.actualRunMap || cfg.leagueTarget?.map || 'any').toLowerCase().replace(/[^a-z0-9]/g, '') || 'any'}|${String(state.actualRunDiff || 'normal').toLowerCase()}`;
-  const getSpeedrunBossWaitSec = () => {
+  const getSpeedrunBossWaitSec = (run = null) => {
     const mapObj = cfg.speedrunDelays && typeof cfg.speedrunDelays === 'object' ? cfg.speedrunDelays : null;
-    if (!mapObj) return 0;
     const k = speedrunDelayKey();
-    const v = Number(mapObj[k] ?? 0);
-    return Number.isFinite(v) ? Math.max(0, Math.min(360, v)) : 0;
+    const hasOverride = !!(mapObj && Object.prototype.hasOwnProperty.call(mapObj, k) && Number.isFinite(Number(mapObj[k])));
+    const base = hasOverride ? Number(mapObj[k]) : Number(cfg.leagueTarget?.speedrunWaitSec ?? 0);
+    const maxCap = Number(cfg.leagueTarget?.speedrunMaxWaitSec);
+    const cap = Number.isFinite(maxCap) && maxCap >= 0 ? Math.min(360, maxCap) : 360;
+    const clamped = Number.isFinite(base) ? Math.max(0, Math.min(cap, base)) : 0;
+    // Stage 1 starts at Lv 1 so it gets the full suggested wait; Stage 2/3 are already leveled up so they summon faster
+    const st = run?.stage || 1;
+    const mult = st <= 1 ? 1 : (st === 2 ? 0.65 : 0.5);
+    return Math.round(clamped * mult);
   };
   const wantsPortalCamp = (run) => !isSpeedrun() && !!(cfg.stayAtPortal || (cfg.sanctuaryStayAtPortal && isSanctuary(run)));
   const needStartOvertime = (run) => !isSpeedrun() && !!(cfg.enterOvertime && isSanctuary(run) && !isInOvertime(run)); // Must enter Sanctuary portal first to start Overtime before Portal Camping
-  const bossStartSec = () => { if (isSpeedrun()) return getSpeedrunBossWaitSec(); const m = Number.isFinite(+cfg.bossAtMin) ? +cfg.bossAtMin : 4; return m >= 10 ? 0 : Math.max(0, 600 - m * 60); };
-  const bossTime = (run) => !isEndless(run) && !run.tower && !run.expedition && ((run.stageTime || 0) >= bossStartSec() || isFinal(run)); // Configurable boss summon timing; final stage summons immediately.
+  const bossStartSec = (run = null) => { if (isSpeedrun()) return getSpeedrunBossWaitSec(run); const m = Number.isFinite(+cfg.bossAtMin) ? +cfg.bossAtMin : 4; return m >= 10 ? 0 : Math.max(0, 600 - m * 60); };
+  const bossTime = (run) => !isEndless(run) && !run.tower && !run.expedition && ((run.stageTime || 0) >= bossStartSec(run) || isFinal(run)); // Configurable boss summon timing; final stage summons immediately.
 
   // Whether fusion is ready: at least two standalone moves (non-fusion, unlinked, not random/weather) at level 8+ (Bill's Machine requirement)
   const moveSig = (run) => (run.player?.moves || []).map((m) => m ? (m.def?.id ?? '?') + ':' + (m.level || 0) : '-').join(','); // Move lineup fingerprint
