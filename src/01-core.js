@@ -122,6 +122,7 @@
     speedrunPickMon: '',  // Specific Pokémon name when speedrunPickMode === 'specific'
     speedrunCycleIdx: 0,  // Rolling index when speedrunPickMode === 'cycle'
     speedrunDiff: 'auto', // Speedrun difficulty override: auto (use global Diff) | normal | hard | nightmare | current
+    speedrunTargetGrade: 'champion', // Speedrun Auto-Run target grade: 'any' | 'bronze' | 'silver' | 'gold' | 'champion'
     autoRestart: false,   // Auto-start next run after run ends
     autoDifficulty: true, // Legacy toggle synced with runDifficulty
     runDifficulty: 'highest', // Auto-Run / Auto-Start difficulty: highest | normal | hard | nightmare | current

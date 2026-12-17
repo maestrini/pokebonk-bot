@@ -1650,7 +1650,7 @@
         // Parse exact thresholds: Bronze ("any win"), Silver ("less than 25:12"), Gold ("less than 18:54"), Champion ("less than 14:11")
         const thresholds = {};
         if (/\bbronze\b[\s\S]{0,24}\bany\s+win\b/i.test(slice)) thresholds.bronze = 'any win';
-        for (const g of ['bronze', 'silver', 'gold', 'champion']) {
+        for (const g of ['silver', 'gold', 'champion']) {
           const gm = new RegExp(`\\b${g}\\b[\\s\\S]{0,32}?(\\d{1,2}:\\d{2}(?:\\.\\d+)?)`, 'i').exec(slice);
           if (gm) thresholds[g] = gm[1];
         }

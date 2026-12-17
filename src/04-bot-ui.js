@@ -1122,7 +1122,7 @@
           const stkTag = cfg.autoPlanStacked ? 'Stacked ' : '';
           stopApBtn.textContent = cfg.autoPlan === 'stardust' ? `⏹ Stop ${stkTag}Dust Auto-Run`
             : cfg.autoPlan === 'build' ? '⏹ Stop Build Auto-Run'
-            : cfg.autoPlan === 'speedrun' ? '⏹ Stop Speedrun Auto-Run'
+            : cfg.autoPlan === 'speedrun' ? `⏹ Stop Speedrun (${({ any: 'Any', bronze: 'Bronze', silver: 'Silver', gold: 'Gold', champion: 'Champion' })[cfg.speedrunTargetGrade] || 'Champion'})`
             : `⏹ Stop ${stkTag}League Auto-Run`;
         }
       }

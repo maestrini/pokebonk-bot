@@ -3288,39 +3288,68 @@
           }
         }
         const effSrDiff = (cfg.speedrunDiff && cfg.speedrunDiff !== 'auto') ? cfg.speedrunDiff : (cfg.runDifficulty || 'highest');
-        const targetDiffKey = (effSrDiff === 'normal' || effSrDiff === 'hard' || effSrDiff === 'nightmare') ? effSrDiff : '';
-        const gradeForTargetDiff = (m) => (targetDiffKey ? (m.byDiff?.[targetDiffKey]?.grade || 'none') : (m.grade || 'none'));
-        const timeForTargetDiff = (m) => (targetDiffKey ? (m.byDiff?.[targetDiffKey]?.bestTimeText || '') : (m.bestTimeText || ''));
-        allMapObjs.sort((a, b) => ((GRADE_RANK[gradeForTargetDiff(a)] || 0) - (GRADE_RANK[gradeForTargetDiff(b)] || 0)) || ((a.order ?? 999) - (b.order ?? 999)) || (a.name || '').localeCompare(b.name || ''));
+        const resolveDiffKeyForMap = (m) => {
+          if (effSrDiff === 'normal' || effSrDiff === 'hard' || effSrDiff === 'nightmare') return effSrDiff;
+          if (effSrDiff === 'highest') {
+            for (const dk of ['nightmare', 'hard', 'normal']) { if (m?.byDiff?.[dk]) return dk; }
+          }
+          if (effSrDiff === 'current' && state.actualRunDiff) return String(state.actualRunDiff).toLowerCase();
+          return '';
+        };
+        const gradeForTargetDiff = (m) => {
+          const dk = resolveDiffKeyForMap(m);
+          const dObj = dk ? m.byDiff?.[dk] : null;
+          if (dObj) return (dObj.grade && dObj.grade !== 'none') ? dObj.grade : (dObj.bestTimeSec != null ? 'bronze' : 'none');
+          return (m.grade && m.grade !== 'none') ? m.grade : (m.bestTimeSec != null ? 'bronze' : 'none');
+        };
+        const timeForTargetDiff = (m) => { const dk = resolveDiffKeyForMap(m); return dk ? (m.byDiff?.[dk]?.bestTimeText || '') : (m.bestTimeText || ''); };
+        const wantGrade = ['any', 'bronze', 'silver', 'gold', 'champion'].includes(cfg.speedrunTargetGrade) ? cfg.speedrunTargetGrade : 'champion';
+        const wantRank = wantGrade === 'any' ? 5 : (GRADE_RANK[wantGrade] || 4);
+        const srRegOrd = ['kanto', 'johto', 'hoenn', 'sinnoh', 'unova', 'kalos', 'alola', 'galar', 'paldea'];
+        const regIdx = (r) => { const i = srRegOrd.indexOf(r || ''); return i >= 0 ? i : 99; };
+        allMapObjs.sort((a, b) => (wantGrade === 'any' ? ((GRADE_RANK[gradeForTargetDiff(a)] || 0) - (GRADE_RANK[gradeForTargetDiff(b)] || 0)) : 0) || (regIdx(a.region) - regIdx(b.region)) || ((a.order ?? 999) - (b.order ?? 999)) || (a.name || '').localeCompare(b.name || ''));
         const pinMapK = state.autoPlanPinSig?.startsWith('map:') ? state.autoPlanPinSig.slice(4) : '';
-        const targetMap = (pinMapK ? allMapObjs.find((m) => m.id === pinMapK) : null) || allMapObjs[0] || null;
+        const pendingMaps = wantGrade === 'any' ? allMapObjs : allMapObjs.filter((m) => (GRADE_RANK[gradeForTargetDiff(m)] || 0) < wantRank);
+        if (!pinMapK && wantGrade !== 'any' && allMapObjs.length && !pendingMaps.length) {
+          const diffTagDone = (effSrDiff === 'normal' || effSrDiff === 'hard' || effSrDiff === 'nightmare') ? ` [${titleCase(effSrDiff)}]` : (effSrDiff === 'highest' ? ' [Highest]' : '');
+          cfg.autoPlan = null; cfg.autoRestart = false; state.autoPlanTarget = null;
+          applyLeagueTune(null, syncBot); // Restore normal pre-tune settings
+          save(); if (typeof syncBot === 'function') syncBot();
+          render();
+          log(`⚡ Speedrun complete — all ${allMapObjs.length} unlocked map(s) reached ${titleCase(wantGrade)}+${diffTagDone}!`);
+          if (Array.isArray(cfg.goalQueue) && cfg.goalQueue.length) startNextQueuedGoal();
+          return;
+        }
+        const targetMap = (pinMapK ? allMapObjs.find((m) => m.id === pinMapK) : null) || pendingMaps[0] || allMapObjs[0] || null;
         if (!targetMap) {
           cfg.autoPlan = null; cfg.autoRestart = false; state.autoPlanTarget = null;
           applyLeagueTune(null, syncBot); // Restore normal pre-tune settings
           save(); if (typeof syncBot === 'function') syncBot();
           render();
-          log('Speedrun Auto-Run: no unlocked maps scanned yet — click Scan Maps & Grades first');
+          log('Speedrun Auto-Run: no unlocked maps scanned yet — click Scan Maps first');
           return;
         }
         // Pick Speedrun Pokémon respecting cfg.speedrunPickMode (auto | random | cycle | specific | keep)
         const srPick = pickSpeedrunMon(targetMap, ld, true);
         const bestSp = srPick.keep ? '' : (srPick.name || '');
+        const targetDiffKey = resolveDiffKeyForMap(targetMap);
         const curDiffGrade = gradeForTargetDiff(targetMap);
         const curDiffTime = timeForTargetDiff(targetMap);
         const gradeLbl = curDiffGrade && curDiffGrade !== 'none' ? titleCase(curDiffGrade) : 'Unranked';
         const diffTagLbl = targetDiffKey ? ` [${titleCase(targetDiffKey)}]` : '';
-        const srTitle = `⚡ Speedrun: ${targetMap.name}${diffTagLbl} (${gradeLbl}${curDiffTime ? ` · ${curDiffTime}` : ''})`;
+        const goalTagLbl = { any: '⚡ Any', bronze: '🥉 Bronze', silver: '🥈 Silver', gold: '🥇 Gold', champion: '👑 Champ' }[wantGrade] || '👑 Champ';
+        const srTitle = `⚡ Speedrun (${goalTagLbl}): ${targetMap.name}${diffTagLbl} (${gradeLbl}${curDiffTime ? ` · ${curDiffTime}` : ''})`;
         applyLeagueTune({
           name: targetMap.name,
           partner: bestSp,
           map: targetMap.name,
           diff: targetDiffKey ? titleCase(targetDiffKey) : '',
-          reqText: `Time Attack Speedrun on ${targetMap.name} (${titleCase(targetMap.region || 'region')}) — rush Boss & Portal for highest grade`,
+          reqText: `Time Attack Speedrun (${titleCase(wantGrade)} target) on ${targetMap.name} (${titleCase(targetMap.region || 'region')}) — rush Boss & Portal`,
           goalMode: 'speedrun',
           goalLabel: srTitle,
           tags: ['boss', 'clear'],
           types: [],
-          targets: [{ id: `map:${targetMap.id}`, kind: 'speedrun', name: targetMap.name, reqText: `Beat ${gradeLbl} Time Attack grade`, cur: GRADE_RANK[targetMap.grade] || 0, max: 3, tags: ['boss', 'clear'], goalMode: 'speedrun', map: targetMap.name }],
+          targets: [{ id: `map:${targetMap.id}`, kind: 'speedrun', name: targetMap.name, reqText: `Reach ${titleCase(wantGrade)} (current: ${gradeLbl})`, cur: GRADE_RANK[curDiffGrade] || 0, max: wantRank, tags: ['boss', 'clear'], goalMode: 'speedrun', map: targetMap.name }],
         }, syncBot);
         state.autoPickedMap = null; state.autoPickedMapMissing = ''; state.mapProbeTried = null;
         state.autoPlanTarget = {
@@ -3334,7 +3363,7 @@
           title: srTitle,
         };
         syncActiveBuildItems(bestSp);
-        log(`Auto-Run (Speedrun): ${bestSp || 'Current'} @ ${targetMap.name} (${gradeLbl})`);
+        log(`Auto-Run (Speedrun · ${titleCase(wantGrade)}): ${bestSp || 'Current'} @ ${targetMap.name} (${gradeLbl})`);
       } else if (cfg.autoPlan === 'build') {
         const res = resolveTargetBuild(cache);
         const bld = res.build;
@@ -3514,9 +3543,14 @@
     const toggleAutoPlan = (mode, opts = null) => {
       const wantStacked = !!opts?.stacked;
       const pinSig = opts?.pinSig || '';
-      if (cfg.autoPlan === mode && !!cfg.autoPlanStacked === wantStacked && !pinSig) { stopAutoPlan(); return; }
+      const validGrades = ['any', 'bronze', 'silver', 'gold', 'champion'];
+      const wantGrade = mode === 'speedrun'
+        ? (validGrades.includes(opts?.targetGrade) ? opts.targetGrade : (validGrades.includes(cfg.speedrunTargetGrade) ? cfg.speedrunTargetGrade : 'champion'))
+        : null;
+      if (cfg.autoPlan === mode && !!cfg.autoPlanStacked === wantStacked && (!wantGrade || (cfg.speedrunTargetGrade || 'champion') === wantGrade) && !pinSig) { stopAutoPlan(); return; }
       cfg.autoPlan = mode;
       cfg.autoPlanStacked = wantStacked;
+      if (wantGrade) cfg.speedrunTargetGrade = wantGrade;
       state.autoPlanPinSig = pinSig;
       state.autoPickedStarter = null;
       state.autoPickedPlan = null;
@@ -4683,17 +4717,61 @@
         const curSrDiff = cfg.speedrunDiff || 'auto';
         const effSrDiff = (curSrDiff && curSrDiff !== 'auto') ? curSrDiff : (cfg.runDifficulty || 'highest');
         const activeSrDiff = (effSrDiff === 'normal' || effSrDiff === 'hard' || effSrDiff === 'nightmare') ? effSrDiff : '';
-        const mapDispGrade = (m) => (activeSrDiff ? (m.byDiff?.[activeSrDiff]?.grade || 'none') : (m.grade || 'none'));
-        const mapDispTime = (m) => (activeSrDiff ? (m.byDiff?.[activeSrDiff]?.bestTimeText || '') : (m.bestTimeText || ''));
+        const mapDiffKey = (m) => {
+          if (activeSrDiff) return activeSrDiff;
+          if (effSrDiff === 'highest') { for (const dk of ['nightmare', 'hard', 'normal']) { if (m?.byDiff?.[dk]) return dk; } }
+          if (effSrDiff === 'current' && state.actualRunDiff) return String(state.actualRunDiff).toLowerCase();
+          return '';
+        };
+        const mapDispGrade = (m) => {
+          const dk = mapDiffKey(m);
+          const dObj = dk ? m.byDiff?.[dk] : null;
+          if (dObj) return (dObj.grade && dObj.grade !== 'none') ? dObj.grade : (dObj.bestTimeSec != null ? 'bronze' : 'none');
+          return (m.grade && m.grade !== 'none') ? m.grade : (m.bestTimeSec != null ? 'bronze' : 'none');
+        };
+        const mapDispTime = (m) => { const dk = mapDiffKey(m); return dk ? (m.byDiff?.[dk]?.bestTimeText || '') : (m.bestTimeText || ''); };
         const srAutoOn = cfg.autoPlan === 'speedrun';
+        const srGoalGrade = ['any', 'bronze', 'silver', 'gold', 'champion'].includes(cfg.speedrunTargetGrade) ? cfg.speedrunTargetGrade : 'champion';
+        const srGoalRank = srGoalGrade === 'any' ? 5 : (GRADE_RANK[srGoalGrade] || 4);
+        const srGoalMeta = { any: ['⚡', 'Any'], bronze: ['🥉', 'Bronze'], silver: ['🥈', 'Silver'], gold: ['🥇', 'Gold'], champion: ['👑', 'Champ'] }[srGoalGrade];
+        const srBannerRunning = srAutoOn && !state.autoPlanPinSig;
         const goldCnt = unlockedMapList.filter((m) => (GRADE_RANK[mapDispGrade(m)] || 0) >= 3).length;
         const champCnt = unlockedMapList.filter((m) => (GRADE_RANK[mapDispGrade(m)] || 0) >= 4).length;
+        const srRegOrder = ['kanto', 'johto', 'hoenn', 'sinnoh', 'unova', 'kalos', 'alola', 'galar', 'paldea'];
+        const srRegIdx = (r) => { const i = srRegOrder.indexOf(r || ''); return i >= 0 ? i : 99; };
+        const srSorted = [...unlockedMapList].sort((a, b) => (srGoalGrade === 'any' ? ((GRADE_RANK[mapDispGrade(a)] || 0) - (GRADE_RANK[mapDispGrade(b)] || 0)) : 0) || (srRegIdx(a.region) - srRegIdx(b.region)) || ((a.order ?? 999) - (b.order ?? 999)) || (a.name || '').localeCompare(b.name || ''));
+        const pinSrK = srAutoOn && state.autoPlanPinSig?.startsWith('map:') ? state.autoPlanPinSig.slice(4) : '';
+        const srPending = srGoalGrade === 'any' ? srSorted : srSorted.filter((m) => (GRADE_RANK[mapDispGrade(m)] || 0) < srGoalRank);
+        const nextSrMap = (pinSrK ? srSorted.find((m) => m.id === pinSrK) : null) || srPending[0] || null;
+        const nextSrHtml = nextSrMap
+          ? (() => {
+            const ng = mapDispGrade(nextSrMap);
+            const ngLbl = ng && ng !== 'none' ? titleCase(ng) : 'Unranked';
+            const nDk = mapDiffKey(nextSrMap);
+            const nDiffTxt = nDk ? ` [${titleCase(nDk)}]` : '';
+            const goalPart = srGoalGrade === 'any' ? `${ngLbl} → Best Time` : `${ngLbl} → ${srGoalMeta[0]} ${srGoalMeta[1]}`;
+            return `<div class="ltags" style="margin-top:2px"><span class="ltag ok" style="background:linear-gradient(90deg,#f59e0b,#eab308);color:#141720;font-weight:700">★ Next</span><span class="ltag ok">${escHtml(nextSrMap.name)}${escHtml(nDiffTxt)}</span><span class="ltag">${goalPart}</span>${srGoalGrade !== 'any' && srPending.length > 1 ? `<span class="ltag">${srPending.length} left</span>` : ''}</div>`;
+          })()
+          : (unlockedMapList.length ? `<div class="ltags" style="margin-top:2px"><span class="ltag ok">✓ All ${unlockedMapList.length} unlocked map(s) reached ${srGoalMeta[0]} ${srGoalMeta[1]}+</span></div>` : '');
         const srBanner = document.createElement('div'); srBanner.className = 'lgoal-hd';
+        const gradeBtnsHtml = [['any', '⚡ Any'], ['bronze', '🥉 Bronze'], ['silver', '🥈 Silver'], ['gold', '🥇 Gold'], ['champion', '👑 Champ']].map(([gk, glbl]) =>
+          `<button type="button" class="lpill${srGoalGrade === gk ? ' on' : ''}" data-srg="${gk}" title="${gk === 'any' ? 'Continuously run lowest-graded maps to improve any medal / best time' : `Target ${escHtml(titleCase(gk))} medal on all unlocked maps in region order`}">${glbl}</button>`
+        ).join('');
         srBanner.innerHTML = `<div class="lgoal-top"><b>⚡ Time Attack Speedrun</b><span class="lacts">` +
-          `<button type="button" class="lbtn sm ${srAutoOn ? 'stop' : 'run'}" id="pbl-sr-auto" title="Auto-Run unlocked maps in Speedrun mode (immediate Boss rush, zero portal camping, pure DPS + Speed drafting)">${srAutoOn ? '⏹ Stop Speedrun' : '▶ Auto-Run Speedrun'}</button>` +
+          `<button type="button" class="lbtn sm ${srBannerRunning ? 'stop' : 'run'}" id="pbl-sr-auto" title="Auto-Run unlocked maps below ${escHtml(titleCase(srGoalGrade))} on the selected difficulty">${srBannerRunning ? `⏹ Stop (${srGoalMeta[1]})` : `${srGoalMeta[0]} Auto-Run ${srGoalMeta[1]}`}</button>` +
           `</span></div>` +
+          `<div class="lpills" style="margin-top:2px"><span class="leq-lbl" style="margin-right:2px">Target:</span>${gradeBtnsHtml}</div>` +
+          nextSrHtml +
           `<div class="lsub">${unlockedMapList.length} unlocked · ${goldCnt} Gold+ · ${champCnt} Champion · Rushes Boss Shrine &amp; Portal immediately, skips slow NPCs/altars/overtime, drafts pure DPS &amp; Speed.</div>`;
-        srBanner.querySelector('#pbl-sr-auto').onclick = () => { state.autoPlanPinSig = ''; toggleAutoPlan('speedrun'); };
+        srBanner.querySelectorAll('[data-srg]').forEach((b) => {
+          b.onclick = () => {
+            cfg.speedrunTargetGrade = b.dataset.srg || 'champion';
+            save();
+            if (cfg.autoPlan === 'speedrun') recomputeAutoPlan();
+            else render();
+          };
+        });
+        srBanner.querySelector('#pbl-sr-auto').onclick = () => { state.autoPlanPinSig = ''; toggleAutoPlan('speedrun', { targetGrade: cfg.speedrunTargetGrade || 'champion' }); };
         wrap.appendChild(srBanner);
 
         // Compact Top 3 Speedrun Picks card (Diff & Pick modes live in the unified top ⚙ Run · Speedrun drawer!)
@@ -4763,7 +4841,8 @@
             const c = document.createElement('div');
             const isTuned = cfg.goalMode === 'speedrun' && normId(cfg.leagueTarget?.map || '') === m.id;
             const isPinnedRun = srAutoOn && state.autoPlanPinSig === `map:${m.id}`;
-            c.className = 'lcard' + (isTuned || isPinnedRun ? ' tuned' : '');
+            const isNextAuto = !!(nextSrMap && nextSrMap.id === m.id);
+            c.className = 'lcard' + (isTuned || isPinnedRun ? ' tuned' : isNextAuto ? ' hi' : '');
             const srPick = pickSpeedrunMon(m, data);
             const diffOrder = ['normal', 'hard', 'nightmare'];
             const diffRows = diffOrder.filter((dk) => m.byDiff?.[dk]).map((dk) => {
@@ -4777,7 +4856,7 @@
             c.innerHTML = `<div class="lcard-top"><b>🗺️ ${escHtml(m.name)}</b><span class="lacts">` +
               `<button type="button" class="lbtn sm ${isTuned ? 'act' : ''}" data-a="tune">${isTuned ? 'Tuned ✓' : '⚡ Tune'}</button>` +
               `<button type="button" class="lbtn sm ${isPinnedRun ? 'stop' : 'run'}" data-a="run">${isPinnedRun ? '⏹ Stop' : '▶ Run'}</button></span></div>` +
-              `<div class="ltags">${gradeBadge(cardG)}${cardT ? `<span class="ltag ok">⏱ ${escHtml(cardT)}</span>` : ''}${srPick.name ? `<span class="ltag ok">Play: ${escHtml(srPick.name)}${srPick.reason ? ` (${escHtml(srPick.reason)})` : ''}</span>` : ''}</div>` +
+              `<div class="ltags">${isNextAuto ? '<span class="ltag ok" style="background:linear-gradient(90deg,#f59e0b,#eab308);color:#141720;font-weight:700">★ Next</span>' : ''}${gradeBadge(cardG)}${cardT ? `<span class="ltag ok">⏱ ${escHtml(cardT)}</span>` : ''}${srPick.name ? `<span class="ltag ok">Play: ${escHtml(srPick.name)}${srPick.reason ? ` (${escHtml(srPick.reason)})` : ''}</span>` : ''}</div>` +
               diffRows;
             c.querySelector('[data-a="tune"]').onclick = () => {
               if (isTuned) { applyLeagueTune(null, syncBot); render(); return; }
@@ -5666,7 +5745,27 @@
                     const nextD = Math.max(0, curD - 20);
                     cfg.speedrunDelays[srKey] = nextD;
                     save();
-                    if (nextD < curD) log(`⚡ Speedrun WIN on ${srMapNm} (${Math.floor(durSec / 60)}:${String(Math.floor(durSec % 60)).padStart(2, '0')}) — pushing Boss summon earlier (${curD}s → ${nextD}s)`);
+                    const runSec = (state.lastRunStats?.time > 0) ? state.lastRunStats.time : durSec;
+                    const fmtSec = `${Math.floor(runSec / 60)}:${String(Math.floor(runSec % 60)).padStart(2, '0')}`;
+                    const srMapK = normId(srMapNm);
+                    const cachedDiff = srMapK ? cache.maps?.[srMapK]?.byDiff?.[srDiff] : null;
+                    const th = cachedDiff?.thresholds || {};
+                    const parseLim = (s) => { const mm = /(\d+):(\d+(?:\.\d+)?)/.exec(String(s || '')); return mm ? (+mm[1] * 60 + +mm[2]) : null; };
+                    let earnedG = 'bronze';
+                    const sLim = parseLim(th.silver), gLim = parseLim(th.gold), cLim = parseLim(th.champion);
+                    if (cLim != null && runSec < cLim) earnedG = 'champion';
+                    else if (gLim != null && runSec < gLim) earnedG = 'gold';
+                    else if (sLim != null && runSec < sLim) earnedG = 'silver';
+                    const prevRank = GRADE_RANK[cachedDiff?.grade || 'none'] || 0;
+                    const nextRank = GRADE_RANK[earnedG] || 1;
+                    if (srMapNm && srMapNm !== 'any' && typeof state.registerMapTimeAttack === 'function') {
+                      state.registerMapTimeAttack({ mapName: srMapNm, diff: srDiff, grade: earnedG, bestTimeSec: runSec, bestTimeText: fmtSec });
+                    }
+                    if (nextRank > prevRank) {
+                      parts.push(`⚡ ${srMapNm} (${titleCase(earnedG)} · ${fmtSec})`);
+                      state.lastRunSummary = { text: parts.join(' · '), madeProgress: true, ts: Date.now() };
+                    }
+                    log(`⚡ Speedrun WIN on ${srMapNm} [${titleCase(srDiff)}] (${fmtSec} → ${titleCase(earnedG)})${nextD < curD ? ` — pushing Boss summon earlier (${curD}s → ${nextD}s)` : ''}`);
                   } else {
                     const nextD = steps.find((s) => s > curD) ?? 360;
                     cfg.speedrunDelays[srKey] = nextD;
@@ -5676,7 +5775,7 @@
                 }
               }
               if (cfg.autoPlan && preRunTargetSig) {
-                if (madeProgress) {
+                if (madeProgress || parts.length > 0) {
                   stuckTracker.sig = preRunTargetSig;
                   stuckTracker.streak = 0;
                 } else {
