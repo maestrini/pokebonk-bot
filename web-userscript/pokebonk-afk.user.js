@@ -95,6 +95,7 @@ function PB_AFK_CORE() {
     autoPick: true,                             // Auto-pick level-up cards
     keepAlive: true,                            // Near-silent keep-alive audio to prevent background throttling
     panelVisible: true,
+    moveHudOpen: true,
     collapsed: false,
     panelX: null, panelY: null
   };
@@ -2235,6 +2236,24 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     } else if (!holdAttacks && settings.spaceMode !== 'bonk' && settings.shiftMode === 'tap' && now - lastShift >= num(settings.shiftEvery, 2000)) {
       lastShift = now; tap(KEY.shift, num(settings.shiftHold, 150), now); want.add(KEY.shift.code);
     }
+    // v2.14.0 Live Movement Indicators strip
+    var mhEl = document.getElementById('pbafk-move-hud');
+    if (mhEl && settings.moveHudOpen !== false) {
+      var mTags = [];
+      if (settings.spaceMode === 'bonk') mTags.push('⚡ B-HOP');
+      else if (settings.spaceMode === 'hold') mTags.push('🪂 GLIDE');
+      else if (settings.spaceMode === 'tap') mTags.push('🦘 JUMP');
+      if (deep.flee) mTags.push('🛡 FLEE');
+      else if (deep.bossRush) mTags.push('👹 BOSS');
+      else if (catchMode) mTags.push('🔴 CATCH');
+      if (want.has(KEY.w.code)) mTags.push('W');
+      if (want.has(KEY.a.code)) mTags.push('A');
+      if (want.has(KEY.s.code)) mTags.push('S');
+      if (want.has(KEY.d.code)) mTags.push('D');
+      var mhTxt = '🏃 ' + (mTags.length ? mTags.join(' · ') : 'Idle');
+      if (mhEl.textContent !== mhTxt) mhEl.textContent = mhTxt;
+    }
+
     // v2.14.0 Auto-Use Orbs (KeyB): fire carried Orbs when crowds, Boss, or low HP
     if (settings.autoOrbs !== false && !holdAttacks && now - (window.__pbLastOrbAt || 0) > 2500) {
       var orbHud = document.querySelector('.orb-slot, .hud-orb, [class*="orb"][class*="ready"], [class*="orb-hud"]');
@@ -2679,6 +2698,10 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     var head = document.createElement('div'); head.className = 'pb-head';
     dotEl = document.createElement('span'); dotEl.className = 'pb-dot';
     var title = document.createElement('span'); title.className = 'pb-title'; title.textContent = 'PokéBonk AFK Helper';
+    var moveBtn = document.createElement('button'); moveBtn.className = 'pb-min'; moveBtn.textContent = '🏃';
+    moveBtn.title = 'Show / Hide Movement Indicators';
+    moveBtn.style.marginRight = '4px';
+    moveBtn.style.opacity = settings.moveHudOpen !== false ? '1' : '0.45';
     var minBtn = document.createElement('button'); minBtn.className = 'pb-min'; minBtn.textContent = '—';
     minBtn.addEventListener('click', function () {
       var body = panelEl.querySelector('.pb-body');
@@ -2687,7 +2710,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       settings.collapsed = !collapsed; save();
       minBtn.textContent = collapsed ? '—' : '+';
     });
-    head.appendChild(dotEl); head.appendChild(title); head.appendChild(minBtn);
+    head.appendChild(dotEl); head.appendChild(title); head.appendChild(moveBtn); head.appendChild(minBtn);
 
     var body = document.createElement('div'); body.className = 'pb-body';
     if (settings.collapsed) { body.style.display = 'none'; minBtn.textContent = '+'; }
@@ -2696,9 +2719,20 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     toggleBtn.addEventListener('click', toggleAutomation);
 
     statusEl = document.createElement('div'); statusEl.className = 'pb-status';
+    var moveHudEl = document.createElement('div');
+    moveHudEl.id = 'pbafk-move-hud';
+    moveHudEl.style.cssText = 'margin:4px 0 6px;padding:4px 6px;border-radius:6px;background:rgba(16,26,38,.78);border:1px solid rgba(56,189,248,.3);border-left:3px solid #38bdf8;font-size:10.5px;color:#d6ecff;display:' + (settings.moveHudOpen !== false ? 'block' : 'none');
+    moveHudEl.textContent = '🏃 Ready';
+    moveBtn.addEventListener('click', function () {
+      settings.moveHudOpen = !(settings.moveHudOpen !== false);
+      moveHudEl.style.display = settings.moveHudOpen ? 'block' : 'none';
+      moveBtn.style.opacity = settings.moveHudOpen ? '1' : '0.45';
+      save();
+    });
 
     body.appendChild(toggleBtn);
     body.appendChild(statusEl);
+    body.appendChild(moveHudEl);
 
     // Collapsible sections so settings don't overflow the viewport
     var GROUPS = [

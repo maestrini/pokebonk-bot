@@ -26,6 +26,19 @@
         #pb-bot .live-stats{display:none;margin:4px 10px 4px;padding:4px 6px;border-radius:6px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);font-size:10.5px;color:#cfd5ec;grid-template-columns:repeat(3,1fr);gap:2px 6px;text-align:center}
         #pb-bot .live-stats span{color:#8f96b0;display:block;font-size:9.5px}
         #pb-bot .live-stats b{color:#fff;font-weight:600}
+        #pb-bot .move-hud{display:none;margin:4px 10px 4px;padding:4px 6px;border-radius:6px;background:rgba(16,26,38,.72);border:1px solid rgba(56,189,248,.28);border-left:3px solid #38bdf8;font-size:10px;color:#d6ecff;line-height:1.35}
+        #pb-bot.move-off .move-hud{display:none!important}
+        #pb-bot .move-hud .mh-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:700}
+        #pb-bot .move-hud .mh-spd{color:#7dd3fc}
+        #pb-bot .move-hud .mh-spd.fast{color:#4ade80}
+        #pb-bot .move-hud .mh-spd.turbo{color:#fbbf24}
+        #pb-bot .move-hud .mh-bar{height:3px;border-radius:2px;background:rgba(255,255,255,.1);margin-top:3px;overflow:hidden}
+        #pb-bot .move-hud .mh-bar i{display:block;height:100%;background:linear-gradient(90deg,#38bdf8,#4ade80,#fbbf24);transition:width .18s ease}
+        #pb-bot .move-hud .mh-pills{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px}
+        #pb-bot .move-hud .mh-p{padding:1px 4px;border-radius:3px;background:rgba(255,255,255,.09);color:#cde2ff;font-size:9px;font-weight:700;letter-spacing:.2px}
+        #pb-bot .move-hud .mh-p.on{background:rgba(74,222,128,.24);color:#bbf7d0}
+        #pb-bot .move-hud .mh-p.hi{background:rgba(251,191,36,.24);color:#fef08a}
+        #pb-bot .move-hud .mh-p.cy{background:rgba(56,189,248,.24);color:#bae6fd}
         #pb-bot .sr-live{display:none;margin:4px 10px 4px;padding:5px 7px;border-radius:6px;background:rgba(245,158,11,.12);border:1px solid rgba(251,191,36,.35);border-left:3px solid #fbbf24;font-size:10.5px;color:#fff2cc;line-height:1.35}
         #pb-bot .sr-live .srl-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:700}
         #pb-bot .sr-live .srl-map{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;color:#ffe49c}
@@ -167,12 +180,13 @@
         #pb-bot .bguide .bg-warn{margin-top:4px;padding:3px 6px;border-radius:4px;background:rgba(220,76,76,.18);border:1px solid rgba(224,96,96,.42);color:#ffc4c4;font-size:10px;font-weight:600}
         #pb-bot.min .body{display:none}
       </style>
-      <div class="hd"><b>PokéBonk Bot</b><button type="button" id="pb-live-tog" class="live-btn" title="Show / Hide Live Run Details (F3)">📊</button><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
+      <div class="hd"><b>PokéBonk Bot</b><button type="button" id="pb-move-tog" class="live-btn" title="Show / Hide Movement Indicators">🏃</button><button type="button" id="pb-live-tog" class="live-btn" title="Show / Hide Live Run Details (F3)">📊</button><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
       <div class="st off" id="pb-st">Waiting for run to start...</div>
       <button type="button" class="ap-stop" id="pb-stop-ap">⏹ Stop Auto-Run</button>
       <div class="tg-mini" id="pb-tg-mini"></div>
       <div class="live-wrap" id="pb-live-wrap">
         <div class="live-stats" id="pb-live-stats"></div>
+        <div class="move-hud" id="pb-move-hud"></div>
         <div class="sr-live" id="pb-sr-live"></div>
         <div class="tg" id="pb-tg"></div>
         <div class="radar-box" id="pb-radar-box">
@@ -964,6 +978,13 @@
         liveBtn.classList.toggle('on', liveOn);
         liveBtn.title = liveOn ? 'Hide Live Run Details (F3)' : 'Show Live Run Details (F3)';
       }
+      const moveOn = cfg.moveHudOpen !== false;
+      el.classList.toggle('move-off', !moveOn);
+      const moveBtn = $('pb-move-tog');
+      if (moveBtn) {
+        moveBtn.classList.toggle('on', moveOn);
+        moveBtn.title = moveOn ? 'Hide Movement Indicators' : 'Show Movement Indicators';
+      }
     }
     state.syncBotUI = sync;
     sync();
@@ -973,6 +994,7 @@
     zchoiceSel.onchange = () => { cfg.zoneChoiceMode = zchoiceSel.value; save(); sync(); };
     delay.onchange = () => { cfg.restartDelay = Math.max(0, Math.min(60, +delay.value || 0)); save(); sync(); };
     max.onchange = () => { cfg.maxRuns = Math.max(0, Math.floor(+max.value || 0)); save(); sync(); };
+    $('pb-move-tog').onclick = () => { cfg.moveHudOpen = !(cfg.moveHudOpen !== false); save(); sync(); };
     $('pb-live-tog').onclick = () => { cfg.liveDetailsOpen = !(cfg.liveDetailsOpen !== false); save(); sync(); };
     $('pb-min').onclick = () => { cfg.collapsed = !cfg.collapsed; save(); sync(); };
     const radarTog = $('pb-radar-tog');
@@ -1185,6 +1207,35 @@
             : cfg.autoPlan === 'tasks' ? '⏹ Stop Tasks Auto-Run'
             : cfg.autoPlan === 'speedrun' ? `⏹ Stop Speedrun (${({ any: 'Any', bronze: 'Bronze', silver: 'Silver', gold: 'Gold', champion: 'Champion' })[cfg.speedrunTargetGrade] || 'Champion'})`
             : `⏹ Stop ${stkTag}League Auto-Run`;
+        }
+      }
+      // Live Movement Indicators HUD (speed multiplier, Bonk B-hop/air-strafe, glide, ice, surf, climb, lock, mega)
+      const moveHudEl = $('pb-move-hud');
+      if (moveHudEl) {
+        const mh = state.moveHud;
+        if (inRun && mh && cfg.moveHudOpen !== false) {
+          const mul = Number.isFinite(mh.mul) ? mh.mul : 1;
+          const spdCls = mul >= 1.55 ? 'turbo' : mul >= 1.12 ? 'fast' : '';
+          const barPct = Math.max(4, Math.min(100, Math.round((mul / 1.8) * 100)));
+          const pills = [];
+          if (mh.mode === 'bonk') pills.push(`<span class="mh-p${mh.strafe ? ' hi' : ' cy'}">${mh.strafe ? `⚡ STRAFE ${mh.strafe}` : '⚡ B-HOP'}</span>`);
+          pills.push(`<span class="mh-p${mh.grounded ? '' : ' cy'}">${mh.grounded ? 'GND' : 'AIR'}</span>`);
+          if (mh.glide) pills.push('<span class="mh-p on">🪂 GLIDE</span>');
+          if (mh.slide) pills.push('<span class="mh-p hi">💨 SLIDE</span>');
+          if (mh.ice) pills.push('<span class="mh-p cy">❄️ ICE</span>');
+          if (mh.surf) pills.push('<span class="mh-p cy">🌊 SURF</span>');
+          if (mh.climb) pills.push('<span class="mh-p on">🧗 CLIMB</span>');
+          if (mh.dive) pills.push('<span class="mh-p hi">💥 DIVE</span>');
+          if (mh.jumps > 0) pills.push(`<span class="mh-p cy">🎈 +${mh.jumps}</span>`);
+          if (mh.locked) pills.push('<span class="mh-p hi">🎯 LOCK</span>');
+          if (mh.mega) pills.push('<span class="mh-p on">🔥 MEGA</span>');
+          const mHtml = `<div class="mh-top"><span>🏃 Movement</span><span class="mh-spd ${spdCls}">${mul.toFixed(2)}× (${mh.spd.toFixed(1)} m/s)</span></div>`
+            + `<div class="mh-bar"><i style="width:${barPct}%"></i></div>`
+            + `<div class="mh-pills">${pills.join('')}</div>`;
+          if (moveHudEl.__html !== mHtml) { moveHudEl.__html = mHtml; moveHudEl.innerHTML = mHtml; }
+          moveHudEl.style.display = 'block';
+        } else {
+          moveHudEl.style.display = 'none';
         }
       }
       // Dedicated always-visible Speedrun Live Card right at the top of Live Run Details

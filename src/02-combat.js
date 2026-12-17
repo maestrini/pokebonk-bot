@@ -2829,6 +2829,25 @@
         }
       }
 
+      state.moveHud = {
+        spd: Math.round(velSpdB * 10) / 10,
+        base: Math.round(baseA * 10) / 10,
+        mul: baseA > 0 ? Math.round((velSpdB / baseA) * 100) / 100 : 1,
+        grounded: !!pl.grounded,
+        strafe: bonkAirStrafeActive ? (state.bonkStrafeSign > 0 ? 'R' : 'L') : '',
+        glide: !!state.holdSpace,
+        climb: !!pl.climbing,
+        surf: !!pl.surfing,
+        ice: (pl.slip || 0) > 0.5,
+        slide: (pl.slideT || 0) > 0.02,
+        dive: !!pl.diving,
+        jumps: Math.max(0, Math.floor(pl.jumpsLeft || 0)),
+        locked: (run.lockTarget ?? -1) >= 0,
+        mega: !!run.forms?.on,
+        mode: cfg.jumpMode || 'always',
+        at: now,
+      };
+
       if (!moveDir) { state.smoothDir = null; state.lastSmoothAt = now; return; }
       dir = moveDir;
       // Frame-rate-independent angular turn-rate smoothing: eliminates jerky 1-frame snaps and micro-twitches at any FPS

@@ -122,6 +122,7 @@
     buildGuideOpen: true, // Live Build-Guided View inside #pb-bot showing best next moves & fusion combos
     goalHudOpen: true,    // Collapsible Active Challenge Visualization inside #pb-bot
     liveDetailsOpen: true, // Toggleable Live Run Details drawer (button next to Collapse/Expand in #pb-bot header)
+    moveHudOpen: true,     // Toggleable Live Movement Indicators card (🏃 button next to 📊 in #pb-bot header)
     portal: true,         // Enter portal once available
     stayAtPortal: false,  // Stay in the map as long as possible: camp at portal after clearing until HP <= portalLeaveHp%
     sanctuaryStayAtPortal: false, // Sanctuary-only portal camping, independent of global Stay at portal
