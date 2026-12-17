@@ -93,7 +93,7 @@
     if (!rawT || rawT.length > 48) return false;
     if (/\b(to\s*claim|por\s*reclamar|待领取|unclaimed|claimed|reclamado|已领取|auto[-\s]*claim|change|reroll|swap)\b/i.test(rawT)) return false;
     const cleanT = rawT.replace(/^[\s✦✧✨⭐🌟★🎁🏆🎉•·+\-!]+/, '').trim();
-    return /^(claim|reclamar|领取|collect)(\s+all|\s*\(\d+\)|\s*\+?\d[\d,]*.*|\s*reward.*|\s*dust.*|\s*stardust.*|!|$)/i.test(cleanT);
+    return /^(claim|reclamar|领取|collect)(\s+all|\s*\(\d+\)|\s*\+?\d[\d,]*.*|\s*reward.*|\s*prize.*|\s*premio.*|\s*gift.*|\s*bonus.*|\s*dust.*|\s*stardust.*|!|$)/i.test(cleanT);
   }
 
   function findClaimableAchButtons(scope = document) {
@@ -316,14 +316,14 @@
         // Extract clean title (strip EASY / MEDIUM / HARD / PERSEVERANCE / FEAT / CHALLENGE prefix)
         let title = '';
         for (const l of lines) {
-          if (/^(?:easy|medium|hard|perseverance|feat|challenge|change|done!|claim|stardust|bag|\+\d[\d,]*|\d+\/\d+)$/i.test(l)) continue;
+          if (/^(?:easy|medium|hard|perseverance|feat|challenge|change|done!|claim(?:\s+prize!?)?|stardust|bag|\+\d[\d,]*|\d+\/\d+)$/i.test(l)) continue;
           title = l.replace(TASK_TIER_RE, '').replace(/[✓✔🔒✨★☆⭐🌟✦✧]/g, '').trim();
           if (title.length >= 2) break;
         }
         if (!title || title.length > 64 || seen.has(normId(title))) continue;
         seen.add(normId(title));
         const desc = lines
-          .filter((l) => l !== title && !l.endsWith(title) && !/^(?:easy|medium|hard|perseverance|feat|challenge|change|done!|claim|stardust|bag|\+\d[\d,]*|\d+\/\d+)$/i.test(l))
+          .filter((l) => l !== title && !l.endsWith(title) && !/^(?:easy|medium|hard|perseverance|feat|challenge|change|done!|claim(?:\s+prize!?)?|stardust|bag|\+\d[\d,]*|\d+\/\d+)$/i.test(l))
           .join(' · ').slice(0, 200);
         const taskName = isPrize ? title : `[Task] ${title}`;
         if (upsertAch(cache, { id: `task_${normId(title)}`, name: taskName, desc: desc || title, dust: dust || undefined, cur, max, done, claimed, claimable })) hits++;
