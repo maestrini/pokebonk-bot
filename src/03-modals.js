@@ -2038,13 +2038,15 @@
       //   When cfg.autoPlan ('league' | 'stardust') is active:
       //   1) Optional post-run Auto-Claim Achievements -> 2) Optional post-run Lab Auto-Upgrader -> 3) Recompute next suggestion -> 4) Launch Casual/Classic match.
       const wantMenuAuto = cfg.autoRestart || !!cfg.autoPlan;
-      if (!run && wantMenuAuto && cfg.watchdog !== false && !state.scanningAll && !state.restartTimer) {
+      const runLaunching = now < (state.runStartingUntil || 0);
+      const hudVisible = !!document.querySelector('.hud, .hud-top, #hud, .minimap, .pz-end')?.offsetParent;
+      if (!run && !runLaunching && !hudVisible && wantMenuAuto && cfg.watchdog !== false && !state.scanningAll && !state.restartTimer) {
         if (state.checkMenuWatchdog?.(now)) return;
       } else if (state.menuStuck) {
         state.menuStuck.sig = '';
         state.menuStuck.since = 0;
       }
-      if (!run && wantMenuAuto && !state.scanningAll && !state.restartTimer && now - (state.autoStartAt || 0) > 850) {
+      if (!run && !runLaunching && !hudVisible && wantMenuAuto && !state.scanningAll && !state.restartTimer && now - (state.autoStartAt || 0) > 850) {
         const isVis = (el) => !!el && el.offsetParent !== null && !el.disabled && !el.closest('#pb-bot, #pb-league');
         const clickMenuBack = (why) => {
           const back = [...document.querySelectorAll('button')].find((b) => isVis(b) && (/^(back|menu|main menu|close|exit|volver|menú|cerrar|返回|主菜单|关闭|✕|×)$/i.test((b.innerText || '').trim()) || /\bback\b|\bclose\b/.test(String(b.className || '').toLowerCase())));
@@ -2356,16 +2358,30 @@
             return true;
           } },
           ['button.ls-go', null],                        // 6) Confirm starter Pokémon
-          ['button.btn.big.red', /出发|empezar|start|launch|begin|go/i], // 7) Start run
+          { action: () => {                              // 7) Start run (set 8s launch grace so Step 8 / Watchdog NEVER clicks HUD Menu/Pause during 3D load!)
+            const el = [...document.querySelectorAll('button.btn.big.red')].find((b) => isVis(b) && /出发|empezar|start|launch|begin|go/i.test((b.innerText || '').replace(/\n/g, '')));
+            if (!el) return false;
+            el.click();
+            state.runStartingUntil = now + 8000;
+            state.autoStartAt = now + 3000;
+            log('Auto-start: ' + (el.innerText || '').replace(/\n/g, ' ').slice(0, 14));
+            return true;
+          } },
           // 8) If Auto-Run was started from a submenu (The League / Achievements) with no Play/Start button visible, click Back/Close to return to main menu
           { action: () => {
-            if (!cfg.autoPlan) return false;
-            if (document.querySelector('button.mm-item.play, .mh-pill, .rg-tier, button.ls-go, button.btn.big.red, .sm-modal, .season-modal')) return false;
+            if (!cfg.autoPlan || now < (state.runStartingUntil || 0)) return false;
+            if (document.querySelector('button.mm-item.play, .mh-pill, .rg-tier, button.ls-go, button.btn.big.red, .sm-modal, .season-modal, .loading, .hud, .hud-top, #hud, .minimap, .pz-end')) return false;
             if (cfg.autoPlan === 'stardust' || cfg.autoPlan === 'build') {
               const claims = findClaimableAchButtons();
               if (claims.length) { claims[0].click(); log('Auto-Run: claimed achievement dust'); return true; }
             }
-            const back = [...document.querySelectorAll('button')].find((b) => isVis(b) && (/^(back|menu|main menu|close|exit|volver|menú|cerrar|返回|主菜单|关闭|✕|×)$/i.test((b.innerText || '').trim()) || /\bback\b|\bclose\b/.test(String(b.className || '').toLowerCase())));
+            const back = [...document.querySelectorAll('button')].find((b) => {
+              if (!isVis(b) || b.closest('.hud, .hud-top, #hud')) return false;
+              const txt = (b.innerText || '').trim();
+              const cls = String(b.className || '').toLowerCase();
+              if (/pause|pausa|暂停/i.test(txt) || /\bpause\b|\bhud\b/.test(cls)) return false;
+              return /^(back|menu|main menu|close|exit|volver|menú|cerrar|返回|主菜单|关闭|✕|×)$/i.test(txt) || /\bback\b|\bclose\b/.test(cls);
+            });
             if (!back) return false;
             back.click();
             log('Auto-Run: returning to main menu');
@@ -2384,9 +2400,9 @@
       }
 
       // Save recovery prompt (.season-modal with green Continue button after crash/reload)
-      if (!run && wantMenuAuto && now - (state.autoStartAt || 0) > 800) {
+      if (!run && !runLaunching && wantMenuAuto && now - (state.autoStartAt || 0) > 800) {
         const contBtn = document.querySelector('.season-modal .btn.green, .season-modal .btn.green.big');
-        if (contBtn && !document.querySelector('.season-modal .cl-mbtns')) { contBtn.click(); state.autoStartAt = now; log('Save recovery: clicked Continue'); }
+        if (contBtn && !document.querySelector('.season-modal .cl-mbtns')) { contBtn.click(); state.runStartingUntil = now + 8000; state.autoStartAt = now + 3000; log('Save recovery: clicked Continue'); }
       }
       // Offline confirmation prompt when server is unreachable after clicking Play Again -> pick "Play Offline"
       if (now - state.restartAt < 20000) {
@@ -2448,6 +2464,7 @@
           state.preRunUpgradeBusy = false;
           state.postRunLabBuys = 0;
           state.postRunPhase = null;
+          if (btn === ag) state.runStartingUntil = performance.now() + 8000; // Direct Play Again -> prevent Step 8 from clicking HUD Menu/Pause during load!
           btn.click();
         }
       }, cfg.restartDelay * 1000);

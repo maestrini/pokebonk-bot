@@ -2109,6 +2109,7 @@
       state.lastFrame = now;                     // Used by panel to check if actively in a run
       if (state.run !== run) {                   // Started a new run
         state.run = run;                         // Track current run (for auto-restart and panel)
+        state.runStartingUntil = 0;              // Clear menu launch grace window once run frames begin
         // Archive previous run's full log & decisions before resetting for the new run
         if (state.log.length > 0 || state.runDecisions.length > 0) {
           const prevSp = state.runStarterSpecies || state.lastRunStats?.species || '';
