@@ -22,6 +22,7 @@
     exploreAfterClear: false, // Start exploring the remaining map after the active enemies in the zone are cleared
     noExploreSanctuary: true, // Skip map exploration while inside Sanctuary (Stage 4)
     secondaryGoal: true,  // Secondary priority goal: loot/open safe items during fleeing, portal camping, Ult retreat, & on the way to main goals
+    secGoalBoss: false,   // Allow safe secondary goals (nearby chests/heals/high-value pickups around your kiting ring) during active Boss fights
     dodgeHazards: true,   // Dodge enemy projectiles & boss AoE telegraph circles
     safeDash: true,       // Verify clear dash vector (away from boss/walls) & adapt combat/boss kiting distance
     goldReserve: true,    // Hold gold for unvisited Meowth Shop / Caged Pokémon before spending on paid Poké Balls

@@ -1741,6 +1741,23 @@
             state.subPos = { x: onWay.x, z: onWay.z };
           }
         }
+      } else if (cfg.secGoalBoss && useSecGoal && bossIdx >= 0 && en.alive[bossIdx] && !lowHp && !state.portalEscape && !state.portalCamp && !info.inTelegraph && !info.hazardNear) {
+        // Optional secondary goals during Boss fight: safely scoop nearby high-value pickups/chests/heals around the Boss kiting ring without walking into the Boss
+        const bx0 = en.x[bossIdx], bz0 = en.z[bossIdx];
+        const bossSec = findSecondaryTarget({
+          mode: 'camp',
+          anchorX: bx0, anchorZ: bz0,
+          maxAnchorDist: Math.max(bossKeepDist + 8, 22),
+          maxDist: 18,
+          maxCrowd: hurt ? 0 : 2,
+          onlyHeal: hurt,
+          highValueOnly: !hurt,
+        });
+        if (bossSec && Math.hypot(bossSec.x - bx0, bossSec.z - bz0) >= Math.max(5.5, bossKeepDist * 0.55)) {
+          best = { x: bossSec.x, z: bossSec.z, label: forced.label };
+          state.subTarget = bossSec.label;
+          state.subPos = { x: bossSec.x, z: bossSec.z };
+        }
       }
     } else {
       if (cfg.getMons && capIdx >= 0) consider(en.x[capIdx], en.z[capIdx], 10, 'Catch Pokémon'); // Weakened Pokémon: top priority to throw ball

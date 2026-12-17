@@ -244,6 +244,7 @@
           ${swRow('exploreAfterClear', 'Explore after active enemies are cleared')}
           ${swRow('noExploreSanctuary', "Don't explore map in Sanctuary")}
           ${swRow('secondaryGoal', 'Secondary goals (loot/open on the way)')}
+          ${swRow('secGoalBoss', 'Secondary goals during Boss fight', '', 'While fighting a Boss, safely scoop nearby high-value pickups, chests, or heals around your kiting ring without walking into the Boss')}
           <label class="row" title="Forward cone half-angle for 2nd goals (smaller = stricter straight ahead, never turns around)">2nd goal forward cone (°) <input type="number" id="pb-cone" min="25" max="120"></label>
           ${swRow('tryUnknown', 'Try unknown map objects', '', 'Future-proof: automatically approach and try newly added / unrecognized interactables on the map (E or stand-to-charge), skipping safely if unresponsive')}
         </div></div>
