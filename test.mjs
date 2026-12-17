@@ -920,13 +920,18 @@ test('Menu Watchdog recovers stalled menu states, full run log stays complete, a
   for (let i = 0; i < 15; i++) bot.state.log.unshift(`12:00:0${i} Event #${i}`);
   assert.ok(bot.state.log.length >= 15, 'full run log must not truncate to 6 lines');
 
-  // 4) Extended JSON export bundle v2 includes currentRunLog, currentRunDecisions, archivedRuns, and outcomeDiag
-  const bundle = bot.state.buildExportBundle();
-  assert.equal(bundle.version, 2);
-  assert.ok(Array.isArray(bundle.currentRunLog) && bundle.currentRunLog.length >= 15, 'export must include complete run log');
-  assert.equal(bundle.currentRunDecisions.length, 2, 'export must include stored decisions');
-  assert.equal(bundle.currentRunDecisions[0].title, 'Fire Blast');
-  assert.ok(Array.isArray(bundle.archivedRuns), 'export must include archivedRuns array');
+  // 4) Split exports: Menu/Profile backup excludes gameplay logs, while separate Gameplay Log export includes currentRunLog, currentRunDecisions, archivedRuns, and outcomeDiag
+  const menuBundle = bot.state.buildExportBundle();
+  assert.equal(menuBundle.version, 2);
+  assert.equal(menuBundle.kind, 'menu-backup');
+  assert.equal(menuBundle.currentRunLog, undefined, 'menu backup must not include gameplay run log');
+  assert.equal(menuBundle.currentRunDecisions, undefined, 'menu backup must not include gameplay decisions');
+  const logBundle = bot.state.buildGameplayLogBundle();
+  assert.equal(logBundle.kind, 'gameplay-log');
+  assert.ok(Array.isArray(logBundle.currentRunLog) && logBundle.currentRunLog.length >= 15, 'gameplay log export must include complete run log');
+  assert.equal(logBundle.currentRunDecisions.length, 2, 'gameplay log export must include stored decisions');
+  assert.equal(logBundle.currentRunDecisions[0].title, 'Fire Blast');
+  assert.ok(Array.isArray(logBundle.archivedRuns), 'gameplay log export must include archivedRuns array');
 
   // 5) Runner-up nextTarget & optional planned-goal logging (off by default)
   assert.equal(bot.cfg.logGoals, false, 'logGoals must be OFF by default');

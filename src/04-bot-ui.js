@@ -401,14 +401,14 @@
         <div class="sec" data-sec="Stats"><h4><span>📊 Stats</span><i>▾</i></h4><div class="sec-b"><div class="stats" id="pb-stats"></div></div></div>
         <div class="sec" data-sec="Log"><h4><span id="pb-log-hd">📜 Log</span><i>▾</i></h4><div class="sec-b">
           <div class="row" id="pb-logg-row"><span>Log planned goals (1st &amp; 2nd)</span><i class="sw" id="pb-logg"></i></div>
-          <div class="log-bar"><span id="pb-log-meta">Full run log</span><div class="log-btns"><button type="button" class="pbtn" id="pb-log-copy" title="Copy complete run log to clipboard">📋 Copy</button><button type="button" class="pbtn" id="pb-log-clr" title="Clear log">🧹 Clear</button></div></div>
+          <div class="log-bar"><span id="pb-log-meta">Full run log</span><div class="log-btns"><button type="button" class="pbtn" id="pb-log-copy" title="Copy complete run log to clipboard">📋 Copy</button><button type="button" class="pbtn" id="pb-log-exp" title="Download gameplay run log, planned goals &amp; decisions JSON">💾 Export</button><button type="button" class="pbtn" id="pb-log-clr" title="Clear log">🧹 Clear</button></div></div>
           <div class="log" id="pb-log"></div>
         </div></div>
         <div class="sec" data-sec="Backup"><h4><span>💾 Backup</span><i>▾</i></h4><div class="sec-b">
-          ${swRow('autoExportOnChange', 'Auto-export on change', '', 'Automatically overwrites backups/pokebonk-bot-latest.json whenever settings, planner cache, or run history change (requires launcher.mjs restart)')}
+          ${swRow('autoExportOnChange', 'Auto-export on change (menu)', '', 'Automatically overwrites backups/pokebonk-bot-latest.json whenever menu data (settings, planner cache, presets, or run history) changes (requires launcher.mjs)')}
           <div class="bk-row">
-            <button type="button" class="pbtn" id="pb-export" title="Download JSON backup of Bot settings, Planner cache, Run History, Logs &amp; Decisions">💾 Export JSON</button>
-            <button type="button" class="pbtn" id="pb-import" title="Restore Bot settings, Planner cache, and Run History from a JSON backup">📥 Import JSON</button>
+            <button type="button" class="pbtn" id="pb-export" title="Download Menu/Profile JSON backup (Bot settings, Custom Preset, Planner cache &amp; Run History — excludes gameplay logs)">💾 Export Menu</button>
+            <button type="button" class="pbtn" id="pb-import" title="Restore Bot settings, Custom Preset, Planner cache, and Run History from a JSON backup">📥 Import JSON</button>
             <input type="file" id="pb-import-file" accept=".json,application/json" style="display:none">
           </div>
         </div></div>
@@ -917,21 +917,42 @@
     $('pb-min').onclick = () => { cfg.collapsed = !cfg.collapsed; save(); sync(); };
     const radarTog = $('pb-radar-tog');
     if (radarTog) radarTog.onclick = () => { cfg.radarOpen = !(cfg.radarOpen !== false); save(); };
-    // Export / Import JSON backup (Bot settings + Planner cache + Run History + Complete Run Log + Stored Decisions)
+    // 1) Menu / Profile JSON backup (Bot settings + Custom Preset + Planner cache + Run History — excludes in-run gameplay logs/goals)
     const buildExportBundle = () => ({
+      kind: 'menu-backup',
       version: 2,
       exportedAt: new Date().toISOString(),
       settings: cfg,
       customPreset: JSON.parse(localStorage.getItem(CUSTOM_PRESET_KEY) || 'null'),
       plannerCache: JSON.parse(localStorage.getItem(LEAGUE_KEY) || 'null'),
       runHistory: JSON.parse(localStorage.getItem(RUN_HIST_KEY) || '[]'),
+      outcomeDiag: state.outcomeDiag || null,
+    });
+    state.buildExportBundle = buildExportBundle;
+    // 2) Gameplay Run Log / Goals / Decisions JSON export (separate from menu backup)
+    const buildGameplayLogBundle = () => ({
+      kind: 'gameplay-log',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      activeRun: state.run ? {
+        species: state.run.player?.species || state.run.species || '',
+        map: state.actualRunMap || cfg.leagueTarget?.map || '',
+        diff: state.actualRunDiff || '',
+        stage: state.run.stage || 0,
+        time: Math.floor(state.run.time || 0),
+        target: state.target || '',
+        subTarget: state.subTarget || '',
+        nextTarget: state.nextTarget || '',
+      } : null,
+      logGoalsEnabled: !!cfg.logGoals,
+      storeDecisionsEnabled: cfg.storeDecisions !== false,
       currentRunLog: [...(state.log || [])].reverse(),
       currentRunDecisions: cfg.storeDecisions !== false ? [...(state.runDecisions || [])] : [],
       archivedRuns: [...(state.archivedRuns || [])],
       outcomeDiag: state.outcomeDiag || null,
     });
-    state.buildExportBundle = buildExportBundle;
-    // Fast change fingerprint for launcher.mjs Auto-Export on Change (zero full-JSON serialization when nothing changed)
+    state.buildGameplayLogBundle = buildGameplayLogBundle;
+    // Fast menu-only change fingerprint for launcher.mjs Auto-Export on Change (zero full-JSON serialization when nothing changed)
     state.getExportSig = () => {
       try {
         const s1 = localStorage.getItem(SETTINGS_KEY) || '';
@@ -942,22 +963,25 @@
         return `${s1.length}:${hash(s1)}|${s2.length}:${hash(s2)}|${s3.length}:${hash(s3)}|${s4.length}:${hash(s4)}`;
       } catch { return ''; }
     };
+    const downloadJson = (obj, filename) => {
+      const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    };
     const expBtn = $('pb-export'), impBtn = $('pb-import'), impFile = $('pb-import-file');
     if (expBtn) expBtn.onclick = () => {
       try {
         const bundle = buildExportBundle();
-        const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `pokebonk-bot-backup-${new Date().toISOString().slice(0, 10)}.json`;
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1500);
-        const dCnt = bundle.currentRunDecisions.length;
-        log(`💾 Exported backup JSON (${bundle.currentRunLog.length} log lines${dCnt ? `, ${dCnt} decisions` : ''})`);
-      } catch (e) { log('Export failed: ' + (e?.message || e)); }
+        downloadJson(bundle, `pokebonk-bot-menu-${new Date().toISOString().slice(0, 10)}.json`);
+        const monCnt = Object.keys(bundle.plannerCache?.mons || {}).length;
+        log(`💾 Exported menu backup JSON (${monCnt} mons, ${bundle.runHistory.length} runs)`);
+      } catch (e) { log('Menu export failed: ' + (e?.message || e)); }
     };
-    const logCopyBtn = $('pb-log-copy'), logClrBtn = $('pb-log-clr');
+    const logCopyBtn = $('pb-log-copy'), logExpBtn = $('pb-log-exp'), logClrBtn = $('pb-log-clr');
     if (logCopyBtn) logCopyBtn.onclick = () => {
       try {
         const txt = [...(state.log || [])].reverse().join('\n');
@@ -965,6 +989,14 @@
         logCopyBtn.textContent = '✓ Copied';
         setTimeout(() => { logCopyBtn.textContent = '📋 Copy'; }, 1200);
       } catch {}
+    };
+    if (logExpBtn) logExpBtn.onclick = () => {
+      try {
+        const bundle = buildGameplayLogBundle();
+        downloadJson(bundle, `pokebonk-bot-log-${new Date().toISOString().slice(0, 10)}.json`);
+        const dCnt = bundle.currentRunDecisions.length;
+        log(`📜 Exported gameplay log JSON (${bundle.currentRunLog.length} lines${dCnt ? `, ${dCnt} decisions` : ''})`);
+      } catch (e) { log('Log export failed: ' + (e?.message || e)); }
     };
     if (logClrBtn) logClrBtn.onclick = () => { state.log = []; state.runDecisions = []; const le = $('pb-log'); if (le) { le.textContent = ''; le.__sig = ''; } };
     if (impBtn && impFile) {
