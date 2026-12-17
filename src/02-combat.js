@@ -53,6 +53,7 @@
     const mult = st <= 1 ? 1 : (st === 2 ? 0.65 : 0.5);
     return Math.round(clamped * mult);
   };
+  state.getSpeedrunBossWaitSec = getSpeedrunBossWaitSec;
   const wantsPortalCamp = (run) => !isSpeedrun() && !!(cfg.stayAtPortal || (cfg.sanctuaryStayAtPortal && isSanctuary(run)));
   const needStartOvertime = (run) => !isSpeedrun() && !!(cfg.enterOvertime && isSanctuary(run) && !isInOvertime(run)); // Must enter Sanctuary portal first to start Overtime before Portal Camping
   const bossStartSec = (run = null) => { if (isSpeedrun()) return getSpeedrunBossWaitSec(run); const m = Number.isFinite(+cfg.bossAtMin) ? +cfg.bossAtMin : 4; return m >= 10 ? 0 : Math.max(0, 600 - m * 60); };
@@ -415,8 +416,10 @@
           const pkM = run.pickups;
           let xpCnt = 0;
           if (pkM) for (let i = 0; i < pkM.n; i++) if (pkM.alive[i] && PICKUP_KINDS[pkM.kind[i]] === 'xp') xpCnt++;
+          const magMin = Number.isFinite(+cfg.smartMagnetMinXp) ? Math.max(0, Math.round(+cfg.smartMagnetMinXp)) : 150;
+          const xpTrig = magMin > 0 && xpCnt >= magMin;
           const fpM = getFusionPlan(run);
-          if (xpCnt < 18 && !(fpM.needsLeveling && fpM.urgency >= 0.55)) return 0;
+          if (!xpTrig && !(fpM.needsLeveling && fpM.urgency >= 0.55)) return 0;
         }
         return 14;
       }
@@ -1011,7 +1014,8 @@
           const kind = PICKUP_KINDS[pkSec.kind[i]];
           if (onlyHeal && kind !== 'heal') continue;
           if (useField && (kind === 'coin' || kind === 'xp')) continue; // Handled below by smooth Density-Field steering ONLY if Tier A is empty
-          if (kind === 'magnet' && cfg.smartMagnet && !run.stageCleared && (run.stageTime || 0) < 510 && xpOnGround < 18) continue;
+          const magMinSec = Number.isFinite(+cfg.smartMagnetMinXp) ? Math.max(0, Math.round(+cfg.smartMagnetMinXp)) : 150;
+          if (kind === 'magnet' && cfg.smartMagnet && !run.stageCleared && (run.stageTime || 0) < 510 && !(magMinSec > 0 && xpOnGround >= magMinSec)) continue;
           let w = PICKUP_W[kind] ?? 2;
           if (kind === 'heal') w = hp < 0.55 ? 20 : hp < 0.8 ? 8 : 1;
           else if (kind === 'coin' && cfg.goalMode === 'gold') w = 14;
@@ -1727,7 +1731,8 @@
           let w = PICKUP_W[kind] ?? 2;
           if (kind === 'heal') w = lowHp ? 9 : cfg.goalMode === 'heal' && hp < 0.96 ? 11 : state.wantHeal && hp < 0.65 ? 8 : hurt ? 7 : hp < 0.8 ? 3 : 0.5;
           if (kind === 'magnet' && cfg.smartMagnet) {
-            const magReady = run.stageCleared || (run.stageTime || 0) >= 510 || xpOnGround >= 18 || (fp.needsLeveling && fp.urgency >= 0.55);
+            const magMinP = Number.isFinite(+cfg.smartMagnetMinXp) ? Math.max(0, Math.round(+cfg.smartMagnetMinXp)) : 150;
+            const magReady = run.stageCleared || (run.stageTime || 0) >= 510 || (magMinP > 0 && xpOnGround >= magMinP) || (fp.needsLeveling && fp.urgency >= 0.55);
             w = magReady ? (run.stageCleared ? 16 : 10) : 0; // Hold Magnet early when XP orb count is low; grab big sweeps later!
           }
           if (kind === 'coin' && cfg.goalMode === 'gold') w = 14;

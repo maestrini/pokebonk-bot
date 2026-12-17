@@ -26,6 +26,16 @@
         #pb-bot .live-stats{display:none;margin:4px 10px 4px;padding:4px 6px;border-radius:6px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);font-size:10.5px;color:#cfd5ec;grid-template-columns:repeat(3,1fr);gap:2px 6px;text-align:center}
         #pb-bot .live-stats span{color:#8f96b0;display:block;font-size:9.5px}
         #pb-bot .live-stats b{color:#fff;font-weight:600}
+        #pb-bot .sr-live{display:none;margin:4px 10px 4px;padding:5px 7px;border-radius:6px;background:rgba(245,158,11,.12);border:1px solid rgba(251,191,36,.35);border-left:3px solid #fbbf24;font-size:10.5px;color:#fff2cc;line-height:1.35}
+        #pb-bot .sr-live .srl-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:700}
+        #pb-bot .sr-live .srl-map{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;color:#ffe49c}
+        #pb-bot .sr-live .srl-goal{flex:0 0 auto;font-size:9.5px;padding:1px 5px;border-radius:4px;background:rgba(251,191,36,.22);color:#fff2cc}
+        #pb-bot .sr-live .srl-row{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:3px;font-size:10px;color:#dce8ff}
+        #pb-bot .sr-live .srl-ok{color:#8ff0a4;font-weight:700}
+        #pb-bot .sr-live .srl-warn{color:#ffb4a2;font-weight:700}
+        #pb-bot .sr-live .srl-bar{height:3px;border-radius:2px;background:rgba(255,255,255,.12);margin-top:4px;overflow:hidden}
+        #pb-bot .sr-live .srl-bar i{display:block;height:100%;background:#4ade80;transition:width .25s ease}
+        #pb-bot .sr-live .srl-bar.warn i{background:#f87171}
         #pb-bot .radar-box{display:none;margin:4px 10px 4px;padding:5px 7px;border-radius:6px;background:rgba(16,22,34,.55);border:1px solid rgba(110,168,255,.26);font-size:10.5px}
         #pb-bot .radar-hd{display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:700;color:#b8d4ff}
         #pb-bot .radar-hd > span:first-child{flex:1}
@@ -163,6 +173,7 @@
       <div class="tg-mini" id="pb-tg-mini"></div>
       <div class="live-wrap" id="pb-live-wrap">
         <div class="live-stats" id="pb-live-stats"></div>
+        <div class="sr-live" id="pb-sr-live"></div>
         <div class="tg" id="pb-tg"></div>
         <div class="radar-box" id="pb-radar-box">
           <div class="radar-hd" id="pb-radar-tog"><span>🗺️ Map Radar</span><span class="radar-pct" id="pb-radar-pct">0% (0/25)</span><i id="pb-radar-arr">▾</i></div>
@@ -273,6 +284,7 @@
           ${swRow('xpDensityField', 'XP / Coin density-field steering', '', 'Steer smoothly through the densest forward XP/coin patch instead of chasing single orbs in circles (always lowest priority)')}
           <label class="row" title="Sampling radius (m) for the XP / Coin density field">Density field radius (m) <input type="number" id="pb-xprad" min="8" max="35"></label>
           ${swRow('smartMagnet', 'Smart Magnet hold &amp; pre-exit sweep')}
+          <label class="row" title="Minimum ground XP orbs to pop a held Magnet early (0 = hold strictly until late zone / post-boss)">Magnet min XP orbs <input type="number" id="pb-magxp" min="0" max="1000"></label>
         </div></div>
         <div class="sec" data-sec="Poké Balls & Altars"><h4><span>🔴 Poké Balls &amp; Altars</span><i>▾</i></h4><div class="sec-b">
           <label class="row">Interactable boost (1-5) <input type="number" id="pb-iab" min="1" max="5"></label>
@@ -893,7 +905,7 @@
     placeNotifs();
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
     const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), plhpIn = num('pb-plhp', 'portalLeaveHp', 5, 95, 40), pleashIn = num('pb-pleash', 'portalCampLeash', 0, 400, 11), otmaxIn = num('pb-otmax', 'overtimeMaxMin', 0, 60, 0), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
-      kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), xpRadIn = num('pb-xprad', 'xpDensityRadius', 8, 35, 18), coneIn = num('pb-cone', 'secGoalConeDeg', 25, 120, 65), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2);
+      kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), xpRadIn = num('pb-xprad', 'xpDensityRadius', 8, 35, 18), magXpIn = num('pb-magxp', 'smartMagnetMinXp', 0, 1000, 150), coneIn = num('pb-cone', 'secGoalConeDeg', 25, 120, 65), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2);
     const pleashFullBtn = $('pb-pleash-full');
     if (pleashFullBtn) pleashFullBtn.onclick = () => { cfg.portalCampLeash = 400; save(); sync(); };
     fwIn.addEventListener('change', () => { cfg.fightWSet = true; save(); });
@@ -903,7 +915,7 @@
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
       pref.value = cfg.prefer; planwSel.value = String(cfg.planWeight ?? '1'); ottierSel.value = cfg.overtimeTierMode || 'soft'; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); adjSel.value = String(cfg.autoAdjustStreak ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; mstageSel.value = String(cfg.megaMinStage ?? 1); dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; hypnoSel.value = cfg.hypnoMode || 'smart'; psyduckSel.value = cfg.psyduckMode || 'auto'; raffixSel.value = cfg.riftAffixMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
-      fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; pleashIn.value = cfg.portalCampLeash ?? 11; otmaxIn.value = cfg.overtimeMaxMin ?? 0; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; xpRadIn.value = cfg.xpDensityRadius ?? 18; coneIn.value = cfg.secGoalConeDeg ?? 65; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
+      fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; pleashIn.value = cfg.portalCampLeash ?? 11; otmaxIn.value = cfg.overtimeMaxMin ?? 0; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; xpRadIn.value = cfg.xpDensityRadius ?? 18; magXpIn.value = cfg.smartMagnetMinXp ?? 150; coneIn.value = cfg.secGoalConeDeg ?? 65; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       if (nTogSw) nTogSw.classList.toggle('y', !!cfg.notifEnabled);
       if (nStoreSw) nStoreSw.classList.toggle('y', cfg.storeDecisions !== false);
       if (logGSw) logGSw.classList.toggle('y', !!cfg.logGoals);
@@ -1143,6 +1155,47 @@
             : `⏹ Stop ${stkTag}League Auto-Run`;
         }
       }
+      // Dedicated always-visible Speedrun Live Card right at the top of Live Run Details
+      const srLiveEl = $('pb-sr-live');
+      if (srLiveEl) {
+        const isSrNow = cfg.goalMode === 'speedrun' || cfg.autoPlan === 'speedrun';
+        if (isSrNow) {
+          const escS = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+          const normS = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const wantG = cfg.speedrunTargetGrade || 'champion';
+          const gLbl = { any: '⚡ Any', bronze: '🥉 Bronze', silver: '🥈 Silver', gold: '🥇 Gold', champion: '👑 Champ' }[wantG] || '👑 Champ';
+          const mapNm = state.actualRunMap || state.autoPlanTarget?.map || cfg.leagueTarget?.map || 'Current Map';
+          const rawDk = String(state.actualRunDiff || state.autoPlanTarget?.diff || cfg.leagueTarget?.diff || (cfg.speedrunDiff && !/^(?:auto|current)$/i.test(cfg.speedrunDiff) ? cfg.speedrunDiff : 'normal')).toLowerCase();
+          const dk = /nightmare/i.test(rawDk) ? 'nightmare' : /hard/i.test(rawDk) ? 'hard' : 'normal';
+          const dkLbl = dk[0].toUpperCase() + dk.slice(1);
+          let cMap = null;
+          try { cMap = JSON.parse(localStorage.getItem('pbBot.leagueCache.v2') || '{}')?.maps?.[normS(mapNm)] || null; } catch {}
+          const bud = state.computeSpeedrunWaitBudget ? state.computeSpeedrunWaitBudget(cMap, dk, wantG) : null;
+          const fmtT = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+          const tgtSec = bud?.targetSec || null;
+          const waitNow = state.getSpeedrunBossWaitSec ? state.getSpeedrunBossWaitSec(inRun ? run : null) : (bud?.suggestedSec ?? 0);
+          const runSecNow = inRun && run ? Math.floor(run.time || 0) : 0;
+          const stgSecNow = inRun && run ? Math.floor(run.stageTime || 0) : 0;
+          const bossHtml = (inRun && run)
+            ? (run.stageCleared ? '<span class="srl-ok">🚪 Portal Open</span>'
+              : (run.boss?.alive || run.bossSpawned) ? '<span class="srl-warn">👹 Boss Active</span>'
+              : stgSecNow >= waitNow ? '<span class="srl-ok">⚡ Boss Ready!</span>'
+              : `<span>⏳ Boss in <b>${Math.max(0, waitNow - stgSecNow)}s</b> (Z${run.stage || 1})</span>`)
+            : `<span>⏳ Wait <b>${waitNow}s</b> (${(cfg.speedrunWaitMode ?? 'auto') === 'auto' ? 'Auto' : 'Fixed'})</span>`;
+          const overTgt = !!(tgtSec && runSecNow > tgtSec);
+          const paceHtml = (inRun && run && tgtSec)
+            ? `<span class="${overTgt ? 'srl-warn' : 'srl-ok'}">⏱ ${fmtT(runSecNow)} / ${fmtT(tgtSec)}</span>`
+            : (tgtSec ? `<span>Target &lt;${fmtT(tgtSec)}</span>` : '');
+          const pct = (inRun && run && tgtSec) ? Math.min(100, Math.round((runSecNow / tgtSec) * 100)) : -1;
+          const html = `<div class="srl-top"><span class="srl-map">⚡ ${escS(mapNm)} [${dkLbl}]</span><span class="srl-goal">${gLbl}${tgtSec ? ` &lt;${fmtT(tgtSec)}` : ''}</span></div>`
+            + `<div class="srl-row">${bossHtml}${paceHtml}</div>`
+            + (pct >= 0 ? `<div class="srl-bar${overTgt ? ' warn' : ''}"><i style="width:${pct}%"></i></div>` : '');
+          if (srLiveEl.__html !== html) { srLiveEl.__html = html; srLiveEl.innerHTML = html; }
+          srLiveEl.style.display = 'block';
+        } else {
+          srLiveEl.style.display = 'none';
+        }
+      }
       const goalHud = $('pb-goal-hud');
       if (goalHud) {
         const tgt = cfg.leagueTarget;
@@ -1185,6 +1238,39 @@
           if (diff) chips.push(`<span class="gh-chip">⚔ ${escH(diff === 'highest' ? 'Highest' : diff)}</span>`);
           if (planNm) chips.push(`<span class="gh-chip">🔧 ${escH(planNm)}</span>`);
           if (wanted) chips.push(`<span class="gh-chip">🏷 ${escH(wanted)}</span>`);
+          // Live Speedrun telemetry chips (Target medal & clock, Boss summon countdown/wait, Live pace)
+          const isSrLive = cfg.goalMode === 'speedrun' || cfg.autoPlan === 'speedrun';
+          let srInfo = null;
+          if (isSrLive) {
+            const wantG = cfg.speedrunTargetGrade || 'champion';
+            const gBadge = { any: '⚡ Any', bronze: '🥉 Bronze', silver: '🥈 Silver', gold: '🥇 Gold', champion: '👑 Champ' }[wantG] || '👑 Champ';
+            const dkLive = String(state.actualRunDiff || diff || 'normal').toLowerCase();
+            const mapKLive = normK(map);
+            let cachedMap = null;
+            try { cachedMap = JSON.parse(localStorage.getItem('pbBot.leagueCache.v2') || '{}')?.maps?.[mapKLive] || null; } catch {}
+            const bud = state.computeSpeedrunWaitBudget ? state.computeSpeedrunWaitBudget(cachedMap, dkLive, wantG) : null;
+            const fmtT = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+            const tgtSec = bud?.targetSec || null;
+            const waitNow = state.getSpeedrunBossWaitSec ? state.getSpeedrunBossWaitSec(inRun ? run : null) : (tgt?.speedrunWaitSec ?? 0);
+            const runSecNow = inRun && run ? Math.floor(run.time || 0) : 0;
+            const stgSecNow = inRun && run ? Math.floor(run.stageTime || 0) : 0;
+            srInfo = { wantG, gBadge, tgtSec, waitNow, runSecNow, stgSecNow, fmtT };
+            chips.push(`<span class="gh-chip ok">${gBadge}${tgtSec ? ` &lt;${fmtT(tgtSec)}` : ''}</span>`);
+            if (inRun && run) {
+              if (run.stageCleared) chips.push(`<span class="gh-chip ok">🚪 Portal Open</span>`);
+              else if (run.boss?.alive || run.bossSpawned) chips.push(`<span class="gh-chip warn">👹 Boss Active</span>`);
+              else if (stgSecNow >= waitNow) chips.push(`<span class="gh-chip ok">⚡ Boss Ready!</span>`);
+              else chips.push(`<span class="gh-chip">⏳ Boss in ${Math.max(0, waitNow - stgSecNow)}s</span>`);
+              if (tgtSec) {
+                const over = runSecNow > tgtSec;
+                const tight = !over && runSecNow > tgtSec * 0.85;
+                chips.push(`<span class="gh-chip ${over ? 'warn' : (tight ? '' : 'ok')}">⏱ ${fmtT(runSecNow)} / ${fmtT(tgtSec)}</span>`);
+              }
+            } else {
+              const modeTag = (cfg.speedrunWaitMode ?? 'auto') === 'auto' ? 'Auto' : 'Fixed';
+              chips.push(`<span class="gh-chip">⏳ Wait ${waitNow}s (${modeTag})</span>`);
+            }
+          }
 
           // Merge ALL applicable challenges for this run (primary tuned targets + all compatible League/Dust/Catch challenges!)
           const seenIt = new Set();
@@ -1241,6 +1327,17 @@
           const fpNow = inRun && run ? getFusionPlan(run) : null;
           const liveMetric = (it) => {
             if (!inRun || !run) return null;
+            if (it.kind === 'speedrun' && srInfo) {
+              const bossTxt = run.stageCleared ? 'Portal open'
+                : (run.boss?.alive || run.bossSpawned) ? 'Boss active'
+                : (srInfo.stgSecNow >= srInfo.waitNow ? 'Boss ready' : `Boss in ${Math.max(0, srInfo.waitNow - srInfo.stgSecNow)}s`);
+              if (srInfo.tgtSec) {
+                const pct = Math.min(100, Math.round((srInfo.runSecNow / srInfo.tgtSec) * 100));
+                const onPace = srInfo.runSecNow <= srInfo.tgtSec;
+                return { txt: `Zone ${run.stage || 1} · ${bossTxt} · ${srInfo.fmtT(srInfo.runSecNow)} / ${srInfo.fmtT(srInfo.tgtSec)}`, met: onPace && !!run.stageCleared, pct };
+              }
+              return { txt: `Zone ${run.stage || 1} · ${bossTxt} · ${srInfo.fmtT(srInfo.runSecNow)}`, met: false, pct: -1 };
+            }
             const rx = `${it.reqText || ''} ${it.name || ''}`;
             const numOf = (re) => { const m = re.exec(rx); return m ? +m[1].replace(/,/g, '') : 0; };
             const goldNeed = numOf(/(\d[\d,]*)\s*(?:gold|coins?|₽)/i);

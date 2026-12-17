@@ -232,7 +232,7 @@ test('Gold Reserve holds paid Poké Balls for unvisited Meowth Shop & Smart Magn
   };
   bot.frame(run, input);
   assert.notEqual(bot.state.target, 'chest', 'Gold Reserve must hold paid chest before Meowth Shop');
-  assert.notEqual(bot.state.target, 'magnet', 'Smart Magnet must hold early Magnet when XP orbs < 18');
+  assert.notEqual(bot.state.target, 'magnet', 'Smart Magnet must hold early Magnet when XP orbs < smartMagnetMinXp (150)');
   assert.equal(bot.state.target, 'meowth', 'should prioritize Meowth Shop over held paid chest/magnet');
   bot.stop();
 });

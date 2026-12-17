@@ -26,6 +26,7 @@
     safeDash: true,       // Verify clear dash vector (away from boss/walls) & adapt combat/boss kiting distance
     goldReserve: true,    // Hold gold for unvisited Meowth Shop / Caged Pokémon before spending on paid Poké Balls
     smartMagnet: true,    // Hold ground Magnets until XP orb count is high, post-boss, or pre-exit sweep
+    smartMagnetMinXp: 150, // Minimum ground XP orbs to trigger a held Magnet early (0 = hold strictly until late zone / post-boss)
     smartReroll: true,    // Spend spare rerolls/banishes for matched Build Plans & urgent Lv 8 fusions
     autoPivotChallenge: true, // Auto-pivot mid-run to next unmet challenge as soon as current focused challenge is met
     adaptiveTempo: true,  // Live Run Tempo: dynamically adapts Boss Seals, Rift affixes, risky altars, kiting & sustain to run strength
