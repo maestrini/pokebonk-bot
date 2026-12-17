@@ -365,6 +365,7 @@
       if (o.kind === 'rock' && cfg.useMisc) return 14;
       if (o.kind === 'snorlax' && cfg.useMisc) return 14;
       if ((o.kind === 'porygon' || o.kind === 'nest') && cfg.useNpc) return 14;
+      if (o.kind === 'psyduck' && cfg.useNpc && cfg.psyduckMode !== 'skip') return (hp < 0.6 || cfg.psyduckMode === 'calm') ? 14 : 0;
       if (o.kind === 'magnet' && cfg.useMisc) return 13;
       if (o.kind === 'berry' && hp < 0.55) return 15;
       return 0;
@@ -451,6 +452,12 @@
         if (hc.reason !== 'manual' && gold < Math.max(40, goldFloor + 40)) return 0;
         return hc.weight;
       }
+      case 'psyduck': {                                                         // Psyduck NPC: 1=Calm down, 2=Heal, 3=Leave
+        const pm = cfg.psyduckMode || 'auto';
+        if (!cfg.useNpc || pm === 'skip') return 0;
+        if (pm === 'heal' && hp >= 0.95) return 0;                              // Don't waste a heal-only Psyduck visit at full HP
+        return (hp < 0.65 && (pm === 'auto' || pm === 'heal')) ? 17 : 14;
+      }
       default: {
         // Dynamic Johto / Hoenn / Unown map-specific mechanics: stand-to-charge pillars, Red/Blue Orbs, meteorites, bells, comet shards, beacons, obelisks, pedestals, Unown altars, etc.
         if (run.tower || run.expedition) return 0;
@@ -480,14 +487,14 @@
   }
   const KNOWN_INTERACTABLE_KINDS = new Set([
     'freechest', 'chest', 'cage', 'altar', 'challenge', 'bonk', 'berry', 'rock', 'snorlax',
-    'cursed', 'cursedchest', 'greed', 'rhydon', 'meowth', 'slots', 'ditto', 'hypno', 'porygon',
+    'cursed', 'cursedchest', 'greed', 'rhydon', 'meowth', 'slots', 'ditto', 'hypno', 'psyduck', 'porygon',
     'dojo', 'nest', 'bill', 'fossil', 'boss', 'shrine', 'portal',
   ]);
   const isUnknownInteractable = (o) => !!(o && o.kind && !KNOWN_INTERACTABLE_KINDS.has(o.kind) && !String(o.kind).startsWith('tm-') && !isMapEventInteractable(o));
   const PAID_KINDS = new Set(['chest', 'cage', 'meowth', 'slots', 'hypno', 'boss', 'shrine', 'portal']); // Paid objects (plus boss/portal which aren't "free interactables")
   const NEEDS_STAY = new Set(['altar']);         // Must stand inside circle instead of pressing E
   const WALK_ONLY = new Set(['bonk']);           // Collected on contact without pressing E
-  const NPC_KINDS = new Set(['meowth', 'slots', 'ditto', 'hypno', 'porygon', 'dojo', 'nest', 'bill', 'fossil']); // Persistent NPCs: visit at most once per stage
+  const NPC_KINDS = new Set(['meowth', 'slots', 'ditto', 'hypno', 'psyduck', 'porygon', 'dojo', 'nest', 'bill', 'fossil']); // Persistent NPCs: visit at most once per stage
   const MAP_EVENT_KIND_RE = /pillar|orb|meteor|comet|shard|bell|seal|totem|obelisk|beacon|crystal|weather|track|legend|tomb|chamber|whirl|geyser|rune|monolith|statue|torch|brazier|gong|pedestal|relay|unown|glyph|ruin/i;
   const isStayInteractable = (o) => {
     if (!o) return false;
@@ -618,6 +625,26 @@
     const foes = [];                             // Nearby enemy coordinates (for crowd density checks)
     const hunts = [];                            // Priority Pokémon to hunt: [index, weight, label, keepDistance]
     let livingEnemyCount = 0;
+    const nowMob = performance.now();
+    const hpPre = run.player.maxHp > 0 ? (run.player.hp / run.player.maxHp) : 1;
+    const justHit = !!(state.lastActualDmgAt && nowMob - state.lastActualDmgAt < 1500);
+    const atFullHp = hpPre >= 0.99 && !justHit;
+    if (atFullHp) {
+      if (!state.fullHpSince) state.fullHpSince = nowMob;
+    } else {
+      state.fullHpSince = 0;
+    }
+    const fullHpSec = state.fullHpSince ? Math.max(0, (nowMob - state.fullHpSince) / 1000) : 0;
+    let mobEvasionMul = 1;
+    if (cfg.hpScaledEvasion !== false) {
+      const hpScale = hpPre <= 0.5 ? 1 : (1 - 0.45 * Math.min(1, (hpPre - 0.5) / 0.5)); // 1.0 at <=50% HP -> 0.55 at 100% HP
+      const fullScale = fullHpSec > 0 ? (1 - 0.65 * Math.min(1, fullHpSec / 30)) : 1;   // Extra ramp down over 30s untouched at full HP
+      mobEvasionMul = Math.max(0.18, hpScale * fullScale);
+    }
+    // Relax evasive maneuvers (dashes & extra repulsion) after staying untouched at full HP for >= 8s (snaps to 0 on hit)
+    const evasiveRelax = (cfg.relaxEvasiveFullHp !== false && atFullHp && fullHpSec >= 8) ? Math.min(1, (fullHpSec - 8) / 22) : 0;
+    info.atFullHp = atFullHp;
+    info.evasiveRelax = evasiveRelax;
     for (let i = 0; i < en.n; i++) {             // Iterate enemy pool
       if (!en.alive[i] || en.dying?.[i] > 0 || en.charm?.[i] > 0) continue; // Skip empty, dying, or charmed (friendly) slots
       livingEnemyCount++;
@@ -645,8 +672,9 @@
       if (i === bossIdx) info.bossD = d;                                    // Distance to boss (for dashing)
       const isBoss = i === bossIdx;
       if (d < (isBoss ? 16 : R)) {             // Boss: start dodging at 16m
-        const w = (i === capFight || i === alphaIdx ? 0.4 : isBoss ? 3 : 1) / Math.max(0.3, d * d) * (isBoss ? 4 : 1); // Stronger push when closer; softer for hunt target; much stronger for boss
-        rx += dx * w; rz += dz * w; danger += w;
+        const baseW = (i === capFight || i === alphaIdx ? 0.4 : isBoss ? 3 : 1) / Math.max(0.3, d * d) * (isBoss ? 4 : 1); // Stronger push when closer; softer for hunt target; much stronger for boss
+        const w = isBoss ? baseW : baseW * mobEvasionMul; // Scale trash-mob evasion down at high/full HP (boss repulsion stays 100%)
+        rx += dx * w; rz += dz * w; danger += baseW;
       }
     }
     if (state.enemySeenStage !== run.stage) {
@@ -708,7 +736,9 @@
 
     // ---- Projectile & Boss AoE / Beam Telegraph Dodging (dynamic zero-hardcoding runtime scan) ----
     const crowd = (x, z) => { let c = 0; for (let j = 0; j < foes.length; j += 2) if (Math.hypot(foes[j] - x, foes[j + 1] - z) < 5) c++; return c; }; // Enemy count within 5m of a point
-    if (cfg.dodgeHazards !== false) {
+    const skipHazardsFullHp = !!(cfg.ignoreDangerFullHp !== false && atFullHp);
+    const hazEvasionMul = cfg.hpScaledEvasion !== false ? Math.max(0.25, mobEvasionMul) : 1;
+    if (cfg.dodgeHazards !== false && !skipHazardsFullHp) {
       try {
         const limH = run.terrain?.walkLim || 0;
         const pickOpenSide = (ax, az, bx, bz) => {
@@ -745,15 +775,15 @@
               if (missD > 0.25) { sx = missX / missD; sz = missZ / missD; }
               else { [sx, sz] = pickOpenSide(-vz / spd, vx / spd, vz / spd, -vx / spd); }
               const urgencyP = (1 - missD / safeR) * (1.8 / Math.max(0.25, tHit + 0.15));
-              rx += sx * urgencyP * 2.2;
-              rz += sz * urgencyP * 2.2;
+              rx += sx * urgencyP * 2.2 * hazEvasionMul;
+              rz += sz * urgencyP * 2.2 * hazEvasionMul;
               danger += urgencyP * 1.4;
               if (tHit < 0.55) info.hazardNear = true;
             }
           } else if (dist < rad + 2.5) {
             const push = (rad + 2.5 - dist) / Math.max(0.4, dist);
-            rx += (relX / dist) * push * 2.5;
-            rz += (relZ / dist) * push * 2.5;
+            rx += (relX / dist) * push * 2.5 * hazEvasionMul;
+            rz += (relZ / dist) * push * 2.5 * hazEvasionMul;
             danger += push;
             info.hazardNear = true;
           }
@@ -767,7 +797,7 @@
           if (dist < margin) {
             const ux = dist > 0.1 ? ox / dist : (-p.x / (Math.hypot(p.x, p.z) || 1));
             const uz = dist > 0.1 ? oz / dist : (-p.z / (Math.hypot(p.x, p.z) || 1));
-            const strength = dist < rad ? 6.5 : 2.8 * (1 - (dist - rad) / 2.2);
+            const strength = (dist < rad ? 6.5 : 2.8 * (1 - (dist - rad) / 2.2)) * hazEvasionMul;
             rx += ux * strength;
             rz += uz * strength;
             danger += dist < rad ? 4.5 : 1.5;
@@ -789,7 +819,7 @@
             let sx, sz;
             if (dist > 0.25) { sx = ox / dist; sz = oz / dist; }
             else { [sx, sz] = pickOpenSide(-bz / bLen, bx / bLen, bz / bLen, -bx / bLen); }
-            const strength = dist < hw ? 6.8 : 3.0 * (1 - (dist - hw) / 2.2);
+            const strength = (dist < hw ? 6.8 : 3.0 * (1 - (dist - hw) / 2.2)) * hazEvasionMul;
             rx += sx * strength;
             rz += sz * strength;
             danger += dist < hw ? 4.8 : 1.6;
@@ -895,17 +925,24 @@
         maxDist = 28, maxCrowd = 2, onlyHeal = false, highValueOnly = false, pickupsOnly = false,
       } = opts || {};
       const goalD = mode === 'corridor' ? Math.hypot(goalX - p.x, goalZ - p.z) : 0;
+      const goalUx = goalD > 0.1 ? (goalX - p.x) / goalD : 0;
+      const goalUz = goalD > 0.1 ? (goalZ - p.z) / goalD : 0;
       const curDir = cfg.smoothMove !== false ? state.smoothDir : null;
+      const coneDeg = Math.max(25, Math.min(120, Number(cfg.secGoalConeDeg) || 65));
+      const coneCos = Math.cos(coneDeg * Math.PI / 180);
       const prevSub = state.lastSubPos;
-      let sec = null, secScore = Infinity;
+      // Strict 2-tier separation: Tier A (interactables + high-value pickups) ALWAYS beats Tier B (coins & XP)
+      let secMain = null, secMainScore = Infinity;
+      let secAmb = null, secAmbScore = Infinity;
       const evalCand = (x, z, w, label) => {
         if (!(w > 0)) return;
+        const isCoinXp = label === 'coin' || label === 'xp';
         const isAmbient = SECONDARY_ONLY_PICKUPS.has(label);
         const d = Math.hypot(x - p.x, z - p.z);
-        if (d < 0.8 || d > maxDist) return;
+        if (d < (isCoinXp ? 1.2 : 0.8) || d > maxDist) return;
         const cr = crowd(x, z);
         if (cr > maxCrowd) return;
-        if (highValueOnly && (label === 'xp' || label === 'coin') && d > 5.5) return;
+        if (highValueOnly && isCoinXp) return;
         const uxC = (x - p.x) / d, uzC = (z - p.z) / d;
         if (mode === 'retreat' || (mode === 'flee' && (dirX || dirZ))) {
           const dot = uxC * dirX + uzC * dirZ;
@@ -916,7 +953,11 @@
         }
         let detour = 0;
         if (mode === 'corridor') {
-          const inReach = d <= (isAmbient ? 4.5 : 6.5); // Items right next to the player are always worth grabbing in 0.5s
+          // Strict forward-cone check: secondary goals must lie in front of the player toward Goal #1 (never turn around!)
+          const gDot = uxC * goalUx + uzC * goalUz;
+          const inReach = d <= (isAmbient ? 4.5 : 6.0);
+          const reqCos = inReach ? Math.min(coneCos, 0.25) : coneCos; // Even close items must be in front (<=75°), never behind!
+          if (gDot < reqCos) return;
           if (!inReach) {
             if (d >= goalD - 1.5) return;        // Never overshoot past the main goal
             const toGoal = Math.hypot(goalX - x, goalZ - z);
@@ -924,17 +965,24 @@
             const effDetour = isAmbient ? Math.min(maxDetour, 9.0) : maxDetour;
             if (detour > effDetour) return;
           }
+        } else if (mode === 'free' && isCoinXp && curDir) {
+          // Soft forward preference in free mode so individual orbs behind us don't cause 180° turns
+          const hDot = uxC * curDir[0] + uzC * curDir[1];
+          if (hDot < -0.25 && d < 6) return;
         }
         let sc = (d + 2 + detour * 1.5) / w * (1 + 0.5 * cr);
-        // Gentle heading tie-breaker so equidistant orbs don't flip-flop frame-to-frame (without skipping pickups)
         if (isAmbient && curDir) {
           const hDot = uxC * curDir[0] + uzC * curDir[1];
           if (hDot >= 0.35) sc *= 0.88;
-          else if (hDot < -0.35) sc *= 1.15;
+          else if (hDot < -0.35) sc *= 1.2;
         }
         // Secondary hysteresis: 30% discount for current secondary target to prevent jittery target switching
         if (prevSub && prevSub.label === label && Math.hypot(prevSub.x - x, prevSub.z - z) < 1.8) sc *= 0.70;
-        if (sc < secScore) { secScore = sc; sec = { x, z, d, label }; }
+        if (isCoinXp) {
+          if (sc < secAmbScore) { secAmbScore = sc; secAmb = { x, z, d, label }; }
+        } else {
+          if (sc < secMainScore) { secMainScore = sc; secMain = { x, z, d, label }; }
+        }
       };
       // 1) Quick safe map interactables (chests, bonk, berries, cages, rocks — never altars/pillars/NPC modals during flee/retreat/corridor)
       if (!pickupsOnly) for (const o of ia0?.list || []) {
@@ -947,13 +995,15 @@
         if (o.kind === 'berry' && hp < 0.75) w = Math.max(w, 18);
         evalCand(o.x, o.z, w * 1.15, o.kind);
       }
-      // 2) Ground pickups (heals, candies, keys, TMs, magnets, coins, XP clusters, bombs, repels)
+      // 2) Ground pickups: high-value pickups go into Tier A; coins & XP go strictly into Tier B (lowest priority!)
       const pkSec = run.pickups;
+      const useField = cfg.xpDensityField !== false;
       if (cfg.getLoot && pkSec) {
         for (let i = 0; i < pkSec.n; i++) {
           if (!pkSec.alive[i]) continue;
           const kind = PICKUP_KINDS[pkSec.kind[i]];
           if (onlyHeal && kind !== 'heal') continue;
+          if (useField && (kind === 'coin' || kind === 'xp')) continue; // Handled below by smooth Density-Field steering ONLY if Tier A is empty
           if (kind === 'magnet' && cfg.smartMagnet && !run.stageCleared && (run.stageTime || 0) < 510 && xpOnGround < 18) continue;
           let w = PICKUP_W[kind] ?? 2;
           if (kind === 'heal') w = hp < 0.55 ? 20 : hp < 0.8 ? 8 : 1;
@@ -962,7 +1012,66 @@
           evalCand(pkSec.x[i], pkSec.z[i], w, kind);
         }
       }
-      return sec;
+      // Tier A (real interactables & high-value pickups) ALWAYS wins over coins & XP!
+      if (secMain) return secMain;
+      if (onlyHeal || highValueOnly || !cfg.getLoot || !pkSec) return secAmb;
+      // 3) Smooth Forward-Biased Density Field for Coins & XP (prevents circular tail-chasing!)
+      if (useField) {
+        const fieldR = Math.min(maxDist, Math.max(8, Math.min(35, Number(cfg.xpDensityRadius) || 18)));
+        const fwdX = mode === 'corridor' ? goalUx : ((mode === 'retreat' || mode === 'flee') && (dirX || dirZ)) ? dirX : (curDir ? curDir[0] : 0);
+        const fwdZ = mode === 'corridor' ? goalUz : ((mode === 'retreat' || mode === 'flee') && (dirX || dirZ)) ? dirZ : (curDir ? curDir[1] : 0);
+        const hasFwd = Math.hypot(fwdX, fwdZ) > 0.5;
+        let sumW = 0, sumX = 0, sumZ = 0, sumUx = 0, sumUz = 0, coinMass = 0, xpMass = 0, cnt = 0;
+        const xpBaseW = (cfg.xpW || 0) > 0 ? Math.max(0.25, (cfg.xpW || 0) * 0.5) * ((fpEarly.needsLeveling && fpEarly.urgency > 0.1) ? (1 + fpEarly.urgency * 0.6) : 1) : 0;
+        const coinBaseW = cfg.goalMode === 'gold' ? 3.2 : 1.35;
+        for (let i = 0; i < pkSec.n; i++) {
+          if (!pkSec.alive[i]) continue;
+          const kind = PICKUP_KINDS[pkSec.kind[i]];
+          if (kind !== 'coin' && kind !== 'xp') continue;
+          const baseW = kind === 'coin' ? coinBaseW : xpBaseW;
+          if (!(baseW > 0)) continue;
+          const ox = pkSec.x[i] - p.x, oz = pkSec.z[i] - p.z;
+          const d = Math.hypot(ox, oz);
+          if (d < 1.3 || d > fieldR) continue;   // Ignore orbs already under our feet so we never spin in place
+          if (mode === 'camp' && Math.hypot(pkSec.x[i] - anchorX, pkSec.z[i] - anchorZ) > maxAnchorDist) continue;
+          if (crowd(pkSec.x[i], pkSec.z[i]) > maxCrowd) continue;
+          const ux = ox / d, uz = oz / d;
+          const dot = hasFwd ? (ux * fwdX + uz * fwdZ) : 1;
+          if (mode === 'corridor') {
+            if (dot < coneCos) continue;         // Strict forward cone: never turn around for XP/coins!
+            if (d >= goalD - 1.5) continue;
+            const det = d + Math.hypot(goalX - pkSec.x[i], goalZ - pkSec.z[i]) - goalD;
+            if (det > Math.min(maxDetour, 9.0)) continue;
+          } else if (mode === 'retreat' || (mode === 'flee' && (dirX || dirZ))) {
+            if (dot < minDot) continue;
+          }
+          const kDist = 1 / (1 + (d / (fieldR * 0.45)) * (d / (fieldR * 0.45)));
+          const kFwd = hasFwd ? Math.max(0.06, 0.3 + 0.7 * Math.max(0, dot)) : 1;
+          const mass = baseW * kDist * kFwd;
+          sumW += mass; sumX += pkSec.x[i] * mass; sumZ += pkSec.z[i] * mass;
+          sumUx += ux * mass; sumUz += uz * mass;
+          if (kind === 'coin') coinMass += mass; else xpMass += mass;
+          cnt++;
+        }
+        if (cnt > 0 && sumW > 0) {
+          const cx = sumX / sumW, cz = sumZ / sumW;
+          const cDist = Math.hypot(cx - p.x, cz - p.z);
+          const gLen = Math.hypot(sumUx, sumUz);
+          let tx = cx, tz = cz, td = cDist;
+          // If orbs surround us so centroid sits near our feet, project cleanly along the forward-biased density gradient instead of spinning!
+          if (cDist < 3.5 && gLen > 1e-3) {
+            const look = Math.min(fieldR * 0.65, 7.5);
+            tx = p.x + (sumUx / gLen) * look;
+            tz = p.z + (sumUz / gLen) * look;
+            td = look;
+          }
+          if (td >= 1.2) {
+            return { x: tx, z: tz, d: td, label: coinMass >= xpMass ? 'coin' : 'xp' };
+          }
+        }
+        return null;
+      }
+      return secAmb;
     };
 
     // ---- Stay at Portal (emergency exit ALWAYS runs first; Portal Camp ALWAYS stays Goal #1) ----
@@ -1812,8 +1921,11 @@
       if (Math.abs(p.x) > edge && !goalNearWallX) gx -= Math.sign(p.x) * (Math.abs(p.x) - edge) / (lim - edge) * 2;
       if (Math.abs(p.z) > edge && !goalNearWallZ) gz -= Math.sign(p.z) * (Math.abs(p.z) - edge) / (lim - edge) * 2;
     }
-    // Dodging: always blend enemy repulsion with target attraction; stronger when low HP
-    const k = lowHp ? 3 : capturing ? 0.4 : bossIdx >= 0 ? 1.8 : hurt ? 1.8 : best ? 1.2 : 1.6;
+    // Dodging: always blend enemy repulsion with target attraction; stronger when low HP, toned down after staying at full HP
+    let k = lowHp ? 3 : capturing ? 0.4 : bossIdx >= 0 ? 1.8 : hurt ? 1.8 : best ? 1.2 : 1.6;
+    if (evasiveRelax > 0 && !lowHp && !hurt && !capturing) {
+      k *= (bossIdx >= 0 ? (1 - 0.35 * evasiveRelax) : (1 - 0.65 * evasiveRelax));
+    }
     let dx = gx + rx * k, dz = gz + rz * k;      // Final vector = attraction + repulsion
     if (lim) {                                   // Hugging boundary: remove outward component unless reaching an explicit goal inside walkLim
       const clampX = goalNearWallX ? 0.985 * lim : 0.93 * lim;
@@ -1905,6 +2017,7 @@
         state.portalCamp = false;
         state.overtimeStarted = false;
         state.overtimeStartAt = 0;
+        state.fullHpSince = 0;
         state.portalEscape = false;
         state.autoPlanRecomputed = false;
         state.autoPickedStarter = null;
@@ -2016,10 +2129,12 @@
       // --- Auto Ultimate (R): normal general usage outside Boss summon/fight; Boss Burst Alignment applies strictly from Boss summon plan until Boss death ---
       // In Sanctuary (Legendary fight & Overtime), treat the entire arena like a boss fight: spam Ult & Mega on cooldown whenever any enemy is within 26m!
       const inSanct = isSanctuary(run);
+      const inRiftField = !!(run.rifts?.inField || run.rifts?.active || run.rift?.active || run.inRift);
       // Portal Camp spam mode: while camping with any enemy within 30m, fire Ult / Mega the moment they are ready and keep the key held
       const campFoeNear = !!(state.portalCamp && Number.isFinite(info.nearD) && info.nearD < 30);
       const ultSpamNow = !!(cfg.campUltSpam && campFoeNear);
       const formSpamNow = !!(cfg.campMegaSpam && campFoeNear);
+      const bossRiftSpamNow = !!(cfg.bossRiftUltSpam !== false && (formBossAlive || (inRiftField && (info.near10 >= 1 || (Number.isFinite(info.nearD) && info.nearD < 26)))));
       const sanctHasFoe = !!(inSanct && (formBossAlive || info.near10 >= 1 || (info.nearD != null && info.nearD < 26)));
       const bossUltMaxD = inSanct
         ? Math.max(16, (info.bossKeep || 11) + 5)
@@ -2027,7 +2142,7 @@
       const bossInUltRange = formBossAlive && info.bossD != null && info.bossD <= bossUltMaxD;
       const generalUltTrig = info.near10 >= cfg.ultMin || info.bossNear || (hpR < 0.3 && info.near10 >= 5) ||
         (info.diving && info.near10 >= 5 && (info.diveD < 4 || now - state.diveSince > 3500));
-      const ultReadyTrig = ultSpamNow ? true : sanctHasFoe
+      const ultReadyTrig = (ultSpamNow || bossRiftSpamNow) ? true : sanctHasFoe
         ? true
         : formBossAlive
           ? (bossInUltRange || info.near10 >= cfg.ultMin || (hpR < 0.3 && info.near10 >= 5))
@@ -2035,26 +2150,25 @@
             ? (hpR < 0.35 && generalUltTrig)
             : generalUltTrig;
       const ultIsReady = !!(u && u.ready && !(u.active > 0));
-      if (cfg.autoUlt && ultIsReady && now - state.lastUlt > ((ultSpamNow || sanctHasFoe) ? 300 : 1000) && ultReadyTrig) {
+      if (cfg.autoUlt && ultIsReady && now - state.lastUlt > ((ultSpamNow || bossRiftSpamNow || sanctHasFoe) ? 300 : 1000) && ultReadyTrig) {
         state.lastUlt = now;
         let fired = false;
         if (typeof u.fire === 'function') { try { u.fire(); fired = true; } catch {} }
         // Verify the direct call actually consumed the Ult; otherwise fall back to a real R key press
         if (!fired || (u.ready && !(u.active > 0))) tapKey(input, 'r', 'KeyR', 82);
-        log(`Cast Ultimate (${info.near10} nearby${formBossAlive ? `, boss ${Math.round(info.bossD || 0)}m` : inSanct ? ', sanctuary' : info.bossNear ? ', boss nearby' : ''})`);
+        log(`Cast Ultimate (${info.near10} nearby${formBossAlive ? `, boss ${Math.round(info.bossD || 0)}m` : inRiftField ? ', rift' : inSanct ? ', sanctuary' : info.bossNear ? ', boss nearby' : ''})`);
         if (cfg.ultDive && info.diving && !info.bossNear && !formBossAlive) { // Only retreat after an actual Ult dive (never interrupt normal/Sanctuary camping!)
           const pp = run.player.pos, nb = info.diveFrom || [pp.x - (dir?.[0] || 0), pp.z - (dir?.[1] || 0)];
           state.escapeFrom = { x: nb[0], z: nb[1], until: now + 3000, label: 'Retreating after Ult' };
         }
         state.diveSince = 0;
       }
-      // Keep R held while spamming at the portal camp ONLY if the Ult is still ready after fire()
-      if (ultSpamNow && cfg.autoUlt && !!(u && u.ready && !(u.active > 0))) { input.keys.add('KeyR'); state.holdUlt = true; }
+      // Keep R held while spamming at the portal camp or in Boss/Rift spam mode ONLY if the Ult is still ready after fire()
+      if ((ultSpamNow || bossRiftSpamNow) && cfg.autoUlt && !!(u && u.ready && !(u.active > 0))) { input.keys.add('KeyR'); state.holdUlt = true; }
 
       // --- Mega Evolution / Forma Máxima (F): transform based on cfg.formMode & cfg.megaMinStage (aligned with Boss burst; spams on cooldown in Sanctuary!) ---
       const fm = run.forms;
       const fmReady = !!fm && (typeof fm.ready === 'boolean' ? fm.ready : (fm.charges > 0 && !fm.on && !fm.active && !run.player?.dead && !fm.locked));
-      const inRiftField = !!(run.rifts?.inField || run.rifts?.active);
       const lateOrCamp = (state.portalCamp || (run.stageTime || 0) >= 540 || isEndless(run)) && info.near10 >= 1;
       const formEmergency = (hpR < 0.45 && info.near10 >= 4) || info.near10 >= Math.max(20, cfg.ultMin);
       const formMode = cfg.formMode || 'smart';
@@ -2185,8 +2299,11 @@
 
       // --- Auto Dodge (Shift dash): verify safe escape vector when cfg.safeDash is ON so we never dash into walls or straight into a boss ---
       const nearBoss = info.bossD != null && info.bossD < 7;            // Boss is close
-      const wantDash = nearBoss || info.escaping || info.inTelegraph || info.hazardNear || (info.fleeing ? info.close >= 1 : info.close >= 3 || info.danger > 4);
-      const dodgeCd = info.inTelegraph || info.fleeing || nearBoss || info.escaping ? 1100 : 2000;
+      const relaxEvasive = info.evasiveRelax || 0;
+      const crowdDash = relaxEvasive > 0.25 ? false : (info.close >= 3 || info.danger > 4); // Turn down crowd/ambient dashes after staying at full HP
+      const wantDash = nearBoss || info.escaping || info.inTelegraph || info.hazardNear || (info.fleeing ? info.close >= 1 : crowdDash);
+      const baseDodgeCd = info.inTelegraph || info.fleeing || nearBoss || info.escaping ? 1100 : 2000;
+      const dodgeCd = (!info.fleeing && !info.escaping && !nearBoss && relaxEvasive > 0) ? Math.round(baseDodgeCd * (1 + relaxEvasive * 1.2)) : baseDodgeCd;
       if (cfg.autoDodge && run.player.grounded && wantDash && now - state.lastDodge > dodgeCd) {
         let dashOk = true;
         if (cfg.safeDash !== false && dir && run.player?.pos) {

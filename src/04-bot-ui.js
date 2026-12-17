@@ -3,7 +3,7 @@
   const KIND_EN = { candy: 'Rare Candy', chestkey: 'Chest Key', coin: 'Coin', xp: 'XP', heal: 'Heal', magnet: 'Magnet', bomb: 'Bomb', repel: 'Repel',
     bonk: 'Bonk', freechest: 'Great Ball', chest: 'Poké Ball', cage: 'Caged Pokémon', berry: 'Berry', rock: 'Rock', snorlax: 'Snorlax', altar: 'Altar',
     challenge: 'Challenge Altar', boss: 'Summon Boss', shrine: 'Summon Boss', portal: 'Portal', cursed: 'Cursed Altar', cursedchest: 'Cursed Ball', greed: 'Gengar Altar', rhydon: 'Rhydon',
-    meowth: 'Meowth Shop', slots: 'Slots', ditto: 'Ditto', hypno: 'Hypno', porygon: 'Porygon', dojo: 'Dojo', nest: 'Nest', bill: 'Bill', fossil: 'Fossil',
+    meowth: 'Meowth Shop', slots: 'Slots', ditto: 'Ditto', hypno: 'Hypno', psyduck: 'Psyduck', porygon: 'Porygon', dojo: 'Dojo', nest: 'Nest', bill: 'Bill', fossil: 'Fossil',
     unown: 'Unown Altar', unownaltar: 'Unown Altar', glyph: 'Unown Glyph', ruin: 'Unown Ruins' };
   const cn = (k) => KIND_EN[k] || (k?.startsWith('tm-') ? 'TM' : k);
 
@@ -223,6 +223,9 @@
           ${swRow('autoDodge', 'Dash when surrounded')}
           ${swRow('safeDash', 'Safe dash vector &amp; adaptive kiting')}
           ${swRow('dodgeHazards', 'Dodge projectiles &amp; boss AoE')}
+          ${swRow('hpScaledEvasion', 'Scale evasion down at high / full HP', '', 'Gradually weakens mob & projectile swerving the higher your HP and the longer you stay at full HP (snaps back on hit)')}
+          ${swRow('ignoreDangerFullHp', 'Ignore hazards &amp; projectiles on full HP', '', 'Completely skip projectile, beam, and AoE dodging while at full HP (snaps back immediately on any hit)')}
+          ${swRow('relaxEvasiveFullHp', 'Relax dashes &amp; kiting at full HP', '', 'Tone down evasive Shift-dashes and extra repulsion after staying untouched at full HP for 8+ seconds (snaps back on hit)')}
           ${swRow('autoJump', 'Auto-jump (anti-stuck)', 'F6')}
           <label class="row">Jump mode <select id="pb-jump">
             <option value="always">Always jump</option><option value="stuck">Only when stuck</option></select></label>
@@ -230,6 +233,7 @@
           ${swRow('exploreAfterClear', 'Explore after active enemies are cleared')}
           ${swRow('noExploreSanctuary', "Don't explore map in Sanctuary")}
           ${swRow('secondaryGoal', 'Secondary goals (loot/open on the way)')}
+          <label class="row" title="Forward cone half-angle for 2nd goals (smaller = stricter straight ahead, never turns around)">2nd goal forward cone (°) <input type="number" id="pb-cone" min="25" max="120"></label>
           ${swRow('tryUnknown', 'Try unknown map objects', '', 'Future-proof: automatically approach and try newly added / unrecognized interactables on the map (E or stand-to-charge), skipping safely if unresponsive')}
         </div></div>
         <div class="sec" data-sec="Combat"><h4><span>⚔️ Combat</span><i>▾</i></h4><div class="sec-b">
@@ -241,6 +245,7 @@
         </div></div>
         <div class="sec" data-sec="Ult & Mega Form"><h4><span>⚡ Ult &amp; Mega Form</span><i>▾</i></h4><div class="sec-b">
           ${swRow('autoUlt', 'Auto Ultimate (R) on crowds')}
+          ${swRow('bossRiftUltSpam', 'Spam Ult (R) in Boss &amp; Rift fights', '', 'Fire Ultimate (R) immediately whenever ready during active Boss fights and Rift fields, ignoring the crowd minimum')}
           <label class="row">Ult: min enemies within 10m <input type="number" id="pb-ult" min="1" max="60"></label>
           ${swRow('ultDive', 'Dive into crowd for Ult, then retreat')}
           ${swRow('autoForm', 'Auto Mega / Max Form (F)')}
@@ -265,6 +270,8 @@
           ${swRow('getLoot', 'Coins / Items / XP')}
           <label class="row">XP orb priority (0-10) <input type="number" id="pb-xpw" min="0" max="10"></label>
           ${swRow('xpClusters', 'Vacuum dense XP clusters first')}
+          ${swRow('xpDensityField', 'XP / Coin density-field steering', '', 'Steer smoothly through the densest forward XP/coin patch instead of chasing single orbs in circles (always lowest priority)')}
+          <label class="row" title="Sampling radius (m) for the XP / Coin density field">Density field radius (m) <input type="number" id="pb-xprad" min="8" max="35"></label>
           ${swRow('smartMagnet', 'Smart Magnet hold &amp; pre-exit sweep')}
         </div></div>
         <div class="sec" data-sec="Poké Balls & Altars"><h4><span>🔴 Poké Balls &amp; Altars</span><i>▾</i></h4><div class="sec-b">
@@ -298,6 +305,10 @@
             <option value="risky">Risky (max reward)</option><option value="skip">Skip Dojo (Later)</option></select></label>
           <label class="row">Hypno (forget) <select id="pb-hypno">
             <option value="smart">Smart (Plan &amp; Softlock)</option><option value="skip">Skip (never visit)</option>
+            <option value="manual">Manual (let me pick)</option></select></label>
+          <label class="row">Psyduck <select id="pb-psyduck" title="1 = Calm down, 2 = Heal, 3 = Leave">
+            <option value="auto">Auto (Heal &lt;75% else Calm)</option><option value="calm">Calm down (#1)</option>
+            <option value="heal">Heal (#2)</option><option value="skip">Skip / Leave (#3)</option>
             <option value="manual">Manual (let me pick)</option></select></label>
         </div></div>
         <div class="sec" data-sec="Fusion & Rifts"><h4><span>🧬 Fusion &amp; Rifts</span><i>▾</i></h4><div class="sec-b">
@@ -552,7 +563,7 @@
       chips[def.key] = c;
       $('pb-prio').appendChild(c);
     }
-    const pref = $('pb-pref'), planwSel = $('pb-planw'), ottierSel = $('pb-ottier'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), adjSel = $('pb-adj'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), mstageSel = $('pb-mstage'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo'), hypnoSel = $('pb-hypno'), raffixSel = $('pb-raffix'), furgSel = $('pb-furg'), brushSel = $('pb-brush'), rdiffSel = $('pb-rdiff'), rmapSel = $('pb-rmap'), rpickSel = $('pb-rpick');
+    const pref = $('pb-pref'), planwSel = $('pb-planw'), ottierSel = $('pb-ottier'), delay = $('pb-delay'), max = $('pb-max'), jump = $('pb-jump'), seals = $('pb-seals'), adjSel = $('pb-adj'), bmin = $('pb-bmin'), slotsSel = $('pb-slots'), fmodeSel = $('pb-fmode'), mstageSel = $('pb-mstage'), dittoSel = $('pb-ditto'), fossilSel = $('pb-fossil'), dojoSel = $('pb-dojo'), hypnoSel = $('pb-hypno'), psyduckSel = $('pb-psyduck'), raffixSel = $('pb-raffix'), furgSel = $('pb-furg'), brushSel = $('pb-brush'), rdiffSel = $('pb-rdiff'), rmapSel = $('pb-rmap'), rpickSel = $('pb-rpick');
     jump.onchange = () => { cfg.jumpMode = jump.value; save(); };   // Update jump mode
     seals.onchange = () => { cfg.bossSeals = Math.max(0, Math.min(3, Math.round(+seals.value))); if (state.outcomeDiag) { state.outcomeDiag.count = 0; state.outcomeDiag.causes = []; } save(); sync(); }; // Update boss seal count
     adjSel.onchange = () => { cfg.autoAdjustStreak = Math.max(0, Math.min(10, Math.floor(+adjSel.value || 0))); save(); sync(); }; // Update auto-adjust N-streak threshold
@@ -564,6 +575,7 @@
     fossilSel.onchange = () => { cfg.fossilMode = fossilSel.value; save(); sync(); }; // Update Fossil choice mode
     dojoSel.onchange = () => { cfg.dojoMode = dojoSel.value; save(); sync(); };    // Update Dojo / Porygon / Nest choice mode
     hypnoSel.onchange = () => { cfg.hypnoMode = hypnoSel.value; save(); sync(); }; // Update Hypno forget-move mode
+    psyduckSel.onchange = () => { cfg.psyduckMode = psyduckSel.value; save(); sync(); }; // Update Psyduck NPC mode
     raffixSel.onchange = () => { cfg.riftAffixMode = raffixSel.value; save(); sync(); }; // Update Rift Card affix selection mode
     furgSel.onchange = () => {
       cfg.fuseUrgency = furgSel.value;
@@ -881,15 +893,15 @@
     placeNotifs();
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
     const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), plhpIn = num('pb-plhp', 'portalLeaveHp', 5, 95, 40), pleashIn = num('pb-pleash', 'portalCampLeash', 0, 60, 11), otmaxIn = num('pb-otmax', 'overtimeMaxMin', 0, 60, 0), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
-      kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2);
+      kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), xpRadIn = num('pb-xprad', 'xpDensityRadius', 8, 35, 18), coneIn = num('pb-cone', 'secGoalConeDeg', 25, 120, 65), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2);
     fwIn.addEventListener('change', () => { cfg.fightWSet = true; save(); });
     xpIn.addEventListener('change', () => { cfg.xpWSet = true; save(); });   // Mark user-customized weights; numeric inputs auto-clamp
     function sync() {                            // Sync settings to panel controls
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
-      pref.value = cfg.prefer; planwSel.value = String(cfg.planWeight ?? '1'); ottierSel.value = cfg.overtimeTierMode || 'soft'; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); adjSel.value = String(cfg.autoAdjustStreak ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; mstageSel.value = String(cfg.megaMinStage ?? 1); dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; hypnoSel.value = cfg.hypnoMode || 'smart'; raffixSel.value = cfg.riftAffixMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
-      fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; pleashIn.value = cfg.portalCampLeash ?? 11; otmaxIn.value = cfg.overtimeMaxMin ?? 0; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
+      pref.value = cfg.prefer; planwSel.value = String(cfg.planWeight ?? '1'); ottierSel.value = cfg.overtimeTierMode || 'soft'; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); adjSel.value = String(cfg.autoAdjustStreak ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; mstageSel.value = String(cfg.megaMinStage ?? 1); dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; hypnoSel.value = cfg.hypnoMode || 'smart'; psyduckSel.value = cfg.psyduckMode || 'auto'; raffixSel.value = cfg.riftAffixMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
+      fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; pleashIn.value = cfg.portalCampLeash ?? 11; otmaxIn.value = cfg.overtimeMaxMin ?? 0; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; xpRadIn.value = cfg.xpDensityRadius ?? 18; coneIn.value = cfg.secGoalConeDeg ?? 65; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       if (nTogSw) nTogSw.classList.toggle('y', !!cfg.notifEnabled);
       if (nStoreSw) nStoreSw.classList.toggle('y', cfg.storeDecisions !== false);
       if (logGSw) logGSw.classList.toggle('y', !!cfg.logGoals);

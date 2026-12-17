@@ -1172,9 +1172,10 @@
       const headText = `${title} ${(m.querySelector('.sub, p')?.textContent || '')}`.slice(0, 300);
       const isDitto = (ours && ses?.kind === 'ditto') || /ditto|百变怪|duplicate|copy\s+(?:an?\s+)?item|duplicar/i.test(headText);
       const isFossil = (ours && ses?.kind === 'fossil') || /aerodactyl|fossil|fósil|化石/i.test(headText);
+      const isPsyduck = (ours && ses?.kind === 'psyduck') || /psyduck|psykokwak|enton|可达鸭|可達鴨|コダック|headache|jaqueca/i.test(headText);
       const isDojoLike = (ours && ['dojo', 'porygon', 'nest'].includes(ses?.kind)) || /dojo|porygon|nest|pact|pacto|道馆|多边兽/i.test(headText);
-      const cards = cardsRaw.length ? cardsRaw : (isDojoLike
-        ? [...m.querySelectorAll('.card:not(.offer), button.opt, .opt, .pg-opt, .pg-card')].filter((c) => visible(c) && !isCardMaxed(c) && !c.classList.contains('locked'))
+      const cards = cardsRaw.length ? cardsRaw : ((isDojoLike || isPsyduck)
+        ? [...m.querySelectorAll('.card:not(.offer), button.opt, .opt, .pg-opt, .pg-card, button:not(.close)')].filter((c) => visible(c) && !isCardMaxed(c) && !c.classList.contains('locked'))
         : []);
       // ---- Dojo: the game already pre-selects the right challenge -> just press its primary "Select" (E) button; "Later" skips ----
       const isDojo = !!m.querySelector('.dj-acts') || (ours && ses?.kind === 'dojo')
@@ -1230,7 +1231,7 @@
       // Sanctuary modals:
       //   showSanctuaryPath:  cards[0]=sanctuary/legendary, cards[1]=direct overtime -> always pick Sanctuary/Legendary (0)
       //   showLeaveSanctuary: cards[0]=overtime, cards[1]=leave -> pick Overtime if cfg.enterOvertime, else Leave
-      const pathCards = cards.filter((c) => c.className.includes('path'));
+      const pathCards = cards.filter((c) => String(c.className || '').includes('path'));
       const pathTxt = pathCards.map((c) => c.textContent || '');
       const isSanctuaryPath = pathCards.length === 2 && /sanctuary portal|the legendary|圣坛传送门|portal del santuario|el legendario/i.test(title);
       const hasLeaveOpt = pathTxt.some((x) => /\bleave\b|end\s*run|retreat|exit\s*sanctuary|salir|terminar|离开|退出/i.test(x));
@@ -1364,6 +1365,39 @@
           state.modalStep = 1;
           state.modalSeen = now - 4000;
           log('Ditto: no stackable item to copy, leaving');
+        }
+        return;
+      }
+
+      // ---- Psyduck NPC (1 = Calm down, 2 = Heal, 3 = Leave; user-configurable cfg.psyduckMode: auto | calm | heal | skip | manual) ----
+      if (isPsyduck) {
+        const pMode = cfg.psyduckMode || 'auto';
+        if (pMode === 'manual') {
+          state.modalOurs = false;
+          log('Psyduck: manual mode (waiting for your pick)');
+          return;
+        }
+        const psyOpts = cards.length ? cards : [...m.querySelectorAll('button, .btn, .card')].filter((c) => visible(c) && !c.disabled);
+        const hpNowP = run?.player ? (run.player.hp / Math.max(1, run.player.maxHp)) : 1;
+        const wantAct = pMode === 'skip' ? 'leave'
+          : pMode === 'calm' ? 'calm'
+          : pMode === 'heal' ? 'heal'
+          : ((hpNowP < 0.75 || (cfg.goalMode === 'heal' && hpNowP < 0.95)) ? 'heal' : 'calm');
+        const calmRe = /calm\s*down|calm|soothe|relax|calmar|tranquil|安抚|冷静/i;
+        const healRe = /\bheal\b|recover|restore|curar|sanar|治疗|回复|恢复/i;
+        const leaveRe = /\bleave\b|walk\s*away|ignore|later|cancel|close|salir|irse|离开|取消/i;
+        let pickEl = null;
+        if (wantAct === 'calm') pickEl = psyOpts.find((c) => calmRe.test(c.textContent || '')) || psyOpts[0];
+        else if (wantAct === 'heal') pickEl = psyOpts.find((c) => healRe.test(c.textContent || '')) || psyOpts[1] || psyOpts[0];
+        else pickEl = psyOpts.find((c) => leaveRe.test(c.textContent || '')) || psyOpts[2] || psyOpts[psyOpts.length - 1];
+        if (pickEl) {
+          const nm = (pickEl.querySelector('.bd h3, h3')?.textContent || (pickEl.textContent || '').trim().split(/\n/)[0] || wantAct).trim().slice(0, 26);
+          const lblMap = { calm: 'Calm down (#1)', heal: 'Heal (#2)', leave: 'Leave (#3)' };
+          state.notifyDecision?.({ cat: 'Psyduck', title: nm || lblMap[wantAct], sub: `Mode: ${pMode} · ${lblMap[wantAct]}`, el: pickEl, fallback: '🦆', accent: wantAct === 'heal' ? '#52e074' : '#ffd23f' });
+          pickEl.click();
+          log(`Psyduck (${pMode}): ${lblMap[wantAct]}${nm ? ` — ${nm}` : ''}`);
+        } else {
+          log('Psyduck: no option button found, leaving');
         }
         return;
       }

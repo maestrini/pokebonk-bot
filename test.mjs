@@ -189,7 +189,8 @@ test('tracks map exploration, dodges boss AoE telegraphs, and picks corridor sec
   assert.equal(bot.state.subTarget, '', 'direct-trajectory Boss Summon must not detour for sidegoals');
   assert.ok(input.stickX > 0.5, 'should steer straight toward +X Boss Shrine');
 
-  // 2) Boss AoE telegraph right on top of player -> triggers hazard escape dash
+  // 2) Boss AoE telegraph right on top of player -> triggers hazard escape dash (when not ignoring hazards on full HP)
+  bot.cfg.ignoreDangerFullHp = false;
   bot.state.lastDodge = 0;
   input.stickX = 0; input.stickY = 0; input.pressed.clear();
   const run2 = makeRun({
@@ -2307,6 +2308,7 @@ test('Anti-zigzag smoothMove sweeps forward through dense coins/XP at full unit 
   assert.ok(input2.stickX > 0, `Smooth sweep should arc gradually rather than snapping instantly to -1 (stickX=${input2.stickX})`);
 
   // 3) Emergency AoE telegraph must bypass smoothing and snap immediately away!
+  bot.cfg.ignoreDangerFullHp = false;
   const input3 = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
   const run3 = {
     ...run1,
@@ -2516,6 +2518,7 @@ test('Upgraded projectile & beam evasion picks the open side away from walls and
   const bot = win.__pbBot;
   bot.cfg.autoMove = true;
   bot.cfg.dodgeHazards = true;
+  bot.cfg.ignoreDangerFullHp = false;
 
   // 1) Dead-center incoming shot along +X near the +Z map edge (z=88, walkLim=100) -> must sidestep toward -Z (open arena), NOT +Z (into wall)!
   const inp1 = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
@@ -2820,6 +2823,223 @@ test('6-Tier Goal Stack & 3-Hop Objective Micro-Routing chain nearby map objecti
   // 3) Tier 0 reflex at low HP
   bot.frame({ ...runFallback, player: { ...runFallback.player, hp: 15 } }, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
   assert.equal(bot.state.goalTier, 0, 'Low-HP fleeing must classify as Tier 0');
+  bot.stop();
+});
+
+test('Full-HP hazard ignore, HP-scaled evasion, and relaxed evasive maneuvers snap back immediately when hit', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.dodgeHazards = true;
+  bot.cfg.ignoreDangerFullHp = true;
+  bot.cfg.hpScaledEvasion = true;
+  bot.cfg.relaxEvasiveFullHp = true;
+
+  // 1) At 100% HP with ignoreDangerFullHp ON: ignore AoE telegraph & keep heading straight to +X Great Ball without dashing
+  const inp1 = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  const run1 = {
+    state: 'play', stage: 1, stageTime: 60, time: 60, camYaw: 0,
+    terrain: { walkLim: 100 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 10, grounded: true, moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [] },
+    interactables: { list: [{ kind: 'freechest', x: 20, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+    hazards: [{ x: 1, z: 0, r: 6 }],
+  };
+  bot.frame(run1, inp1);
+  assert.ok(inp1.stickX > 0.8, `On full HP with ignoreDangerFullHp ON, must keep heading toward +X goal (stickX=${inp1.stickX})`);
+  assert.ok(!inp1.pressed.has('ShiftLeft'), 'Must not trigger hazard dash while ignoring hazards at full HP');
+
+  // 2) Relaxed evasive dashes after staying untouched at full HP for 25s: 4 close trash enemies do NOT trigger crowd ShiftLeft dash
+  const inp2 = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.state.fullHpSince = win.performance.now() - 25000;
+  bot.state.lastDodge = 0;
+  run1.hazards = [];
+  run1.enemies = { n: 4, alive: [1, 1, 1, 1], x: [1.5, -1.5, 0, 0], z: [0, 0, 1.5, -1.5], radius: [0.5, 0.5, 0.5, 0.5], flags: [0, 0, 0, 0], dying: [0, 0, 0, 0], charm: [0, 0, 0, 0] };
+  bot.frame(run1, inp2);
+  assert.ok(!inp2.pressed.has('ShiftLeft'), 'After 25s at full HP, relaxed evasive maneuvers must suppress ambient crowd dash');
+
+  // 3) Take damage (HP drops to 80%): hazard dodging & dashes snap back to 100% immediately!
+  const inp3 = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.state.lastDodge = 0;
+  run1.player.hp = 80;
+  run1.enemies = { n: 0, alive: [], x: [], z: [] };
+  run1.hazards = [{ x: 1, z: 0, r: 6 }];
+  bot.frame(run1, inp3);
+  assert.ok(inp3.stickX < -0.5, `Once damaged, must immediately dodge away from +X hazard (stickX=${inp3.stickX})`);
+  assert.ok(inp3.pressed.has('ShiftLeft'), 'Once damaged, must immediately dash out of AoE telegraph');
+  assert.equal(bot.state.fullHpSince, 0, 'Taking damage must reset fullHpSince immediately');
+  bot.stop();
+});
+
+test('Forward-cone 2nd goals never turn around, Coins/XP stay lowest priority, and XP Density-Field steers through dense clusters', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.secondaryGoal = true;
+  bot.cfg.secGoalConeDeg = 60;
+  bot.cfg.xpDensityField = true;
+  bot.cfg.xpDensityRadius = 20;
+
+  // 1) Primary goal Altar at (+30, 0). A Coin sits BEHIND the player at (-3, 0) -> must NOT turn around!
+  const run1 = {
+    state: 'play', stage: 1, stageTime: 60, time: 60, camYaw: 0,
+    terrain: { walkLim: 100 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 10, grounded: true, moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [] },
+    interactables: { list: [{ kind: 'altar', x: 30, z: 0, r: 3, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 1, alive: [1], kind: [1], x: [-3], z: [0] }, // coin behind player
+  };
+  const inp1 = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.frame(run1, inp1);
+  assert.equal(bot.state.target, 'altar');
+  assert.equal(bot.state.subTarget, '', 'Behind-player item must be rejected by forward-cone check (no turning around)');
+  assert.ok(inp1.stickX > 0.9, 'Must continue straight ahead toward +X Altar');
+
+  // 2) Coins & XP always lowest priority: XP orb at (+3, 0) vs Rock at (+10, 2) on way to Bill (+30, 0) -> Rock (Tier A) MUST win over closer XP!
+  const run2 = {
+    ...run1,
+    player: {
+      ...run1.player,
+      moves: [
+        { def: { id: 'm1', name: 'Ember', arch: 'proj' }, level: 8 },
+        { def: { id: 'm2', name: 'Slash', arch: 'melee' }, level: 8 },
+      ],
+    },
+    interactables: { list: [{ kind: 'bill', x: 30, z: 0, used: false }, { kind: 'rock', x: 10, z: 2, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 1, alive: [1], kind: [0], x: [3], z: [0] }, // xp at 3m vs rock at 10m
+  };
+  bot.cfg.billRushMode = 'anyReady';
+  bot.frame(run2, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.subTarget, 'rock', 'Tier A interactable (Rock) must always beat closer XP/Coins');
+
+  // 3) XP Density-Field steering: 1 stray XP orb at (+3, -3) vs dense 6-orb XP cluster at (+10, +4) -> centroid steers toward the dense +Z cluster!
+  const run3 = {
+    ...run1,
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    pickups: {
+      n: 7,
+      alive: [1, 1, 1, 1, 1, 1, 1],
+      kind: [0, 0, 0, 0, 0, 0, 0],
+      x: [3, 9, 10, 10, 11, 10, 9.5],
+      z: [-3, 4, 3.5, 4.5, 4, 4, 4.2],
+    },
+  };
+  bot.state.smoothDir = [1, 0];
+  bot.frame(run3, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.subTarget, 'xp', 'Density field should output xp secondary target');
+  assert.ok(bot.state.subPos && bot.state.subPos.z > 1.5, `Density field centroid must pull toward dense +Z cluster (subPos.z=${bot.state.subPos?.z})`);
+  bot.stop();
+});
+
+test('Psyduck NPC targeting and modal choices (Auto: Calm down at full HP / Heal when hurt; Skip ignores)', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.useNpc = true;
+  bot.cfg.psyduckMode = 'auto';
+
+  const run = {
+    state: 'play', stage: 1, stageTime: 60, time: 60, camYaw: 0, gold: 100,
+    terrain: { walkLim: 100 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 10, grounded: true, moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [] },
+    interactables: { list: [{ kind: 'psyduck', x: 12, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.frame(run, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.target, 'psyduck', 'Psyduck NPC should be targeted when psyduckMode=auto');
+
+  const clicks = [];
+  const mkOpt = (txt) => ({
+    textContent: txt, disabled: false, style: {}, isConnected: true,
+    classList: { contains: () => false },
+    querySelector: () => null,
+    click() { clicks.push(txt); },
+  });
+  const opts = [mkOpt('1. Calm down'), mkOpt('2. Heal'), mkOpt('3. Leave')];
+  const modal = {
+    textContent: 'Psyduck has a massive headache!',
+    classList: { contains: () => false },
+    querySelector: (sel) => (/h1, h2/.test(sel) ? { textContent: 'Psyduck' } : null),
+    querySelectorAll: (sel) => (/card|opt|button|btn/.test(sel) ? opts : []),
+  };
+  win.document.querySelector = (sel) => (sel === '.modal' ? modal : null);
+
+  // 1) Auto mode at 100% HP -> picks Calm down (#1)
+  bot.state.session = { kind: 'psyduck', start: 1000, acted: false };
+  bot.state.handleModal(run, 1000);
+  bot.state.handleModal(run, 4000);
+  assert.deepEqual(clicks, ['1. Calm down'], 'Auto mode at full HP must pick Calm down (#1)');
+
+  // 2) Auto mode at 50% HP -> picks Heal (#2)
+  clicks.length = 0;
+  bot.state.modalEl = null;
+  bot.state.session = { kind: 'psyduck', start: 10000, acted: false };
+  const hurtRun = { ...run, player: { ...run.player, hp: 50 } };
+  bot.state.handleModal(hurtRun, 10000);
+  bot.state.handleModal(hurtRun, 13000);
+  assert.deepEqual(clicks, ['2. Heal'], 'Auto mode at 50% HP must pick Heal (#2)');
+
+  // 3) Skip mode -> does not target Psyduck on the map
+  bot.cfg.psyduckMode = 'skip';
+  bot.frame(run, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.notEqual(bot.state.target, 'psyduck', 'Skip mode must ignore Psyduck on the map');
+  bot.stop();
+});
+
+test('Boss & Rift Ult spam toggle fires Ult immediately in Boss and Rift fights regardless of crowd minimum', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoUlt = true;
+  bot.cfg.ultMin = 25; // High crowd minimum that single boss / small rift pack cannot meet
+  bot.cfg.bossRiftUltSpam = true;
+
+  let ultFires = 0;
+  const makeUlt = () => ({ ready: true, active: 0, fire() { ultFires++; this.ready = false; } });
+
+  // 1) Rift fight with only 2 enemies nearby -> fires Ult immediately when bossRiftUltSpam is ON!
+  const riftRun = {
+    state: 'play', stage: 1, stageTime: 100, time: 100, camYaw: 0,
+    terrain: { walkLim: 100 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 20, grounded: true, moves: [] },
+    enemies: { n: 2, alive: [1, 1], x: [6, -6], z: [0, 0], radius: [0.5, 0.5], flags: [0, 0], dying: [0, 0], charm: [0, 0] },
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+    rifts: { active: true, inField: true },
+    ult: makeUlt(),
+  };
+  bot.state.lastUlt = 0;
+  bot.frame(riftRun, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(ultFires, 1, 'With bossRiftUltSpam ON, Ult must fire immediately during Rift fight even below ultMin');
+
+  // 2) Boss fight at 22m (outside normal 15m bossUltMaxD) -> fires Ult immediately when bossRiftUltSpam is ON!
+  ultFires = 0;
+  const bossRun = {
+    ...riftRun,
+    rifts: { active: false, inField: false },
+    boss: { alive: true, bossIndex: 0 },
+    enemies: { n: 1, alive: [1], x: [22], z: [0], radius: [1], flags: [4], dying: [0], charm: [0] },
+    ult: makeUlt(),
+  };
+  bot.state.lastUlt = 0;
+  bot.frame(bossRun, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(ultFires, 1, 'With bossRiftUltSpam ON, Ult must fire immediately during active Boss fight');
+
+  // 3) Toggle OFF -> Rift fight with only 2 enemies (< ultMin=25) does NOT spam Ult
+  ultFires = 0;
+  bot.cfg.bossRiftUltSpam = false;
+  riftRun.ult = makeUlt();
+  bot.state.lastUlt = 0;
+  bot.frame(riftRun, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(ultFires, 0, 'With bossRiftUltSpam OFF, Rift fight below ultMin must not spam Ult');
   bot.stop();
 });
 

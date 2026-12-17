@@ -31,6 +31,7 @@
     adaptiveTempo: true,  // Live Run Tempo: dynamically adapts Boss Seals, Rift affixes, risky altars, kiting & sustain to run strength
     jumpMode: 'always',   // always = jump continuously | stuck = jump only when stuck
     autoUlt: true,        // Auto-cast Ultimate (R): hold until enough enemies are nearby
+    bossRiftUltSpam: true, // Spam Ultimate (R) immediately whenever ready during Boss & Rift fights (ignores ultMin)
     autoForm: true,       // Auto-cast Mega Evolution / Forma Máxima (F) when charged
     formMode: 'smart',    // smart (Boss + End/Swarm/Rift/Low HP) | boss (Boss only) | always (Whenever ready)
     bossBurstAlign: true, // Hold Ult (R) & Mega Form (F) when Boss summon is imminent for a synchronized opening burst
@@ -74,6 +75,9 @@
     freeCage: true,       // Pokémon: pay to free caged Pokémon (when gold is sufficient)
     getLoot: true,        // Ground pickups: coins, XP, items, TMs
     xpClusters: true,     // Vacuum dense ground XP clusters (4+ orbs) before stray single orbs
+    xpDensityField: true, // Smooth forward-biased density-field steering for coins & XP (prevents circular tail-chasing)
+    xpDensityRadius: 18,  // Density field sampling radius (m) for coins & XP (8..35)
+    secGoalConeDeg: 65,   // Forward cone half-angle (degrees) for secondary goals so the bot never turns around (25..120)
     openFree: true,       // Free Poké Balls / Great Balls
     openPaid: true,       // Paid Poké Balls (when gold is sufficient; lower priority than free)
     useMisc: true,        // Other safe interactables: Magnemite, berries, rocks, Snorlax, altars, challenge altars
@@ -97,6 +101,7 @@
     fossilMode: 'smart',  // Fossil (Aerodactyl) choice: smart | option1 | option2 | skip
     dojoMode: 'smart',    // Dojo / Porygon / Nest choice: smart | safe | risky
     hypnoMode: 'smart',   // Hypno (forget move): smart (Plan & MissingNo. softlock) | skip (never visit) | manual (open & wait)
+    psyduckMode: 'auto',  // Psyduck NPC: auto (Heal if HP < 75%, else Calm down) | calm (#1) | heal (#2) | skip (#3 / ignore) | manual
     riftAffixMode: 'smart', // Rift Card affix choice: smart (Goal & Safe) | stars (Highest Stars) | safe (Safest)
     replaceShinyAlly: true, // Still throw Friend Ball at Shiny Alphas when team is full & replace weakest non-shiny ally
     radarOpen: true,      // Collapsible Live Mini-Radar inside Live Run Details
@@ -128,6 +133,9 @@
     speedrunTargetGrade: 'champion', // Speedrun Auto-Run target grade: 'any' | 'bronze' | 'silver' | 'gold' | 'champion'
     speedrunWaitMode: 'auto', // Speedrun Boss summon wait: 'auto' (math budget + adaptive) | '0' | '45' | '90' | '120'
     tryUnknown: true,     // Future-proof: automatically approach & try newly added / unrecognized map interactables (E or stand-to-charge), skipping safely if unresponsive
+    hpScaledEvasion: true, // Scale mob & projectile evasion down at high HP and the longer you stay untouched at full HP (snaps back on hit)
+    ignoreDangerFullHp: true, // Completely ignore projectiles & hazard AoEs while at full HP (snaps back on hit)
+    relaxEvasiveFullHp: true, // Tone down evasive dashes & extra repulsion after staying at full HP for >= 8s
     autoRestart: false,   // Auto-start next run after run ends
     autoDifficulty: true, // Legacy toggle synced with runDifficulty
     runDifficulty: 'highest', // Auto-Run / Auto-Start difficulty: highest | normal | hard | nightmare | current
@@ -261,7 +269,7 @@
     const carryKeys = [
       'exploredCells', 'exploredStage', 'stageMemory', 'visited', 'altarBan', 'unknownBan', 'unknownTry',
       'seenMapEvents', 'seenUnknown', 'billVisitedSig', 'run', 'actualRunMap', 'actualRunDiff', 'runStarterSpecies',
-      'lastKnownStardust', 'overtimeStarted', 'overtimeStartAt', 'portalCamp', 'portalEscape', 'campNoDmgSince', 'campDropsDoneStage',
+      'lastKnownStardust', 'overtimeStarted', 'overtimeStartAt', 'fullHpSince', 'portalCamp', 'portalEscape', 'campNoDmgSince', 'campDropsDoneStage',
       'clearedAt', 'autoPivotedIds', 'runTempo', 'activeGoldTarget', 'historyWeakRun', 'diagnosedRunRef',
       'outcomeDiag', 'lastRunSummary', 'lastRunStats', 'lastBuild', 'autoPlanTarget', 'autoPlanPinSig',
       'autoPlanRecomputed', 'autoPickedStarter', 'autoPickedMap', 'autoPickedPlan', 'wantedVerifiedKey',
