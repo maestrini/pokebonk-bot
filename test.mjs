@@ -2688,4 +2688,48 @@ test('Hot-reload preserves active Auto-Run, map exploration progress, stage memo
   bot2.stop();
 });
 
+test('Goal system revamp: Fight enemies never hijacks real map objectives and Clear mob never hijacks Shiny hunts', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.fight = true;
+  bot.cfg.fightW = 3;
+  bot.cfg.clearMob = true;
+  bot.cfg.clearMin = 5;
+  bot.cfg.hunt = true;
+
+  // 1) Trash mob at 4m + distant Free Poké Ball at 48m -> Free Poké Ball stays Goal #1 (Fight enemies does NOT hijack it!)
+  const runObj = {
+    state: 'play', stage: 1, stageTime: 60, time: 60, camYaw: 0, bossSpawned: false, stageCleared: false, gold: 0,
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 10, species: 'Charmander', moves: [] },
+    enemies: { n: 1, alive: [true], x: [4], z: [0], radius: [0.5], flags: [0], dying: [false], charm: [false] },
+    interactables: { list: [{ kind: 'freechest', x: 48, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+    terrain: { walkLim: 100 },
+  };
+  bot.frame(runObj, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.target, 'freechest', 'Real map objective (freechest) must stay Goal #1 over nearby trash enemy');
+
+  // 2) Clear mob (>=5 enemies within 15m) + Shiny Pokémon hunt -> Shiny hunt must NOT be hijacked by Clear mob!
+  const runShiny = {
+    ...runObj,
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    enemies: {
+      n: 6,
+      alive: [true, true, true, true, true, true],
+      x: [6, 7, 8, 6, 7, 22],
+      z: [0, 1, -1, 2, -2, 0],
+      radius: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
+      flags: [0, 0, 0, 0, 0, 2048], // 2048 = EF_SHINY
+      dying: [false, false, false, false, false, false],
+      charm: [false, false, false, false, false, false],
+    },
+  };
+  bot.frame(runShiny, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.match(bot.state.target, /Shiny/i, 'Clear mob must never hijack a Shiny Pokémon hunt');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

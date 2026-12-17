@@ -1122,10 +1122,10 @@
     // Priority 2: Summon boss at bossAtMin / fuse moves before leaving / enter portal after boss -> skip ult dive and altars
     const fp = getFusionPlan(run);
     const billMaxTime = fp.fuseActive ? 588 : 560;
-    const billObj = cfg.useNpc && (run.stageTime || 0) < billMaxTime && fp.canFuseNow ?
+    const billObj = !isSpeedrun() && cfg.useNpc && (run.stageTime || 0) < billMaxTime && fp.canFuseNow ?
       (run.interactables?.list || []).find((o) => o.kind === 'bill' && objectWeight(run, o) > 0) : null; // Moves ready to fuse and Bill's Machine is on the map
     // Basic Boss-Convergence Path Planner:
-    //   Before boss summon: clear far-from-boss sectors first, then smoothly funnel exploration & looting into the boss-containing region as bossStartSec() nears.
+    //   Before boss summon: clear far-from-boss sectors first, then smoothly funnel exploration & looting into the boss-containing region as bossStartSec(run) nears.
     //   After boss defeat: converge remaining exploration/looting toward the exit portal as zone time runs down.
     const iaAll = run.interactables?.list || [];
     const bossAnchor = (!run.bossSpawned && cfg.bossAt3 && !isEndless(run) && !run.tower && !run.expedition)
@@ -1133,7 +1133,7 @@
       : null;
     const goalAnchor = bossAnchor || (run.stageCleared && portalObj ? portalObj : null);
     const anchorProgress = bossAnchor
-      ? Math.max(0, Math.min(1, (run.stageTime || 0) / Math.max(60, bossStartSec())))
+      ? Math.max(0, Math.min(1, (run.stageTime || 0) / Math.max(60, bossStartSec(run))))
       : (run.stageCleared && portalObj ? Math.max(0.45, Math.min(1, ((run.stageTime || 0) - 360) / 195)) : 0);
 
     // 5x5 sector exploration helper (visited cells updated at top of steer() via updateExplored)
@@ -1162,14 +1162,14 @@
       state.exploredAllStage = run.stage;
       log(`Explored whole map (Stage ${run.stage || 1})`);
     }
-    const wantExploreMap = !!(exploreAllowed && nextSector && state.exploredAllStage !== run.stage && (run.stageTime || 0) < 560);
-    const wantExploreForBill = !!(cfg.useNpc && !(cfg.noExploreSanctuary && isSanctuary(run)) && fp.canFuseNow && !billObj && !fp.billCooling && !fp.billUsedHere && (run.stageTime || 0) < 580 && (fp.rushBillNow || (fp.curveMode !== 'off' && fp.urgency >= 0.45)));
+    const wantExploreMap = !!(!isSpeedrun() && exploreAllowed && nextSector && state.exploredAllStage !== run.stage && (run.stageTime || 0) < 560 && !(run.stageCleared && portalObj && !wantsPortalCamp(run)));
+    const wantExploreForBill = !!(!isSpeedrun() && cfg.useNpc && !(cfg.noExploreSanctuary && isSanctuary(run)) && fp.canFuseNow && !billObj && !fp.billCooling && !fp.billUsedHere && (run.stageTime || 0) < 580 && !(run.stageCleared && portalObj && !wantsPortalCamp(run)) && (fp.rushBillNow || (fp.curveMode !== 'off' && fp.urgency >= 0.45)));
     const urgent = !!billObj || (wantExploreForBill && (fp.rushBillNow || fp.urgency >= 0.65)) || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned && !run.stageCleared && !isInOvertime(run)) || state.portalCamp || state.portalEscape ||
-      (cfg.portal && !wantsPortalCamp(run) && !wantExploreMap && run.stageCleared && state.clearedAt && performance.now() - state.clearedAt > 15000);
+      (cfg.portal && !wantsPortalCamp(run) && run.stageCleared && !!portalObj);
 
     // ---- Priority 3: Ultimate dive: when Ult is ready and HP is healthy -> dive into densest cluster (fired in frame()), then retreat ----
     const u0 = run.ult, nowD = performance.now();
-    if (!capturing && !urgent && bossIdx < 0 && !isSanctuary(run) && cfg.autoUlt && cfg.ultDive && u0?.ready && u0.active <= 0 && hp >= 0.5 && nowD > (state.diveBanUntil || 0) &&
+    if (!capturing && !urgent && !isSpeedrun() && !priorityEncounter && bossIdx < 0 && !isSanctuary(run) && cfg.autoUlt && cfg.ultDive && u0?.ready && u0.active <= 0 && hp >= 0.5 && nowD > (state.diveBanUntil || 0) &&
         !(info.bossD != null && info.bossD < 16) && (isEndless(run) || isInOvertime(run) || (run.stageTime || 0) < 570)) {
       let bx = 0, bz = 0, bc = 0;                // Find enemy within 30m that has the most neighbors within 8m
       for (let a = 0; a < foes.length; a += 2) {
@@ -1269,8 +1269,8 @@
       state.purpleTarget = g;
       const o = nearestObj(['boss', 'shrine']);
       if (g) forced = { x: g.x, z: g.z, label: g.kind === 'greed' ? 'greed' : 'Purple Altar', stay: g.kind === 'altar' };
-      // Unconditional summon threshold aligned with bossStartSec() (boss rewards far outweigh healing/looting)
-      else if (o && (hp >= 0.65 || (run.stageTime || 0) >= bossStartSec())) forced = { x: o.x, z: o.z, label: o.kind };
+      // Unconditional summon threshold aligned with bossStartSec(run) (boss rewards far outweigh healing/looting)
+      else if (o && (hp >= 0.65 || (run.stageTime || 0) >= bossStartSec(run))) forced = { x: o.x, z: o.z, label: o.kind };
       else if (o) state.wantHeal = true;
     } else if (cfg.portal && (run.stageCleared || isInOvertime(run)) && portalObj) {
       if (!state.clearedAt) state.clearedAt = performance.now();
@@ -1371,16 +1371,15 @@
         }
       } else {
         // Normal exit: Portal ALWAYS stays Goal #1 as soon as it is on the map!
-        // Any brief post-boss sweep (Magnet, nearby Free Poké Ball, Bill fusion, or map explore) runs strictly as a Secondary Goal while HP & timer are safe.
+        // Never detour to explore the map once Portal is open; only explicit pre-exit sweeps (Magnet / Ditto / Bill / Sanctuary Overtime boss drops) may run before entering.
         forced = { x: portalObj.x, z: portalObj.z, label: 'portal', isPortalPrimary: true };
-        const safeTime = (run.stageTime || 0) < 572 && hpPctNow > Math.max(leaveHp + 5, 42);
-        const delayForFuse = !!(fp.fuseActive && fp.canFuseNow && (billObj || wantExploreForBill || fp.billCooling) && hpPctNow > leaveHp && (run.stageTime || 0) < 582);
-        const delayForExplore = !needStartOvertime(run) && !!(wantExploreMap && hpPctNow > Math.max(40, leaveHp) && (run.stageTime || 0) < 555);
+        const safeTime = !isSpeedrun() && (run.stageTime || 0) < 572 && hpPctNow > Math.max(leaveHp + 5, 42);
+        const delayForFuse = !isSpeedrun() && !!(fp.fuseActive && fp.canFuseNow && (billObj || wantExploreForBill || fp.billCooling) && hpPctNow > leaveHp && (run.stageTime || 0) < 582);
         // Sanctuary: boss -> boss loot -> enter portal & pick Overtime -> only THEN Portal Camp
         const sweepF = needStartOvertime(run) ? bossDropStep() : null;
         if (sweepF) {
           forced = sweepF;
-        } else if (!delayForFuse && !delayForExplore && safeTime) {
+        } else if (!delayForFuse && safeTime) {
           // 1) Pre-Exit Magnet Sweep (only within 55m so we don't trek across the whole map away from portal)
           let secPick = null;
           if (cfg.smartMagnet) {
@@ -1407,8 +1406,6 @@
           if (secPick) {
             forced = { x: secPick.x, z: secPick.z, label: 'portal', subLabel: secPick.label, subRaw: { x: secPick.x, z: secPick.z }, isSecondary: true, isPortalPrimary: true };
           }
-        } else if (delayForExplore && nextSector) {
-          forced = { x: nextSector.x, z: nextSector.z, label: 'portal', subLabel: `Explore map (${nextSector.visited}/${nextSector.total})`, subRaw: { x: nextSector.x, z: nextSector.z }, isSecondary: true, isPortalPrimary: true };
         }
       }
     } else state.clearedAt = 0;
@@ -1542,9 +1539,10 @@
       if (wantExploreMap && !lowHp && nextSector) {
         consider(nextSector.x, nextSector.z, Math.max(cfg.fightW + 2.5, 7), `Explore map (${nextSector.visited}/${nextSector.total})`, false, 0, 0.35, Infinity);
       }
-      // Combat leveling: XP mainly comes from kills; approach and orbit nearby enemies when healthy (boosted linearly when urgent to level moves for fusion)
+      // Combat leveling: only compete directly against map objectives if user explicitly maxed Combat priority (>= 8);
+      // otherwise Fight enemies acts strictly as a fallback Goal #1 when no real map objective (Chest/Altar/NPC/Hunt/Explore) exists!
       const fuseXpMul = (fp.needsLeveling && fp.urgency > 0.1) ? (1 + fp.urgency * 1.1) : 1;
-      if (cfg.fight && !lowHp && nearD < 30) consider(p.x + nx, p.z + nz, cfg.fightW * fuseXpMul, 'Fight enemies', false, combatKeepDist); // nx/nz points to nearest enemy
+      if (cfg.fight && cfg.fightW >= 8 && !lowHp && nearD < 30) consider(p.x + nx, p.z + nz, cfg.fightW * fuseXpMul, 'Fight enemies', false, combatKeepDist);
       const iaW = new Map();                     // Precompute all desired interactables and their weights
       if (ia?.list) for (const o of ia.list) { const w = objectWeight(run, o); if (w) iaW.set(o, w); }
       const iaPts = [...iaW.keys()];
@@ -1576,6 +1574,10 @@
         }
       }
       if (lowHp && best && best.label !== 'heal' && best.label !== 'berry' && danger > 0.15) best = null; // Only seek heals if low HP and in danger
+      // Fallback Goal #1: when no real map objective (Chest, Altar, NPC, Hunt, Explore, High-value Pickup) exists, fight nearby enemies to level up!
+      if (!best && cfg.fight && !lowHp && nearD < 30) {
+        best = { x: p.x + nx, z: p.z + nz, label: 'Fight enemies', keep: combatKeepDist };
+      }
       // Generalized secondary corridor goal for distant non-forced travel:
       //   1) Any distant interactable/NPC/Altar/Explore sector (>12m, Altar >9m), AND
       //   2) Long approach to a distant priority hunt (Shiny/Treasure/Alpha/Elite when > keep+12m away, tight 5m corridor)
@@ -1632,20 +1634,29 @@
         }
       }
       // Crowd clear (>= clearMin enemies within 15m): orbit the outer edge of the pack safely while keeping dodge repulsion active
-      if (cfg.clearMob && !lowHp && hp >= 0.4) {
+      // Never hijack high-priority Shiny / Treasure / Alpha / Catch hunts!
+      const isPriorityHuntGoal = !!(best && /Shiny|Treasure|Alpha|Catch|Boss/i.test(best.label || ''));
+      if (cfg.clearMob && !lowHp && hp >= 0.4 && !isPriorityHuntGoal) {
         let cx = 0, cz = 0, cn = 0;
         for (let j = 0; j < foes.length; j += 2) if (Math.hypot(foes[j] - p.x, foes[j + 1] - p.z) < 15) { cx += foes[j]; cz += foes[j + 1]; cn++; }
         if (cn >= cfg.clearMin) {
           cx /= cn; cz /= cn;
           let rad = 0; for (let j = 0; j < foes.length; j += 2) if (Math.hypot(foes[j] - p.x, foes[j + 1] - p.z) < 15) rad += Math.hypot(foes[j] - cx, foes[j + 1] - cz);
           rad /= cn;                             // Average radius of the pack
+          const prevRealGoal = best && !/^Fight |^Clear mob|^Seek |^Roam /i.test(best.label || '') ? best : null;
           if (best && (!runnerUp || best.label !== `Clear mob (${cn}, orbiting edge)`)) runnerUp = best;
-          state.subTarget = ''; state.subPos = null;
+          if (useSecGoal && prevRealGoal) {
+            state.subTarget = prevRealGoal.label;
+            state.subPos = { x: prevRealGoal.x, z: prevRealGoal.z };
+          } else {
+            state.subTarget = ''; state.subPos = null;
+          }
           best = { x: cx, z: cz, label: `Clear mob (${cn}, orbiting edge)`, keep: rad + (hurt ? 7 : 5) }; // Orbit 5m outside pack edge (7m if hurt)
         }
       }
     }
 
+    if (!forced?.isPortalPrimary && stageMem.route?.length) stageMem.route = []; // Clear finished pre-exit route so stale nextTarget never leaks
     if (!state.subTarget) {
       const memRoute = state.stageMemory?.stage === run.stage && state.stageMemory.route?.length >= 2 ? state.stageMemory.route : null;
       if (memRoute && memRoute[1]) {
