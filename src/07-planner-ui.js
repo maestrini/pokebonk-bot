@@ -163,6 +163,8 @@
         #pb-league .ldiff-btn.on[data-m="cycle"],#pb-league .ldiff-btn.on[data-p="cycle"]{background:#0d9488;box-shadow:0 1px 4px rgba(13,148,136,.35)}
         #pb-league .ldiff-btn.on[data-m="specific"],#pb-league .ldiff-btn.on[data-p="specific"]{background:#2a8a52;box-shadow:0 1px 4px rgba(42,138,82,.35)}
         #pb-league .ldiff-btn.on[data-m="keep"],#pb-league .ldiff-btn.on[data-p="keep"]{background:#4a5268;box-shadow:none}
+        #pb-league .lboss-rng{flex:1;min-width:0;height:14px;accent-color:#6ea8ff;cursor:pointer;margin:0 2px}
+        #pb-league .lboss-val{flex:0 0 auto;min-width:34px;text-align:right;font:700 10px/1.15 system-ui;color:#dce8ff;font-variant-numeric:tabular-nums;padding-right:3px}
         #pb-league .lmap-pick{display:none;flex-wrap:wrap;gap:3px;padding:4px 5px;border-radius:6px;background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.07);max-height:110px;overflow-y:auto}
         #pb-league .lmap-pick.show{display:flex}
         #pb-league .leq-row{display:flex;flex-wrap:wrap;gap:3px;margin-top:2px;align-items:center}
@@ -232,12 +234,10 @@
             <div class="lmap-pick" id="pbl-rpick-list"></div>
             <div class="ldiff-bar" id="pbl-rboss-bar" title="Minimum wait time before summoning the Zone Boss">
               <span class="ldiff-lbl">Boss</span>
-              <div class="ldiff-seg" id="pbl-rboss">
-                <button type="button" class="ldiff-btn" data-idx="0">Auto</button>
-                <button type="button" class="ldiff-btn" data-idx="1">0s</button>
-                <button type="button" class="ldiff-btn" data-idx="2">45s</button>
-                <button type="button" class="ldiff-btn" data-idx="3">90s</button>
-                <button type="button" class="ldiff-btn" data-idx="4">2m</button>
+              <div class="ldiff-seg" id="pbl-rboss" style="align-items:center;gap:4px">
+                <button type="button" class="ldiff-btn" id="pbl-rboss-auto" style="flex:0 0 auto;padding:2px 6px" title="Auto mathematical wait budget + adaptive backoff on death/too-slow">Auto</button>
+                <input type="range" class="lboss-rng" id="pbl-rboss-rng" min="0" max="10" step="1" value="6">
+                <span class="lboss-val" id="pbl-rboss-val">6m</span>
               </div>
             </div>
           </div>
@@ -2806,6 +2806,28 @@
       saveLeagueCache(cache);
     };
     const GRADE_RANK = { none: 0, bronze: 1, silver: 2, gold: 3, champion: 4, platinum: 4, master: 4 };
+    const gradeOfDiff = (m, dk) => {
+      const dObj = dk ? m?.byDiff?.[dk] : null;
+      if (dObj) return (dObj.grade && dObj.grade !== 'none') ? dObj.grade : (dObj.bestTimeSec != null ? 'bronze' : 'none');
+      if (dk) return 'none';
+      return (m?.grade && m.grade !== 'none') ? m.grade : (m?.bestTimeSec != null ? 'bronze' : 'none');
+    };
+    // Resolve which difficulty Speedrun should run on a given map:
+    // - Specific Diff (normal/hard/nightmare): always use that difficulty.
+    // - Auto: check unlocked/scanned difficulties in ascending order (Normal -> Hard -> Nightmare)
+    //   and pick the lowest difficulty that hasn't satisfied wantGrade yet; only move to next map when ALL satisfy!
+    const resolveSpeedrunDiffForMap = (m, diffPref = 'auto', wantGrade = 'champion') => {
+      const dp = String(diffPref || 'auto').toLowerCase();
+      if (dp === 'normal' || dp === 'hard' || dp === 'nightmare') return dp;
+      if (dp === 'current') return state.actualRunDiff ? String(state.actualRunDiff).toLowerCase() : '';
+      const wantRank = wantGrade === 'any' ? 4 : (GRADE_RANK[wantGrade] || 4);
+      const present = ['normal', 'hard', 'nightmare'].filter((dk) => m?.byDiff?.[dk]);
+      const diffs = present.length ? present : ['normal'];
+      for (const dk of diffs) {
+        if ((GRADE_RANK[gradeOfDiff(m, dk)] || 0) < wantRank) return dk;
+      }
+      return diffs[diffs.length - 1];
+    };
     // Mathematical Speedrun Boss-summon wait budget from Time Attack target clocks:
     // 3 regular zones + 1 final Sanctuary boss; reserve max 120s (2 min) per boss + 30s travel/portal per regular zone.
     //   W_max = max(0, floor((T_target - 120) / 3 - 150))
@@ -3389,31 +3411,19 @@
             allMapObjs.push({ id: mk, name: fullNm, region: rk, unlocked: true, grade: 'none', bestTimeText: '', bestTimeSec: null, byDiff: {} });
           }
         }
-        const effSrDiff = (cfg.speedrunDiff && cfg.speedrunDiff !== 'auto') ? cfg.speedrunDiff : (cfg.runDifficulty || 'highest');
-        const resolveDiffKeyForMap = (m) => {
-          if (effSrDiff === 'normal' || effSrDiff === 'hard' || effSrDiff === 'nightmare') return effSrDiff;
-          if (effSrDiff === 'highest') {
-            for (const dk of ['nightmare', 'hard', 'normal']) { if (m?.byDiff?.[dk]) return dk; }
-          }
-          if (effSrDiff === 'current' && state.actualRunDiff) return String(state.actualRunDiff).toLowerCase();
-          return '';
-        };
-        const gradeForTargetDiff = (m) => {
-          const dk = resolveDiffKeyForMap(m);
-          const dObj = dk ? m.byDiff?.[dk] : null;
-          if (dObj) return (dObj.grade && dObj.grade !== 'none') ? dObj.grade : (dObj.bestTimeSec != null ? 'bronze' : 'none');
-          return (m.grade && m.grade !== 'none') ? m.grade : (m.bestTimeSec != null ? 'bronze' : 'none');
-        };
-        const timeForTargetDiff = (m) => { const dk = resolveDiffKeyForMap(m); return dk ? (m.byDiff?.[dk]?.bestTimeText || '') : (m.bestTimeText || ''); };
+        const effSrDiff = cfg.speedrunDiff || 'auto';
         const wantGrade = ['any', 'bronze', 'silver', 'gold', 'champion'].includes(cfg.speedrunTargetGrade) ? cfg.speedrunTargetGrade : 'champion';
         const wantRank = wantGrade === 'any' ? 5 : (GRADE_RANK[wantGrade] || 4);
+        const resolveDiffKeyForMap = (m) => resolveSpeedrunDiffForMap(m, effSrDiff, wantGrade);
+        const gradeForTargetDiff = (m) => gradeOfDiff(m, resolveDiffKeyForMap(m));
+        const timeForTargetDiff = (m) => { const dk = resolveDiffKeyForMap(m); return dk ? (m.byDiff?.[dk]?.bestTimeText || '') : (m.bestTimeText || ''); };
         const srRegOrd = ['kanto', 'johto', 'hoenn', 'sinnoh', 'unova', 'kalos', 'alola', 'galar', 'paldea'];
         const regIdx = (r) => { const i = srRegOrd.indexOf(r || ''); return i >= 0 ? i : 99; };
-        allMapObjs.sort((a, b) => (wantGrade === 'any' ? ((GRADE_RANK[gradeForTargetDiff(a)] || 0) - (GRADE_RANK[gradeForTargetDiff(b)] || 0)) : 0) || (regIdx(a.region) - regIdx(b.region)) || ((a.order ?? 999) - (b.order ?? 999)) || (a.name || '').localeCompare(b.name || ''));
+        allMapObjs.sort((a, b) => (regIdx(a.region) - regIdx(b.region)) || ((a.order ?? 999) - (b.order ?? 999)) || (a.name || '').localeCompare(b.name || ''));
         const pinMapK = state.autoPlanPinSig?.startsWith('map:') ? state.autoPlanPinSig.slice(4) : '';
         const pendingMaps = wantGrade === 'any' ? allMapObjs : allMapObjs.filter((m) => (GRADE_RANK[gradeForTargetDiff(m)] || 0) < wantRank);
         if (!pinMapK && wantGrade !== 'any' && allMapObjs.length && !pendingMaps.length) {
-          const diffTagDone = (effSrDiff === 'normal' || effSrDiff === 'hard' || effSrDiff === 'nightmare') ? ` [${titleCase(effSrDiff)}]` : (effSrDiff === 'highest' ? ' [Highest]' : '');
+          const diffTagDone = (effSrDiff === 'normal' || effSrDiff === 'hard' || effSrDiff === 'nightmare') ? ` [${titleCase(effSrDiff)}]` : ' [All Diffs]';
           cfg.autoPlan = null; cfg.autoRestart = false; state.autoPlanTarget = null;
           applyLeagueTune(null, syncBot); // Restore normal pre-tune settings
           save(); if (typeof syncBot === 'function') syncBot();
@@ -4828,31 +4838,20 @@
           return k && k.length >= 3 && !mapByKey[k] && !cache.mons?.[k];
         });
         const curSrDiff = cfg.speedrunDiff || 'auto';
-        const effSrDiff = (curSrDiff && curSrDiff !== 'auto') ? curSrDiff : (cfg.runDifficulty || 'highest');
-        const activeSrDiff = (effSrDiff === 'normal' || effSrDiff === 'hard' || effSrDiff === 'nightmare') ? effSrDiff : '';
-        const mapDiffKey = (m) => {
-          if (activeSrDiff) return activeSrDiff;
-          if (effSrDiff === 'highest') { for (const dk of ['nightmare', 'hard', 'normal']) { if (m?.byDiff?.[dk]) return dk; } }
-          if (effSrDiff === 'current' && state.actualRunDiff) return String(state.actualRunDiff).toLowerCase();
-          return '';
-        };
-        const mapDispGrade = (m) => {
-          const dk = mapDiffKey(m);
-          const dObj = dk ? m.byDiff?.[dk] : null;
-          if (dObj) return (dObj.grade && dObj.grade !== 'none') ? dObj.grade : (dObj.bestTimeSec != null ? 'bronze' : 'none');
-          return (m.grade && m.grade !== 'none') ? m.grade : (m.bestTimeSec != null ? 'bronze' : 'none');
-        };
-        const mapDispTime = (m) => { const dk = mapDiffKey(m); return dk ? (m.byDiff?.[dk]?.bestTimeText || '') : (m.bestTimeText || ''); };
+        const activeSrDiff = (curSrDiff === 'normal' || curSrDiff === 'hard' || curSrDiff === 'nightmare') ? curSrDiff : '';
         const srAutoOn = cfg.autoPlan === 'speedrun';
         const srGoalGrade = ['any', 'bronze', 'silver', 'gold', 'champion'].includes(cfg.speedrunTargetGrade) ? cfg.speedrunTargetGrade : 'champion';
         const srGoalRank = srGoalGrade === 'any' ? 5 : (GRADE_RANK[srGoalGrade] || 4);
         const srGoalMeta = { any: ['⚡', 'Any'], bronze: ['🥉', 'Bronze'], silver: ['🥈', 'Silver'], gold: ['🥇', 'Gold'], champion: ['👑', 'Champ'] }[srGoalGrade];
+        const mapDiffKey = (m) => resolveSpeedrunDiffForMap(m, curSrDiff, srGoalGrade);
+        const mapDispGrade = (m) => gradeOfDiff(m, mapDiffKey(m));
+        const mapDispTime = (m) => { const dk = mapDiffKey(m); return dk ? (m.byDiff?.[dk]?.bestTimeText || '') : (m.bestTimeText || ''); };
         const srBannerRunning = srAutoOn && !state.autoPlanPinSig;
         const goldCnt = unlockedMapList.filter((m) => (GRADE_RANK[mapDispGrade(m)] || 0) >= 3).length;
         const champCnt = unlockedMapList.filter((m) => (GRADE_RANK[mapDispGrade(m)] || 0) >= 4).length;
         const srRegOrder = ['kanto', 'johto', 'hoenn', 'sinnoh', 'unova', 'kalos', 'alola', 'galar', 'paldea'];
         const srRegIdx = (r) => { const i = srRegOrder.indexOf(r || ''); return i >= 0 ? i : 99; };
-        const srSorted = [...unlockedMapList].sort((a, b) => (srGoalGrade === 'any' ? ((GRADE_RANK[mapDispGrade(a)] || 0) - (GRADE_RANK[mapDispGrade(b)] || 0)) : 0) || (srRegIdx(a.region) - srRegIdx(b.region)) || ((a.order ?? 999) - (b.order ?? 999)) || (a.name || '').localeCompare(b.name || ''));
+        const srSorted = [...unlockedMapList].sort((a, b) => (srRegIdx(a.region) - srRegIdx(b.region)) || ((a.order ?? 999) - (b.order ?? 999)) || (a.name || '').localeCompare(b.name || ''));
         const pinSrK = srAutoOn && state.autoPlanPinSig?.startsWith('map:') ? state.autoPlanPinSig.slice(4) : '';
         const srPending = srGoalGrade === 'any' ? srSorted : srSorted.filter((m) => (GRADE_RANK[mapDispGrade(m)] || 0) < srGoalRank);
         const nextSrMap = (pinSrK ? srSorted.find((m) => m.id === pinSrK) : null) || srPending[0] || null;
@@ -4862,8 +4861,16 @@
             const ngLbl = ng && ng !== 'none' ? titleCase(ng) : 'Unranked';
             const nDk = mapDiffKey(nextSrMap);
             const nDiffTxt = nDk ? ` [${titleCase(nDk)}]` : '';
+            const nBudget = computeSpeedrunWaitBudget(nextSrMap, nDk || 'normal', srGoalGrade);
+            const nWaitKey = `${nextSrMap.id}|${nDk || 'normal'}`;
+            const nWMode = cfg.speedrunWaitMode ?? 'auto';
+            const nWaitSec = (nWMode !== 'auto' && Number.isFinite(Number(nWMode)))
+              ? Math.max(0, Math.min(360, Number(nWMode)))
+              : ((cfg.speedrunDelays && Object.prototype.hasOwnProperty.call(cfg.speedrunDelays, nWaitKey))
+                ? Math.min(nBudget.maxWaitSec, Math.max(0, Number(cfg.speedrunDelays[nWaitKey]) || 0))
+                : nBudget.suggestedSec);
             const goalPart = srGoalGrade === 'any' ? `${ngLbl} → Best Time` : `${ngLbl} → ${srGoalMeta[0]} ${srGoalMeta[1]}`;
-            return `<div class="ltags" style="margin-top:2px"><span class="ltag ok" style="background:linear-gradient(90deg,#f59e0b,#eab308);color:#141720;font-weight:700">★ Next</span><span class="ltag ok">${escHtml(nextSrMap.name)}${escHtml(nDiffTxt)}</span><span class="ltag">${goalPart}</span>${srGoalGrade !== 'any' && srPending.length > 1 ? `<span class="ltag">${srPending.length} left</span>` : ''}</div>`;
+            return `<div class="ltags" style="margin-top:2px"><span class="ltag ok" style="background:linear-gradient(90deg,#f59e0b,#eab308);color:#141720;font-weight:700">★ Next</span><span class="ltag ok">${escHtml(nextSrMap.name)}${escHtml(nDiffTxt)}</span><span class="ltag">${goalPart}</span><span class="ltag" title="Active Stage-1 Boss wait for next run (Stage 2: 65%, Stage 3: 50%; max ${nBudget.maxWaitSec}s)">⏳ ${nWaitSec}s</span>${srGoalGrade !== 'any' && srPending.length > 1 ? `<span class="ltag">${srPending.length} left</span>` : ''}</div>`;
           })()
           : (unlockedMapList.length ? `<div class="ltags" style="margin-top:2px"><span class="ltag ok">✓ All ${unlockedMapList.length} unlocked map(s) reached ${srGoalMeta[0]} ${srGoalMeta[1]}+</span></div>` : '');
         const srBanner = document.createElement('div'); srBanner.className = 'lgoal-hd';
@@ -5466,8 +5473,31 @@
       const curSrGoal = ['any', 'bronze', 'silver', 'gold', 'champion'].includes(cfg.speedrunTargetGrade) ? cfg.speedrunTargetGrade : 'champion';
       const curSrWait = String(cfg.speedrunWaitMode ?? 'auto');
       const curBossMin = Number.isFinite(+cfg.bossAtMin) ? +cfg.bossAtMin : 4;
-      const BOSS_PRESETS_SR = [['auto', 'Auto', 'Mathematical suggested wait + adaptive backoff'], ['0', '0s', 'Rush Boss immediately (0s wait)'], ['45', '45s', 'Wait 45s on Stage 1 (65%/50% on Stage 2/3)'], ['90', '90s', 'Wait 90s on Stage 1 (65%/50% on Stage 2/3)'], ['120', '2m', 'Wait 2m on Stage 1 (65%/50% on Stage 2/3)']];
-      const BOSS_PRESETS_NORM = [['10', '0m', 'Summon Boss immediately (0m wait)'], ['8', '2m', 'Wait 2m before summoning Boss (8:00 left)'], ['6', '4m', 'Wait 4m before summoning Boss (6:00 left)'], ['4', '6m', 'Wait 6m before summoning Boss (4:00 left)'], ['2', '8m', 'Wait 8m before summoning Boss (2:00 left)']];
+      // Compute active Auto Boss wait for the next Speedrun map so the "Auto" button & summary show the real seconds!
+      let autoSrWaitSec = computeSpeedrunWaitBudget(null, 'normal', curSrGoal).suggestedSec;
+      let autoSrMaxSec = computeSpeedrunWaitBudget(null, 'normal', curSrGoal).maxWaitSec;
+      if (isMapsTab) {
+        const srMapsNow = Object.values(cache.maps || {}).filter((m) => m && m.unlocked);
+        const srRegO = ['kanto', 'johto', 'hoenn', 'sinnoh', 'unova', 'kalos', 'alola', 'galar', 'paldea'];
+        const srRi = (r) => { const i = srRegO.indexOf(r || ''); return i >= 0 ? i : 99; };
+        srMapsNow.sort((a, b) => (srRi(a.region) - srRi(b.region)) || ((a.order ?? 999) - (b.order ?? 999)) || (a.name || '').localeCompare(b.name || ''));
+        const srDiffPref = cfg.speedrunDiff || 'auto';
+        const srRankGoal = curSrGoal === 'any' ? 5 : (GRADE_RANK[curSrGoal] || 4);
+        const pinK = cfg.autoPlan === 'speedrun' && state.autoPlanPinSig?.startsWith('map:') ? state.autoPlanPinSig.slice(4) : '';
+        const nextM = (pinK ? srMapsNow.find((m) => m.id === pinK) : null)
+          || srMapsNow.find((m) => (GRADE_RANK[gradeOfDiff(m, resolveSpeedrunDiffForMap(m, srDiffPref, curSrGoal))] || 0) < srRankGoal)
+          || srMapsNow[0] || null;
+        if (nextM) {
+          const nDk = resolveSpeedrunDiffForMap(nextM, srDiffPref, curSrGoal) || 'normal';
+          const nb = computeSpeedrunWaitBudget(nextM, nDk, curSrGoal);
+          const nk = `${nextM.id}|${nDk}`;
+          autoSrMaxSec = nb.maxWaitSec;
+          autoSrWaitSec = (cfg.speedrunDelays && Object.prototype.hasOwnProperty.call(cfg.speedrunDelays, nk) && Number.isFinite(Number(cfg.speedrunDelays[nk])))
+            ? Math.min(nb.maxWaitSec, Math.max(0, Number(cfg.speedrunDelays[nk])))
+            : nb.suggestedSec;
+        }
+      }
+      const fmtWaitSec = (s) => (s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${s}s`);
       if (runSecEl) {
         const runOpen = cfg.runOptsOpen !== false;
         runSecEl.classList.toggle('closed', !runOpen);
@@ -5480,15 +5510,31 @@
         if (mapBarEl) mapBarEl.style.display = isMapsTab ? 'none' : '';
         const mapListEl = L('pbl-rmap-list');
         if (mapListEl && isMapsTab) mapListEl.classList.remove('show');
-        const bossPresets = isMapsTab ? BOSS_PRESETS_SR : BOSS_PRESETS_NORM;
-        el.querySelectorAll('#pbl-rboss .ldiff-btn').forEach((b, idx) => {
-          const [val, lbl, tip] = bossPresets[idx] || [];
-          if (!val) return;
-          b.dataset.b = val;
-          b.textContent = lbl;
-          b.title = tip;
-          b.classList.toggle('on', isMapsTab ? (curSrWait === val) : (Math.round(curBossMin) === Number(val)));
-        });
+        const bossAutoBtn = L('pbl-rboss-auto');
+        const bossRng = L('pbl-rboss-rng');
+        const bossVal = L('pbl-rboss-val');
+        const isAutoSrWait = curSrWait === 'auto' || !Number.isFinite(Number(curSrWait));
+        const activeSrSec = isAutoSrWait ? autoSrWaitSec : Math.max(0, Math.min(300, Number(curSrWait)));
+        const waitMin = Math.max(0, Math.min(10, 10 - Math.round(curBossMin)));
+        if (bossAutoBtn) {
+          bossAutoBtn.style.display = isMapsTab ? '' : 'none';
+          bossAutoBtn.classList.toggle('on', isMapsTab && isAutoSrWait);
+          bossAutoBtn.title = `Auto math budget (${fmtWaitSec(autoSrWaitSec)} Stage 1, max ${fmtWaitSec(autoSrMaxSec)}) — adjusts up on death and down if too slow`;
+        }
+        if (bossRng) {
+          if (isMapsTab) {
+            bossRng.min = '0'; bossRng.max = '300'; bossRng.step = '15';
+            bossRng.value = String(Math.round(activeSrSec / 15) * 15);
+            bossRng.title = `Speedrun Stage-1 Boss wait (0s–5:00 in 15s steps; Stage 2: 65%, Stage 3: 50%)`;
+          } else {
+            bossRng.min = '0'; bossRng.max = '10'; bossRng.step = '1';
+            bossRng.value = String(waitMin);
+            bossRng.title = `Boss summon wait: ${waitMin}m (summons at ${10 - waitMin}:00 left on 10:00 timer)`;
+          }
+        }
+        if (bossVal) {
+          bossVal.textContent = isMapsTab ? fmtWaitSec(activeSrSec) : `${waitMin}m`;
+        }
         const arrEl = L('pbl-run-arr');
         if (arrEl) arrEl.textContent = runOpen ? '▾' : '▸';
         const sumEl = L('pbl-run-sum');
@@ -5498,8 +5544,8 @@
           const mLbl = curMapMode === 'specific' && cfg.runMapName ? cfg.runMapName : ({ auto: 'Auto', random: 'Random', cycle: 'Cycle', specific: 'Pick', keep: 'Keep' }[curMapMode] || 'Auto');
           const pLbl = curPickMode === 'specific' && curPickName ? curPickName : ({ auto: 'Auto', random: 'Random', cycle: 'Cycle', specific: 'Pick', keep: 'Keep' }[curPickMode] || 'Auto');
           const bLbl = isMapsTab
-            ? (curSrWait === 'auto' ? 'Auto' : (curSrWait === '120' ? '2m' : `${curSrWait}s`))
-            : (curBossMin >= 10 ? '0m' : `${Math.max(0, 10 - Math.round(curBossMin))}m`);
+            ? (isAutoSrWait ? `Auto ${fmtWaitSec(autoSrWaitSec)}` : fmtWaitSec(activeSrSec))
+            : `${waitMin}m`;
           sumEl.textContent = isMapsTab ? `${dLbl} · ${gLbl} · ${pLbl} · ${bLbl}` : `${dLbl} · ${mLbl} · ${pLbl} · ${bLbl}`;
         }
       }
@@ -5512,28 +5558,36 @@
         log(`Speedrun target: ${b.textContent}`);
       };
     });
-    el.querySelectorAll('#pbl-rboss .ldiff-btn').forEach((b) => {
-      b.onclick = () => {
-        const val = b.dataset.b;
-        if (!val) return;
+    const bossAutoEl = L('pbl-rboss-auto');
+    if (bossAutoEl) {
+      bossAutoEl.onclick = () => {
+        cfg.speedrunWaitMode = 'auto';
+        save();
+        if (typeof syncBot === 'function') syncBot();
+        render();
+        log('Speedrun Boss wait: Auto');
+      };
+    }
+    const bossRngEl = L('pbl-rboss-rng');
+    if (bossRngEl) {
+      const applyBossRange = (commit) => {
+        const v = Number(bossRngEl.value);
+        if (!Number.isFinite(v)) return;
+        const valEl = L('pbl-rboss-val');
         if (cfg.leagueTab === 'maps') {
-          cfg.speedrunWaitMode = val;
-          save();
-          if (typeof syncBot === 'function') syncBot();
-          render();
-          log(`Speedrun Boss wait: ${b.textContent}`);
+          cfg.speedrunWaitMode = String(Math.max(0, Math.min(300, Math.round(v))));
+          if (valEl) valEl.textContent = v >= 60 ? `${Math.floor(v / 60)}:${String(v % 60).padStart(2, '0')}` : `${v}s`;
+          if (commit) { save(); if (typeof syncBot === 'function') syncBot(); render(); log(`Speedrun Boss wait: ${valEl?.textContent || `${v}s`}`); }
           return;
         }
-        const n = Number(val);
-        if (Number.isFinite(n)) {
-          cfg.bossAtMin = n;
-          save();
-          if (typeof syncBot === 'function') syncBot();
-          render();
-          log(`Boss summon wait: ${b.textContent}`);
-        }
+        const waitM = Math.max(0, Math.min(10, Math.round(v)));
+        cfg.bossAtMin = 10 - waitM;
+        if (valEl) valEl.textContent = `${waitM}m`;
+        if (commit) { save(); if (typeof syncBot === 'function') syncBot(); render(); log(`Boss summon wait: ${waitM}m`); }
       };
-    });
+      bossRngEl.oninput = () => applyBossRange(false);
+      bossRngEl.onchange = () => applyBossRange(true);
+    }
     el.querySelectorAll('#pbl-rmap .ldiff-btn').forEach((b) => {
         b.classList.toggle('on', b.dataset.m === curMapMode);
         if (b.dataset.m === 'specific') {
@@ -5712,28 +5766,36 @@
         log(`Speedrun target: ${b.textContent}`);
       };
     });
-    el.querySelectorAll('#pbl-rboss .ldiff-btn').forEach((b) => {
-      b.onclick = () => {
-        const val = b.dataset.b;
-        if (!val) return;
+    const bossAutoEl = L('pbl-rboss-auto');
+    if (bossAutoEl) {
+      bossAutoEl.onclick = () => {
+        cfg.speedrunWaitMode = 'auto';
+        save();
+        if (typeof syncBot === 'function') syncBot();
+        render();
+        log('Speedrun Boss wait: Auto');
+      };
+    }
+    const bossRngEl = L('pbl-rboss-rng');
+    if (bossRngEl) {
+      const applyBossRange = (commit) => {
+        const v = Number(bossRngEl.value);
+        if (!Number.isFinite(v)) return;
+        const valEl = L('pbl-rboss-val');
         if (cfg.leagueTab === 'maps') {
-          cfg.speedrunWaitMode = val;
-          save();
-          if (typeof syncBot === 'function') syncBot();
-          render();
-          log(`Speedrun Boss wait: ${b.textContent}`);
+          cfg.speedrunWaitMode = String(Math.max(0, Math.min(300, Math.round(v))));
+          if (valEl) valEl.textContent = v >= 60 ? `${Math.floor(v / 60)}:${String(v % 60).padStart(2, '0')}` : `${v}s`;
+          if (commit) { save(); if (typeof syncBot === 'function') syncBot(); render(); log(`Speedrun Boss wait: ${valEl?.textContent || `${v}s`}`); }
           return;
         }
-        const n = Number(val);
-        if (Number.isFinite(n)) {
-          cfg.bossAtMin = n;
-          save();
-          if (typeof syncBot === 'function') syncBot();
-          render();
-          log(`Boss summon wait: ${b.textContent}`);
-        }
+        const waitM = Math.max(0, Math.min(10, Math.round(v)));
+        cfg.bossAtMin = 10 - waitM;
+        if (valEl) valEl.textContent = `${waitM}m`;
+        if (commit) { save(); if (typeof syncBot === 'function') syncBot(); render(); log(`Boss summon wait: ${waitM}m`); }
       };
-    });
+      bossRngEl.oninput = () => applyBossRange(false);
+      bossRngEl.onchange = () => applyBossRange(true);
+    }
     el.querySelectorAll('#pbl-rmap .ldiff-btn').forEach((b) => {
       b.onclick = () => {
         const nextMode = b.dataset.m;
@@ -5942,9 +6004,6 @@
                   const hasSavedD = Object.prototype.hasOwnProperty.call(cfg.speedrunDelays, srKey) && Number.isFinite(Number(cfg.speedrunDelays[srKey]));
                   const curD = Math.max(0, Math.min(srBudget.maxWaitSec, hasSavedD ? Number(cfg.speedrunDelays[srKey]) : srBudget.suggestedSec));
                   if (state.lastRunStats?.outcome === 'win') {
-                    const nextD = Math.max(0, curD - 15);
-                    cfg.speedrunDelays[srKey] = nextD;
-                    save();
                     const runSec = (state.lastRunStats?.time > 0) ? state.lastRunStats.time : durSec;
                     const fmtSec = `${Math.floor(runSec / 60)}:${String(Math.floor(runSec % 60)).padStart(2, '0')}`;
                     const srMapK = normId(srMapNm);
@@ -5965,13 +6024,29 @@
                       parts.push(`⚡ ${srMapNm} (${titleCase(earnedG)} · ${fmtSec})`);
                       state.lastRunSummary = { text: parts.join(' · '), madeProgress: true, ts: Date.now() };
                     }
-                    log(`⚡ Speedrun WIN on ${srMapNm} [${titleCase(srDiff)}] (${fmtSec} → ${titleCase(earnedG)})${nextD < curD ? ` — pushing Boss summon earlier (${curD}s → ${nextD}s)` : ''}`);
+                    // Smart Speedrun wait adjustment: if WIN was too slow for the target medal, cut wait aggressively across the 3 zones; otherwise nudge gently faster!
+                    let nextD = curD;
+                    let adjNote = '';
+                    if (srBudget.targetSec != null && runSec > srBudget.targetSec) {
+                      const overSec = Math.ceil(runSec - srBudget.targetSec);
+                      const cut = Math.max(15, Math.min(45, Math.ceil((overSec / 3) / 5) * 5));
+                      nextD = Math.max(0, curD - cut);
+                      const tgtFmt = `${Math.floor(srBudget.targetSec / 60)}:${String(Math.floor(srBudget.targetSec % 60)).padStart(2, '0')}`;
+                      adjNote = ` — too slow by ${overSec}s (target ${tgtFmt}), cutting Boss wait (${curD}s → ${nextD}s)`;
+                    } else {
+                      nextD = Math.max(0, curD - 10);
+                      if (nextD < curD) adjNote = ` — pushing Boss summon earlier (${curD}s → ${nextD}s)`;
+                    }
+                    cfg.speedrunDelays[srKey] = nextD;
+                    save();
+                    log(`⚡ Speedrun WIN on ${srMapNm} [${titleCase(srDiff)}] (${fmtSec} → ${titleCase(earnedG)})${adjNote}`);
                   } else {
                     const nextD = Math.min(srBudget.maxWaitSec, curD + 30);
                     cfg.speedrunDelays[srKey] = nextD;
                     save();
-                    log(`⚡ Speedrun failed on ${srMapNm} — bumping Boss summon wait (${curD}s → ${nextD}s / max ${srBudget.maxWaitSec}s) for more XP/levels`);
+                    log(`⚡ Speedrun death on ${srMapNm} [${titleCase(srDiff)}] — raising Boss wait (${curD}s → ${nextD}s / max ${srBudget.maxWaitSec}s) for more XP/levels`);
                   }
+                  if (cfg.autoPlan === 'speedrun') recomputeAutoPlan();
                 }
               }
               if (cfg.autoPlan && preRunTargetSig) {
