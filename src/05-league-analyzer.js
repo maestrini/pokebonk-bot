@@ -857,8 +857,15 @@
             }
             if (!box || box === detEl || scannedBoxes.has(box)) continue;
             scannedBoxes.add(box);
-            // Case A: box itself contains multiple direct child challenge blocks (each with its own text/progress)
-            const directKids = [...(box.children || [])].filter((k) => k.offsetParent && k !== topHeading);
+            // Case A: box itself contains multiple direct (or single-wrapper-nested) child challenge blocks (each with its own text/progress)
+            let listHost = box;
+            let directKids = [...(listHost.children || [])].filter((k) => k.offsetParent && k !== topHeading);
+            for (let d = 0; d < 3 && directKids.length === 1; d++) {
+              const innerKids = [...(directKids[0].children || [])].filter((k) => k.offsetParent);
+              if (innerKids.length >= 2) { listHost = directKids[0]; directKids = innerKids; break; }
+              if (innerKids.length === 1) { listHost = directKids[0]; directKids = innerKids; }
+              else break;
+            }
             const kidChals = directKids.map(extractOneChallengeBox).filter((c) => c && (c.max > 0 || isChallengeSentence(c.text)));
             if (kidChals.length >= 2) {
               kidChals.forEach(pushExtractedChallenge);
@@ -908,8 +915,9 @@
       }
       const reqLine = cleanChallengeText(topChallengeText);
       const pm = PROGRESS_PAIR_RE.exec(topProgressText || lines.slice(0, 12).join('\n'));
+      const unfinishedChals = extractedChallenges.filter((c) => !c.done);
       const multiPrimary = extractedChallenges.length > 1
-        ? (extractedChallenges.find((c) => !c.done && c.max > 0) || extractedChallenges.find((c) => c.max > 0) || null)
+        ? (unfinishedChals.find((c) => c.max > 0) || (unfinishedChals.length ? { cur: 0, max: 1 } : extractedChallenges.find((c) => c.max > 0)) || null)
         : null;
       const cur = multiPrimary ? multiPrimary.cur : (extractedChallenges.length === 1 && extractedChallenges[0].max > 0 ? extractedChallenges[0].cur : (pm ? parseCompactNum(pm[1]) : clickedInfo?.cur));
       const max = multiPrimary ? multiPrimary.max : (extractedChallenges.length === 1 && extractedChallenges[0].max > 0 ? extractedChallenges[0].max : (pm ? parseCompactNum(pm[2]) : clickedInfo?.max));
@@ -1097,7 +1105,7 @@
     for (const m of (allMons || [])) {
       if (!m) continue;
       if (Array.isArray(m.habitats)) { for (const h of m.habitats) { if (h && h.length >= 3) mapSet.add(h); } }
-      if (m.className && m.className.length >= 3) classSet.add(m.className);
+      if (m.className && m.className.length >= 4 && !/^(?:normal|fire|water|grass|electric|ice|fighting|poison|ground|flying|psychic|bug|rock|ghost|dragon|dark|steel|fairy|guardian|star|bomb|seal|shell|chance|king|queen|magnet|runner|fighter|explorer|tracker|defender|swimmer|digger|weaver|pecks?|smoke|vines|jaws|ink|eggs|leek|mole|mime|king|queen|omen|seer|fury|yogi|sumo|boxer|kicker|radars?|claws?|blades?)$/i.test(m.className.trim())) classSet.add(m.className);
       const ok = normId(m.name || m.id);
       const nm = String(m.name || '').trim();
       if (ok && nm) keyToName.set(ok, nm);
@@ -1183,9 +1191,12 @@
       const reqRunsM = /(\d+)\s*(?:completed\s*|solo\s*)?runs?/i.exec(cTxt);
       const reqRuns = reqRunsM ? +reqRunsM[1] : 0;
       const reqGameMode = /\bin\s+survival\b/i.test(cTxt) ? 'survival' : /\bin\s+(?:the\s+)?tower\b/i.test(cTxt) ? 'tower' : /\bin\s+expedition\b/i.test(cTxt) ? 'expedition' : '';
-      const types = [...new Set((clow.match(ELEM_TYPE_RE) || []).map((t) => t.toLowerCase()))];
+      // Only extract hard required starter types from mainClause (never from parenthetical explanations like "(soak a Pokémon and hit it with an Electric attack)")
+      const mainLow = cTxt.replace(/\([^)]*\)/g, ' ').toLowerCase();
+      const isReactionClause = /\breaction\b|\belectrocuted?\b/i.test(txt) || /\b(?:electric|water|fire|ice|grass|poison)\s+attack\b/i.test(cTxt);
+      const types = isReactionClause ? [] : [...new Set((mainLow.match(ELEM_TYPE_RE) || []).map((t) => t.toLowerCase()))];
       const regions = [...new Set((clow.match(REGION_NAME_RE) || []).map((r) => r.toLowerCase()))];
-      const classes = cIdx.classRe ? [...new Set((cTxt.match(cIdx.classRe) || []).map((cn) => cIdx.classCanon.get(cn.toLowerCase()) || titleCase(cn)))] : [];
+      const classes = (!isReactionClause && cIdx.classRe) ? [...new Set((cTxt.replace(/\([^)]*\)/g, ' ').match(cIdx.classRe) || []).map((cn) => cIdx.classCanon.get(cn.toLowerCase()) || titleCase(cn)))] : [];
       const dm = cIdx.mapRe ? cIdx.mapRe.exec(cTxt) : null;
       const dynMap = dm ? (cIdx.mapCanon.get(dm[0].toLowerCase()) || dm[0]) : '';
       const mapM = dynMap ? null : MAP_RE.exec(cTxt);
@@ -1346,8 +1357,6 @@
       const missingMons = reqAllMons.filter((pk) => !ownedSet.has(pk));
       if (m.unlocked) {
         e.status = 'unlocked';
-      } else if (m.eligible || (m.max > 0 && m.cur >= m.max && !missingMons.length && !(p.reqRegionCounts || []).some((rc) => (unlockedByRegion[rc.region] || 0) < rc.count))) {
-        e.status = 'eligible';
       } else {
         if (missingMons.length) blockers.push('Needs: ' + missingMons.map((pk) => byKey.get(pk)?.mon.name || titleCase(pk)).join(', '));
         for (const rc of (p.reqRegionCounts || [])) {
@@ -1359,7 +1368,21 @@
         const diffPoolCnt = p.reqRegions?.length === 1 ? (unlockedByRegion[p.reqRegions[0]] || 0) : unlockedCount;
         if (p.reqDiffPartners > diffPoolCnt) blockers.push(`Needs ${p.reqDiffPartners - diffPoolCnt} more partners`);
         if (p.reqGameMode) blockers.push(`Requires ${titleCase(p.reqGameMode)} mode`);
-        e.status = blockers.length ? 'blocked' : 'doable';
+        const hasUnfinishedChal = Array.isArray(m.challenges) && m.challenges.length > 0 && m.challenges.some((c) => !c.done);
+        if (hasUnfinishedChal && m.max > 0 && m.cur >= m.max) {
+          const ufNum = m.challenges.find((c) => !c.done && c.max > 0);
+          m.cur = ufNum ? ufNum.cur : 0;
+          m.max = ufNum ? ufNum.max : 1;
+        }
+        if (blockers.length) {
+          if (m.eligible) m.eligible = false; // Auto-heal stale eligible flag when hard prereqs (region count, required mons, mode) are unmet
+          e.status = 'blocked';
+        } else if (!hasUnfinishedChal && (m.eligible || (m.max > 0 && m.cur >= m.max))) {
+          e.status = 'eligible';
+        } else {
+          if (hasUnfinishedChal && m.eligible) m.eligible = false;
+          e.status = 'doable';
+        }
       }
       e.blockers = blockers;
       e.missingPartners = missingMons;
@@ -1442,18 +1465,54 @@
       return (b.chainValue - a.chainValue) || (b.synergyScore - a.synergyScore) || (pb - pa) || (a.mon.name || '').localeCompare(b.mon.name || '');
     });
 
+    // Parse actual unlocked Pokémon kit text (Class passive + Ultimate + Starter/Lv.2/Lv.4/Lv.7 moves) once per owned Pokémon!
+    const kitCache = new Map();
+    const KIT_RES = {
+      burn: /can\s+cause\s+burn|\bburns?\b/gi,
+      poison: /can\s+cause\s+poison|\bpoisons?\b|\btoxic\b/gi,
+      paralyze: /can\s+cause\s+paralyz|\bparalyz(?:e|es|ed|ing)\b/gi,
+      freeze: /can\s+cause\s+froz|\bfreez(?:e|es|ing)\b/gi,
+      wet: /can\s+cause\s+wet|\bsoak(?:s|ed|ing)?\b|\brain\s+danc/gi,
+      sleep: /can\s+cause\s+asleep|\bhypnosis\b|\byawn\b|\bspore\b|\bsleep\s+powder\b|\bputs?\b[^.]{0,20}\bto\s+sleep\b/gi,
+      heal: /\b(?:heal|heals|healing|recover|recovers|restore|restores|lifesteal|drain|leech)\b/gi,
+      dodge: /\b(?:dodge|dodges|dodging|evade|evades|evasion)\b/gi,
+      crit: /\bhigh\s+crit\b|\bcrit(?:ical)?\s*(?:chance|rate|hit|damage)\b/gi,
+    };
+    const getMonKit = (avail) => {
+      const ak = normId(avail?.id || avail?.name);
+      if (kitCache.has(ak)) return kitCache.get(ak);
+      const raw = avail?.unlocked ? String(avail.reqText || '') : '';
+      const hasKit = /class\s+passive|ultimate|can\s+cause|\bstarter\b/i.test(raw);
+      const clean = hasKit ? raw.replace(/\brain\s+down\b/gi, '') : '';
+      const kit = {
+        hasKit,
+        canEvolve: hasKit && /\bevolve\s+during\s+a\s+run\b/i.test(clean),
+        noEvolve: hasKit && /\bdoesn['’]?t\s+evolve\b/i.test(clean),
+        counts: {},
+      };
+      if (hasKit) {
+        for (const [tag, re] of Object.entries(KIT_RES)) {
+          const m = clean.match(re);
+          if (m && m.length) kit.counts[tag] = m.length;
+        }
+      }
+      kitCache.set(ak, kit);
+      return kit;
+    };
+
     const monFit = (avail, ch) => {
       const ak = normId(avail.id || avail.name);
       const p = ch.p;
       const reasons = [];
       let pts = 0;
       const at = new Set((avail.types || []).map((t) => t.toLowerCase()));
+      const kit = getMonKit(avail);
       if (p.reqPartners.length) {
         if (!p.reqPartners.includes(ak)) return { pts: 0, reasons };
         pts += 60; reasons.push('Required partner');
       }
       if (p.hintPartners?.length && p.hintPartners.includes(ak)) {
-        pts += 32; reasons.push('Hint partner');
+        pts += 44; reasons.push('Hint partner');
       }
       if (p.reqRegions?.length) {
         const ar = String(avail.region || '').toLowerCase();
@@ -1474,48 +1533,66 @@
         if (matchT.length) { pts += 24 + matchT.length * 8; reasons.push(`Type: ${matchT.map(titleCase).join('/')}`); }
         else if (at.size) return { pts: 0, reasons };
       }
-      // Score individual criteria fit using Types + rich Pokédex Class descriptors (Healer, Rain Dancer, Sprinter, Volcano, etc.)!
+      // Score individual criteria fit using VERIFIED Kit moves/passive first, then Types + Pokédex Class descriptors!
       const crits = p?.criteria?.length ? p.criteria : [{ tags: p?.tags || [], types: p?.reqTypes || [] }];
       const clsLow = String(avail.className || '').toLowerCase();
       const hitTags = new Set();
+      const scoreTag = (tag, label, fallbackFn) => {
+        if (hitTags.has(tag)) return;
+        const kc = kit.counts[tag] || 0;
+        if (kc > 0) {
+          hitTags.add(tag);
+          pts += 34 + Math.min(18, (kc - 1) * 5);
+          reasons.push(`Kit: ${label}${kc > 1 ? ` (${kc}×)` : ''}`);
+          return;
+        }
+        fallbackFn();
+      };
       for (const c of crits) {
         const ct = c?.tags || [];
-        if (ct.includes('heal') && !hitTags.has('heal')) {
-          if (/healer|nurse|mother|flower|vampire|glutton|stomach/.test(clsLow)) { hitTags.add('heal'); pts += 24; reasons.push(`Sustain (${avail.className})`); }
-          else if (at.has('grass') || at.has('water') || at.has('fairy')) { hitTags.add('heal'); pts += 18; reasons.push('Sustain kit'); }
-        }
-        if (ct.includes('burn') && !hitTags.has('burn')) {
-          if (at.has('fire') || /volcano|magma|blazing|fiery|fire|hellhound|smoke/.test(clsLow)) { hitTags.add('burn'); pts += 22; reasons.push('Fire/Burn'); }
-        }
-        if (ct.includes('poison') && !hitTags.has('poison')) {
-          if (at.has('poison') || /sludge|stinger|venom|toxic|mushroom|thorny/.test(clsLow)) { hitTags.add('poison'); pts += 22; reasons.push('Poison'); }
-        }
-        if (ct.includes('paralyze') && !hitTags.has('paralyze')) {
-          if (at.has('electric') || /electric|magnet|radar/.test(clsLow)) { hitTags.add('paralyze'); pts += 22; reasons.push('Electric/Paralyze'); }
-        }
-        if (ct.includes('wet') && !hitTags.has('wet')) {
-          if (at.has('water') || /rain|swim|swamp|whale|torpedo|jellyfish|abyss|pond|swordfish|seal/.test(clsLow)) { hitTags.add('wet'); pts += 22; reasons.push('Water/Wet'); }
-        }
-        if (ct.includes('freeze') && !hitTags.has('freeze')) {
-          if (at.has('ice') || /absolute\s*zero|ice|frost|glacier/.test(clsLow)) { hitTags.add('freeze'); pts += 22; reasons.push('Ice/Freeze'); }
-        }
-        if (ct.includes('sleep') && !hitTags.has('sleep')) {
-          if (/hypno|singer|lullaby|night|dream|mushroom|lunar|spore/.test(clsLow)) { hitTags.add('sleep'); pts += 24; reasons.push(`Sleep (${avail.className})`); }
-          else if (at.has('grass') || at.has('psychic') || at.has('fairy')) { hitTags.add('sleep'); pts += 16; reasons.push('Sleep kit'); }
-        }
-        if (ct.includes('dodge') && !hitTags.has('dodge')) {
-          if (/sprint|runner|swallow|skater|ninja|owl|trickster|quick/.test(clsLow)) { hitTags.add('dodge'); pts += 22; reasons.push(`Dodge (${avail.className})`); }
-          else if (at.has('flying') || at.has('ghost') || at.has('electric')) { hitTags.add('dodge'); pts += 14; reasons.push('Agile/Dodge'); }
-        }
+        if (ct.includes('heal')) scoreTag('heal', 'Heal', () => {
+          if (/healer|nurse|mother|flower|vampire|glutton|stomach/.test(clsLow)) { hitTags.add('heal'); pts += 18; reasons.push(`Sustain (${avail.className})`); }
+          else if (at.has('grass') || at.has('water') || at.has('fairy')) { hitTags.add('heal'); pts += 12; reasons.push('Sustain kit'); }
+        });
+        if (ct.includes('burn')) scoreTag('burn', 'Burn', () => {
+          if (at.has('fire') || /volcano|magma|blazing|fiery|fire|hellhound|smoke/.test(clsLow)) { hitTags.add('burn'); pts += 18; reasons.push('Fire/Burn'); }
+        });
+        if (ct.includes('poison')) scoreTag('poison', 'Poison', () => {
+          if (at.has('poison') || /sludge|stinger|venom|toxic|mushroom|thorny/.test(clsLow)) { hitTags.add('poison'); pts += 18; reasons.push('Poison'); }
+        });
+        if (ct.includes('paralyze')) scoreTag('paralyze', 'Paralyze', () => {
+          if (at.has('electric') || /electric|magnet|radar/.test(clsLow)) { hitTags.add('paralyze'); pts += 18; reasons.push('Electric/Paralyze'); }
+        });
+        if (ct.includes('wet')) scoreTag('wet', 'Wet/Soak', () => {
+          if (at.has('water') || /rain|swim|swamp|whale|torpedo|jellyfish|abyss|pond|swordfish|seal/.test(clsLow)) { hitTags.add('wet'); pts += 18; reasons.push('Water/Wet'); }
+        });
+        if (ct.includes('freeze')) scoreTag('freeze', 'Freeze', () => {
+          if (at.has('ice') || /absolute\s*zero|ice|frost|glacier/.test(clsLow)) { hitTags.add('freeze'); pts += 18; reasons.push('Ice/Freeze'); }
+        });
+        if (ct.includes('sleep')) scoreTag('sleep', 'Sleep', () => {
+          if (/hypno|singer|lullaby|night|dream|mushroom|lunar|spore/.test(clsLow)) { hitTags.add('sleep'); pts += 18; reasons.push(`Sleep (${avail.className})`); }
+          else if (at.has('grass') || at.has('psychic') || at.has('fairy')) { hitTags.add('sleep'); pts += 12; reasons.push('Sleep kit'); }
+        });
+        if (ct.includes('dodge')) scoreTag('dodge', 'Dodge', () => {
+          if (/sprint|runner|swallow|skater|ninja|owl|trickster|quick/.test(clsLow)) { hitTags.add('dodge'); pts += 16; reasons.push(`Dodge (${avail.className})`); }
+          else if (at.has('flying') || at.has('ghost') || at.has('electric')) { hitTags.add('dodge'); pts += 10; reasons.push('Agile/Dodge'); }
+        });
         if (ct.includes('evolve') && !hitTags.has('evolve')) {
-          const likelyNoEvo = /imposter|alphabet|virtual|genetic|mythic|legendary|electric\s*bird|ice\s*bird|blazing\s*bird|rock\s*colossus|living\s*fossil/.test(clsLow);
-          if (likelyNoEvo) { pts -= 14; }
-          else { hitTags.add('evolve'); pts += 12; reasons.push('Evolves'); }
+          if (kit.hasKit) {
+            if (kit.canEvolve) { hitTags.add('evolve'); pts += 18; reasons.push('Evolves ✓'); }
+            else if (kit.noEvolve) { pts -= 18; }
+          } else {
+            const likelyNoEvo = /imposter|alphabet|virtual|genetic|mythic|legendary|electric\s*bird|ice\s*bird|blazing\s*bird|rock\s*colossus|living\s*fossil/.test(clsLow);
+            if (likelyNoEvo) { pts -= 14; }
+            else { hitTags.add('evolve'); pts += 12; reasons.push('Evolves'); }
+          }
         }
-        if (ct.includes('crit') && (at.has('dark') || at.has('fighting') || at.has('electric') || /blades|pincers|fang|claw|sniper|ninja/.test(clsLow)) && !hitTags.has('crit')) { hitTags.add('crit'); pts += 14; reasons.push('Crit kit'); }
+        if (ct.includes('crit')) scoreTag('crit', 'Crit', () => {
+          if (at.has('dark') || at.has('fighting') || at.has('electric') || /blades|pincers|fang|claw|sniper|ninja/.test(clsLow)) { hitTags.add('crit'); pts += 12; reasons.push('Crit kit'); }
+        });
       }
       // Bonus for Electrocuted reaction (needs both Wet + Paralyze)
-      if (hitTags.has('wet') && hitTags.has('paralyze')) { pts += 16; reasons.push('Electrocuted ✓'); }
+      if (hitTags.has('wet') && hitTags.has('paralyze')) { pts += 20; reasons.push('Electrocuted ✓'); }
       if (p?.reqDiffPartners > 0 && !avail.played) { pts += 25; reasons.push('Unplayed'); }
       if (!p?.reqPartners?.length && !p?.reqTypes?.length) { pts += 10; reasons.push('Any partner'); }
       if (ch?.synergies?.length) {

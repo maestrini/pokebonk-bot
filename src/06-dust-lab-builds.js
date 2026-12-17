@@ -1,6 +1,8 @@
   // ==================== Achievement & Stardust Planner (Zero Hardcoding) ====================
   function upsertAch(cache, patch) {
     if (!cache.achs) cache.achs = {};
+    const rawTxt = `${patch.name || ''} ${patch.desc || ''}`;
+    if (/\btop\s*100\b|badge,\s*frame\s+and\s+stardust|#1\s*[·•]\s*#2/i.test(rawTxt)) return false;
     const k = normId(patch.id || patch.name || patch.desc);
     if (!k || k.length < 2 || k.length > 48) return false;
     const existed = !!cache.achs[k];

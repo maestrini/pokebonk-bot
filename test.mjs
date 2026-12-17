@@ -2164,4 +2164,52 @@ test('League analyzer heals k-suffixed progress, enforces regional counts/prereq
   bot.stop();
 });
 
+test('League analyzer parses unlocked kit moves/passives, handles Electrocuted reactions, and demotes stale eligible on unmet prereqs', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  const cache = {
+    mons: {
+      // Unlocked Johto & Hoenn mons with realistic kit text in reqText
+      chikorita: { id: 'chikorita', name: 'Chikorita', unlocked: true, region: 'johto', types: ['grass'], className: 'Flower Guardian', reqText: 'Evolve during a run Class passive Leaf Guard Ultimate Vine Storm Starter Razor Leaf' },
+      snubbull: { id: 'snubbull', name: 'Snubbull', unlocked: true, region: 'johto', types: ['fairy'], className: 'Bulldog', reqText: 'Evolve during a run Class passive Intimidate Ultimate Play Rough Body Slam · Lv. 4 Can cause paralyzed.' },
+      totodile: { id: 'totodile', name: 'Totodile', unlocked: true, region: 'johto', types: ['water'], className: 'Jaws', reqText: 'Evolve during a run Class passive Torrent Soaks enemies. Water Gun · Starter Can cause wet.' },
+      togepi: { id: 'togepi', name: 'Togepi', unlocked: true, region: 'johto', types: ['fairy'], className: 'Chance', reqText: 'Evolve during a run Class passive Serene Grace Yawn · Lv. 2 Can cause asleep.' },
+      hitmontop: { id: 'hitmontop', name: 'Hitmontop', unlocked: true, region: 'johto', types: ['fighting'], className: 'Spinning Top', reqText: "Doesn't evolve: stronger at levels 24 and 44 Class passive Rapid Spin Dodge chance +20%, dodges attacks." },
+      pikachu: { id: 'pikachu', name: 'Pikachu', unlocked: true, region: 'kanto', types: ['electric'], className: 'Electric', reqText: 'Evolve during a run Class passive Static Thunderbolt · Starter Can cause paralyzed.' },
+      // Locked challenges
+      mareep: { id: 'mareep', name: 'Mareep', unlocked: false, eligible: false, cur: 791, max: 3000, region: 'johto', types: ['electric'], reqText: 'Paralyze 3,000 Pokémon in runs that you start with a Johto Pokémon (Dunsparce paralyzes).' },
+      chinchou: { id: 'chinchou', name: 'Chinchou', unlocked: false, eligible: false, cur: 357, max: 1500, region: 'johto', types: ['water', 'electric'], reqText: 'Trigger the Electrocuted reaction (soak a Pokémon and hit it with an Electric attack) on 1,500 Pokémon with Johto Pokémon.' },
+      hoppip: { id: 'hoppip', name: 'Hoppip', unlocked: false, eligible: false, cur: 153, max: 1500, region: 'johto', types: ['grass'], reqText: 'Put 1,500 Pokémon to sleep with Johto Pokémon.' },
+      yanma: { id: 'yanma', name: 'Yanma', unlocked: false, eligible: false, cur: 47, max: 60, region: 'johto', types: ['bug'], reqText: 'Dodge 60 attacks with Johto Pokémon.' },
+      entei: { id: 'entei', name: 'Entei', unlocked: false, eligible: true, cur: 3000, max: 3000, region: 'johto', types: ['fire'], reqText: 'Have 32 Johto members in your League. Burn 3,000 Pokémon in a single run with Johto Pokémon.' },
+      groudon: { id: 'groudon', name: 'Groudon', unlocked: false, eligible: true, cur: 3000, max: 3000, region: 'hoenn', types: ['ground'], reqText: 'Have 45 Hoenn members in your League. Capture Registeel. Burn 3,000 Pokémon in a single run with Hoenn Pokémon.' },
+      registeel: { id: 'registeel', name: 'Registeel', unlocked: false, eligible: false, cur: 0, max: 30000, region: 'hoenn', types: ['steel'], reqText: 'Recover 30,000 HP with Hoenn Pokémon.' },
+    },
+    achs: {}, builds: {}, lab: {}, meta: { maps: [], diffs: [], played: [] },
+  };
+  const ld = bot.state.analyzeLeague(cache);
+
+  // 1) Kit-verified picks beat type/class guesses
+  assert.equal(ld.byKey.get('mareep').bestMon?.name, 'Snubbull', 'Johto Paralyze must pick kit-verified Snubbull over Chikorita');
+  assert.equal(ld.byKey.get('hoppip').bestMon?.name, 'Togepi', 'Johto Sleep must pick kit-verified Togepi');
+  assert.equal(ld.byKey.get('yanma').bestMon?.name, 'Hitmontop', 'Johto Dodge must pick kit-verified Hitmontop');
+
+  // 2) Electrocuted reaction must NOT require Electric class/type and must recommend Totodile
+  const chin = ld.byKey.get('chinchou');
+  assert.equal(chin.p.reqClasses.length, 0, 'Electrocuted reaction must not match Pikachu className "Electric"');
+  assert.equal(chin.p.reqTypes.length, 0, 'Electrocuted reaction must not hard-filter starter types');
+  assert.equal(chin.bestMon?.name, 'Totodile', 'Electrocuted reaction must recommend Wet/Soak starter Totodile');
+
+  // 3) Stale eligible: true must be demoted to blocked when region count or required mons are unmet
+  const ent = ld.byKey.get('entei');
+  assert.equal(ent.status, 'blocked', 'Entei with stale eligible=true must be blocked when Johto count < 32');
+  assert.equal(ent.mon.eligible, false, 'Entei stale eligible flag must be auto-healed to false');
+  const gro = ld.byKey.get('groudon');
+  assert.equal(gro.status, 'blocked', 'Groudon with stale eligible=true must be blocked when Registeel is locked and Hoenn < 45');
+  assert.equal(gro.mon.eligible, false, 'Groudon stale eligible flag must be auto-healed to false');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

@@ -1411,7 +1411,7 @@
           return;
         }
         if (kind === 'ach') {
-          const btn = findMenuNavBtn(/achievements?|logros?|成就|troph/i);
+          const btn = findMenuNavBtn(/achievements?|logros?|成就/i);
           if (!btn) { onFail(); return; }
           try { btn.click(); } catch {}
           setTimeout(() => { if (!alive()) return; if (findAchContainer() || findAchCardsDOM().length >= 2) onReady(); else onFail(); }, 600);
@@ -1604,7 +1604,7 @@
         if (!alive()) return;
         selectScanTab('dust', 'Achievements');
         toMainMenu(() => {
-          const btn = findMenuBtn(/achievements?|logros?|成就|troph/i);
+          const btn = findMenuBtn(/achievements?|logros?|成就/i);
           if (!btn) { stageBuilds(); return; }
           try { btn.click(); } catch {}
           setTimeout(() => {
