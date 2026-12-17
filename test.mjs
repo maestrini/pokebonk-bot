@@ -3343,4 +3343,38 @@ test('Between-zones selection prioritizes Shiny zones, adapts to Speedrun vs Far
   bot.stop();
 });
 
+test('"The shrine portal" modal always picks Option #1 (Classic path / Shrine), never Straight to Overtime', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.goalMode = 'speedrun';
+  bot.cfg.enterOvertime = true;
+
+  const clicks = [];
+  const mkCard = (txt) => ({
+    textContent: txt, className: 'card path', disabled: false, style: { getPropertyValue: () => '' }, isConnected: true,
+    classList: { contains: (c) => c === 'card' || c === 'path' },
+    querySelector: () => null,
+    click() { clicks.push(txt); },
+  });
+  const cShrine = mkCard('Classic path\nShrine\nYOU GAIN: The fight against Zapdos, its Great Balls and seals, the time attack and its capture [1]');
+  const cOvertime = mkCard('Fast path\nStraight to Overtime\nYOU GAIN: Overtime starts right away. YOU GIVE UP: The legendary and the time attack [2]');
+  const stayBtn = { textContent: 'Stay in the zone  Esc', className: 'btn ghost', disabled: false, style: {}, isConnected: true, classList: { contains: () => false }, click() { clicks.push('STAY_ESC'); } };
+  const modal = {
+    textContent: 'The shrine portal Choose how you want to finish the map. Classic path Shrine YOU GAIN: The fight against Zapdos, its Great Balls and seals, the time attack and its capture. Fast path Straight to Overtime.',
+    classList: { contains: () => false },
+    querySelector: (sel) => (/h1, h2/.test(sel) ? { textContent: 'The shrine portal' } : (/\.sub, p/.test(sel) ? { textContent: 'Choose how you want to finish the map.' } : null)),
+    querySelectorAll: (sel) => (/card/.test(sel) ? [cShrine, cOvertime] : (/button/.test(sel) ? [stayBtn] : [])),
+  };
+  win.document.querySelector = (sel) => (sel === '.modal' ? modal : null);
+  const run = { state: 'play', stage: 3, stageCleared: true, stageTime: 430, player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 39, moves: [] } };
+
+  bot.state.handleModal(run, 1000);
+  bot.state.handleModal(run, 4000);
+  assert.equal(clicks.length, 1, 'must click exactly one card');
+  assert.match(clicks[0], /Classic path[\s\S]*Shrine/i, 'must always pick Shrine (#1), never Straight to Overtime');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

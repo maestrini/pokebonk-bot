@@ -1348,9 +1348,11 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       // d) Seal challenge modal (before awakening boss): individually select seals up to settings.bossSeals (0-3), then click Awaken!
       var sealTxt = '';
       try { sealTxt = (mEl.textContent || '').slice(0, 600); } catch (e) {}
-      if (/挑战封印|唤醒|seal|sello|awaken|despertar/i.test(sealTxt)) {
+      var isShrineOrOtSeal = /shrine\s*portal|sanctuary\s*portal|leave\s*overtime|straight\s*to\s*overtime|classic\s*path|choose\s*how\s*you\s*want\s*to\s*finish/i.test(sealTxt);
+      if (!isShrineOrOtSeal && /挑战封印|唤醒|seal|sello|awaken|despertar/i.test(sealTxt)) {
         var sbtns = [].slice.call(mEl.querySelectorAll('button')).filter(function (b) { return !b.disabled && b.style.opacity !== '0.45'; });
-        var wantSeals = Math.max(0, Math.min(3, isFinite(+settings.bossSeals) ? Math.round(+settings.bossSeals) : 3));
+        var baseSealsU = Math.max(0, Math.min(3, isFinite(+settings.bossSeals) ? Math.round(+settings.bossSeals) : 3));
+        var wantSeals = (settings.goalMode === 'speedrun' && settings.speedrunZeroSeals !== false) ? 0 : baseSealsU;
         var numbered = [], anySealBtn = null, noSealBtn = null, laterSeal = null;
         for (var si = 0; si < sbtns.length; si++) {
           var st = (sbtns[si].textContent || '').trim();
@@ -1592,16 +1594,24 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
           try { pEl.click(); } catch (e) {}
           return;
         }
-        var isSanctPath = pathCards.length === 2 && /sanctuary portal|the legendary|圣坛传送门|portal del santuario|el legendario/i.test(mTitle);
-        var hasLeaveOpt = pathTxts.some(function (x) { return /\bleave\b|end\s*run|retreat|exit\s*sanctuary|salir|terminar|离开|退出/i.test(x); });
-        var hasOtOpt = pathTxts.some(function (x) { return /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x); });
-        if (pathCards.length === 2 && (isSanctPath || (hasLeaveOpt && hasOtOpt))) {
-          var otIdx0 = pathTxts.findIndex(function (x) { return /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x); });
+        var sanctList = pathCards.length === 2 ? pathCards : (mList.length === 2 ? mList : []);
+        var sanctTxts = sanctList.map(function (c) { return c.textContent || ''; });
+        var hasShrineOpt = sanctTxts.some(function (x) { return /classic\s*path|\bshrine\b|sanctuary|the\s*fight\s*against/i.test(x); });
+        var hasStraightOtOpt = sanctTxts.some(function (x) { return /straight\s*to\s*overtime|direct\s*overtime|fast\s*path/i.test(x); });
+        var isSanctPath = sanctList.length === 2 && (
+          /sanctuary\s*portal|shrine\s*portal|the\s*shrine|the\s*legendary|choose\s*how\s*you\s*want\s*to\s*finish|圣坛传送门|神殿传送门|portal del santuario|el legendario/i.test(mHead) ||
+          (hasShrineOpt && hasStraightOtOpt)
+        );
+        var hasLeaveOpt = sanctTxts.some(function (x) { return /\bleave\b|end\s*run|retreat|exit\s*sanctuary|salir|terminar|离开|退出/i.test(x); });
+        var hasOtOpt = sanctTxts.some(function (x) { return /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x); });
+        if (sanctList.length === 2 && (isSanctPath || (hasLeaveOpt && hasOtOpt))) {
+          var otIdx0 = sanctTxts.findIndex(function (x) { return /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x); });
           var wantOtNow = !!settings.enterOvertime && settings.goalMode !== 'speedrun';
-          var sPick = isSanctPath ? 0 : (wantOtNow ? (otIdx0 >= 0 ? otIdx0 : 0) : (otIdx0 === 0 ? 1 : 0));
+          var shIdx0 = sanctTxts.findIndex(function (x) { return /classic\s*path|\bshrine\b|sanctuary|the\s*fight\s*against/i.test(x) && !/straight\s*to\s*overtime|fast\s*path/i.test(x); });
+          var sPick = isSanctPath ? (shIdx0 >= 0 ? shIdx0 : 0) : (wantOtNow ? (otIdx0 >= 0 ? otIdx0 : 0) : (otIdx0 === 0 ? 1 : 0));
           var startsOt = !isSanctPath && wantOtNow;
-          pbToastOnce('sanctChoice', 5000, '🏛 Sanctuary: ' + (isSanctPath ? 'Entering Sanctuary' : (wantOtNow ? 'Entering Overtime' : 'Leaving Sanctuary')), '#7ec8ff');
-          try { pathCards[sPick].click(); } catch (e) {}
+          pbToastOnce('sanctChoice', 5000, '🏛 Shrine: ' + (isSanctPath ? 'Entering Shrine / Legendary' : (wantOtNow ? 'Entering Overtime' : 'Leaving Sanctuary')), '#7ec8ff');
+          try { sanctList[sPick].click(); } catch (e) {}
           if (startsOt) setTimeout(function () { confirmOtPrompt(30); }, 350);
           return;
         }

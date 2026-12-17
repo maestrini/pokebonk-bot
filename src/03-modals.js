@@ -746,8 +746,10 @@
     }
     const visible = (b) => !b.disabled && b.style.opacity !== '0.45';  // Skip disabled/greyed-out buttons (unaffordable/maxed)
     // Seal Challenge modal (before boss awakening): individually toggle seals on/off to reach cfg.bossSeals (0-3), then click Awaken!
+    // Exclude Shrine/Sanctuary/Overtime modals whose card descriptions mention "Great Balls and seals"!
     const modalHeadTxt = (m.textContent || '').slice(0, 600);
-    if (/挑战封印|唤醒|seal|sello|awaken|despertar/i.test(modalHeadTxt)) {
+    const isShrineOrOtHead = /shrine\s*portal|sanctuary\s*portal|leave\s*overtime|straight\s*to\s*overtime|classic\s*path|choose\s*how\s*you\s*want\s*to\s*finish/i.test(modalHeadTxt);
+    if (!isShrineOrOtHead && /挑战封印|唤醒|seal|sello|awaken|despertar/i.test(modalHeadTxt)) {
       const sbtns = [...m.querySelectorAll('button')].filter(visible);
       const baseSeals = Math.max(0, Math.min(3, Number.isFinite(+cfg.bossSeals) ? Math.round(+cfg.bossSeals) : 3));
       const isSrSeal = (cfg.goalMode === 'speedrun' || cfg.autoPlan === 'speedrun') && cfg.speedrunZeroSeals !== false;
@@ -769,7 +771,7 @@
       }
       const actionBtns = new Set([...numbered.map((x) => x.btn), anySealBtn, noSeal, laterSeal].filter(Boolean));
       const awakenBtn = (numbered.length === 1 ? numbered[0].btn : null) || anySealBtn || noSeal || numbered[0]?.btn || null;
-      if (awakenBtn || laterSeal) {
+      if (awakenBtn) {
         if (state.modalEl !== m) {
           state.modalEl = m;
           state.modalSeen = now;
@@ -1222,8 +1224,9 @@
       const isFossil = (ours && ses?.kind === 'fossil') || /aerodactyl|fossil|fósil|化石/i.test(headText);
       const isPsyduck = (ours && ses?.kind === 'psyduck') || /psyduck|psykokwak|enton|可达鸭|可達鴨|コダック|headache|jaqueca/i.test(headText);
       const isDojoLike = (ours && ['dojo', 'porygon', 'nest'].includes(ses?.kind)) || /dojo|porygon|nest|pact|pacto|道馆|多边兽/i.test(headText);
-      const cards = cardsRaw.length ? cardsRaw : ((isDojoLike || isPsyduck)
-        ? [...m.querySelectorAll('.card:not(.offer), button.opt, .opt, .pg-opt, .pg-card, button:not(.close)')].filter((c) => visible(c) && !isCardMaxed(c) && !c.classList.contains('locked'))
+      const isShrineFallback = isShrineOrOtHead || /shrine\s*portal|sanctuary\s*portal|leave\s*overtime|straight\s*to\s*overtime|classic\s*path|choose\s*how\s*you\s*want\s*to\s*finish/i.test(headText);
+      const cards = cardsRaw.length ? cardsRaw : ((isDojoLike || isPsyduck || isShrineFallback)
+        ? [...m.querySelectorAll('.path, .card:not(.offer), button.opt, .opt, .pg-opt, .pg-card, button:not(.ghost):not(.close)')].filter((c) => visible(c) && !isCardMaxed(c) && !c.classList.contains('locked'))
         : []);
       // ---- Dojo: the game already pre-selects the right challenge -> just press its primary "Select" (E) button; "Later" skips ----
       const isDojo = !!m.querySelector('.dj-acts') || (ours && ses?.kind === 'dojo')
@@ -1294,23 +1297,30 @@
         return;
       }
 
-      // Sanctuary modals:
-      //   showSanctuaryPath:  cards[0]=sanctuary/legendary, cards[1]=direct overtime -> always pick Sanctuary/Legendary (0)
-      //   showLeaveSanctuary: cards[0]=overtime, cards[1]=leave -> pick Overtime if cfg.enterOvertime, else Leave
+      // Sanctuary / Shrine modals:
+      //   showSanctuaryPath ("The shrine portal" / "Sanctuary portal"): [1]=Classic path / Shrine (Legendary + Time Attack), [2]=Straight to Overtime -> ALWAYS pick Shrine (#1)!
+      //   showLeaveSanctuary: [1]=Overtime, [2]=Leave -> pick Overtime if cfg.enterOvertime (and not Speedrun), else Leave
       const pathCards = cards.filter((c) => String(c.className || '').includes('path'));
-      const pathTxt = pathCards.map((c) => c.textContent || '');
-      const isSanctuaryPath = pathCards.length === 2 && /sanctuary portal|the legendary|圣坛传送门|portal del santuario|el legendario/i.test(title);
+      const sanctCards = pathCards.length === 2 ? pathCards : (cards.length === 2 ? cards : []);
+      const pathTxt = sanctCards.map((c) => c.textContent || '');
+      const hasShrineOpt = pathTxt.some((x) => /classic\s*path|\bshrine\b|sanctuary|the\s*fight\s*against/i.test(x));
+      const hasStraightOtOpt = pathTxt.some((x) => /straight\s*to\s*overtime|direct\s*overtime|fast\s*path/i.test(x));
+      const isSanctuaryPath = sanctCards.length === 2 && (
+        /sanctuary\s*portal|shrine\s*portal|the\s*shrine|the\s*legendary|choose\s*how\s*you\s*want\s*to\s*finish|圣坛传送门|神殿传送门|portal del santuario|el legendario/i.test(headText) ||
+        (hasShrineOpt && hasStraightOtOpt)
+      );
       const hasLeaveOpt = pathTxt.some((x) => /\bleave\b|end\s*run|retreat|exit\s*sanctuary|salir|terminar|离开|退出/i.test(x));
       const hasOtOpt = pathTxt.some((x) => /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x));
-      const isSanctuaryChoice = pathCards.length === 2 && (isSanctuaryPath || (hasLeaveOpt && hasOtOpt));
+      const isSanctuaryChoice = sanctCards.length === 2 && (isSanctuaryPath || (hasLeaveOpt && hasOtOpt));
       let sanctPick = 1;  // Default for showLeaveSanctuary: pick 2nd card (Leave/End)
       let sanctPickLabel = 'Leave Sanctuary';
       let sanctStartsOvertime = false;
       if (isSanctuaryChoice) {
         const otIdx = pathTxt.findIndex((x) => /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x));
         if (isSanctuaryPath) {
-          sanctPick = 0;  // Always enter Sanctuary / Legendary boss before Overtime
-          sanctPickLabel = 'Sanctuary / Legendary';
+          const shIdx = pathTxt.findIndex((x) => /classic\s*path|\bshrine\b|sanctuary|the\s*fight\s*against/i.test(x) && !/straight\s*to\s*overtime|fast\s*path/i.test(x));
+          sanctPick = shIdx >= 0 ? shIdx : 0; // Always enter Shrine / Legendary boss (required for Time Attack & capture!)
+          sanctPickLabel = 'Shrine / Legendary';
         } else if (cfg.enterOvertime && cfg.goalMode !== 'speedrun' && cfg.autoPlan !== 'speedrun' && !state.portalEscape && !(run && isInOvertime(run))) {
           sanctPick = otIdx >= 0 ? otIdx : 0; // Enter Overtime
           sanctPickLabel = 'Enter Overtime';
@@ -1580,7 +1590,7 @@
 
       // Generic / Sanctuary card modal: pick Sanctuary choice or highest-scoring card (Build Plan > Priority Stat > Goal > Rarity)
       const bestGeneric = cards.length ? cards[pickBest(cards, (c) => domCardScore(c, cfg.usePlan))] : null;
-      const card = isSanctuaryChoice ? pathCards[sanctPick] : bestGeneric;
+      const card = isSanctuaryChoice ? sanctCards[sanctPick] : bestGeneric;
       if (card) {
         const nm = (card.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 26);
         state.notifyDecision?.({
