@@ -330,7 +330,7 @@
           ${swRow('stayAtPortal', 'Stay at portal until low HP')}
           ${swRow('sanctuaryStayAtPortal', 'Sanctuary: stay/camp at portal')}
           <label class="row">Leave portal below HP % <input type="number" id="pb-plhp" min="5" max="95"></label>
-          ${swRow('campCollectDrops', 'Collect boss drops before portal camp')}
+          ${swRow('campCollectDrops', 'Collect boss / portal drops before leaving', '', 'Sweeps boss drops & chests around the boss death spot or portal before leaving or starting Portal Camp (skipped in Speedrun)')}
           ${swRow('campNoDmgExpand', 'Expand camp leash while taking no damage')}
           ${swRow('campReturnOnDamage', 'Return to portal after taking damage')}
           <label class="row">Portal camp max leash (m) <input type="number" id="pb-pleash" min="0" max="60" title="Max distance from portal for 2nd goals while camping (0 = strict; scales up while taking no damage if Expand camp leash is ON)"></label>

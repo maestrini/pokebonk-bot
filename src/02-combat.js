@@ -1286,8 +1286,8 @@
         if (isSpeedrun() || cfg.campCollectDrops === false || state.campDropsDoneStage === run.stage) return null;
         const timeOk = isSanctuary(run) || (run.stageTime || 0) < 582;
         if (sinceClear >= (dropCenter ? 24000 : 14000) || hpPctNow <= leaveHp + 10 || !timeOk) { state.campDropsDoneStage = run.stage; return null; }
-        const cxD = dropCenter ? dropCenter.x : p.x;
-        const czD = dropCenter ? dropCenter.z : p.z;
+        const cxD = dropCenter ? dropCenter.x : (portalObj && pdPortal <= 18 ? portalObj.x : p.x);
+        const czD = dropCenter ? dropCenter.z : (portalObj && pdPortal <= 18 ? portalObj.z : p.z);
         const dropPick = findSecondaryTarget({
           mode: 'camp',
           anchorX: cxD, anchorZ: czD,
@@ -1375,8 +1375,8 @@
         forced = { x: portalObj.x, z: portalObj.z, label: 'portal', isPortalPrimary: true };
         const safeTime = !isSpeedrun() && (run.stageTime || 0) < 572 && hpPctNow > Math.max(leaveHp + 5, 42);
         const delayForFuse = !isSpeedrun() && !!(fp.fuseActive && fp.canFuseNow && (billObj || wantExploreForBill || fp.billCooling) && hpPctNow > leaveHp && (run.stageTime || 0) < 582);
-        // Sanctuary: boss -> boss loot -> enter portal & pick Overtime -> only THEN Portal Camp
-        const sweepF = needStartOvertime(run) ? bossDropStep() : null;
+        // Collect boss / portal-surroundings drops before leaving (even when Portal Camp is OFF; skipped in Speedrun or if cfg.campCollectDrops is OFF)
+        const sweepF = bossDropStep();
         if (sweepF) {
           forced = sweepF;
         } else if (!delayForFuse && safeTime) {

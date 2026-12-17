@@ -1271,7 +1271,7 @@ test('Coins, XP orbs, bombs, repels, and healthy heals can never become Goal #1 
       list: [{ kind: 'portal', x: 50, z: 0, used: false }],
       chestCost: () => 50, cageCost: () => 60,
     },
-    pickups: { n: 1, alive: [true], kind: [3], x: [12], z: [0] }, // 3 = magnet
+    pickups: { n: 1, alive: [true], kind: [3], x: [24], z: [0] }, // 3 = magnet (beyond 12m boss-drop sweep, inside 55m Pre-exit Magnet)
   };
   bot.frame(runPortalSingle, input);
   assert.equal(bot.state.target, 'Pre-exit Magnet', 'with secondaryGoal=false, pre-exit Magnet promotes directly to Goal #1 without portal/subTarget split');
