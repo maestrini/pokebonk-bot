@@ -1537,9 +1537,12 @@
       regionTabs.push({ el, key: rk, label: txt, active: isElActive(el) });
     }
     const activeRegion = regionTabs.find((t) => t.active) || null;
+    const MAP_BADGE_SKIP_RE = /^(?:new|locked|unlocked|gen\s*\d+|kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea|normal|hard|nightmare|classic|best|cleared|\d+%|\d+\/\d+|★+|stage\s*\d+)$/i;
     const getMapLabel = (m) => {
       const h = m.querySelector('h1, h2, h3, h4, .name, .title, [class*="name" i], [class*="title" i]');
-      const raw = (h?.innerText || h?.textContent || (m.innerText || m.textContent || '').split(/\n/)[0] || m.dataset?.name || m.dataset?.id || '').replace(/\s+/g, ' ').trim();
+      const hTxt = (h?.innerText || h?.textContent || '').replace(/\s+/g, ' ').trim();
+      const lines = (m.innerText || m.textContent || '').split(/\n/).map((s) => s.replace(/\s+/g, ' ').trim()).filter((s) => s && !MAP_BADGE_SKIP_RE.test(s));
+      const raw = (hTxt && !MAP_BADGE_SKIP_RE.test(hTxt) ? hTxt : (lines[0] || m.dataset?.name || m.dataset?.id || '')).replace(/\s+/g, ' ').trim();
       return raw.replace(/^(?:stage|zone|map)\s*\d+\s*[:·-]?\s*/i, '').trim();
     };
     const mapList = maps.map((el) => {
@@ -1570,14 +1573,22 @@
     const { mapList, regionTabs, activeRegion, isElActive, normMapId, REGION_TAB_RE, canonRegionKey } = h;
     const activeMap = mapList.find((x) => isElActive(x.el));
     if (activeMap && !state.actualRunMap) state.actualRunMap = activeMap.name;
+    const mode = cfg.runMapMode || 'auto';
+    const challengeMap = plan?.map || cfg.leagueTarget?.map || '';
+    const wantMap = mode === 'specific' ? (cfg.runMapName || '') : (mode === 'auto' ? challengeMap : '');
+    const cleanMapKey = (s) => normMapId(String(s || '').replace(/^\s*the\s+/i, ''));
+    // If Auto-Run target map changed since our last pick, clear stale state.autoPickedMap so we actually switch to the new map!
+    if (state.autoPickedMap && wantMap && cleanMapKey(state.autoPickedMap) !== cleanMapKey(wantMap) && !state.autoPickedMapMissing) {
+      state.autoPickedMap = null;
+      state.mapProbeTried = null;
+    }
     if (state.autoPickedMap) return false;
 
-    const mode = cfg.runMapMode || 'auto';
     const matchMapByName = (wantName) => {
-      const wantK = normMapId(wantName);
+      const wantK = cleanMapKey(wantName);
       if (!wantK) return null;
-      return mapList.find((x) => x.key === wantK)
-        || mapList.find((x) => x.key.includes(wantK) || wantK.includes(x.key))
+      return mapList.find((x) => cleanMapKey(x.name) === wantK || x.key === wantK)
+        || mapList.find((x) => x.key.length >= 4 && (x.key.includes(wantK) || wantK.includes(x.key)))
         || mapList.find((x) => x.fullK.includes(wantK))
         || null;
     };
@@ -1595,15 +1606,13 @@
     }
 
     // 3) Target-named map modes ('specific' or 'auto' with a challenge map): switch region tab if map lives in another region!
-    const challengeMap = plan?.map || cfg.leagueTarget?.map || '';
-    const wantMap = mode === 'specific' ? (cfg.runMapName || '') : (mode === 'auto' ? challengeMap : '');
     let chosen = null;
     if (wantMap) {
       chosen = matchMapByName(wantMap);
       if (!chosen && regionTabs.length > 1) {
         if (!state.mapProbeTried) state.mapProbeTried = new Set();
         if (activeRegion) state.mapProbeTried.add(activeRegion.key);
-        const wantK = normMapId(wantMap);
+        const wantK = cleanMapKey(wantMap);
         const knownReg = state.mapRegions?.[wantK] || (REGION_TAB_RE.test(wantMap) ? canonRegionKey(wantMap) : '');
         const directTab = knownReg ? regionTabs.find((t) => t.key === knownReg && !t.active && !state.mapProbeTried.has(t.key)) : null;
         if (directTab) {
@@ -1616,6 +1625,8 @@
           return clickRegionTab(nextTab, `searching for ${wantMap}`);
         }
       }
+      if (!chosen) state.autoPickedMapMissing = wantMap;
+      else state.autoPickedMapMissing = '';
     } else if (mode === 'random' && mapList.length) {
       if (regionTabs.length > 1 && !state.autoPickTargetRegion) {
         const pickTab = regionTabs[Math.floor(Math.random() * regionTabs.length)];
@@ -2099,6 +2110,8 @@
           state.autoPickedStarter = null;
           state.autoPickedPlan = null;
           state.autoPickedMap = null;
+          state.autoPickedMapMissing = '';
+          state.mapProbeTried = null;
         state.mapProbeTried = null;
         state.autoPickTargetRegion = '';
           state.postRunClaimPending = !!(cfg.autoPlan && (cfg.autoPlan === 'build' || cfg.autoClaimAch));

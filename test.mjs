@@ -2314,4 +2314,74 @@ test('Anti-zigzag smoothMove sweeps forward through dense coins/XP at full unit 
   bot.stop();
 });
 
+test('Map, Generation, and Region parsing (Gen 1/2/3, atop Tin Tower, Ilex Forest) and Auto-Run stale-map re-selection across region tabs', () => {
+  const { win } = createMockBrowser();
+  let curReg = 'kanto';
+  let clickedMap = '';
+  const makeTab = (label, key) => ({
+    offsetParent: {},
+    innerText: label,
+    textContent: label,
+    classList: { contains: (c) => (c === 'active' || c === 'on') ? curReg === key : false },
+    getAttribute: (a) => (a === 'aria-selected' ? String(curReg === key) : null),
+    closest: () => null,
+    getBoundingClientRect: () => ({ top: 40, height: 32, width: 120 }),
+    click() { curReg = key; },
+  });
+  const makeMapCard = (name, badge = '') => ({
+    offsetParent: {},
+    innerText: badge ? `${badge}\n${name}` : name,
+    textContent: badge ? `${badge}\n${name}` : name,
+    dataset: {},
+    classList: { contains: (c) => (c === 'on' || c === 'active') ? clickedMap === name : false },
+    getAttribute: () => null,
+    querySelector: (s) => (s.includes('h3') ? { innerText: name, textContent: name } : null),
+    getBoundingClientRect: () => ({ top: 120, height: 90, width: 140 }),
+    click() { clickedMap = name; },
+  });
+  const tabs = [makeTab('Gen 1 · Kanto', 'kanto'), makeTab('Gen 2 · Johto', 'johto')];
+  const mapsByReg = {
+    kanto: [makeMapCard('Viridian Forest', 'NEW'), makeMapCard('Rocky Desert')],
+    johto: [makeMapCard('Ilex Forest', 'GEN 2'), makeMapCard('Ecruteak City', 'NEW')],
+  };
+  win.document.querySelectorAll = (sel) => {
+    if (sel.includes('.rg-card')) return mapsByReg[curReg] || [];
+    if (sel.includes('[role="tab"]')) return tabs;
+    return [];
+  };
+
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  // 1) Generation & atop/Ilex Forest parsing without pre-populated habitats
+  const cache = {
+    mons: {
+      totodile: { id: 'totodile', name: 'Totodile', unlocked: true, region: 'johto', types: ['water'] },
+      hooh: { id: 'hooh', name: 'Ho-Oh', unlocked: false, cur: 0, max: 1, region: 'johto', types: ['fire'], reqText: 'Defeat Ho-Oh atop the Tin Tower on Hard with Gen 2 Pokémon.' },
+      corsola: { id: 'corsola', name: 'Corsola', unlocked: false, cur: 0, max: 5000, region: 'johto', types: ['water'], reqText: 'Get 5,000 KOs in Ilex Forest with Generation 2 Pokémon.' },
+      raikou: { id: 'raikou', name: 'Raikou', unlocked: false, cur: 1, max: 30, region: 'johto', types: ['electric'], reqText: 'Have 30 Gen 2 members in your League.' },
+    },
+    achs: {}, builds: {}, lab: {}, meta: { maps: [], diffs: [], played: [] },
+  };
+  const ld = bot.state.analyzeLeague(cache);
+  assert.equal(ld.byKey.get('hooh').p.reqMap, 'Tin Tower', 'must extract "Tin Tower" from "atop the Tin Tower"');
+  assert.ok(ld.byKey.get('hooh').p.reqRegions.includes('johto'), 'must map "Gen 2" to "johto"');
+  assert.equal(ld.byKey.get('corsola').p.reqMap, 'Ilex Forest', 'must extract full "Ilex Forest" rather than bare "Forest"');
+  assert.ok(ld.byKey.get('corsola').p.reqRegions.includes('johto'), 'must map "Generation 2" to "johto"');
+  assert.equal(ld.byKey.get('raikou').status, 'blocked', '"Have 30 Gen 2 members" must block when Johto count is 1');
+
+  // 2) Auto-Run map selection: stale state.autoPickedMap ("Viridian Forest") must NOT block switching to "Ecruteak City" in Gen 2 Johto!
+  bot.cfg.runMapMode = 'auto';
+  bot.state.autoPickedMap = 'Viridian Forest';
+  const step1 = bot.state.runMapSelectStep({ map: 'Ecruteak City' }, 1000);
+  assert.equal(step1, true, 'first step must switch region tab from Kanto to Johto');
+  assert.equal(curReg, 'johto', 'region tab must now be Johto');
+  const step2 = bot.state.runMapSelectStep({ map: 'Ecruteak City' }, 2000);
+  assert.equal(step2, true, 'second step must click Ecruteak City');
+  assert.equal(clickedMap, 'Ecruteak City', 'Ecruteak City must be selected');
+  assert.equal(bot.state.autoPickedMap, 'Ecruteak City', 'autoPickedMap must update to Ecruteak City');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

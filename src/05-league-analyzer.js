@@ -1181,12 +1181,15 @@
     const parseOneCriterion = (cTxt) => {
       const clow = cTxt.toLowerCase();
       const oneRun = /in (a |one |1 )?single run|in one run|en una (sola )?partida|单局/i.test(cTxt);
-      // Regional member count ("Have 45 Johto members in your League") vs total League count ("Have 45 League members")
-      const regCountM = /(\d+)\s*(?:\+\s*)?(kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea)\s+(?:league\s*)?(?:members?|pok[eé]mon)/i.exec(cTxt);
-      const reqRegionCount = regCountM ? { region: regCountM[2].toLowerCase(), count: +regCountM[1] } : null;
+      // Regional member count ("Have 45 Johto members" or "Have 30 Gen 2 members") vs total League count ("Have 45 League members")
+      const GEN_TO_REG = { '1': 'kanto', '2': 'johto', '3': 'hoenn', '4': 'sinnoh', '5': 'unova', '6': 'kalos', '7': 'alola', '8': 'galar', '9': 'paldea' };
+      const regCountM = /(\d+)\s*(?:\+\s*)?(kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea|gen(?:eration)?\s*[1-9])\s+(?:league\s*)?(?:members?|pok[eé]mon)/i.exec(cTxt);
+      const regCountRaw = regCountM ? regCountM[2].toLowerCase() : '';
+      const regCountGenM = /^gen(?:eration)?\s*([1-9])$/.exec(regCountRaw);
+      const reqRegionCount = regCountM ? { region: regCountGenM ? (GEN_TO_REG[regCountGenM[1]] || regCountRaw) : regCountRaw, count: +regCountM[1] } : null;
       const reqCountM = !reqRegionCount ? /(\d+)\s*(?:\+\s*)?(?:league\s*members?|pok[eé]mon\s*unlocked|unlocked\s*pok[eé]mon|miembros)/i.exec(cTxt) : null;
       const reqCount = reqCountM ? +reqCountM[1] : (/all\s*(?:other\s*)?(?:league\s*members?|pok[eé]mon)/i.test(cTxt) ? 999 : 0);
-      const reqDiffM = /(\d+)\s*different\s*(?:(?:kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea)\s+)?(?:partners?|pok[eé]mon|members?)/i.exec(cTxt);
+      const reqDiffM = /(\d+)\s*different\s*(?:(?:kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea|gen(?:eration)?\s*[1-9])\s+)?(?:partners?|pok[eé]mon|members?)/i.exec(cTxt);
       const reqDiffPartners = reqDiffM ? +reqDiffM[1] : 0;
       const reqRunsM = /(\d+)\s*(?:completed\s*|solo\s*)?runs?/i.exec(cTxt);
       const reqRuns = reqRunsM ? +reqRunsM[1] : 0;
@@ -1195,23 +1198,24 @@
       const mainLow = cTxt.replace(/\([^)]*\)/g, ' ').toLowerCase();
       const isReactionClause = /\breaction\b|\belectrocuted?\b/i.test(txt) || /\b(?:electric|water|fire|ice|grass|poison)\s+attack\b/i.test(cTxt);
       const types = isReactionClause ? [] : [...new Set((mainLow.match(ELEM_TYPE_RE) || []).map((t) => t.toLowerCase()))];
-      const regions = [...new Set((clow.match(REGION_NAME_RE) || []).map((r) => r.toLowerCase()))];
+      const genRegs = [...clow.matchAll(/\bgen(?:eration)?\s*([1-9])\b/gi)].map((m) => GEN_TO_REG[m[1]]).filter(Boolean);
+      const regions = [...new Set([...(clow.match(REGION_NAME_RE) || []).map((r) => r.toLowerCase()), ...genRegs])];
       const classes = (!isReactionClause && cIdx.classRe) ? [...new Set((cTxt.replace(/\([^)]*\)/g, ' ').match(cIdx.classRe) || []).map((cn) => cIdx.classCanon.get(cn.toLowerCase()) || titleCase(cn)))] : [];
       const dm = cIdx.mapRe ? cIdx.mapRe.exec(cTxt) : null;
       const dynMap = dm ? (cIdx.mapCanon.get(dm[0].toLowerCase()) || dm[0]) : '';
-      const mapM = dynMap ? null : MAP_RE.exec(cTxt);
-      // Dynamic capitalized map name extraction from "in/on (the) <Map Name>" (e.g. "Ecruteak City", "Shrine of Time", "Whirl Grotto", "Celestial Glacier", "Storm Coast", "Mt. Silver")
+      // Dynamic capitalized map name extraction from "in/on/atop/at (the) <Map Name>" (e.g. "Ecruteak City", "Ilex Forest", "Tin Tower", "Shrine of Time", "Whirl Grotto", "Mt. Silver")
       let inferredMap = '';
-      if (!dynMap && !mapM) {
+      if (!dynMap) {
         const LOC_STOP_RE = /^(?:hard|nightmare|classic|normal|survival|tower|expedition|endless|your\s+league|a\s+single|single\s+run|one\s+run|runs?|kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea)$/i;
-        for (const lm of cTxt.matchAll(/\b(?:in|on)\s+(?:the\s+)?([A-Z][a-zA-Z.'-]*(?:\s+(?:of\s+)?[A-Z][a-zA-Z.'-]*){1,3})\b/g)) {
+        for (const lm of cTxt.matchAll(/\b(?:in|on|atop|at)\s+(?:the\s+)?([A-Z][a-zA-Z.'-]*(?:\s+(?:of\s+)?[A-Z][a-zA-Z.'-]*){1,3})\b/g)) {
           const cand = lm[1].trim();
           if (cand.length < 4 || LOC_STOP_RE.test(cand) || /\b(?:pok[eé]mon|league|members?|runs?|hard|nightmare|classic)\b/i.test(cand)) continue;
           inferredMap = cand;
           break;
         }
       }
-      const map = dynMap || (mapM ? titleCase(mapM[1]) : '') || inferredMap;
+      const mapM = (!dynMap && !inferredMap) ? MAP_RE.exec(cTxt) : null;
+      const map = dynMap || inferredMap || (mapM ? titleCase(mapM[1]) : '');
       const diff = /\bnightmare\b|pesadilla|噩梦/i.test(cTxt) ? 'Nightmare' : /\bhard\b|difícil|困难/i.test(cTxt) ? 'Hard' : /\bclassic\b|clásico|经典/i.test(cTxt) ? 'Classic' : '';
       // Distinguish hard required partners, owned-mon prerequisites ("Have X and Y in your League" / "Capture X, Y and Z"), and parenthetical hints like "(Dunsparce paralyzes)"!
       const parenParts = [...cTxt.matchAll(/\(([^)]+)\)/g)].map((m) => m[1]).join(' ');

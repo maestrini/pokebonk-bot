@@ -4716,6 +4716,9 @@
             mapPickEl.querySelectorAll('.lpill').forEach((mb) => {
               mb.onclick = () => {
                 cfg.runMapName = mb.dataset.mname || '';
+                state.autoPickedMap = null;
+                state.autoPickedMapMissing = '';
+                state.mapProbeTried = null;
                 mapPickOpen = false;             // Collapse map list immediately after picking
                 state.autoPickedMap = null;
                 save();
@@ -4850,6 +4853,9 @@
         const nextMode = b.dataset.m;
         const wasSpecific = cfg.runMapMode === 'specific';
         cfg.runMapMode = nextMode;
+        state.autoPickedMap = null;
+        state.autoPickedMapMissing = '';
+        state.mapProbeTried = null;
         state.autoPickedMap = null;
         if (nextMode === 'specific') {
           mapPickOpen = wasSpecific ? !mapPickOpen : true; // Open list on Pick; clicking Pick again toggles it
