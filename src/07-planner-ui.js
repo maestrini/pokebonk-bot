@@ -1474,7 +1474,7 @@
         save();
         saveLeagueCache(cache);
         render();
-        log(msg || `Scan All done: ${Object.keys(cache.mons).length} Mons · ${Object.keys(cache.achs || {}).length} Ach · ${Object.keys(cache.builds || {}).length} Builds · ${Object.keys(cache.lab || {}).length} Lab`);
+        log(msg || `Scan All done: ${Object.keys(cache.mons).length} Mons · ${Object.keys(cache.achs || {}).length} Ach · ${Object.keys(cache.builds || {}).length} Builds · ${Object.keys(cache.lab || {}).length} Lab · ${(cache.meta?.knownMaps || []).length} Maps`);
         if (typeof onComplete === 'function') { try { onComplete(); } catch {} }
       };
 
@@ -1657,18 +1657,18 @@
         });
       };
 
-      // Stage 4: 🧪 Lab (cycles any Lab sub-tabs + smooth scroll) -> Main Menu
+      // Stage 4: 🧪 Lab (cycles any Lab sub-tabs + smooth scroll) -> Stage 5: 🗺️ Maps
       const stageLab = () => {
         if (!alive()) return;
         selectScanTab('lab', 'Lab');
         toMainMenu(() => {
           const btn = findMenuBtn(/\blab\b|laboratory|laboratorio|research|实验室|upgrades?/i);
-          if (!btn) { finishAll(); return; }
+          if (!btn) { stageMaps(); return; }
           try { btn.click(); } catch {}
           setTimeout(() => {
             if (!alive()) return;
             const root = findLabContainer();
-            if (!root) { toMainMenu(() => finishAll()); return; }
+            if (!root) { toMainMenu(stageMaps); return; }
             const tabs = findLabTabsDOM(root);
             const origTab = tabs.find((t) => isElemActive(t)) || tabs[0] || null;
             if (tabs.length >= 2) {
@@ -1677,7 +1677,7 @@
                 if (!alive() || ti >= tabs.length) {
                   if (origTab?.isConnected && !isElemActive(origTab)) { try { origTab.click(); } catch {} }
                   saveLeagueCache(cache); render();
-                  toMainMenu(() => finishAll());
+                  toMainMenu(stageMaps);
                   return;
                 }
                 const tb = tabs[ti++];
@@ -1694,10 +1694,74 @@
             } else {
               scrollAndHarvest(root, harvestLabDOM, () => {
                 saveLeagueCache(cache); render();
-                toMainMenu(() => finishAll());
+                toMainMenu(stageMaps);
               });
             }
           }, 600);
+        });
+      };
+
+      // Stage 5: 🗺️ Maps (Play -> Classic -> cycle Gen 1/2/3 region tabs -> Main Menu; never starts a run!)
+      const stageMaps = () => {
+        if (!alive()) return;
+        selectScanTab('league', 'Maps');
+        const harvestAllRegionTabs = () => {
+          if (!alive()) return;
+          const first = state.harvestVisibleMaps?.();
+          if (!first) { toMainMenu(() => finishAll()); return; }
+          const tabs = first.regionTabs || [];
+          const origKey = first.activeRegion?.key || '';
+          const otherKeys = tabs.filter((t) => !t.active).map((t) => t.key);
+          let idx = 0;
+          const stepReg = () => {
+            if (!alive() || idx >= otherKeys.length) {
+              if (origKey) {
+                const cur = state.harvestVisibleMaps?.();
+                const origTab = cur?.regionTabs?.find((t) => t.key === origKey && !t.active);
+                if (origTab?.el?.isConnected) { try { origTab.el.click(); } catch {} }
+              }
+              saveLeagueCache(cache); render();
+              toMainMenu(() => finishAll());
+              return;
+            }
+            const wantKey = otherKeys[idx++];
+            const cur = state.harvestVisibleMaps?.();
+            const tb = cur?.regionTabs?.find((t) => t.key === wantKey);
+            if (tb?.el?.isConnected) { try { tb.el.click(); } catch {} }
+            setTimeout(() => {
+              if (!alive()) return;
+              state.harvestVisibleMaps?.();
+              saveLeagueCache(cache); render();
+              setTimeout(stepReg, 120);
+            }, 260);
+          };
+          if (otherKeys.length) setTimeout(stepReg, 120);
+          else { saveLeagueCache(cache); render(); toMainMenu(() => finishAll()); }
+        };
+        toMainMenu(() => {
+          if (!alive()) return;
+          const playBtn = findMenuBtn(/^(?:play|jugar|开始|start)$/i) || findMenuBtn(/\bplay\b|jugar|开始游戏/i);
+          if (!playBtn) { finishAll(); return; }
+          try { playBtn.click(); } catch {}
+          const waitClassic = (tries = 10) => {
+            if (!alive()) return;
+            if (state.harvestVisibleMaps?.()) { harvestAllRegionTabs(); return; }
+            const clsBtn = findMenuBtn(/\bclassic\b|cl[aá]sico|经典/i);
+            if (clsBtn) {
+              try { clsBtn.click(); } catch {}
+              const waitMaps = (mt = 12) => {
+                if (!alive()) return;
+                if (state.harvestVisibleMaps?.()) { harvestAllRegionTabs(); return; }
+                if (mt <= 0) { toMainMenu(() => finishAll()); return; }
+                setTimeout(() => waitMaps(mt - 1), 220);
+              };
+              setTimeout(() => waitMaps(12), 280);
+              return;
+            }
+            if (tries <= 0) { toMainMenu(() => finishAll()); return; }
+            setTimeout(() => waitClassic(tries - 1), 220);
+          };
+          setTimeout(() => waitClassic(10), 320);
         });
       };
 

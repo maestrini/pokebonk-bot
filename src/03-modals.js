@@ -203,7 +203,20 @@
       if (tags.includes('burn') && /burn|fire|flame|ember|inferno|scorching|quemar|灼烧/i.test(txt)) g += 3000;
       if (tags.includes('poison') && /poison|toxic|venom|sludge|acid|veneno|中毒/i.test(txt)) g += 3000;
       if (tags.includes('freeze') && /freeze|frost|ice|blizzard|chill|congel|冰冻/i.test(txt)) g += 3000;
-      if (tags.includes('paralyze') && /paraly|thunder|electric|shock|volt|spark|paral|麻痹/i.test(txt)) g += 3000;
+      if (tags.includes('paralyze') && /paraly|thunder|electric|shock|volt|spark|discharge|paral|麻痹/i.test(txt)) g += 3000;
+      if (tags.includes('wet') && /\bwet\b|\bsoak|water|surf|rain|hydro|bubble|splash|whirlpool|aqua|tide|潮湿/i.test(txt)) g += 3000;
+      if (tags.includes('sleep') && /\bsleep|\basleep|drowsy|hypnosis|yawn|spore|sing|lullaby|dream|dormir|睡眠/i.test(txt)) g += 3000;
+      if (tags.includes('dodge') && (st.includes('evasion') || /\bdodge|\bevade|\bevasion|double\s*team|minimize|agile|esquivar|闪避/i.test(txt))) g += 3200;
+      // Reaction-pair completion (e.g. Electrocuted = Wet + Paralyze): inspect current moves and strongly boost the MISSING half!
+      if (tags.includes('wet') && tags.includes('paralyze') && run?.player?.moves?.length) {
+        const mvTxt = run.player.moves.map((m) => `${m?.def?.name || m?.name || ''} ${m?.def?.type || ''} ${m?.def?.desc || ''}`).join(' ').toLowerCase();
+        const hasWet = /\bwet\b|\bsoak|water|surf|rain|hydro|bubble|splash|aqua|whirlpool/i.test(mvTxt);
+        const hasElec = /paraly|thunder|electric|shock|volt|spark|discharge/i.test(mvTxt);
+        if (hasWet && !hasElec && /paraly|thunder|electric|shock|volt|spark|discharge/i.test(txt)) g += 2200;
+        if (hasElec && !hasWet && /\bwet\b|\bsoak|water|surf|rain|hydro|bubble|splash|aqua|whirlpool/i.test(txt)) g += 2200;
+      }
+      if ((tags.includes('burn') || tags.includes('poison') || tags.includes('freeze') || tags.includes('paralyze') || tags.includes('wet') || tags.includes('sleep')) && (st.includes('statusChance') || /status\s*chance|effect\s*chance/i.test(txt))) g += 2200;
+      if (tags.includes('evolve') && (st.includes('xpGain') || /\bxp\b|\bexp\b|evolv|rare\s*candy|经验|进化/i.test(txt))) g += 2600;
       if (tags.includes('catch') && (st.includes('luck') || /\bluck\b|ball|catch|shiny|suerte|幸运/i.test(txt))) g += 2500;
       if ((tags.includes('fusion') || tags.includes('level')) && (st.includes('xpGain') || /\bxp\b|\bexp\b|fusion|evolv|经验|融合/i.test(txt))) g += 2200;
       if (tags.includes('survive') && (st.some((x) => LIVE.has(x)) || /armor|shield|max\s*hp|regen|lifesteal|evasion/i.test(txt))) g += 2200;
@@ -1490,15 +1503,13 @@
     else if (now - state.wdModalSince > cfg.watchMin * 60000) { state.wdModalSince = 0; restartRun(run, `modal stuck for ${cfg.watchMin} min`); }
   }
 
-  // Region-aware Map Select step: detects top region tabs (Gen 1 Kanto, Gen 2 Johto, Gen 3 Hoenn, ...),
-  // remembers which region owns each discovered map, switches tabs when needed, and picks the target map.
-  function runMapSelectStep(plan, now, isVisFn) {
+  // Harvest visible region tabs & unlocked map cards on the Map Select screen (shared by runMapSelectStep & Scan All Screens)
+  function harvestVisibleMapsDOM(isVisFn) {
     const isVis = isVisFn || ((el) => !!el && el.offsetParent !== null && !el.disabled);
     const normMapId = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     const maps = [...document.querySelectorAll('.rg-card, .map-card, .biome-card, [class*="region"] [class*="card"]')].filter((m) => isVis(m) && !m.classList.contains('locked'));
-    if (!maps.length) return false;
+    if (!maps.length) return null;
     const isElActive = (el) => !!(el && (el.classList?.contains('on') || el.classList?.contains('active') || el.classList?.contains('selected') || el.getAttribute?.('aria-selected') === 'true' || el.getAttribute?.('aria-pressed') === 'true'));
-    // 1) Detect unlocked Region selector tabs at the top of the map select screen (Gen 1 Kanto, Gen 2 Johto, Gen 3 Hoenn, ...)
     const mapTopY = Math.min(...maps.map((m) => { try { return m.getBoundingClientRect().top; } catch { return 9999; } }));
     const REGION_TAB_RE = /\b(?:gen\s*[1-9]|kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea)\b|关都|城都|丰缘/i;
     const canonRegionKey = (txt) => {
@@ -1526,8 +1537,6 @@
       regionTabs.push({ el, key: rk, label: txt, active: isElActive(el) });
     }
     const activeRegion = regionTabs.find((t) => t.active) || null;
-
-    // 2) Harvest currently visible unlocked maps and merge into discoveredMaps + mapRegions (never overwrite other regions!)
     const getMapLabel = (m) => {
       const h = m.querySelector('h1, h2, h3, h4, .name, .title, [class*="name" i], [class*="title" i]');
       const raw = (h?.innerText || h?.textContent || (m.innerText || m.textContent || '').split(/\n/)[0] || m.dataset?.name || m.dataset?.id || '').replace(/\s+/g, ' ').trim();
@@ -1549,6 +1558,16 @@
       }
       try { state.registerDiscoveredMaps?.(names, activeRegion?.key || ''); } catch {}
     }
+    return { maps, mapList, regionTabs, activeRegion, isElActive, normMapId, REGION_TAB_RE, canonRegionKey };
+  }
+  state.harvestVisibleMaps = () => harvestVisibleMapsDOM();
+
+  // Region-aware Map Select step: detects top region tabs (Gen 1 Kanto, Gen 2 Johto, Gen 3 Hoenn, ...),
+  // remembers which region owns each discovered map, switches tabs when needed, and picks the target map.
+  function runMapSelectStep(plan, now, isVisFn) {
+    const h = harvestVisibleMapsDOM(isVisFn);
+    if (!h) return false;
+    const { mapList, regionTabs, activeRegion, isElActive, normMapId, REGION_TAB_RE, canonRegionKey } = h;
     const activeMap = mapList.find((x) => isElActive(x.el));
     if (activeMap && !state.actualRunMap) state.actualRunMap = activeMap.name;
     if (state.autoPickedMap) return false;

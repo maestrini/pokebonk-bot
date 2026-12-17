@@ -2212,4 +2212,56 @@ test('League analyzer parses unlocked kit moves/passives, handles Electrocuted r
   bot.stop();
 });
 
+test('In-run card drafting biases toward active challenge Wet/Sleep/Dodge/Electrocuted missing half & harvestVisibleMaps discovers region maps', () => {
+  const { win } = createMockBrowser();
+  win.setTimeout = (fn) => { fn(); return 1; };
+  let activeDomCards = [];
+  win.document.querySelectorAll = (sel) => (sel === '.cards .card.offer' ? activeDomCards : []);
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  const makeCard = (name, desc) => {
+    const c = {
+      offsetParent: {},
+      textContent: `${name} ${desc}`,
+      clicked: false,
+      classList: { contains: () => false },
+      querySelector: (s) => (s.includes('h3') ? { textContent: name } : null),
+      querySelectorAll: () => [],
+      click() { this.clicked = true; },
+    };
+    return c;
+  };
+
+  // 1) Electrocuted reaction (wet + paralyze) on a Water starter (Totodile) must draft Electric/Paralyze move over a higher-rarity generic move!
+  bot.cfg.autoPick = true;
+  bot.cfg.inRunCriteriaDraft = true;
+  bot.cfg.leagueTarget = { name: 'Chinchou', tags: ['wet', 'paralyze'], types: [] };
+  const fakeRun = {
+    stage: 1, time: 60,
+    player: { hp: 100, maxHp: 100, moves: [{ def: { name: 'Water Gun', type: 'water', desc: 'Can cause wet.' }, level: 2 }] },
+  };
+  activeDomCards = [makeCard('Tackle', 'Basic normal strike.'), makeCard('Thunder Shock', 'Electric bolt. Can cause paralyzed.')];
+  bot.levelUp(fakeRun, [
+    { kind: 'newMove', name: 'Tackle', rarity: 2 },
+    { kind: 'newMove', name: 'Thunder Shock', rarity: 1 },
+  ], ['damage', 'damage'], null);
+  assert.equal(activeDomCards[1].clicked, true, 'Electrocuted reaction with Water starter must click missing Electric/Paralyze move');
+
+  // 2) Sleep challenge must prefer Sleep move over higher-rarity generic move
+  bot.cfg.leagueTarget = { name: 'Hoppip', tags: ['sleep'], types: [] };
+  activeDomCards = [makeCard('Scratch', 'Basic claw slash.'), makeCard('Hypnosis', 'Puts enemies to sleep.')];
+  bot.levelUp(fakeRun, [
+    { kind: 'newMove', name: 'Scratch', rarity: 2 },
+    { kind: 'newMove', name: 'Hypnosis', rarity: 1 },
+  ], ['damage', 'statusChance'], null);
+  assert.equal(activeDomCards[1].clicked, true, 'Sleep challenge must click Sleep/statusChance move');
+
+  // 3) harvestVisibleMaps helper exists and returns null cleanly when not on Map Select screen
+  assert.equal(typeof bot.state.harvestVisibleMaps, 'function', 'state.harvestVisibleMaps must be exposed for Scan All Screens');
+  assert.equal(bot.state.harvestVisibleMaps(), null, 'harvestVisibleMaps returns null when no map cards are visible');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
