@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PokéBonk Background AFK Helper (AFK Auto-Player)
 // @namespace    pokebonk-afk
-// @version 2.12.0
-// @description  Prevents auto-pause on tab switch, runs continuously in background, auto WASD circling + main menu auto-start + auto modal handling + Speedrun (Time Attack) mode + future-proof unknown/Unown map object discovery + 3-incense Fused Rift + Relic Take-none on downgrade + N-consecutive Win/Loss diagnosis & adaptive Difficulty/Boss Seals + Build Plan vs Rarity gap + Sanctuary Overtime & Tier priority + Boss Burst Alignment; F8 toggle, F9 hide/show panel, F2 collapse/expand. Active only on pokebonk.com.
+// @version 2.12.1
+// @description  Prevents auto-pause on tab switch, runs continuously in background, auto WASD circling + main menu auto-start + auto modal handling + Speedrun (Time Attack) mode + future-proof unknown/Unown map object discovery + mobile touch pill & Screen Wake Lock (Android/iOS) + 3-incense Fused Rift + Relic Take-none on downgrade + N-consecutive Win/Loss diagnosis & adaptive Difficulty/Boss Seals + Build Plan vs Rarity gap + Sanctuary Overtime & Tier priority + Boss Burst Alignment; F8 toggle, F9 hide/show panel, F2 collapse/expand. Active only on pokebonk.com.
 // @author       ZCode
 // @match        https://pokebonk.com/*
 // @match        https://*.pokebonk.com/*
@@ -22,7 +22,7 @@
  * ============================================================ */
 function PB_AFK_CORE() {
   'use strict';
-  var PB_AFK_VERSION = "2.12.0"; // Synced with userscript @version / extension manifest (verified by build.js)
+  var PB_AFK_VERSION = "2.12.1"; // Synced with userscript @version / extension manifest (verified by build.js)
   if (window.__pbg_run) return;
   window.__pbg_run = true;
 
@@ -2422,9 +2422,15 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       '#pbafk-panel{position:fixed;z-index:2147483647;top:12px;right:12px;width:238px;',
       'font:12px/1.55 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;color:#e8e8f0;',
       'background:rgba(16,16,26,.93);border:1px solid rgba(255,255,255,.16);',
-      'border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.5);user-select:none}',
+      'border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.5);user-select:none;max-width:calc(100vw - 16px)}',
       '#pbafk-panel *{box-sizing:border-box;margin:0}',
-      '.pb-head{display:flex;align-items:center;gap:7px;padding:8px 10px;cursor:move;font-weight:700;font-size:12.5px}',
+      '.pb-head{display:flex;align-items:center;gap:7px;padding:8px 10px;cursor:move;touch-action:none;font-weight:700;font-size:12.5px}',
+      '#pbafk-fab{position:fixed;bottom:14px;right:14px;z-index:2147483647;display:none;align-items:center;gap:4px;padding:4px;border-radius:999px;background:rgba(16,18,28,.92);border:1px solid rgba(110,168,255,.35);box-shadow:0 4px 16px rgba(0,0,0,.55);font:700 12px/1 system-ui,sans-serif;user-select:none;touch-action:manipulation}',
+      '#pbafk-fab button{border:none;border-radius:999px;padding:7px 11px;color:#fff;font:700 12px/1 system-ui,sans-serif;cursor:pointer}',
+      '#pbafk-fab .pb-fab-go{background:#2fae4f}',
+      '#pbafk-fab .pb-fab-go.on{background:#d64545}',
+      '#pbafk-fab .pb-fab-ui{background:#2b3552;color:#dce8ff}',
+      '@media (pointer:coarse),(max-width:900px){#pbafk-fab{display:flex}}',
       '.pb-dot{width:9px;height:9px;border-radius:50%;background:#5a5a6a;flex:none}',
       '.pb-dot.on{background:#3fd769;box-shadow:0 0 7px #3fd769}',
       '.pb-title{flex:1;pointer-events:none}',
@@ -2464,9 +2470,38 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     (document.head || document.documentElement).appendChild(st);
   }
 
+  var fabEl = null, fabGoBtn = null, wakeLockSentinel = null;
+  function syncWakeLock(active) {
+    try {
+      if (active) {
+        if (!wakeLockSentinel && navigator.wakeLock && typeof navigator.wakeLock.request === 'function') {
+          navigator.wakeLock.request('screen').then(function (s) {
+            wakeLockSentinel = s;
+            s.addEventListener('release', function () { if (wakeLockSentinel === s) wakeLockSentinel = null; });
+          }).catch(function () {});
+        }
+      } else if (wakeLockSentinel) {
+        wakeLockSentinel.release().catch(function () {});
+        wakeLockSentinel = null;
+      }
+    } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && settings.enabled) syncWakeLock(true);
+  });
+  function syncFabUI() {
+    if (!fabEl) return;
+    var isTouchOrNarrow = window.matchMedia && window.matchMedia('(pointer:coarse),(max-width:900px)').matches;
+    fabEl.style.display = (!settings.panelVisible || isTouchOrNarrow) ? 'flex' : 'none';
+    if (fabGoBtn) {
+      fabGoBtn.textContent = settings.enabled ? '⏹ AFK' : '▶ AFK';
+      fabGoBtn.classList.toggle('on', !!settings.enabled);
+    }
+  }
   function setPanelVisible(v) {
     settings.panelVisible = !!v; save();
     if (panelEl) panelEl.style.display = v ? '' : 'none';
+    syncFabUI();
   }
 
   var navListEl = null;
@@ -2669,6 +2704,25 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
 
     panelEl.appendChild(head); panelEl.appendChild(body); panelEl.appendChild(tip);
     document.body.appendChild(panelEl);
+
+    // Floating touch-friendly pill for mobile (Android/iOS) & when panel is hidden
+    fabEl = document.createElement('div');
+    fabEl.id = 'pbafk-fab';
+    fabGoBtn = document.createElement('button');
+    fabGoBtn.type = 'button';
+    fabGoBtn.className = 'pb-fab-go';
+    fabGoBtn.textContent = '▶ AFK';
+    fabGoBtn.addEventListener('click', function () { toggleAutomation(); syncFabUI(); syncWakeLock(settings.enabled); });
+    var fabUiBtn = document.createElement('button');
+    fabUiBtn.type = 'button';
+    fabUiBtn.className = 'pb-fab-ui';
+    fabUiBtn.textContent = '⚙';
+    fabUiBtn.title = 'Show / Hide AFK Panel';
+    fabUiBtn.addEventListener('click', function () { setPanelVisible(settings.panelVisible === false); });
+    fabEl.appendChild(fabGoBtn);
+    fabEl.appendChild(fabUiBtn);
+    document.body.appendChild(fabEl);
+    setInterval(function () { syncFabUI(); syncWakeLock(settings.enabled); }, 2500);
 
     // Panel dragging
     var dragX = 0, dragY = 0, dragging = false;

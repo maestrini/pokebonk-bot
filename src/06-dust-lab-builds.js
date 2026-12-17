@@ -1478,7 +1478,7 @@
     const lines = txt.split(/\n/).map((l) => l.trim()).filter(Boolean);
     if (!lines.length) return null;
     const title = (el.querySelector('h3, h4, b, strong, [class*="title"], [class*="name"]')?.innerText || lines[0] || '').replace(/[✓✔🔒✨★☆⭐]/g, '').trim();
-    if (!title || title.length < 2 || title.length > 48 || LEAGUE_UI_SKIP.test(title)) return null;
+    if (!title || title.length < 2 || title.length > 48 || LEAGUE_UI_SKIP.test(title) || !/[a-zA-Z\u00C0-\u024F\u4E00-\u9FFF]/.test(title) || /^[+\-]?\d+(?:\.\d+)?\s*%?$/.test(title)) return null;
     const cls = String(el.className || '').toLowerCase();
     const lm = /(?:lv\.?\s*)?(\d+)\s*\/\s*(\d+)/i.exec(txt);
     const level = lm ? +lm[1] : 0;
@@ -1503,6 +1503,11 @@
     const root = findLabContainer();
     if (!root) return 0;
     let hits = 0;
+    if (cache.lab && typeof cache.lab === 'object') {
+      for (const [k, v] of Object.entries(cache.lab)) {
+        if (!v?.name || !/[a-zA-Z\u00C0-\u024F\u4E00-\u9FFF]/.test(v.name)) delete cache.lab[k];
+      }
+    }
     for (const el of findLabCardsDOM(root)) {
       const info = parseLabCard(el);
       if (info && upsertLab(cache, info)) hits++;

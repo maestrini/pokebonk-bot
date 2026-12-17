@@ -3044,6 +3044,10 @@
       } else if (next.mode === 'build') {
         if (next.monKey != null) cfg.targetBuildMon = next.monKey;
         if (next.planId != null) cfg.targetBuildPlan = next.planId;
+      } else if (next.mode === 'speedrun') {
+        if (next.targetGrade) cfg.speedrunTargetGrade = next.targetGrade;
+        if (next.diff) cfg.speedrunDiff = next.diff;
+        state.autoPlanPinSig = next.pinSig || '';
       }
       cfg.autoPlan = next.mode;
       cfg.autoRestart = true;
@@ -4612,6 +4616,7 @@
         const gCard = document.createElement('div'); gCard.className = 'lgoal-hd';
         gCard.innerHTML = `<div class="lgoal-top"><b style="flex:0 1 auto">⭐ Stardust Grind</b><span class="ltag dust">+${achData.totalAvailDust.toLocaleString()} Dust</span><span class="lacts">` +
           `<button type="button" class="lbtn sm" id="pbl-dust-q" title="Append Stardust Grind to the Multi-Goal Queue">+Queue</button>` +
+          `<button type="button" class="lbtn sm" id="pbl-tasks-q" title="Append Daily &amp; Weekly Tasks to the Multi-Goal Queue">📋+Q</button>` +
           `<button type="button" class="lbtn sm ${tasksAutoOn ? 'stop' : 'run'}" id="pbl-tasks-auto" title="${tasksAutoOn ? 'Stop Tasks Auto-Run' : 'Auto-Run Classic matches focused on finishing Daily & Weekly Tasks first'}">${tasksAutoOn ? '⏹ Stop Tasks' : `📋 Tasks${pendingTaskCnt ? ` (${pendingTaskCnt})` : ''}`}</button>` +
           `${dustAutoOn && !dustStackedOn ? '<span class="ltag ok">Running</span>' : `<button type="button" class="lbtn sm run" id="pbl-dust-auto" title="Auto-Run Classic matches always picking the #1 optimal Dust target (ignoring muted achievements)">▶ Auto-Run #1</button>`}` +
           `<button type="button" class="lbtn sm run icon${dustStackedOn ? ' stk-on' : ''}" id="pbl-dust-auto-stack" title="${dustStackedOn ? 'Stop Stacked Dust Auto-Run' : 'Auto-Run Stacked: prioritize multi-achievement Dust combos (2+ stacked achievements per run)'}">📚</button></span></div>` +
@@ -4634,6 +4639,8 @@
         if (daStkBtn) daStkBtn.onclick = () => toggleAutoPlan('stardust', { stacked: true });
         const dqBtn = gCard.querySelector('#pbl-dust-q');
         if (dqBtn) dqBtn.onclick = () => pushToGoalQueue({ mode: 'stardust', label: '⭐ Stardust Grind' });
+        const tqBtn = gCard.querySelector('#pbl-tasks-q');
+        if (tqBtn) tqBtn.onclick = () => pushToGoalQueue({ mode: 'tasks', label: '📋 Finish Tasks' });
         const stSel = gCard.querySelector('#pbl-dust-strat');
         stSel.value = cfg.dustStrategy || 'value';
         stSel.onchange = () => { cfg.dustStrategy = stSel.value; save(); if (cfg.autoPlan === 'stardust') recomputeAutoPlan(); else render(); };
@@ -4875,10 +4882,16 @@
           : (unlockedMapList.length ? `<div class="ltags" style="margin-top:2px"><span class="ltag ok">✓ All ${unlockedMapList.length} unlocked map(s) reached ${srGoalMeta[0]} ${srGoalMeta[1]}+</span></div>` : '');
         const srBanner = document.createElement('div'); srBanner.className = 'lgoal-hd';
         srBanner.innerHTML = `<div class="lgoal-top"><b>⚡ Time Attack Speedrun</b><span class="lacts">` +
+          `<button type="button" class="lbtn sm" id="pbl-sr-q" title="Append this Speedrun target (${escHtml(titleCase(srGoalGrade))}) to the Multi-Goal Queue">+Queue</button>` +
           `<button type="button" class="lbtn sm ${srBannerRunning ? 'stop' : 'run'}" id="pbl-sr-auto" title="Auto-Run unlocked maps below ${escHtml(titleCase(srGoalGrade))} on the selected difficulty">${srBannerRunning ? `⏹ Stop (${srGoalMeta[1]})` : `${srGoalMeta[0]} Auto-Run ${srGoalMeta[1]}`}</button>` +
           `</span></div>` +
           nextSrHtml +
           `<div class="lsub">${unlockedMapList.length} unlocked · ${goldCnt} Gold+ · ${champCnt} Champion · Rushes Boss Shrine &amp; Portal immediately, skips slow NPCs/altars/overtime, drafts pure DPS &amp; Speed.</div>`;
+        srBanner.querySelector('#pbl-sr-q').onclick = () => {
+          const dKey = cfg.speedrunDiff || 'auto';
+          const dLbl = dKey === 'auto' ? 'Auto' : titleCase(dKey);
+          pushToGoalQueue({ mode: 'speedrun', targetGrade: srGoalGrade, diff: dKey, label: `⚡ Speedrun ${srGoalMeta[1]} (${dLbl})` });
+        };
         srBanner.querySelector('#pbl-sr-auto').onclick = () => { state.autoPlanPinSig = ''; toggleAutoPlan('speedrun', { targetGrade: cfg.speedrunTargetGrade || 'champion' }); };
         wrap.appendChild(srBanner);
 
