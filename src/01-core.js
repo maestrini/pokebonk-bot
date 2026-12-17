@@ -12,6 +12,7 @@
   const RUN_HIST_KEY = 'pbBot.runHistory.v1';    // localStorage key for rolling run history & Dust/hr telemetry
   const defaults = {                             // Default values for all toggles and parameters
     autoMove: true,       // Auto-movement (master toggle for looting and dodging)
+    smoothMove: true,     // Anti-zigzag direction smoothing & forward-momentum sweep through dense coins/XP (instant bypass for hazards/flee/escape)
     autoDodge: true,      // Auto-dash (Shift) to escape when surrounded
     autoJump: true,       // Auto-jump (Space) to avoid getting stuck on ledges/walls
     exploreMap: false,    // Systematically explore all 25 sectors of the map in every zone before leaving

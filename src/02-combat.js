@@ -751,17 +751,20 @@
         maxDist = 28, maxCrowd = 2, onlyHeal = false, highValueOnly = false, pickupsOnly = false,
       } = opts || {};
       const goalD = mode === 'corridor' ? Math.hypot(goalX - p.x, goalZ - p.z) : 0;
+      const curDir = cfg.smoothMove !== false ? state.smoothDir : null;
       const prevSub = state.lastSubPos;
       let sec = null, secScore = Infinity;
       const evalCand = (x, z, w, label) => {
         if (!(w > 0)) return;
+        const isAmbient = SECONDARY_ONLY_PICKUPS.has(label);
         const d = Math.hypot(x - p.x, z - p.z);
-        if (d < 0.7 || d > maxDist) return;
+        if (d < 0.8 || d > maxDist) return;
         const cr = crowd(x, z);
         if (cr > maxCrowd) return;
         if (highValueOnly && (label === 'xp' || label === 'coin') && d > 5.5) return;
+        const uxC = (x - p.x) / d, uzC = (z - p.z) / d;
         if (mode === 'retreat' || (mode === 'flee' && (dirX || dirZ))) {
-          const dot = ((x - p.x) * dirX + (z - p.z) * dirZ) / d;
+          const dot = uxC * dirX + uzC * dirZ;
           if (dot < minDot) return;
         }
         if (mode === 'camp') {
@@ -772,12 +775,18 @@
           if (d >= goalD - 2.5) return;          // Never overshoot past the main goal
           const toGoal = Math.hypot(goalX - x, goalZ - z);
           detour = d + toGoal - goalD;
-          const effDetour = SECONDARY_ONLY_PICKUPS.has(label) ? Math.min(maxDetour, 4.5) : maxDetour;
+          const effDetour = isAmbient ? Math.min(maxDetour, 4.5) : maxDetour;
           if (detour > effDetour) return;
         }
         let sc = (d + 2 + detour * 1.5) / w * (1 + 0.5 * cr);
-        // Secondary hysteresis: 25% discount for current secondary target to prevent flip-flopping
-        if (prevSub && prevSub.label === label && Math.hypot(prevSub.x - x, prevSub.z - z) < 1.5) sc *= 0.75;
+        // Gentle heading tie-breaker so equidistant orbs don't flip-flop frame-to-frame (without skipping pickups)
+        if (isAmbient && curDir) {
+          const hDot = uxC * curDir[0] + uzC * curDir[1];
+          if (hDot >= 0.35) sc *= 0.88;
+          else if (hDot < -0.35) sc *= 1.15;
+        }
+        // Secondary hysteresis: 30% discount for current secondary target to prevent jittery target switching
+        if (prevSub && prevSub.label === label && Math.hypot(prevSub.x - x, prevSub.z - z) < 1.8) sc *= 0.70;
         if (sc < secScore) { secScore = sc; sec = { x, z, d, label }; }
       };
       // 1) Quick safe map interactables (chests, bonk, berries, cages, rocks — never altars/NPC modals during flee/retreat/corridor)
@@ -2010,8 +2019,42 @@
         }
       }
 
-      if (!moveDir) return;
+      if (!moveDir) { state.smoothDir = null; state.lastSmoothAt = now; return; }
       dir = moveDir;
+      // Frame-rate-independent angular turn-rate smoothing: eliminates jerky 1-frame snaps and micro-twitches at any FPS
+      // while keeping full unit speed (1.0) and snapping instantaneously for hazards, AoE telegraphs, fleeing, portal escape, dashes, and sidesteps!
+      const rawDt = state.lastSmoothAt ? (now - state.lastSmoothAt) / 1000 : (1 / 60);
+      const smoothDt = rawDt > 0.001 ? Math.min(0.08, rawDt) : (1 / 60);
+      const smPos = run.player?.pos;
+      const teleported = !!(smPos && state.lastSmoothPos && Math.hypot(smPos.x - state.lastSmoothPos.x, smPos.z - state.lastSmoothPos.z) > 6);
+      if (smPos) state.lastSmoothPos = { x: smPos.x, z: smPos.z };
+      state.lastSmoothAt = now;
+      if (cfg.smoothMove !== false) {
+        const urgentTurn = !!(teleported || info.escaping || info.inTelegraph || info.hazardNear || info.fleeing || (state.sidestep && now < state.sidestep.until) || (now - (state.lastDodge || 0) < 350));
+        const ambientSweep = !!(SECONDARY_ONLY_PICKUPS.has(state.subTarget) || /^Roam map|^Seek enemies/i.test(state.target || ''));
+        if (urgentTurn || !state.smoothDir) {
+          state.smoothDir = [dir[0], dir[1]];
+        } else {
+          const cx = state.smoothDir[0], cz = state.smoothDir[1];
+          const dAng = Math.atan2(cx * dir[1] - cz * dir[0], cx * dir[0] + cz * dir[1]);
+          const absAng = Math.abs(dAng);
+          if (absAng < 0.035) {
+            // Tiny <2° micro-twitch deadband: keep steady heading
+            dir = [cx, cz];
+          } else {
+            const maxRate = ambientSweep ? 5.5 : 10.5; // rad/s: silky-smooth arcs on coins/XP, crisp & jerk-free in normal travel/combat
+            const maxStep = maxRate * smoothDt;
+            const step = absAng <= maxStep ? dAng : (dAng >= 0 ? maxStep : -maxStep);
+            const cs = Math.cos(step), sn = Math.sin(step);
+            const nxS = cx * cs - cz * sn, nzS = cx * sn + cz * cs;
+            const nLen = Math.hypot(nxS, nzS) || 1;
+            dir = [nxS / nLen, nzS / nLen];
+            state.smoothDir = [dir[0], dir[1]];
+          }
+        }
+      } else {
+        state.smoothDir = [dir[0], dir[1]];
+      }
       const yaw = run.camYaw || 0;               // Camera horizontal yaw; movement input is camera-relative
       // In-game basis: forward = (-sin yaw, -cos yaw), right = (cos yaw, -sin yaw)
       const fwd = dir[0] * -Math.sin(yaw) + dir[1] * -Math.cos(yaw);

@@ -2264,4 +2264,54 @@ test('In-run card drafting biases toward active challenge Wet/Sleep/Dodge/Electr
   bot.stop();
 });
 
+test('Anti-zigzag smoothMove sweeps forward through dense coins/XP at full unit speed and snaps instantly for hazards', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.smoothMove = true;
+  bot.cfg.secondaryGoal = true;
+  bot.cfg.getLoot = true;
+  bot.cfg.xpW = 5;
+
+  // 1) Forward-momentum bias: heading +X, two equidistant coins at (-5, 0) behind and (+5, 0) ahead -> must sweep ahead (+X), not U-turn!
+  bot.state.smoothDir = [1, 0];
+  const input1 = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  const run1 = {
+    state: 'play', stage: 1, stageTime: 60, time: 60, camYaw: 0,
+    terrain: { walkLim: 100 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 5, grounded: true, moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [] },
+    interactables: { list: [] },
+    pickups: { n: 2, alive: [1, 1], kind: [1, 1], x: [-5, 5], z: [0, 0] }, // kind 1 = coin
+  };
+  bot.frame(run1, input1);
+  assert.ok(input1.stickX > 0.9, `Must sweep forward toward ahead coin (stickX=${input1.stickX})`);
+  assert.ok(Math.abs(Math.hypot(input1.stickX, input1.stickY) - 1) < 0.01, 'Smoothed stick vector must stay unit length (full speed)');
+
+  // 2) Smooth turn instead of instant 180° stall when only a behind coin remains
+  const input2 = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  const run2 = {
+    ...run1,
+    pickups: { n: 1, alive: [1], kind: [1], x: [-6, 0], z: [0, 0] },
+  };
+  bot.state.smoothDir = [1, 0];
+  bot.frame(run2, input2);
+  assert.ok(Math.abs(Math.hypot(input2.stickX, input2.stickY) - 1) < 0.01, '180° reversal must arc smoothly at unit speed without stalling');
+  assert.ok(input2.stickX > 0, `Smooth sweep should arc gradually rather than snapping instantly to -1 (stickX=${input2.stickX})`);
+
+  // 3) Emergency AoE telegraph must bypass smoothing and snap immediately away!
+  const input3 = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  const run3 = {
+    ...run1,
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+    hazards: [{ x: 1, z: 0, r: 6 }],
+  };
+  bot.state.smoothDir = [1, 0];
+  bot.frame(run3, input3);
+  assert.ok(input3.stickX < -0.5, `Emergency hazard telegraph must bypass smoothing and snap away immediately (stickX=${input3.stickX})`);
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

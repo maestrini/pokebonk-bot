@@ -218,6 +218,7 @@
         </div></div>
         <div class="sec" data-sec="Movement & Exploration"><h4><span>🧭 Movement &amp; Exploration</span><i>▾</i></h4><div class="sec-b">
           ${swRow('autoMove', 'Auto-move + loot', 'F8')}
+          ${swRow('smoothMove', 'Smooth movement (anti-jerk)', '', 'Frame-rate-independent angular turn smoothing & micro-twitch deadband at full speed; hazards & fleeing always snap instantly')}
           ${swRow('autoDodge', 'Dash when surrounded')}
           ${swRow('safeDash', 'Safe dash vector &amp; adaptive kiting')}
           ${swRow('dodgeHazards', 'Dodge projectiles &amp; boss AoE')}
