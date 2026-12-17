@@ -242,6 +242,9 @@
             <option value="always">Always jump</option><option value="bonk">Bonk tech (B-hop / Slide)</option><option value="combat">Travel / Flee / Stuck</option><option value="stuck">Only when stuck</option></select></label>
           ${swRow('autoMultiJump', 'Air Balloon / extra mid-air jumps', '', 'Automatically chain extra mid-air jumps (Air Balloon / multi-jump) while traveling, fleeing, or climbing')}
           ${swRow('autoGlide', 'Hold Space to glide (Flying / Air Balloon)', '', 'Hold Space while airborne with Charizard / Flying / floating Pokémon or Air Balloon to glide over mobs (drops cleanly onto close chests/portals)')}
+          ${swRow('smartTerrain', 'Smart terrain, lava &amp; water routing', '', 'Uses exact arena radius, cliff/building lookahead, avoids lava (non-Fire), avoids/jumps deep water (non-Water), and surfs water (+35% speed on Water types)')}
+          ${swRow('smartClimb', 'Cliff-climbing awareness', '', 'Lets Fighting, Bug, Ghost, and floating Pokémon climb straight up cliffs instead of sidestepping away')}
+          ${swRow('iceSkate', 'Ice-skating momentum (+50% speed)', '', 'Smooths turns on ice (slip > 0.5) to maintain full skateT momentum alongside 2.3× ice slides')}
           ${swRow('exploreMap', 'Explore whole map for all zones')}
           ${swRow('exploreAfterClear', 'Explore after active enemies are cleared')}
           ${swRow('noExploreSanctuary', "Don't explore map in Sanctuary")}
@@ -254,6 +257,9 @@
           ${swRow('fight', 'Fight to level up (approach &amp; orbit)')}
           <label class="row">Combat priority (0-10) <input type="number" id="pb-fw" min="0" max="10"></label>
           ${swRow('hunt', 'Hunt: capture / shiny / treasure / elite / boss')}
+          ${swRow('focusLock', 'Focus-fire target lock (Boss / Shiny)', '', 'Sets PokéBonk target lock onto active Boss, Shiny, Treasure, or Elite so you and all allies focus-fire priority enemies')}
+          ${swRow('itemSlideTech', 'Item &amp; Dive-Slam combat tech', '', 'Uses Shed Shell i-frame slides against AoEs, Mach Bike ramming slides through crowds, Iron Ball quake landings, and airborne Dive-Slam with Air Balloon / dive relics')}
+          ${swRow('megaAggro', 'Mega Form crowd-push immunity', '', 'Relaxes crowd-repulsion while Mega/Max Form is active (enemies cannot push you), keeping full DPS uptime on Bosses & objectives')}
           ${swRow('clearMob', 'Clear large crowds (orbit edge)')}
           <label class="row">Clear mob: min within 15m <input type="number" id="pb-clr" min="5" max="200"></label>
         </div></div>

@@ -547,13 +547,18 @@
   // Reads explicit runtime arena/sanctuary radius fields when present, or self-calibrates `state.learnedArenaR` on first outward wall contact.
   function getArenaBounds(run) {
     const walkLim = Number(run?.terrain?.walkLim) || 0;
+    const directArenaR = Number(run?.terrain?.arenaR);
+    if (cfg.smartTerrain !== false && Number.isFinite(directArenaR) && directArenaR >= 10 && directArenaR < 1e6) {
+      return { lim: directArenaR, radial: true };
+    }
     if (!isSanctuary(run)) return { lim: walkLim, radial: false };
     const explicitR = Number(
-      run?.sanctuary?.radius ?? run?.sanctuary?.r ?? run?.sanctuary?.arenaRadius
+      run?.terrain?.arenaR
+      ?? run?.sanctuary?.radius ?? run?.sanctuary?.r ?? run?.sanctuary?.arenaRadius
       ?? run?.arenaRadius ?? run?.arena?.radius ?? run?.arena?.r
       ?? run?.terrain?.arenaRadius ?? run?.terrain?.sanctuaryLim ?? run?.terrain?.radius
     );
-    if (Number.isFinite(explicitR) && explicitR >= 10) return { lim: explicitR, radial: true };
+    if (Number.isFinite(explicitR) && explicitR >= 10 && explicitR < 1e6) return { lim: explicitR, radial: true };
     if (state.learnedArenaR && state.learnedArenaStage === run.stage) {
       return { lim: state.learnedArenaR, radial: true };
     }
@@ -700,8 +705,12 @@
     }
     // Relax evasive maneuvers (dashes & extra repulsion) after staying untouched at full HP for >= 8s (snaps to 0 on hit)
     const evasiveRelax = (cfg.relaxEvasiveFullHp !== false && atFullHp && fullHpSec >= 8) ? Math.min(1, (fullHpSec - 8) / 22) : 0;
+    // Mega / Max Form (run.forms.on) zeroes out enemy crowd push (crowdX = crowdZ = 0) -> stay tight on Bosses & objectives!
+    const megaActive = !!(cfg.megaAggro !== false && run.forms?.on);
+    if (megaActive && hpPre > 0.35) mobEvasionMul *= 0.35;
     info.atFullHp = atFullHp;
     info.evasiveRelax = evasiveRelax;
+    info.megaActive = megaActive;
     for (let i = 0; i < en.n; i++) {             // Iterate enemy pool
       if (!en.alive[i] || en.dying?.[i] > 0 || en.charm?.[i] > 0) continue; // Skip empty, dying, or charmed (friendly) slots
       livingEnemyCount++;
@@ -2411,15 +2420,47 @@
       if (state.portalCamp || !state.wdAt || Math.hypot(wp.x - state.wdX, wp.z - state.wdZ) > 3) { state.wdX = wp.x; state.wdZ = wp.z; state.wdAt = now; }
       else if (cfg.watchdog && now - state.wdAt > cfg.watchMin * 60000) { state.wdAt = now; restartRun(run, `no movement for ${cfg.watchMin} min`); return; }
 
+      // --- Focus-Fire Target Lock (run.lockTarget): makes partner & all allies focus Boss / Shiny / Treasure / Elite ---
+      if (cfg.focusLock !== false && run.enemies && run.player?.pos) {
+        const enL = run.enemies, lp = run.player.pos;
+        const bIdxL = run.boss?.alive ? run.boss.bossIndex : -1;
+        let bestLock = -1, bestScore = -1;
+        for (let i = 0; i < enL.n; i++) {
+          if (!enL.alive[i] || enL.dying?.[i] > 0 || enL.charm?.[i] > 0) continue;
+          const fl = enL.flags?.[i] || 0;
+          if (fl & 128) continue; // Never lock a weakened capture target!
+          const d = Math.hypot(enL.x[i] - lp.x, enL.z[i] - lp.z);
+          if (d > 24) continue;
+          let sc = -1;
+          if (i === bIdxL) sc = 1000 - d;
+          else if (fl & 2048) sc = 900 - d;              // Shiny
+          else if (fl & 16384) sc = 800 - d;             // Treasure
+          else if (fl & (2 | 1 | 4096)) sc = 600 - d;    // Alpha / Elite / Totem
+          if (sc > bestScore) { bestScore = sc; bestLock = i; }
+        }
+        if (bestLock >= 0) {
+          run.lockTarget = bestLock;
+          state.botLockedTarget = true;
+        } else if (state.botLockedTarget) {
+          run.lockTarget = -1;
+          state.botLockedTarget = false;
+        }
+      } else if (state.botLockedTarget && 'lockTarget' in run) {
+        run.lockTarget = -1;
+        state.botLockedTarget = false;
+      }
+
       if (!cfg.autoMove) return;                 // Auto-move disabled -> do not take over movement
       if (input.stickX || input.stickY) return;  // Gamepad/touch stick active -> yield to player
 
       // --- Auto Dodge (Shift dash): verify safe escape vector when cfg.safeDash is ON so we never dash into walls or straight into a boss ---
       const nearBoss = info.bossD != null && info.bossD < 7;            // Boss is close
       const relaxEvasive = info.evasiveRelax || 0;
-      const crowdDash = relaxEvasive > 0.25 ? false : (info.close >= 3 || info.danger > 4); // Turn down crowd/ambient dashes after staying at full HP
-      const wantDash = nearBoss || info.escaping || info.inTelegraph || info.hazardNear || (info.fleeing ? info.close >= 1 : crowdDash);
-      const baseDodgeCd = info.inTelegraph || info.fleeing || nearBoss || info.escaping ? 1100 : 2000;
+      const crowdDash = (relaxEvasive > 0.25 || (info.megaActive && !info.inTelegraph)) ? false : (info.close >= 3 || info.danger > 4); // Turn down crowd/ambient dashes after staying at full HP or during Mega Form crowd-push immunity
+      const hasShedShell = !!(cfg.itemSlideTech !== false && run.player?.items?.has?.('shed-shell'));
+      const shedIframeReady = hasShedShell && (info.inTelegraph || info.hazardNear) && run.player.grounded && (run.player.slideCd ?? 0) <= 0;
+      const wantDash = shedIframeReady || nearBoss || info.escaping || info.inTelegraph || info.hazardNear || (info.fleeing ? info.close >= 1 : crowdDash);
+      const baseDodgeCd = shedIframeReady ? 150 : (info.inTelegraph || info.fleeing || nearBoss || info.escaping ? 1100 : 2000);
       const dodgeCd = (!info.fleeing && !info.escaping && !nearBoss && relaxEvasive > 0) ? Math.round(baseDodgeCd * (1 + relaxEvasive * 1.2)) : baseDodgeCd;
       if (cfg.autoDodge && run.player.grounded && wantDash && now - state.lastDodge > dodgeCd) {
         let dashOk = true;
@@ -2446,14 +2487,17 @@
         }
       }
 
-      // --- Auto Jump + Anti-Stuck ---
+      // --- Auto Jump + Anti-Stuck + Smart Climb / Terrain / Lava / Water Routing ---
       let moveDir = dir;
       const pl = run.player, pos = pl.pos;
-      if (!state.stuckAt) { state.stuckX = pos.x; state.stuckZ = pos.z; state.stuckAt = now; state.stuckFor = 0; }
+      const canClimb = !!(cfg.smartClimb !== false && (pl.floats || pl.climbing || pl.types?.some?.((t) => t === 'fighting' || t === 'bug' || t === 'ghost')));
+      if (!state.stuckAt) { state.stuckX = pos.x; state.stuckZ = pos.z; state.stuckY = pos.y || 0; state.stuckAt = now; state.stuckFor = 0; }
       else if (now - state.stuckAt > 500) {      // Check displacement every 0.5s
         const moved = Math.hypot(pos.x - state.stuckX, pos.z - state.stuckZ);
-        state.stuckFor = dir && moved < 0.4 ? state.stuckFor + 0.5 : 0; // Trying to move with negligible displacement -> stuck
-        state.stuckX = pos.x; state.stuckZ = pos.z; state.stuckAt = now;
+        const climbedY = canClimb ? Math.abs((pos.y || 0) - (state.stuckY || 0)) : 0;
+        const climbingNow = !!(canClimb && (pl.climbing || climbedY > 0.35));
+        state.stuckFor = (dir && moved < 0.4 && !climbingNow) ? state.stuckFor + 0.5 : 0; // Climbers moving vertically up cliffs are NOT stuck!
+        state.stuckX = pos.x; state.stuckZ = pos.z; state.stuckY = pos.y || 0; state.stuckAt = now;
         const bndE = getArenaBounds(run);
         // Self-calibrate circular Shrine arena radius if we hit an invisible wall while pushing radially outward!
         if (isSanctuary(run) && state.stuckFor >= 0.5 && dir) {
@@ -2503,6 +2547,53 @@
         }
       }
       if (state.sidestep && now < state.sidestep.until) moveDir = [state.sidestep.x, state.sidestep.z];
+      // Smart Terrain, Lava, Water & Obstacle Lookahead (uses PokéBonk's exact terrain.heightAt / walkClear / waterAt / isLava)
+      let wantWaterJump = false;
+      if (cfg.smartTerrain !== false && moveDir && run.terrain && !state.altar && !info.inTelegraph) {
+        const tr = run.terrain;
+        const isFire = !!pl.types?.includes?.('fire');
+        const isWater = !!pl.types?.includes?.('water');
+        const plR = pl.radius || 0.6;
+        const curYT = Number.isFinite(pos.y) ? pos.y : 0;
+        const evalTerrainDir = (ux, uz) => {
+          let pen = 0;
+          try {
+            if (!canClimb && typeof tr.walkClear === 'function') {
+              if (!tr.walkClear(pos.x, pos.z, ux, uz, 4.2, plR)) pen += 5.5;
+            }
+            if (typeof tr.heightAt === 'function') {
+              for (const distT of [2.5, 4.8]) {
+                const tx = pos.x + ux * distT, tz = pos.z + uz * distT;
+                const h = tr.heightAt(tx, tz, curYT);
+                if (!Number.isFinite(h)) continue;
+                if (tr.isLava && !isFire && h <= (tr.waterLevel ?? -99) + 0.15) pen += 12.0; // Non-Fire takes 8% max HP + knockup in lava!
+                if (!tr.isLava && !tr.frozen && typeof tr.waterAt === 'function') {
+                  const wl = tr.waterAt(tx, tz);
+                  if (Number.isFinite(wl) && h < wl - 0.55) pen += isWater ? -1.2 : 2.6; // Water surfs +35%; non-Water slowed to 70%
+                }
+                if (!canClimb && h > curYT + 1.45) pen += 4.5; // Steep unwalkable cliff ahead
+              }
+            }
+          } catch {}
+          return pen;
+        };
+        const fwdPen = evalTerrainDir(moveDir[0], moveDir[1]);
+        if (fwdPen >= 2.2) {
+          let bestDirT = moveDir, bestScoreT = fwdPen;
+          for (const angT of [0.44, -0.44, 0.87, -0.87, 1.35, -1.35]) { // ±25°, ±50°, ±77°
+            const cT = Math.cos(angT), sT = Math.sin(angT);
+            const vx = moveDir[0] * cT - moveDir[1] * sT, vz = moveDir[0] * sT + moveDir[1] * cT;
+            const sc = evalTerrainDir(vx, vz) + Math.abs(angT) * 0.7;
+            if (sc < bestScoreT - 0.4) { bestScoreT = sc; bestDirT = [vx, vz]; }
+          }
+          if (bestDirT !== moveDir) {
+            moveDir = bestDirT;
+          } else if (!isWater && !tr.isLava && !tr.frozen && typeof tr.waterAt === 'function' && typeof tr.heightAt === 'function') {
+            // Unavoidable deep water puddle ahead for non-Water Pokémon -> jump cleanly over it!
+            wantWaterJump = true;
+          }
+        }
+      }
       const stuck = state.stuckFor >= 0.5;
       const hasAirBalloon = (() => {
         try {
@@ -2522,11 +2613,11 @@
       const canGlide = !!(pl.floats || pl.canGlide || pl.glide || pl.types?.includes?.('flying') || hasAirBalloon);
       const nearGroundGoal = !!(state.curTarget && !state.curTarget.keep && !/^Fight |^Clear mob|^Roam map|^Seek enemies/i.test(state.curTarget.label || '') && Math.hypot(state.curTarget.x - pos.x, state.curTarget.z - pos.z) < 2.8);
       const airUrgent = !!(stuck || info.fleeing || info.inTelegraph || info.hazardNear);
-      const wantJumpNow = cfg.jumpMode === 'always'
+      const wantJumpNow = wantWaterJump || (cfg.jumpMode === 'always'
         ? !nearGroundGoal || stuck
         : cfg.jumpMode === 'combat'
           ? (airUrgent || (!nearGroundGoal && !!(state.curTarget && Math.hypot(state.curTarget.x - pos.x, state.curTarget.z - pos.z) > 10)))
-          : stuck;
+          : stuck);
       // --- Bonk Movement Tech v2 (Calibrated to PokéBonk's real physics engine!) ---
       // Engine facts:
       //  • Airborne Quake/Source air-accel: addSpeed = max(0, min(0.9*A - dot(vel, wish), 5*A*dt)), capped at 1.7*A (+70% speed!)
@@ -2610,6 +2701,33 @@
         }
       }
 
+      // --- Item & Dive-Slam Combat Tech (Mach Bike ram, Iron Ball quake hop, Airborne Dive-Slam) ---
+      if (cfg.itemSlideTech !== false && moveDir && !state.altar && !info.fleeing && !info.inTelegraph) {
+        const hasMachBike = !!(pl.items && typeof pl.items.has === 'function' && pl.items.has('mach-bike'));
+        const hasIronBall = !!(pl.items && typeof pl.items.has === 'function' && pl.items.has('iron-ball'));
+        // 1) Mach Bike ramming slide through enemy crowds (scales with moveSpeed)
+        if (hasMachBike && pl.grounded && (pl.slideCd ?? 0) <= 0 && !(pl.slideT > 0) && info.near10 >= 4 && !input.pressed.has('ShiftLeft')) {
+          input.pressed.add('ShiftLeft');
+          state.lastDodge = now;
+        }
+        // 2) Iron Ball quake hop near enemies (landing with vel.y < -8 triggers armor-scaling AoE Quake + Stun!)
+        if (hasIronBall && pl.grounded && (pl.landCd ?? 0) <= 0 && info.near10 >= 3 && !nearGroundGoal && !input.pressed.has('Space')) {
+          input.pressed.add('Space');
+          state.lastAirJump = now;
+        }
+        // 3) Airborne Ground-Slam Dive (ShiftLeft while >1.5m above ground over >=2 close enemies: height-scaled AoE + Stun + 0.3s i-frames!)
+        if (!pl.grounded && !pl.diving && !pl.climbing && (pl.slamCd ?? 0) <= 0 && info.close >= 2 && !input.pressed.has('ShiftLeft')) {
+          const gH = (typeof run.terrain?.heightAt === 'function') ? run.terrain.heightAt(pos.x, pos.z, curY) : 0;
+          const airH = curY - (Number.isFinite(gH) ? gH : 0);
+          const diveBuffed = hasAirBalloon || (typeof run.relics?.diveArea === 'function' && run.relics.diveArea() > 1);
+          if (airH >= (diveBuffed ? 1.5 : 2.4)) {
+            input.pressed.add('ShiftLeft');
+            state.holdSpace = false;
+            input.keys.delete('Space');
+          }
+        }
+      }
+
       if (cfg.autoJump && moveDir) {
         if (pl.grounded && wantJumpNow && !bonkHandledGround) {
           input.pressed.add('Space');                                                // Grounded: jump
@@ -2651,7 +2769,8 @@
             dir = [cx, cz];
           } else {
             const nearObjTurn = !!(smPos && state.curTarget && Math.hypot(state.curTarget.x - smPos.x, state.curTarget.z - smPos.z) < 6.5);
-            const maxRate = nearObjTurn ? 22.0 : (ambientSweep ? 8.5 : 16.5); // rad/s: smooth & jerk-free, with tighter turns near objectives & high move speed
+            const iceSkating = !!(cfg.iceSkate !== false && (pl.slip || 0) > 0.5 && pl.grounded && !nearObjTurn);
+            const maxRate = iceSkating ? 5.5 : (nearObjTurn ? 22.0 : (ambientSweep ? 8.5 : 16.5)); // On ice: smooth sweeping arcs (<45°) preserve +50% skateT speed bonus!
             const maxStep = maxRate * smoothDt;
             const step = absAng <= maxStep ? dAng : (dAng >= 0 ? maxStep : -maxStep);
             const cs = Math.cos(step), sn = Math.sin(step);

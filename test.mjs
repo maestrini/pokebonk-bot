@@ -3495,4 +3495,56 @@ test('Bonk movement tech v2 uses PokéBonk Quake air-strafe (+70% speed), frame-
   bot.stop();
 });
 
+test('Engine optimizations: focusLock, smartTerrain (lava/arenaR), smartClimb, itemSlideTech (Mach Bike / Dive-Slam), and megaAggro', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.autoJump = true;
+  bot.cfg.jumpMode = 'always';
+
+  // 1) Focus-fire target lock (run.lockTarget) locks onto Boss over trash and clears when Boss dies
+  const run = {
+    state: 'play', stage: 1, stageTime: 60, time: 60, camYaw: 0, lockTarget: -1,
+    terrain: { walkLim: 100, arenaR: 30, isLava: true, waterLevel: 2, heightAt: (x, z) => (x > 1 && Math.abs(z) < 2 ? 1.5 : 5) },
+    boss: { alive: true, bossIndex: 1 },
+    player: {
+      pos: { x: 0, y: 5, z: 0 }, hp: 100, maxHp: 100, level: 25, grounded: true, jumpsLeft: 1,
+      vel: { x: 0, y: 0, z: 0 }, types: ['grass'], items: new Map([['mach-bike', 1]]), slideCd: 0, slideT: 0, moves: [],
+    },
+    enemies: { n: 5, alive: [1, 1, 1, 1, 1], dying: [0, 0, 0, 0, 0], flags: [0, 0, 0, 0, 0], x: [3, 12, 4, 5, 6], z: [0, 0, 1, -1, 2], radius: [0.5, 1.2, 0.5, 0.5, 0.5] },
+    interactables: { list: [{ kind: 'freechest', x: 18, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  const inp1 = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.frame(run, inp1);
+  assert.equal(run.lockTarget, 1, 'focusLock must lock run.lockTarget onto active Boss index 1');
+  assert.ok(inp1.pressed.has('ShiftLeft'), 'Mach Bike with >=4 enemies nearby must trigger ramming slide');
+  // Lava straight ahead along +X (x>1, |z|<2 -> height 1.5 <= waterLevel 2) for non-Fire Grass Pokémon -> steers off-axis around lava!
+  assert.ok(Math.abs(inp1.stickY) > 0.25, `smartTerrain must steer non-Fire Pokémon around lava ahead (got stickX=${inp1.stickX.toFixed(2)}, stickY=${inp1.stickY.toFixed(2)})`);
+
+  // 2) Airborne Dive-Slam with Air Balloon over >=2 close enemies -> taps ShiftLeft
+  run.player.grounded = false;
+  run.player.pos = { x: 0, y: 8, z: 0 };
+  run.player.items = new Map([['air_balloon', 1]]);
+  run.enemies = { n: 2, alive: [1, 1], dying: [0, 0], flags: [0, 0], x: [1, -1], z: [0, 0], radius: [0.5, 0.5] };
+  run.boss = { alive: false, bossIndex: -1 };
+  const inpDive = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.frame(run, inpDive);
+  assert.equal(run.lockTarget, -1, 'focusLock must clear run.lockTarget back to -1 when no priority enemy remains');
+  assert.ok(inpDive.pressed.has('ShiftLeft'), 'Airborne Dive-Slam with Air Balloon over >=2 close enemies must press ShiftLeft');
+
+  // 3) Smart Climb: Fighting-type climbing vertically up a cliff (climbing=true) is NOT marked stuck
+  run.player.grounded = true;
+  run.player.types = ['fighting'];
+  run.player.climbing = true;
+  run.player.pos = { x: 0, y: 5, z: 0 };
+  bot.state.stuckX = 0; bot.state.stuckZ = 0; bot.state.stuckY = 5; bot.state.stuckAt = win.performance.now() - 600;
+  run.player.pos = { x: 0.05, y: 6.2, z: 0 };
+  bot.frame(run, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.stuckFor, 0, 'smartClimb must not mark a climbing Pokémon as stuck');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

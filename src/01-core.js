@@ -20,6 +20,12 @@
     autoJump: true,       // Auto-jump (Space) to avoid getting stuck on ledges/walls
     autoMultiJump: true,  // Use Air Balloon / extra mid-air jumps (jumpsLeft > 0) while traveling, dodging, or climbing
     autoGlide: true,      // Hold Space to glide while airborne with Flying/floating Pokémon (e.g. Charizard) or Air Balloon
+    smartTerrain: true,   // Exact engine terrain routing: read terrain.arenaR, walkClear/heightAt cliff lookahead, avoid lava (non-Fire), avoid/jump deep water (non-Water) & surf water (+35% on Water types)
+    smartClimb: true,     // Let Fighting/Bug/Ghost/Floating Pokémon climb vertical cliffs instead of sidestepping away
+    iceSkate: true,       // Preserve +50% ice-skating momentum (skateT) by avoiding sharp turns on ice (slip > 0.5)
+    focusLock: true,      // Lock run.lockTarget onto active Boss, Shiny, Treasure, or Elite so you & all allies focus-fire priority targets
+    itemSlideTech: true,  // Use Shed Shell i-frame slides on imminent AoEs, Mach Bike ramming slides through crowds, Iron Ball quake landings, and high-altitude Dive-Slam
+    megaAggro: true,      // Relax crowd repulsion while Mega/Max Form (run.forms.on) grants crowd-push immunity
     exploreMap: false,    // Systematically explore all 25 sectors of the map in every zone before leaving
     exploreAfterClear: false, // Start exploring the remaining map after the active enemies in the zone are cleared
     noExploreSanctuary: true, // Skip map exploration while inside Sanctuary (Stage 4)
