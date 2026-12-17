@@ -1512,7 +1512,7 @@
         selectScanTab('league', 'League');
         const afterLeague = () => {
           if (!alive()) return;
-          toMainMenu(stageDust);
+          stageMapsFromLeague(stageDust);
         };
         const scanVisibleLeagueCards = () => {
           if (!alive()) return;
@@ -1599,6 +1599,88 @@
         });
       };
 
+      // Stage 1b: 🗺️ Maps right after League (select an unlocked Pokémon -> "I choose you!" -> Map Select -> cycle Gen 1/2/3 region tabs -> nextStage; never starts a run!)
+      const stageMapsFromLeague = (nextStage) => {
+        if (!alive()) return;
+        selectScanTab('league', 'Maps');
+        const doneMaps = () => {
+          if (!alive()) return;
+          saveLeagueCache(cache); render();
+          toMainMenu(nextStage);
+        };
+        const harvestAllRegionTabs = () => {
+          if (!alive()) return;
+          const first = state.harvestVisibleMaps?.();
+          if (!first) { doneMaps(); return; }
+          const tabs = first.regionTabs || [];
+          const origKey = first.activeRegion?.key || tabs[0]?.key || '';
+          // Always visit every unlocked region tab (including the first tab if activeRegion wasn't detected by class) so every region's maps get tagged!
+          const toVisit = first.activeRegion ? tabs.filter((t) => !t.active).map((t) => t.key) : tabs.map((t) => t.key);
+          let idx = 0;
+          const stepReg = () => {
+            if (!alive() || idx >= toVisit.length) {
+              if (origKey) {
+                const cur = state.harvestVisibleMaps?.();
+                const origTab = cur?.regionTabs?.find((t) => t.key === origKey && !t.active);
+                if (origTab?.el?.isConnected) { try { origTab.el.click(); } catch {} }
+              }
+              log(`Map scan: ${(cache.meta?.knownMaps || []).length} maps (${Object.keys(cache.meta?.mapRegions || {}).length} region-mapped)`);
+              doneMaps();
+              return;
+            }
+            const wantKey = toVisit[idx++];
+            const cur = state.harvestVisibleMaps?.();
+            const tb = cur?.regionTabs?.find((t) => t.key === wantKey);
+            if (tb?.el?.isConnected) { try { tb.el.click(); } catch {} }
+            setTimeout(() => {
+              if (!alive()) return;
+              state.harvestVisibleMaps?.(wantKey);
+              saveLeagueCache(cache); render();
+              setTimeout(stepReg, 120);
+            }, 260);
+          };
+          if (toVisit.length) setTimeout(stepReg, 120);
+          else {
+            log(`Map scan: ${(cache.meta?.knownMaps || []).length} maps (${Object.keys(cache.meta?.mapRegions || {}).length} region-mapped)`);
+            doneMaps();
+          }
+        };
+        const waitForMaps = (tries = 12) => {
+          if (!alive()) return;
+          if (state.harvestVisibleMaps?.()) { harvestAllRegionTabs(); return; }
+          if (tries <= 0) { doneMaps(); return; }
+          setTimeout(() => waitForMaps(tries - 1), 220);
+        };
+        const findChooseBtn = () => [...document.querySelectorAll('button.ls-go, button')].find((b) =>
+          isVisBtn(b) && !b.disabled && !b.closest('#pb-bot, #pb-league')
+          && (b.classList.contains('ls-go') || /i\s+choose|choose\s+you|elegir|te\s+elijo|就决定是你|选择伙伴/i.test((b.innerText || '').trim()))
+        );
+        const clickChooseAndWait = () => {
+          if (!alive()) return;
+          if (state.harvestVisibleMaps?.()) { harvestAllRegionTabs(); return; }
+          const goBtn = findChooseBtn();
+          if (goBtn) {
+            try { goBtn.click(); } catch {}
+            setTimeout(() => waitForMaps(12), 280);
+            return;
+          }
+          doneMaps();
+        };
+        // Ensure an unlocked Pokémon is selected so "I choose you!" is enabled, then advance to Map Select
+        if (findChooseBtn()) {
+          clickChooseAndWait();
+          return;
+        }
+        const cards = findLeagueCardsDOM();
+        const unlockedCard = cards.find((c) => !isLeagueCardElLocked(c) && !isLeagueCardElEligible(c, false));
+        if (unlockedCard) {
+          try { unlockedCard.click(); } catch {}
+          setTimeout(clickChooseAndWait, 260);
+        } else {
+          doneMaps();
+        }
+      };
+
       // Stage 2: ⭐ Dust (Achievements "All" filter + smooth scroll)
       const stageDust = () => {
         if (!alive()) return;
@@ -1657,18 +1739,18 @@
         });
       };
 
-      // Stage 4: 🧪 Lab (cycles any Lab sub-tabs + smooth scroll) -> Stage 5: 🗺️ Maps
+      // Stage 4: 🧪 Lab (cycles any Lab sub-tabs + smooth scroll) -> Main Menu
       const stageLab = () => {
         if (!alive()) return;
         selectScanTab('lab', 'Lab');
         toMainMenu(() => {
           const btn = findMenuBtn(/\blab\b|laboratory|laboratorio|research|实验室|upgrades?/i);
-          if (!btn) { stageMaps(); return; }
+          if (!btn) { finishAll(); return; }
           try { btn.click(); } catch {}
           setTimeout(() => {
             if (!alive()) return;
             const root = findLabContainer();
-            if (!root) { toMainMenu(stageMaps); return; }
+            if (!root) { toMainMenu(() => finishAll()); return; }
             const tabs = findLabTabsDOM(root);
             const origTab = tabs.find((t) => isElemActive(t)) || tabs[0] || null;
             if (tabs.length >= 2) {
@@ -1677,7 +1759,7 @@
                 if (!alive() || ti >= tabs.length) {
                   if (origTab?.isConnected && !isElemActive(origTab)) { try { origTab.click(); } catch {} }
                   saveLeagueCache(cache); render();
-                  toMainMenu(stageMaps);
+                  toMainMenu(() => finishAll());
                   return;
                 }
                 const tb = tabs[ti++];
@@ -1694,74 +1776,10 @@
             } else {
               scrollAndHarvest(root, harvestLabDOM, () => {
                 saveLeagueCache(cache); render();
-                toMainMenu(stageMaps);
+                toMainMenu(() => finishAll());
               });
             }
           }, 600);
-        });
-      };
-
-      // Stage 5: 🗺️ Maps (Play -> Classic -> cycle Gen 1/2/3 region tabs -> Main Menu; never starts a run!)
-      const stageMaps = () => {
-        if (!alive()) return;
-        selectScanTab('league', 'Maps');
-        const harvestAllRegionTabs = () => {
-          if (!alive()) return;
-          const first = state.harvestVisibleMaps?.();
-          if (!first) { toMainMenu(() => finishAll()); return; }
-          const tabs = first.regionTabs || [];
-          const origKey = first.activeRegion?.key || '';
-          const otherKeys = tabs.filter((t) => !t.active).map((t) => t.key);
-          let idx = 0;
-          const stepReg = () => {
-            if (!alive() || idx >= otherKeys.length) {
-              if (origKey) {
-                const cur = state.harvestVisibleMaps?.();
-                const origTab = cur?.regionTabs?.find((t) => t.key === origKey && !t.active);
-                if (origTab?.el?.isConnected) { try { origTab.el.click(); } catch {} }
-              }
-              saveLeagueCache(cache); render();
-              toMainMenu(() => finishAll());
-              return;
-            }
-            const wantKey = otherKeys[idx++];
-            const cur = state.harvestVisibleMaps?.();
-            const tb = cur?.regionTabs?.find((t) => t.key === wantKey);
-            if (tb?.el?.isConnected) { try { tb.el.click(); } catch {} }
-            setTimeout(() => {
-              if (!alive()) return;
-              state.harvestVisibleMaps?.();
-              saveLeagueCache(cache); render();
-              setTimeout(stepReg, 120);
-            }, 260);
-          };
-          if (otherKeys.length) setTimeout(stepReg, 120);
-          else { saveLeagueCache(cache); render(); toMainMenu(() => finishAll()); }
-        };
-        toMainMenu(() => {
-          if (!alive()) return;
-          const playBtn = findMenuBtn(/^(?:play|jugar|开始|start)$/i) || findMenuBtn(/\bplay\b|jugar|开始游戏/i);
-          if (!playBtn) { finishAll(); return; }
-          try { playBtn.click(); } catch {}
-          const waitClassic = (tries = 10) => {
-            if (!alive()) return;
-            if (state.harvestVisibleMaps?.()) { harvestAllRegionTabs(); return; }
-            const clsBtn = findMenuBtn(/\bclassic\b|cl[aá]sico|经典/i);
-            if (clsBtn) {
-              try { clsBtn.click(); } catch {}
-              const waitMaps = (mt = 12) => {
-                if (!alive()) return;
-                if (state.harvestVisibleMaps?.()) { harvestAllRegionTabs(); return; }
-                if (mt <= 0) { toMainMenu(() => finishAll()); return; }
-                setTimeout(() => waitMaps(mt - 1), 220);
-              };
-              setTimeout(() => waitMaps(12), 280);
-              return;
-            }
-            if (tries <= 0) { toMainMenu(() => finishAll()); return; }
-            setTimeout(() => waitClassic(tries - 1), 220);
-          };
-          setTimeout(() => waitClassic(10), 320);
         });
       };
 
@@ -2547,6 +2565,10 @@
       if (added) { cache.__rev = (cache.__rev || 0) + 1; saveLeagueCache(cache); if (cfg.leagueOpen) render(); }
     };
     if (cache.meta?.mapRegions && typeof cache.meta.mapRegions === 'object') {
+      // Prune any accidental non-map keys (Pokémon names or League UI buttons like "filters"/"random")
+      for (const mk of Object.keys(cache.meta.mapRegions)) {
+        if (/^(?:filters?|random|search|all|shiny|wardrobe)$/.test(mk) || cache.mons?.[mk]) delete cache.meta.mapRegions[mk];
+      }
       state.mapRegions = { ...cache.meta.mapRegions, ...(state.mapRegions || {}) };
     }
 

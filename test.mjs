@@ -2434,4 +2434,79 @@ test('Johto & Hoenn map mechanics: stand-to-charge pillars, Sootopolis Red/Blue 
   bot.stop();
 });
 
+test('Choose Map horizontal strip detects GEN 1 Kanto / GEN 2 Johto pills, skips locked GEN 3 Hoenn, and selects Johto maps', () => {
+  const { win } = createMockBrowser();
+  let curReg = 'kanto';
+  let clickedMap = '';
+  const makePill = (label, key, locked = false) => ({
+    offsetParent: {},
+    innerText: label,
+    textContent: label,
+    className: locked ? 'gen-pill locked' : (curReg === key ? 'gen-pill active' : 'gen-pill'),
+    get classList() { return { contains: (c) => this.className.split(' ').includes(c) }; },
+    getAttribute: () => null,
+    closest: () => null,
+    querySelector: () => (locked ? { className: 'lock' } : null),
+    getBoundingClientRect: () => ({ top: 14, height: 42, width: 120 }),
+    click() { if (!locked) { curReg = key; tabs.forEach((t) => { if (!t._locked) t.className = t._key === curReg ? 'gen-pill active' : 'gen-pill'; }); } },
+    _key: key, _locked: locked,
+  });
+  const tabs = [
+    makePill('GEN 1\nKanto', 'kanto', false),
+    makePill('GEN 2\nJohto', 'johto', false),
+    makePill('GEN 3\nHoenn 🔒', 'hoenn', true),
+  ];
+  const outerBar = {
+    offsetParent: {},
+    innerText: 'GEN 1 Kanto GEN 2 Johto GEN 3 Hoenn',
+    textContent: 'GEN 1 Kanto GEN 2 Johto GEN 3 Hoenn',
+    className: 'gen-bar',
+    classList: { contains: () => false },
+    getAttribute: () => null,
+    closest: () => null,
+    querySelector: () => null,
+    getBoundingClientRect: () => ({ top: 10, height: 48, width: 260 }),
+  };
+  const makeMapPill = (name) => ({
+    offsetParent: {},
+    innerText: name,
+    textContent: name,
+    className: 'map-pill',
+    classList: { contains: (c) => c === 'active' && clickedMap === name },
+    getAttribute: () => null,
+    closest: () => null,
+    querySelector: () => null,
+    contains: () => false,
+    getBoundingClientRect: () => ({ top: 88, height: 46, width: 155 }),
+    click() { clickedMap = name; },
+  });
+  const mapsByReg = {
+    kanto: [makeMapPill('Viridian Forest'), makeMapPill('Rocky Desert'), makeMapPill('Storm Coast')],
+    johto: [makeMapPill('Ilex Forest'), makeMapPill('Ecruteak City'), makeMapPill('Mt. Silver')],
+  };
+  win.document.querySelector = (sel) => (sel === '.rg-tier' ? { offsetParent: {} } : null);
+  win.document.querySelectorAll = (sel) => {
+    if (sel.includes('.rg-card')) return []; // New horizontal strip has no .rg-card
+    if (sel.includes('.map-pill')) return mapsByReg[curReg] || [];
+    if (sel.includes('.gen-tab')) return [outerBar, ...tabs];
+    return [];
+  };
+
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  const h1 = bot.state.harvestVisibleMaps();
+  assert.ok(h1, 'must detect horizontal map strip without .rg-card');
+  assert.equal(h1.mapList.length, 3, 'must detect all 3 Kanto map pills');
+  assert.equal(h1.regionTabs.map((t) => t.key).join(','), 'kanto,johto', 'must detect GEN 1 Kanto & GEN 2 Johto and skip outer container + locked GEN 3 Hoenn');
+
+  bot.cfg.runMapMode = 'auto';
+  assert.equal(bot.state.runMapSelectStep({ map: 'Ecruteak City' }, 1000), true, 'must switch from GEN 1 Kanto to GEN 2 Johto');
+  assert.equal(curReg, 'johto', 'active region must now be Johto');
+  assert.equal(bot.state.runMapSelectStep({ map: 'Ecruteak City' }, 2000), true, 'must select Ecruteak City');
+  assert.equal(clickedMap, 'Ecruteak City');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

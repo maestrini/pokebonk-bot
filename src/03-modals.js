@@ -1504,14 +1504,29 @@
   }
 
   // Harvest visible region tabs & unlocked map cards on the Map Select screen (shared by runMapSelectStep & Scan All Screens)
-  function harvestVisibleMapsDOM(isVisFn) {
+  function harvestVisibleMapsDOM(isVisFn, fallbackRegionKey = '') {
     const isVis = isVisFn || ((el) => !!el && el.offsetParent !== null && !el.disabled);
     const normMapId = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const maps = [...document.querySelectorAll('.rg-card, .map-card, .biome-card, [class*="region"] [class*="card"]')].filter((m) => isVis(m) && !m.classList.contains('locked'));
-    if (!maps.length) return null;
-    const isElActive = (el) => !!(el && (el.classList?.contains('on') || el.classList?.contains('active') || el.classList?.contains('selected') || el.getAttribute?.('aria-selected') === 'true' || el.getAttribute?.('aria-pressed') === 'true'));
-    const mapTopY = Math.min(...maps.map((m) => { try { return m.getBoundingClientRect().top; } catch { return 9999; } }));
+    // Guard: never harvest League Pokémon cards/buttons ("Filters", "Random", "Mew", "Moltres", ...) as maps!
+    if (typeof findLeagueCardsDOM === 'function' && findLeagueCardsDOM().length >= 6) return null;
+    const isElActive = (el) => !!(el && (
+      el.classList?.contains('on') || el.classList?.contains('active') || el.classList?.contains('selected') || el.classList?.contains('sel') || el.classList?.contains('current')
+      || /\b(?:on|active|selected|sel|current|checked)\b/i.test(String(el.className || ''))
+      || el.getAttribute?.('aria-selected') === 'true'
+      || el.getAttribute?.('aria-pressed') === 'true'
+      || el.dataset?.active === 'true'
+    ));
+    const isElLocked = (el) => {
+      if (!el) return true;
+      if (el.disabled || el.getAttribute?.('aria-disabled') === 'true') return true;
+      if (/\block/i.test(String(el.className || '')) || el.dataset?.locked === 'true') return true;
+      if ((el.innerText || el.textContent || '').includes('🔒')) return true;
+      const lk = el.querySelector?.('.lock, .locked, [class*="lock" i]');
+      if (lk && (/\block/i.test(String(lk.className || '')) || (lk.innerText || lk.textContent || '').includes('🔒'))) return true;
+      return false;
+    };
     const REGION_TAB_RE = /\b(?:gen\s*[1-9]|kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea)\b|关都|城都|丰缘/i;
+    const REGION_NAME_ALL_RE = /\b(?:kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea)\b/gi;
     const canonRegionKey = (txt) => {
       const m = /\b(kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea)\b/i.exec(txt || '');
       if (m) return m[1].toLowerCase();
@@ -1519,25 +1534,68 @@
       if (gm) return ({ '1': 'kanto', '2': 'johto', '3': 'hoenn', '4': 'sinnoh', '5': 'unova', '6': 'kalos', '7': 'alola', '8': 'galar', '9': 'paldea' }[gm[1]]) || `gen${gm[1]}`;
       return normMapId(txt);
     };
+
+    // 1) Find map cards/pills: first try classic .rg-card/.map-card/.biome-card, then fallback to the new horizontal Choose-Map strip!
+    let maps = [...document.querySelectorAll('.rg-card, .map-card, .biome-card, [class*="region"] [class*="card"]')].filter((m) => isVis(m) && !isElLocked(m));
+    if (!maps.length) {
+      const onMapScreen = !!(document.querySelector('.rg-tier') || [...document.querySelectorAll('h1, h2, h3, div, span')].some((n) => isVis(n) && /^choose\s+map$|^elegir\s+mapa$|^选择地图$/i.test((n.innerText || n.textContent || '').trim())));
+      if (onMapScreen) {
+        const MAP_STRIP_DENY_RE = /^(?:choose\s+map|back|volver|classic|survival|normal|hard|nightmare|ranked|change|start!?|choose\s+glyphs?|leaderboard|bag|prepare\s+run|region|guardians?)$/i;
+        const rawStrip = [...document.querySelectorAll('button, [role="button"], [role="tab"], .rg-map, .rg-pill, .map-pill, .biome-pill, [class*="map" i], [class*="biome" i]')].filter((el) => {
+          if (!isVis(el) || isElLocked(el) || el.closest?.('#pb-bot, #pb-league')) return false;
+          if (el.classList?.contains('rg-tier') || el.classList?.contains('mh-pill')) return false;
+          const txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+          if (!txt || txt.length < 3 || txt.length > 48 || MAP_STRIP_DENY_RE.test(txt) || REGION_TAB_RE.test(txt)) return false;
+          try {
+            const r = el.getBoundingClientRect();
+            if (r.top < 45 || r.top > 240 || r.height < 26 || r.height > 115 || r.width < 80 || r.width > 320) return false;
+          } catch { return false; }
+          return true;
+        });
+        // Group by horizontal row (top Y within 18px) and pick the widest row of >=2 map pills (excluding nested children)
+        const dedup = rawStrip.filter((el) => !rawStrip.some((other) => other !== el && other.contains?.(el)));
+        const rows = [];
+        for (const el of dedup) {
+          let y = 0; try { y = el.getBoundingClientRect().top; } catch {}
+          let row = rows.find((rw) => Math.abs(rw.y - y) <= 18);
+          if (!row) { row = { y, els: [] }; rows.push(row); }
+          row.els.push(el);
+        }
+        rows.sort((a, b) => b.els.length - a.els.length);
+        if (rows[0]?.els.length >= 2) maps = rows[0].els;
+      }
+    }
+    if (!maps.length) return null;
+
+    // 2) Detect unlocked Region selector pills at the very top ("GEN 1 Kanto", "GEN 2 Johto", "GEN 3 Hoenn 🔒", ...)
+    const mapTopY = Math.min(...maps.map((m) => { try { return m.getBoundingClientRect().top; } catch { return 9999; } }));
     const seenRegKeys = new Set();
     const regionTabs = [];
-    const tabCands = [...document.querySelectorAll('button, [role="tab"], .rg-gen, .rg-tab, .gen-tab, .region-tab, [class*="gen" i], [class*="region" i]')];
-    for (const el of tabCands) {
-      if (!isVis(el) || el.classList?.contains('locked') || el.classList?.contains('rg-card') || el.classList?.contains('rg-tier') || el.classList?.contains('mh-pill')) continue;
-      if (el.closest?.('#pb-bot, #pb-league, .rg-card, .map-card, .biome-card')) continue;
+    const tabCands = [...document.querySelectorAll('button, [role="tab"], [role="button"], .rg-gen, .rg-tab, .gen-tab, .region-tab, [class*="gen" i], [class*="region" i], a, div')];
+    for (const rawEl of tabCands) {
+      if (!isVis(rawEl) || rawEl.closest?.('#pb-bot, #pb-league, .rg-card, .map-card, .biome-card')) continue;
+      if (maps.includes(rawEl) || rawEl.classList?.contains('rg-tier') || rawEl.classList?.contains('mh-pill')) continue;
+      const el = rawEl.closest?.('button, [role="tab"], [role="button"]') || rawEl;
+      if (!isVis(el) || isElLocked(el) || el.closest?.('#pb-bot, #pb-league')) continue;
       const txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-      if (!txt || txt.length > 42 || !REGION_TAB_RE.test(txt)) continue;
+      if (!txt || txt.length > 48 || !REGION_TAB_RE.test(txt)) continue;
+      // Never match an outer tab-bar container that holds multiple regions (e.g. "GEN 1 Kanto GEN 2 Johto GEN 3 Hoenn")
+      const regHits = [...new Set((txt.match(REGION_NAME_ALL_RE) || []).map((x) => x.toLowerCase()))];
+      if (regHits.length > 1) continue;
+      const genHits = [...new Set((txt.match(/\bgen\s*[1-9]\b/gi) || []).map((x) => x.toLowerCase()))];
+      if (genHits.length > 1) continue;
       try {
         const r = el.getBoundingClientRect();
-        if (r.height > 72 || r.width > 320 || (Number.isFinite(mapTopY) && mapTopY < 9000 && r.top > mapTopY + 12)) continue;
+        if (r.height < 20 || r.height > 84 || r.width < 55 || r.width > 280) continue;
+        if (Number.isFinite(mapTopY) && mapTopY < 9000 && r.top > mapTopY - 4) continue;
       } catch {}
       const rk = canonRegionKey(txt);
       if (!rk || seenRegKeys.has(rk)) continue;
       seenRegKeys.add(rk);
       regionTabs.push({ el, key: rk, label: txt, active: isElActive(el) });
     }
-    const activeRegion = regionTabs.find((t) => t.active) || null;
-    const MAP_BADGE_SKIP_RE = /^(?:new|locked|unlocked|gen\s*\d+|kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea|normal|hard|nightmare|classic|best|cleared|\d+%|\d+\/\d+|★+|stage\s*\d+)$/i;
+    const activeRegion = regionTabs.find((t) => t.active) || (fallbackRegionKey ? { key: fallbackRegionKey, label: fallbackRegionKey, active: true } : null);
+    const MAP_BADGE_SKIP_RE = /^(?:new|locked|unlocked|ranked|filters?|random|search|all|in\s+my\s+league|shiny|wardrobe|gen\s*\d+|kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea|normal|hard|nightmare|classic|best|cleared|\d+%|\d+\/\d+|★+|stage\s*\d+)$/i;
     const getMapLabel = (m) => {
       const h = m.querySelector('h1, h2, h3, h4, .name, .title, [class*="name" i], [class*="title" i]');
       const hTxt = (h?.innerText || h?.textContent || '').replace(/\s+/g, ' ').trim();
@@ -1563,7 +1621,7 @@
     }
     return { maps, mapList, regionTabs, activeRegion, isElActive, normMapId, REGION_TAB_RE, canonRegionKey };
   }
-  state.harvestVisibleMaps = () => harvestVisibleMapsDOM();
+  state.harvestVisibleMaps = (fallbackRegionKey = '') => harvestVisibleMapsDOM(null, fallbackRegionKey);
 
   // Region-aware Map Select step: detects top region tabs (Gen 1 Kanto, Gen 2 Johto, Gen 3 Hoenn, ...),
   // remembers which region owns each discovered map, switches tabs when needed, and picks the target map.
