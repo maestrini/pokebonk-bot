@@ -2509,4 +2509,40 @@ test('Choose Map horizontal strip detects GEN 1 Kanto / GEN 2 Johto pills, skips
   bot.stop();
 });
 
+test('Upgraded projectile & beam evasion picks the open side away from walls and sidesteps linear boss beams', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.dodgeHazards = true;
+
+  // 1) Dead-center incoming shot along +X near the +Z map edge (z=88, walkLim=100) -> must sidestep toward -Z (open arena), NOT +Z (into wall)!
+  const inp1 = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  const run1 = {
+    state: 'play', stage: 1, stageTime: 60, time: 60, camYaw: 0,
+    terrain: { walkLim: 100 },
+    player: { pos: { x: 0, z: 88 }, hp: 100, maxHp: 100, level: 10, grounded: true, moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [] },
+    interactables: { list: [] },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+    enemyShots: [{ x: -8, z: 88, vx: 20, vz: 0, r: 1 }],
+  };
+  bot.frame(run1, inp1);
+  // camYaw=0 -> forward = (0, -1), so moving toward -Z means stickY > 0!
+  assert.ok(inp1.stickY > 0.5, `Must sidestep away from +Z wall toward -Z (stickY=${inp1.stickY})`);
+
+  // 2) Linear beam telegraph along X axis through player (0, 0) -> must sidestep perpendicular along Z!
+  const inp2 = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  const run2 = {
+    ...run1,
+    player: { pos: { x: 0, z: 0.5 }, hp: 100, maxHp: 100, level: 10, grounded: true, moves: [] },
+    enemyShots: [],
+    beams: [{ x1: -10, z1: 0, x2: 10, z2: 0, width: 3 }],
+  };
+  bot.frame(run2, inp2);
+  assert.ok(Math.abs(inp2.stickY) > 0.7, `Must sidestep perpendicular out of linear beam (stickY=${inp2.stickY})`);
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

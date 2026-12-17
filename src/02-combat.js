@@ -644,9 +644,24 @@
     let xpOnGround = 0;
     if (pkCount) for (let i = 0; i < pkCount.n; i++) if (pkCount.alive[i] && PICKUP_KINDS[pkCount.kind[i]] === 'xp') xpOnGround++;
 
-    // ---- Projectile & Boss AoE Telegraph Dodging (dynamic zero-hardcoding runtime scan) ----
+    // ---- Projectile & Boss AoE / Beam Telegraph Dodging (dynamic zero-hardcoding runtime scan) ----
+    const crowd = (x, z) => { let c = 0; for (let j = 0; j < foes.length; j += 2) if (Math.hypot(foes[j] - x, foes[j + 1] - z) < 5) c++; return c; }; // Enemy count within 5m of a point
     if (cfg.dodgeHazards !== false) {
       try {
+        const limH = run.terrain?.walkLim || 0;
+        const pickOpenSide = (ax, az, bx, bz) => {
+          const scoreSide = (sx, sz) => {
+            const tx = p.x + sx * 4.5, tz = p.z + sz * 4.5;
+            let pen = crowd(tx, tz) * 1.5;
+            if (limH > 0) {
+              const ex = Math.max(0, Math.abs(tx) - 0.80 * limH) / Math.max(1, 0.20 * limH);
+              const ez = Math.max(0, Math.abs(tz) - 0.80 * limH) / Math.max(1, 0.20 * limH);
+              pen += (ex + ez) * 8.0;
+            }
+            return pen;
+          };
+          return scoreSide(ax, az) <= scoreSide(bx, bz) ? [ax, az] : [bx, bz];
+        };
         const addProjDodge = (px, pz, vx, vz, rad = 0.8) => {
           if (!Number.isFinite(px) || !Number.isFinite(pz)) return;
           const relX = p.x - px, relZ = p.z - pz;
@@ -662,10 +677,11 @@
             const missD = Math.hypot(missX, missZ);
             const safeR = Math.max(1.8, rad + 1.8);
             if (missD < safeR) {
-              // Sidestep perpendicular to projectile velocity (away from predicted impact point)
+              // Sidestep perpendicular to projectile velocity — when aimed dead-center, pick the open side away from walls & crowds!
               const spd = Math.sqrt(spd2);
-              let sx = missD > 0.15 ? missX / missD : -vz / spd;
-              let sz = missD > 0.15 ? missZ / missD : vx / spd;
+              let sx, sz;
+              if (missD > 0.25) { sx = missX / missD; sz = missZ / missD; }
+              else { [sx, sz] = pickOpenSide(-vz / spd, vx / spd, vz / spd, -vx / spd); }
               const urgencyP = (1 - missD / safeR) * (1.8 / Math.max(0.25, tHit + 0.15));
               rx += sx * urgencyP * 2.2;
               rz += sz * urgencyP * 2.2;
@@ -696,6 +712,28 @@
             if (dist < rad + 0.5) info.inTelegraph = true;
           }
         };
+        const addBeamDodge = (x1, z1, x2, z2, halfW = 2.0) => {
+          if (!Number.isFinite(x1) || !Number.isFinite(z1) || !Number.isFinite(x2) || !Number.isFinite(z2)) return;
+          const bx = x2 - x1, bz = z2 - z1, bLen2 = bx * bx + bz * bz;
+          if (bLen2 < 0.25) { addZoneDodge(x1, z1, halfW); return; }
+          const bLen = Math.sqrt(bLen2);
+          const t = Math.max(0, Math.min(1, ((p.x - x1) * bx + (p.z - z1) * bz) / bLen2));
+          const cx = x1 + bx * t, cz = z1 + bz * t;
+          const ox = p.x - cx, oz = p.z - cz;
+          const dist = Math.hypot(ox, oz);
+          const hw = Math.max(1.2, Math.min(12, Number(halfW) || 2.0));
+          const margin = hw + 2.2;
+          if (dist < margin) {
+            let sx, sz;
+            if (dist > 0.25) { sx = ox / dist; sz = oz / dist; }
+            else { [sx, sz] = pickOpenSide(-bz / bLen, bx / bLen, bz / bLen, -bx / bLen); }
+            const strength = dist < hw ? 6.8 : 3.0 * (1 - (dist - hw) / 2.2);
+            rx += sx * strength;
+            rz += sz * strength;
+            danger += dist < hw ? 4.8 : 1.6;
+            if (dist < hw + 0.5) info.inTelegraph = true;
+          }
+        };
         const scanPool = (pool, isZone = false, assumeHostile = false) => {
           if (!pool) return;
           if (typeof pool.n === 'number' && pool.x && pool.z) {
@@ -706,18 +744,37 @@
                 const isHostile = !!(pool.enemy?.[i] || pool.hostile?.[i] || pool.fromEnemy?.[i] || pool.team?.[i] === 1 || pool.owner?.[i] === 'enemy');
                 if (!isHostile) continue;
               }
-              if (isZone) addZoneDodge(pool.x[i], pool.z[i], pool.r?.[i] || pool.radius?.[i] || 4);
-              else addProjDodge(pool.x[i], pool.z[i], pool.vx?.[i] || 0, pool.vz?.[i] || 0, pool.r?.[i] || pool.radius?.[i] || 0.8);
+              if (isZone) {
+                if (pool.x2 && pool.z2 && Number.isFinite(pool.x2[i]) && Number.isFinite(pool.z2[i])) {
+                  addBeamDodge(pool.x[i], pool.z[i], pool.x2[i], pool.z2[i], (pool.w?.[i] || pool.width?.[i] || 3) * 0.5);
+                } else {
+                  addZoneDodge(pool.x[i], pool.z[i], pool.r?.[i] || pool.radius?.[i] || 4);
+                }
+              } else {
+                addProjDodge(pool.x[i], pool.z[i], pool.vx?.[i] || 0, pool.vz?.[i] || 0, pool.r?.[i] || pool.radius?.[i] || 0.8);
+              }
             }
           } else if (Array.isArray(pool)) {
             const n = Math.min(pool.length, 150);
             for (let i = 0; i < n; i++) {
               const it = pool[i];
               if (!it || it.dead || it.done || it.alive === false) continue;
-              const ix = it.x ?? it.pos?.x, iz = it.z ?? it.pos?.z;
+              const ix = it.x ?? it.x1 ?? it.pos?.x, iz = it.z ?? it.z1 ?? it.pos?.z;
               if (!Number.isFinite(ix) || !Number.isFinite(iz)) continue;
               if (isZone) {
-                addZoneDodge(ix, iz, it.r ?? it.radius ?? it.size ?? 4);
+                const ix2 = it.x2 ?? it.end?.x ?? it.to?.x, iz2 = it.z2 ?? it.end?.z ?? it.to?.z;
+                const bLen = Number(it.length ?? it.len ?? 0);
+                const hw = Number(it.halfWidth ?? it.halfW ?? ((it.width ?? it.w ?? 0) * 0.5) ?? it.r ?? it.radius ?? 2) || 2;
+                if (Number.isFinite(ix2) && Number.isFinite(iz2)) {
+                  addBeamDodge(ix, iz, ix2, iz2, hw);
+                } else if (bLen > 1 && (Number.isFinite(it.angle) || Number.isFinite(it.yaw) || (Number.isFinite(it.dx ?? it.dirX) && Number.isFinite(it.dz ?? it.dirZ)))) {
+                  const dxB = Number.isFinite(it.dx ?? it.dirX) ? (it.dx ?? it.dirX) : Math.cos(it.angle ?? it.yaw);
+                  const dzB = Number.isFinite(it.dz ?? it.dirZ) ? (it.dz ?? it.dirZ) : Math.sin(it.angle ?? it.yaw);
+                  const dl = Math.hypot(dxB, dzB) || 1;
+                  addBeamDodge(ix, iz, ix + (dxB / dl) * bLen, iz + (dzB / dl) * bLen, hw);
+                } else {
+                  addZoneDodge(ix, iz, it.r ?? it.radius ?? it.size ?? 4);
+                }
               } else {
                 const isHostile = assumeHostile || !!(it.enemy || it.hostile || it.fromEnemy || it.isEnemy || it.team === 1 || it.team === 'enemy');
                 if (!isHostile) continue;
@@ -726,16 +783,15 @@
             }
           }
         };
-        scanPool(run.enemyProjectiles || run.eProj || run.enemyBullets, false, true);
-        scanPool(run.projectiles || run.bullets, false, false);
-        scanPool(run.boss?.projectiles, false, true);
-        scanPool(run.hazards || run.telegraphs || run.aoes || run.dangerZones, true, true);
-        scanPool(run.boss?.hazards || run.boss?.telegraphs || run.boss?.aoes, true, true);
+        scanPool(run.enemyProjectiles || run.eProj || run.enemyBullets || run.enemyShots, false, true);
+        scanPool(run.projectiles || run.bullets || run.shots, false, false);
+        scanPool(run.boss?.projectiles || run.boss?.shots, false, true);
+        scanPool(run.hazards || run.telegraphs || run.aoes || run.dangerZones || run.beams || run.lasers, true, true);
+        scanPool(run.boss?.hazards || run.boss?.telegraphs || run.boss?.aoes || run.boss?.beams || run.boss?.attacks, true, true);
         if (run.boss?.telegraph && Number.isFinite(run.boss.telegraph.x)) addZoneDodge(run.boss.telegraph.x, run.boss.telegraph.z, run.boss.telegraph.r ?? run.boss.telegraph.radius ?? 5);
         info.danger = danger;
       } catch {}
     }
-    const crowd = (x, z) => { let c = 0; for (let j = 0; j < foes.length; j += 2) if (Math.hypot(foes[j] - x, foes[j + 1] - z) < 5) c++; return c; }; // Enemy count within 5m of a point
     state.subTarget = '';                        // Clear secondary goal each frame unless actively used
     state.subPos = null;
     state.primaryPos = null;
