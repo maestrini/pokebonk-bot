@@ -2732,4 +2732,47 @@ test('Goal system revamp: Fight enemies never hijacks real map objectives and Cl
   bot.stop();
 });
 
+test('Overtime play never touches portal until ready to leave, and Speedrun never enters Overtime', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.portal = true;
+  bot.cfg.enterOvertime = true;
+  bot.cfg.stayAtPortal = false;
+  bot.cfg.sanctuaryStayAtPortal = false;
+  bot.cfg.portalLeaveHp = 35;
+
+  // 1) Playing Overtime with healthy HP (stayAtPortal=false): must NOT touch or target the portal!
+  let portalTouched = 0;
+  const portalObj = { kind: 'portal', x: 3, z: 0, used: false };
+  const otRun = {
+    state: 'play', stage: 4, sanctuary: true, overtime: true, stageCleared: true, stageTime: 700, time: 2100, gold: 0,
+    player: { pos: { x: 0, z: 0 }, hp: 90, maxHp: 100, level: 40, species: 'Charmander', moves: [] },
+    enemies: { n: 1, alive: [true], x: [12], z: [0], radius: [0.5], flags: [0], dying: [false], charm: [false] },
+    interactables: { list: [portalObj], nearest: portalObj, interact: () => { portalTouched++; }, chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+    terrain: { walkLim: 100 },
+  };
+  bot.frame(otRun, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.notEqual(bot.state.target, 'portal', 'While playing Overtime with healthy HP, bot must not target portal');
+  assert.equal(portalTouched, 0, 'While playing Overtime with healthy HP, bot must not press E on portal');
+
+  // 2) HP drops <= portalLeaveHp in Overtime -> immediately escapes via portal!
+  bot.frame({ ...otRun, player: { ...otRun.player, hp: 30 } }, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.portalEscape, true, 'Low HP in Overtime must trigger portalEscape');
+  assert.equal(bot.state.target, 'portal', 'Low HP in Overtime must head straight into portal');
+  assert.equal(portalTouched, 1, 'When leaving Overtime, bot must interact with portal');
+
+  // 3) Speedrun mode with enterOvertime=true: Sanctuary exit must still head to portal without starting Overtime
+  bot.cfg.goalMode = 'speedrun';
+  bot.state.portalEscape = false;
+  bot.state.overtimeStarted = false;
+  const srSanct = { ...otRun, overtime: false, player: { ...otRun.player, hp: 100 }, interactables: { ...otRun.interactables, nearest: null } };
+  bot.frame(srSanct, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
+  assert.equal(bot.state.target, 'portal', 'Speedrun in Sanctuary must head straight to portal to leave');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

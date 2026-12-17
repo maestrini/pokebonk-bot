@@ -261,7 +261,7 @@
     const carryKeys = [
       'exploredCells', 'exploredStage', 'stageMemory', 'visited', 'altarBan', 'unknownBan', 'unknownTry',
       'seenMapEvents', 'seenUnknown', 'billVisitedSig', 'run', 'actualRunMap', 'actualRunDiff', 'runStarterSpecies',
-      'lastKnownStardust', 'overtimeStarted', 'portalCamp', 'portalEscape', 'campNoDmgSince', 'campDropsDoneStage',
+      'lastKnownStardust', 'overtimeStarted', 'overtimeStartAt', 'portalCamp', 'portalEscape', 'campNoDmgSince', 'campDropsDoneStage',
       'clearedAt', 'autoPivotedIds', 'runTempo', 'activeGoldTarget', 'historyWeakRun', 'diagnosedRunRef',
       'outcomeDiag', 'lastRunSummary', 'lastRunStats', 'lastBuild', 'autoPlanTarget', 'autoPlanPinSig',
       'autoPlanRecomputed', 'autoPickedStarter', 'autoPickedMap', 'autoPickedPlan', 'wantedVerifiedKey',

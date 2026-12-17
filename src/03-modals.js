@@ -733,7 +733,7 @@
     }
     if (m.querySelector('.pz-end')) return;      // Pause menu: never touch
     // Safety net: if a follow-up "To Overtime!" confirmation modal is open and cfg.enterOvertime is ON, click it cleanly!
-    if (cfg.enterOvertime && now - (state.overtimeConfirmAt || 0) > 1500) {
+    if (cfg.enterOvertime && cfg.goalMode !== 'speedrun' && !state.portalEscape && now - (state.overtimeConfirmAt || 0) > 1500) {
       const otBtn = findOvertimeConfirmBtn(m);
       if (otBtn) {
         state.overtimeConfirmAt = now;
@@ -1244,7 +1244,7 @@
         if (isSanctuaryPath) {
           sanctPick = 0;  // Always enter Sanctuary / Legendary boss before Overtime
           sanctPickLabel = 'Sanctuary / Legendary';
-        } else if (cfg.enterOvertime && !(state.overtimeStarted && state.portalEscape)) {
+        } else if (cfg.enterOvertime && cfg.goalMode !== 'speedrun' && !state.portalEscape && !(run && isInOvertime(run))) {
           sanctPick = otIdx >= 0 ? otIdx : 0; // Enter Overtime
           sanctPickLabel = 'Enter Overtime';
           sanctStartsOvertime = true;

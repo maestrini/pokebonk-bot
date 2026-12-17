@@ -413,7 +413,9 @@
       case 'boss': case 'shrine':                                               // Summon boss
         return cfg.bossAt3 && !run.bossSpawned && bossTime(run) ? 9 : 0;
       case 'portal':                                                            // Portal: always top priority once open (ignored while camping until HP <= portalLeaveHp%, or when starting Sanctuary Overtime)
-        return cfg.portal && (!wantsPortalCamp(run) || state.portalEscape || needStartOvertime(run)) ? ((run.stageTime || 0) >= 565 ? 50 : 28) : 0;
+        // Portal: never touch/interact with portal while playing Overtime (until portalEscape) or while Portal Camping (unless escaping or starting Overtime)
+        const playOtNoLeave = isInOvertime(run) && !state.portalEscape;
+        return cfg.portal && !playOtNoLeave && (!wantsPortalCamp(run) || state.portalEscape || needStartOvertime(run)) ? ((run.stageTime || 0) >= 565 ? 50 : 28) : 0;
       case 'ditto': {                                                           // Ditto: smart hold until strong/planned item, >=4 items, or pre-exit
         const dc = shouldVisitDitto(run);
         return dc.visit ? dc.weight : 0;
@@ -959,7 +961,7 @@
       : 0;
     const otTimedOut = !!(otCapMin > 0 && inOtPortal && otElapsedSec >= otCapMin * 60);
     if ((!run.stageCleared && !inOtPortal) || !portalObj) { state.portalEscape = false; state.portalCamp = false; }
-    else if ((wantsPortalCamp(run) || otTimedOut) && !needStartOvertime(run)) {
+    else if ((wantsPortalCamp(run) || inOtPortal || otTimedOut) && !needStartOvertime(run)) {
       if (!state.portalEscape && (hp * 100 <= cfg.portalLeaveHp || otTimedOut)) {
         state.portalEscape = true;
         state.portalCamp = false;
@@ -1165,7 +1167,7 @@
     const wantExploreMap = !!(!isSpeedrun() && exploreAllowed && nextSector && state.exploredAllStage !== run.stage && (run.stageTime || 0) < 560 && !(run.stageCleared && portalObj && !wantsPortalCamp(run)));
     const wantExploreForBill = !!(!isSpeedrun() && cfg.useNpc && !(cfg.noExploreSanctuary && isSanctuary(run)) && fp.canFuseNow && !billObj && !fp.billCooling && !fp.billUsedHere && (run.stageTime || 0) < 580 && !(run.stageCleared && portalObj && !wantsPortalCamp(run)) && (fp.rushBillNow || (fp.curveMode !== 'off' && fp.urgency >= 0.45)));
     const urgent = !!billObj || (wantExploreForBill && (fp.rushBillNow || fp.urgency >= 0.65)) || (cfg.bossAt3 && bossTime(run) && !run.bossSpawned && !run.stageCleared && !isInOvertime(run)) || state.portalCamp || state.portalEscape ||
-      (cfg.portal && !wantsPortalCamp(run) && run.stageCleared && !!portalObj);
+      (cfg.portal && !wantsPortalCamp(run) && !isInOvertime(run) && run.stageCleared && !!portalObj);
 
     // ---- Priority 3: Ultimate dive: when Ult is ready and HP is healthy -> dive into densest cluster (fired in frame()), then retreat ----
     const u0 = run.ult, nowD = performance.now();
@@ -1272,7 +1274,7 @@
       // Unconditional summon threshold aligned with bossStartSec(run) (boss rewards far outweigh healing/looting)
       else if (o && (hp >= 0.65 || (run.stageTime || 0) >= bossStartSec(run))) forced = { x: o.x, z: o.z, label: o.kind };
       else if (o) state.wantHeal = true;
-    } else if (cfg.portal && (run.stageCleared || isInOvertime(run)) && portalObj) {
+    } else if (cfg.portal && (run.stageCleared || isInOvertime(run)) && portalObj && !(isInOvertime(run) && !wantsPortalCamp(run) && !state.portalEscape)) {
       if (!state.clearedAt) state.clearedAt = performance.now();
       const sinceClear = performance.now() - state.clearedAt;
       const pdPortal = Math.hypot(portalObj.x - p.x, portalObj.z - p.z);
