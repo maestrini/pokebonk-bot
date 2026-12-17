@@ -2464,11 +2464,7 @@
             const vx = dir[0] * c - dir[1] * s, vz = dir[0] * s + dir[1] * c;
             const pxS = pos.x + vx * 5.0, pzS = pos.z + vz * 5.0;
             let pen = 0;
-            if (limE < 1e8) {
-              const ex = Math.max(0, Math.abs(pxS) - 0.80 * limE) / Math.max(1, 0.20 * limE);
-              const ez = Math.max(0, Math.abs(pzS) - 0.80 * limE) / Math.max(1, 0.20 * limE);
-              pen += (ex + ez) * 6.0;
-            }
+            if (bndE.lim > 0) pen += wallPenalty(pxS, pzS, bndE, 0.80) * 6.0;
             if (enS) {
               let cr = 0;
               for (let j = 0; j < enS.n; j++) {
@@ -2520,7 +2516,8 @@
             // Tiny <2° micro-twitch deadband: keep steady heading
             dir = [cx, cz];
           } else {
-            const maxRate = ambientSweep ? 5.5 : 10.5; // rad/s: silky-smooth arcs on coins/XP, crisp & jerk-free in normal travel/combat
+            const nearObjTurn = !!(smPos && state.curTarget && Math.hypot(state.curTarget.x - smPos.x, state.curTarget.z - smPos.z) < 6.5);
+            const maxRate = nearObjTurn ? 22.0 : (ambientSweep ? 8.5 : 16.5); // rad/s: smooth & jerk-free, with tighter turns near objectives & high move speed
             const maxStep = maxRate * smoothDt;
             const step = absAng <= maxStep ? dAng : (dAng >= 0 ? maxStep : -maxStep);
             const cs = Math.cos(step), sn = Math.sin(step);
