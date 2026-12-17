@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PokéBonk Background AFK Helper (AFK Auto-Player)
 // @namespace    pokebonk-afk
-// @version 2.12.1
-// @description  Prevents auto-pause on tab switch, runs continuously in background, auto WASD circling + main menu auto-start + auto modal handling + Speedrun (Time Attack) mode + future-proof unknown/Unown map object discovery + mobile touch pill & Screen Wake Lock (Android/iOS) + 3-incense Fused Rift + Relic Take-none on downgrade + N-consecutive Win/Loss diagnosis & adaptive Difficulty/Boss Seals + Build Plan vs Rarity gap + Sanctuary Overtime & Tier priority + Boss Burst Alignment; F8 toggle, F9 hide/show panel, F2 collapse/expand. Active only on pokebonk.com.
+// @version 2.13.0
+// @description  Prevents auto-pause on tab switch, runs continuously in background, auto WASD circling + main menu auto-start + auto modal handling (Psyduck, 1->2->3->4 encounters, Leave Overtime #1, Between-Zones Shiny-priority choice) + Speedrun (Time Attack, 0 seals) + Boss & Rift Ult spam + future-proof unknown/Unown map object discovery + mobile touch pill & Screen Wake Lock (Android/iOS) + 3-incense Fused Rift + Relic Take-none on downgrade + N-consecutive Win/Loss diagnosis & adaptive Difficulty/Boss Seals + Build Plan vs Rarity gap + Sanctuary Overtime & Tier priority + Boss Burst Alignment; F8 toggle, F9 hide/show panel, F2 collapse/expand. Active only on pokebonk.com.
 // @author       ZCode
 // @match        https://pokebonk.com/*
 // @match        https://*.pokebonk.com/*
@@ -22,7 +22,7 @@
  * ============================================================ */
 function PB_AFK_CORE() {
   'use strict';
-  var PB_AFK_VERSION = "2.12.1"; // Synced with userscript @version / extension manifest (verified by build.js)
+  var PB_AFK_VERSION = "2.13.0"; // Synced with userscript @version / extension manifest (verified by build.js)
   if (window.__pbg_run) return;
   window.__pbg_run = true;
 
@@ -57,12 +57,17 @@ function PB_AFK_CORE() {
     rifts: true,                                // v2.7.3: save 3 incense, press X for Fused Rift, pick affix & highest-rarity relic
     riftAffixMode: 'smart',                     // v2.9.0: Rift affix choice: smart (Goal & Safe) | stars (Highest Stars) | safe (Safest)
     smartUlt: true,                             // v2.7.6: Smart Ult — press R only when charged and enemies within 10m >= ultMin
+    bossRiftUltSpam: true,                      // v2.13.0: Spam Ult (R) immediately whenever ready during Boss & Rift fights
     ultMin: 12,                                 // v2.7.6: minimum enemies within 10m to cast R
     smartForm: true,                            // v2.7.6: Auto Mega / Max Form (F) when charged
     formMode: 'smart',                          // smart (Boss + End/Swarm/Low HP) | boss (Boss only) | always (Whenever ready)
     bossBurstAlign: true,                       // v2.10.0: Hold Ult (R) & Mega Form (F) strictly while planning to summon Boss until Boss dies
     enterOvertime: false,                       // v2.10.0: Enter Overtime after Sanctuary boss instead of leaving
     overtimeTierMode: 'soft',                   // v2.10.0: Overtime tier choice order: soft (softest first) | hard (hardest first)
+    zoneChoiceMode: 'smart',                    // v2.13.0: Between-zones choice: smart | shiny | fast | farm | safe | risky | manual
+    zonePreferShiny: true,                      // v2.13.0: Strongly prioritize any next-zone card mentioning Shiny / ✨
+    psyduckMode: 'auto',                        // v2.13.0: Psyduck NPC: auto (Heal <75% else Calm) | calm (#1) | heal (#2) | skip (#3) | manual
+    speedrunZeroSeals: true,                    // v2.13.0: Force 0 Boss Seals in Speedrun mode
     relicTakeNone: true,                        // v2.11.0: Click "Take none" on Rift Relic swap when replacing would be a downgrade
     tryUnknown: true,                           // v2.12.0: Future-proof: try unrecognized / Unown / Glyph map labels automatically (skipped in Speedrun)
     smartFlee: true,                            // v2.7.6: Low-HP Flee — when HP < fleeHp%, seek heal orb or flee safely
@@ -1540,8 +1545,8 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         }
       } catch (e) {}
     }
-    // Safety net: confirm follow-up "To Overtime!" prompt when enterOvertime is enabled
-    if (settings.enterOvertime && Date.now() - lastOtConfirmAt > 1500) {
+    // Safety net: confirm follow-up "To Overtime!" prompt when enterOvertime is enabled (never in Speedrun)
+    if (settings.enterOvertime && settings.goalMode !== 'speedrun' && Date.now() - lastOtConfirmAt > 1500) {
       var otConfirmEl = findOtConfirmBtn(modal);
       if (otConfirmEl) {
         lastOtConfirmAt = Date.now();
@@ -1559,14 +1564,43 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         var mHead = (mTitle + ' ' + ((modal.querySelector('.sub, p') || {}).textContent || '')).slice(0, 300);
         var pathCards = mList.filter(function (c) { return (c.className || '').indexOf('path') !== -1; });
         var pathTxts = pathCards.map(function (c) { return c.textContent || ''; });
+        var mTxts = mList.map(function (c) { return c.textContent || ''; });
+        // v2.13.0: "Leave Overtime?" modal (Card [1] = Collect and finish, Card [2] = Keep playing) -> always pick #1
+        var isLeaveOt = mList.length >= 2 && (
+          /leave\s*overtime|salir.*pr[oó]rroga|离开加时|退出加时/i.test(mHead) ||
+          (mTxts.some(function (x) { return /collect\s*and\s*finish|cobrar.*terminar|收下.*结束/i.test(x); }) &&
+           mTxts.some(function (x) { return /keep\s*playing|keep\s*going|seguir\s*jugando|继续/i.test(x); }))
+        );
+        if (isLeaveOt) {
+          var colCard = mList.find(function (c) { return /collect\s*and\s*finish|\bcollect\b|cobrar|finish|terminar|收下|结束/i.test(c.textContent || ''); }) || mList[0];
+          pbToastOnce('leaveOt', 4000, '🌀 Leave Overtime: Collect and finish (#1)', '#b97cff');
+          try { colCard.click(); } catch (e) {}
+          return;
+        }
+        // v2.13.0: Psyduck NPC (1 = Calm down, 2 = Heal, 3 = Leave)
+        if (/psyduck|psykokwak|enton|可达鸭|可達鴨|コダック|headache|jaqueca/i.test(mHead) && mList.length) {
+          var pMode = settings.psyduckMode || 'auto';
+          if (pMode === 'manual') return;
+          var hpP = (deep && typeof deep.hpR === 'number') ? deep.hpR : 1;
+          var wantP = pMode === 'skip' ? 'leave' : pMode === 'calm' ? 'calm' : pMode === 'heal' ? 'heal' : (hpP < 0.75 ? 'heal' : 'calm');
+          var pEl = wantP === 'calm'
+            ? (mList.find(function (c) { return /calm\s*down|calm|soothe|calmar|安抚/i.test(c.textContent || ''); }) || mList[0])
+            : wantP === 'heal'
+              ? (mList.find(function (c) { return /\bheal\b|recover|restore|curar|治疗|恢复/i.test(c.textContent || ''); }) || mList[1] || mList[0])
+              : (mList.find(function (c) { return /\bleave\b|later|cancel|salir|离开/i.test(c.textContent || ''); }) || mList[2] || mList[mList.length - 1]);
+          pbToastOnce('psyduck', 3500, '🦆 Psyduck (' + pMode + '): ' + wantP, '#ffd23f');
+          try { pEl.click(); } catch (e) {}
+          return;
+        }
         var isSanctPath = pathCards.length === 2 && /sanctuary portal|the legendary|圣坛传送门|portal del santuario|el legendario/i.test(mTitle);
         var hasLeaveOpt = pathTxts.some(function (x) { return /\bleave\b|end\s*run|retreat|exit\s*sanctuary|salir|terminar|离开|退出/i.test(x); });
         var hasOtOpt = pathTxts.some(function (x) { return /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x); });
         if (pathCards.length === 2 && (isSanctPath || (hasLeaveOpt && hasOtOpt))) {
           var otIdx0 = pathTxts.findIndex(function (x) { return /overtime|direct|直接加时|directo|加时赛|prórroga|prorroga/i.test(x); });
-          var sPick = isSanctPath ? 0 : (settings.enterOvertime ? (otIdx0 >= 0 ? otIdx0 : 0) : (otIdx0 === 0 ? 1 : 0));
-          var startsOt = !isSanctPath && !!settings.enterOvertime;
-          pbToastOnce('sanctChoice', 5000, '🏛 Sanctuary: ' + (isSanctPath ? 'Entering Sanctuary' : (settings.enterOvertime ? 'Entering Overtime' : 'Leaving Sanctuary')), '#7ec8ff');
+          var wantOtNow = !!settings.enterOvertime && settings.goalMode !== 'speedrun';
+          var sPick = isSanctPath ? 0 : (wantOtNow ? (otIdx0 >= 0 ? otIdx0 : 0) : (otIdx0 === 0 ? 1 : 0));
+          var startsOt = !isSanctPath && wantOtNow;
+          pbToastOnce('sanctChoice', 5000, '🏛 Sanctuary: ' + (isSanctPath ? 'Entering Sanctuary' : (wantOtNow ? 'Entering Overtime' : 'Leaving Sanctuary')), '#7ec8ff');
           try { pathCards[sPick].click(); } catch (e) {}
           if (startsOt) setTimeout(function () { confirmOtPrompt(30); }, 350);
           return;
@@ -1579,6 +1613,46 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
           pbToastOnce('otTier', 4000, '🔥 Overtime tier (' + otMode + ' first): #' + (otPick + 1), otMode === 'hard' ? '#ff6b6b' : '#3fd769');
           try { mList[otPick].click(); } catch (e) {}
           return;
+        }
+        // v2.13.0: Between-Zones Choice with Shiny priority
+        var isZoneChoice = mList.length >= 2 &&
+          /choose.*(?:next\s*)?zone|select.*(?:next\s*)?zone|next\s*zone|zone\s*(?:select|choice|fork|path)|destination|elige.*zona|siguiente\s*zona|选择.*区域|下一.*区域/i.test(mHead);
+        if (isZoneChoice) {
+          var zMode = settings.zoneChoiceMode || 'smart';
+          if (zMode === 'manual') return;
+          var wantShZ = zMode === 'shiny' || settings.zonePreferShiny !== false;
+          var bestZ = 0, bestZS = -1e9;
+          for (var zi = 0; zi < mList.length; zi++) {
+            var zt = (mList[zi].textContent || '').toLowerCase();
+            var zs = 0;
+            if (wantShZ && /\bshiny\b|✨|variocolor|闪光|色違い/i.test(zt)) zs += (zMode === 'shiny' ? 20000 : 12000);
+            if (zMode === 'fast' || (zMode === 'smart' && settings.goalMode === 'speedrun')) {
+              if (/\bxp\b|\bexp\b|speed|damage|crit|fast|quick|bill|ditto/i.test(zt)) zs += 2600;
+              if (/curse|difficulty|enemy\s*(?:hp|dmg|damage)|brutal|hazard/i.test(zt)) zs -= 2400;
+            } else if (zMode === 'safe') {
+              if (/\bheal\b|berry|calm|safe|mild|soft|easy/i.test(zt)) zs += 3200;
+              if (/curse|difficulty|enemy\s*(?:hp|dmg|damage)|brutal|hazard/i.test(zt)) zs -= 4500;
+            } else if (zMode === 'risky') {
+              if (/curse|difficulty|elite|alpha|brutal|reward/i.test(zt)) zs += 3200;
+            } else {
+              if (/stardust|\bdust\b/i.test(zt)) zs += 3200;
+              if (/gold|coin|\bluck\b|chest|great\s*ball|loot|shop|ditto/i.test(zt)) zs += 2200;
+            }
+            if (zs > bestZS) { bestZS = zs; bestZ = zi; }
+          }
+          pbToastOnce('zoneChoice', 4000, '🗺️ Next Zone (' + zMode + '): #' + (bestZ + 1), '#58a6ff');
+          try { mList[bestZ].click(); } catch (e) {}
+          return;
+        }
+        // v2.13.0: Sequential 1 -> 2 -> 3 -> 4 Random Pokémon Map Encounter
+        if (mList.length === 4 && mList.every(function (b, idx) { return new RegExp('(?:^|[\\s\\[(<])' + (idx + 1) + '(?:$|[\\s\\])>.:])').test((b.textContent || '').trim()); })) {
+          var sStep = modal.__pbSeqStep || 0;
+          if (sStep < 4) {
+            modal.__pbSeqStep = sStep + 1;
+            try { mList[sStep].click(); } catch (e) {}
+            pbToastOnce('seq' + sStep, 1200, '🐾 Encounter sequence: ' + (sStep + 1) + '/4', '#56d364');
+            return;
+          }
         }
       } catch (e) {}
       pickRetry++;
@@ -2030,8 +2104,10 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       var bossSummonPlanned = !!(settings.bossBurstAlign !== false && settings.bossAt3 && deep.g && deep.g.bossItem && !deep.g.bossItem.used && !deep.bossOn && !zFinal && zTimeUp);
       var ultP = hudNum('.ult-ring', '--p', -1);
       var ultReady = ultP < 0 ? !!(deep.g && deep.g.ultCharge >= 1) : (ultP >= 99 || ultP >= 0.99);
+      var inRiftField2 = !!(deep.g && (deep.g.inRift || deep.g.riftActive));
       var genUltOk = !!(ultReady && (deep.a.near10 >= num(settings.ultMin, 12) || (deep.hpR < 0.3 && deep.a.near10 >= 5)));
-      deep.ultOk = deep.bossOn ? ultReady : (bossSummonPlanned ? (deep.hpR < 0.35 && genUltOk) : genUltOk);
+      var bossRiftUltNow = !!(settings.bossRiftUltSpam !== false && (deep.bossOn || (inRiftField2 && deep.a.near10 >= 1)));
+      deep.ultOk = bossRiftUltNow ? ultReady : (deep.bossOn ? ultReady : (bossSummonPlanned ? (deep.hpR < 0.35 && genUltOk) : genUltOk));
       var fmP = hudNum('.fm-ring', '--p', 0);
       var fmReady = hudVisible('.formm') && (fmP >= 99 || fmP >= 0.99 || (deep.g && deep.g.formsCharges > 0));
       var fmMode = settings.formMode || 'smart';
@@ -2595,6 +2671,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         b.appendChild(selRow('Ultimate R', 'ultMode', [['tap', 'Auto Cast'], ['hold', 'Hold'], ['off', 'Off']]));
         b.appendChild(numRow('R Interval', 'ultEvery', 200, 10000, 50));
         b.appendChild(checkRow('Smart Ult (crowds only)', 'smartUlt'));
+        b.appendChild(checkRow('Spam Ult (R) in Boss & Rift fights', 'bossRiftUltSpam'));
         b.appendChild(numRow('Ult Min Enemies', 'ultMin', 1, 60, 1));
         b.appendChild(checkRow('Auto Mega / Max Form (F)', 'smartForm'));
         b.appendChild(selRow('Mega / Form Mode', 'formMode', [['smart', 'Boss + End/Swarm'], ['boss', 'Boss only'], ['always', 'Whenever ready']]));
@@ -2657,6 +2734,10 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
         b.appendChild(selRow('Summon Boss At', 'bossAtMin', [['10', 'Immediately (0m wait)'], ['9', '9m left (1m wait)'], ['8', '8m left (2m wait)'], ['7', '7m left (3m wait)'], ['6', '6m left (4m wait)'], ['5', '5m left (5m wait)'], ['4', '4m left (6m wait)'], ['3', '3m left (7m wait)'], ['2', '2m left (8m wait)'], ['1', '1m left (9m wait)'], ['0', '0m left (10m wait)']]));
         b.appendChild(checkRow('Try unknown / Unown map objects', 'tryUnknown'));
         b.appendChild(selRow('Boss Seals', 'bossSeals', [['0', '0 seals'], ['1', '1 seal'], ['2', '2 seals'], ['3', '3 seals']]));
+        b.appendChild(checkRow('Force 0 Boss Seals in Speedrun', 'speedrunZeroSeals'));
+        b.appendChild(selRow('Psyduck NPC', 'psyduckMode', [['auto', 'Auto (Heal <75% else Calm)'], ['calm', 'Calm down (#1)'], ['heal', 'Heal (#2)'], ['skip', 'Skip / Leave (#3)'], ['manual', 'Manual']]));
+        b.appendChild(selRow('Next Zone Choice', 'zoneChoiceMode', [['smart', 'Smart (Mode-aware)'], ['shiny', 'Shiny First'], ['fast', 'Fast (Speedrun)'], ['farm', 'Farm (Dust/Gold/Loot)'], ['safe', 'Safe'], ['risky', 'Risky'], ['manual', 'Manual']]));
+        b.appendChild(checkRow('Prioritize Shiny zones', 'zonePreferShiny'));
         b.appendChild(selRow('Auto-Adjust Diff/Seals', 'autoAdjustStreak', [['0', 'Off'], ['1', 'After 1 run'], ['2', 'After 2 same'], ['3', 'After 3 same'], ['4', 'After 4 same'], ['5', 'After 5 same']]));
         b.appendChild(checkRow('Chase Guardian at boss time', 'bossAt3'));
         b.appendChild(checkRow('Enter Overtime after Sanctuary', 'enterOvertime'));
