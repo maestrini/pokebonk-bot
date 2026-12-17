@@ -352,11 +352,21 @@
     const goldFloor = state.activeGoldTarget > 0 ? state.activeGoldTarget : 0;
     if (o.kind === 'bonk' || o.data?.lead) return cfg.getMeta ? 16 : 0;         // Meta resources: Bonk tokens, quest leads
     if (isSpeedrun()) {
-      // Speedrun (Time Attack) mode: rush Boss Shrine once adaptive wait elapses & Portal immediately; skip slow NPCs, altars, and optional detours!
+      // Speedrun (Time Attack) mode: rush Boss Shrine once wait elapses & Portal immediately;
+      // during Boss wait, target the closest quick power-ups (Great Balls, affordable Poké Balls, Rocks, Snorlax, Porygon, Nest, Magnets, Berries)
+      // and grab them along the corridor, while skipping slow stand-to-charge Altars, Slots, Dojo, Cursed, Rifts, Portal Camp & Overtime!
       if (o.kind === 'portal') return cfg.portal ? 65 : 0;
       if (o.kind === 'boss' || o.kind === 'shrine') return (!run.bossSpawned && bossTime(run)) ? 48 : 0;
-      if (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) return cfg.openFree ? 10 : 0;
-      if (o.kind === 'berry' && hp < 0.45) return 14;
+      if (o.kind === 'freechest' || (o.kind === 'chest' && o.data?.gift)) return cfg.openFree ? 15 : 0;
+      if (o.kind === 'chest' && cfg.openPaid) {
+        let cSr = Infinity; try { cSr = ia.chestCost(); } catch {}
+        return gold >= cSr ? 14 : 0;
+      }
+      if (o.kind === 'rock' && cfg.useMisc) return 14;
+      if (o.kind === 'snorlax' && cfg.useMisc) return 14;
+      if ((o.kind === 'porygon' || o.kind === 'nest') && cfg.useNpc) return 14;
+      if (o.kind === 'magnet' && cfg.useMisc) return 13;
+      if (o.kind === 'berry' && hp < 0.55) return 15;
       return 0;
     }
     switch (o.kind) {
@@ -1240,7 +1250,10 @@
     let runnerUp = null, runnerCost = Infinity;
     const prevT = state.curTarget;               // Target selected on previous frame
     const pAnchorD = goalAnchor ? Math.hypot(goalAnchor.x - p.x, goalAnchor.z - p.z) : 0;
-    const anchorRamp = (goalAnchor && anchorProgress >= 0.45 && pAnchorD > 18) ? ((anchorProgress - 0.45) / 0.55) : 0;
+    // In Speedrun mode, bias immediately toward the Boss Shrine from t=0 (ramping 0.45 -> 1.0) so we loot Rocks/Balls on the way to the Boss!
+    const anchorRamp = (isSpeedrun() && bossAnchor && pAnchorD > 14)
+      ? Math.max(0.45, Math.min(1, (run.stageTime || 0) / Math.max(25, bossStartSec(run))))
+      : ((goalAnchor && anchorProgress >= 0.45 && pAnchorD > 18) ? ((anchorProgress - 0.45) / 0.55) : 0);
     const consider = (x, z, w, label, stay, keep, crowdK = 0.6, maxD = 110, next = 0) => { // keep = kiting distance; crowdK = crowd penalty factor; next = distance to next hop
       if (!(w > 0)) return;
       const d = Math.hypot(x - p.x, z - p.z);
