@@ -1402,26 +1402,39 @@
   function findLabTabsDOM(root = null) {
     const scope = root || findLabContainer();
     if (!scope) return [];
-    const SKIP = /build|back|close|exit|menu|buy|unlock|upgrade|purchase|reset|refund|claim|max|start|play|classic|ranked|confirm|cancel|search|sort/i;
-    const raw = [];
-    try {
-      scope.querySelectorAll('button, [role="tab"], [role="button"]').forEach((b) => {
-        if (!b.offsetParent || b.disabled || b.closest('#pb-bot, #pb-league')) return;
-        const r = b.getBoundingClientRect();
-        if (r.width < 32 || r.width > 200 || r.height < 18 || r.height > 48) return;
-        const t = (b.innerText || '').replace(/\s+/g, ' ').trim();
-        if (!t || t.length > 28 || SKIP.test(t) || /^\d[\d,]*$/.test(t)) return;
-        raw.push({ el: b, top: r.top, left: r.left, text: t });
+    const SKIP = /\b(?:my\s*builds?|back|close|exit|menu|buy|purchase|reset|refund|claim|max|maxed|start|play|classic|ranked|confirm|cancel|search|sort|stardust|active|off)\b/i;
+    const TAB_HINT = /\b(?:upgrades?|items?|unlocks?|relics?|moves?|vitamins?|fusions?|stats?|combat|economy|general|passive|bag|shop|misc|other|mejoras?|objetos?|all)\b/i;
+    const collectFrom = (container, topMax) => {
+      const raw = [];
+      try {
+        container.querySelectorAll('button, [role="tab"], [role="button"]').forEach((b) => {
+          if (!b.offsetParent || b.disabled || b.closest('#pb-bot, #pb-league')) return;
+          const r = b.getBoundingClientRect();
+          if (r.width < 32 || r.width > 360 || r.height < 18 || r.height > 76) return;
+          if (topMax && r.top > topMax) return;
+          const t = (b.innerText || '').replace(/\s+/g, ' ').trim();
+          if (!t || t.length > 42 || SKIP.test(t) || /^\d[\d,]*$/.test(t) || /\+\d/.test(t)) return;
+          raw.push({ el: b, top: r.top, left: r.left, text: t, hint: TAB_HINT.test(t) });
+        });
+      } catch {}
+      // Cluster buttons sharing the same horizontal tab row (2..8 tabs)
+      const clusters = [];
+      for (const item of raw) {
+        const grp = clusters.find((g) => Math.abs(g[0].top - item.top) <= 22);
+        if (grp) grp.push(item); else clusters.push([item]);
+      }
+      const valid = clusters.filter((g) => g.length >= 2 && g.length <= 8).sort((a, b) => {
+        const ha = a.filter((x) => x.hint).length;
+        const hb = b.filter((x) => x.hint).length;
+        return (hb - ha) || (a[0].top - b[0].top);
       });
-    } catch {}
-    // Cluster buttons sharing the same horizontal tab row (2..8 tabs)
-    const clusters = [];
-    for (const item of raw) {
-      const grp = clusters.find((g) => Math.abs(g[0].top - item.top) <= 16);
-      if (grp) grp.push(item); else clusters.push([item]);
-    }
-    const valid = clusters.filter((g) => g.length >= 2 && g.length <= 8).sort((a, b) => a[0].top - b[0].top);
-    return valid.length ? valid[0].sort((a, b) => a.left - b.left).map((x) => x.el) : [];
+      return valid.length ? valid[0].sort((a, b) => a.left - b.left).map((x) => x.el) : [];
+    };
+    const inHeader = collectFrom(document, Math.max(180, (window.innerHeight || 900) * 0.25));
+    if (inHeader.length >= 2 && inHeader.some((b) => TAB_HINT.test((b.innerText || '').trim()))) return inHeader;
+    const inScope = collectFrom(scope, 0);
+    if (inScope.length >= 2) return inScope;
+    return collectFrom(document, (window.innerHeight || 900) * 0.55);
   }
 
   function findLabCardsDOM(root = null) {
