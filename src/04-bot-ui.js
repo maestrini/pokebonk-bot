@@ -239,7 +239,9 @@
           ${swRow('relaxEvasiveFullHp', 'Relax dashes &amp; kiting at full HP', '', 'Tone down evasive Shift-dashes and extra repulsion after staying untouched at full HP for 8+ seconds (snaps back on hit)')}
           ${swRow('autoJump', 'Auto-jump (anti-stuck)', 'F6')}
           <label class="row">Jump mode <select id="pb-jump">
-            <option value="always">Always jump</option><option value="stuck">Only when stuck</option></select></label>
+            <option value="always">Always jump</option><option value="combat">Travel / Flee / Stuck</option><option value="stuck">Only when stuck</option></select></label>
+          ${swRow('autoMultiJump', 'Air Balloon / extra mid-air jumps', '', 'Automatically chain extra mid-air jumps (Air Balloon / multi-jump) while traveling, fleeing, or climbing')}
+          ${swRow('autoGlide', 'Hold Space to glide (Flying / Air Balloon)', '', 'Hold Space while airborne with Charizard / Flying / floating Pokémon or Air Balloon to glide over mobs (drops cleanly onto close chests/portals)')}
           ${swRow('exploreMap', 'Explore whole map for all zones')}
           ${swRow('exploreAfterClear', 'Explore after active enemies are cleared')}
           ${swRow('noExploreSanctuary', "Don't explore map in Sanctuary")}

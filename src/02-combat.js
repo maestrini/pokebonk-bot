@@ -2448,7 +2448,8 @@
       // --- Auto Jump + Anti-Stuck ---
       let moveDir = dir;
       const pl = run.player, pos = pl.pos;
-      if (now - state.stuckAt > 500) {           // Check displacement every 0.5s
+      if (!state.stuckAt) { state.stuckX = pos.x; state.stuckZ = pos.z; state.stuckAt = now; state.stuckFor = 0; }
+      else if (now - state.stuckAt > 500) {      // Check displacement every 0.5s
         const moved = Math.hypot(pos.x - state.stuckX, pos.z - state.stuckZ);
         state.stuckFor = dir && moved < 0.4 ? state.stuckFor + 0.5 : 0; // Trying to move with negligible displacement -> stuck
         state.stuckX = pos.x; state.stuckZ = pos.z; state.stuckAt = now;
@@ -2502,11 +2503,43 @@
       }
       if (state.sidestep && now < state.sidestep.until) moveDir = [state.sidestep.x, state.sidestep.z];
       const stuck = state.stuckFor >= 0.5;
-      if (cfg.autoJump && moveDir && (cfg.jumpMode === 'always' || stuck)) {
-        if (pl.grounded) input.pressed.add('Space');                                 // Grounded: jump
-        else if (stuck && pl.jumpsLeft > 0 && pl.vel?.y < 0) input.pressed.add('Space'); // Stuck & falling: double-jump
-        if (stuck && !pl.grounded && (pl.floats || pl.types?.includes?.('flying')) && !input.keys.has('Space')) {
-          input.keys.add('Space'); state.holdSpace = true;                           // Flying/floating Pokémon: hold Space to glide onto ledges
+      const hasAirBalloon = (() => {
+        try {
+          const it = pl.items;
+          if (!it) return false;
+          const re = /air\s*balloon|balloon|globo|气球/i;
+          if (typeof it.forEach === 'function') {
+            let ok = false;
+            it.forEach((v, k) => { if (v > 0 && re.test(String(k || ''))) ok = true; });
+            return ok;
+          }
+          if (Array.isArray(it)) return it.some((x) => re.test(String(x?.id || x?.name || x || '')));
+          if (typeof it === 'object') return Object.entries(it).some(([k, v]) => v > 0 && re.test(k));
+        } catch {}
+        return false;
+      })();
+      const canGlide = !!(pl.floats || pl.canGlide || pl.glide || pl.types?.includes?.('flying') || hasAirBalloon);
+      const nearGroundGoal = !!(state.curTarget && !state.curTarget.keep && !/^Fight |^Clear mob|^Roam map|^Seek enemies/i.test(state.curTarget.label || '') && Math.hypot(state.curTarget.x - pos.x, state.curTarget.z - pos.z) < 2.8);
+      const airUrgent = !!(stuck || info.fleeing || info.inTelegraph || info.hazardNear);
+      const wantJumpNow = cfg.jumpMode === 'always'
+        ? !nearGroundGoal || stuck
+        : cfg.jumpMode === 'combat'
+          ? (airUrgent || (!nearGroundGoal && !!(state.curTarget && Math.hypot(state.curTarget.x - pos.x, state.curTarget.z - pos.z) > 10)))
+          : stuck;
+      if (cfg.autoJump && moveDir) {
+        if (pl.grounded && wantJumpNow) {
+          input.pressed.add('Space');                                                // Grounded: jump
+          state.lastAirJump = now;
+        } else if (!pl.grounded) {
+          const vy = pl.vel?.y ?? -1;
+          const allowMulti = cfg.autoMultiJump !== false && (pl.jumpsLeft || 0) > 0 && vy <= 0 && (now - (state.lastAirJump || 0) >= 180);
+          if (allowMulti && (airUrgent || (wantJumpNow && !nearGroundGoal) || (hasAirBalloon && !nearGroundGoal))) {
+            input.pressed.add('Space');                                              // Air Balloon / extra mid-air jump
+            state.lastAirJump = now;
+          }
+          if (cfg.autoGlide !== false && canGlide && vy <= 0.25 && (airUrgent || (wantJumpNow && !nearGroundGoal)) && !input.keys.has('Space')) {
+            input.keys.add('Space'); state.holdSpace = true;                         // Flying / floating Pokémon (e.g. Charizard) or Air Balloon: hold Space to glide!
+          }
         }
       }
 

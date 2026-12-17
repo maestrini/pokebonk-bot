@@ -3411,4 +3411,42 @@ test('Shrine boss fight uses circular wall awareness (pushes inward on diagonal 
   bot.stop();
 });
 
+test('Air Balloon multi-jump and Flying/Charizard Space-hold gliding activate mid-air and release to land on close targets', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.autoJump = true;
+  bot.cfg.autoMultiJump = true;
+  bot.cfg.autoGlide = true;
+  bot.cfg.jumpMode = 'always';
+
+  // 1) Airborne Charizard (flying + Air Balloon) falling while heading to a 25m chest -> chains mid-air jump AND holds Space to glide!
+  const inp1 = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  const run1 = {
+    state: 'play', stage: 1, stageTime: 60, time: 60, camYaw: 0,
+    terrain: { walkLim: 100 },
+    player: {
+      pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 36, grounded: false, jumpsLeft: 2,
+      vel: { x: 4, y: -1.5, z: 0 }, types: ['fire', 'flying'], items: new Map([['air_balloon', 1]]), moves: [],
+    },
+    enemies: { n: 0, alive: [], x: [], z: [] },
+    interactables: { list: [{ kind: 'freechest', x: 25, z: 0, used: false }], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  bot.state.lastAirJump = 0;
+  bot.frame(run1, inp1);
+  assert.ok(inp1.pressed.has('Space'), 'Must trigger mid-air multi-jump when jumpsLeft > 0 and falling');
+  assert.ok(inp1.keys.has('Space') && bot.state.holdSpace, 'Must hold Space to glide with Flying Pokémon / Air Balloon');
+
+  // 2) Directly above a close 1.5m chest -> releases Space hold so we drop cleanly onto the chest!
+  const inp2 = { keys: new Set(['Space']), pressed: new Set(), stickX: 0, stickY: 0 };
+  run1.interactables.list = [{ kind: 'freechest', x: 1.5, z: 0, used: false }];
+  bot.frame(run1, inp2);
+  assert.equal(bot.state.holdSpace, false, 'Must release glide hold when directly over a close ground target');
+  assert.ok(!inp2.keys.has('Space'), 'Space key must be released to land on close chest');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

@@ -18,6 +18,8 @@
     smoothMove: true,     // Anti-zigzag direction smoothing & forward-momentum sweep through dense coins/XP (instant bypass for hazards/flee/escape)
     autoDodge: true,      // Auto-dash (Shift) to escape when surrounded
     autoJump: true,       // Auto-jump (Space) to avoid getting stuck on ledges/walls
+    autoMultiJump: true,  // Use Air Balloon / extra mid-air jumps (jumpsLeft > 0) while traveling, dodging, or climbing
+    autoGlide: true,      // Hold Space to glide while airborne with Flying/floating Pokémon (e.g. Charizard) or Air Balloon
     exploreMap: false,    // Systematically explore all 25 sectors of the map in every zone before leaving
     exploreAfterClear: false, // Start exploring the remaining map after the active enemies in the zone are cleared
     noExploreSanctuary: true, // Skip map exploration while inside Sanctuary (Stage 4)
