@@ -206,7 +206,7 @@
         html.pb-mobile #pb-bot select,html.pb-mobile #pb-bot input[type=number]{padding:5px 6px;font-size:13px;max-width:150px}
         html.pb-mobile #pb-bot .pbtn,html.pb-mobile #pb-bot .chip{padding:7px 4px;font-size:12px}
       </style>
-      <div class="hd"><b>PokéBonk Bot</b><button type="button" id="pb-mob-tog" class="live-btn" title="Toggle Mobile / Touch View">📱</button><button type="button" id="pb-move-tog" class="live-btn" title="Show / Hide Movement Indicators">🏃</button><button type="button" id="pb-live-tog" class="live-btn" title="Show / Hide Live Run Details (F3)">📊</button><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
+      <div class="hd"><b>PokéBonk Bot</b><button type="button" id="pb-move-tog" class="live-btn" title="Show / Hide Movement Indicators">🏃</button><button type="button" id="pb-live-tog" class="live-btn" title="Show / Hide Live Run Details (F3)">📊</button><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
       <div class="st off" id="pb-st">Waiting for run to start...</div>
       <button type="button" class="ap-stop" id="pb-stop-ap">⏹ Stop Auto-Run</button>
       <div class="tg-mini" id="pb-tg-mini"></div>
@@ -1014,11 +1014,6 @@
       }
       const mobOn = !!cfg.mobileView;
       try { document.documentElement?.classList?.toggle('pb-mobile', mobOn); } catch {}
-      const mobBtn = $('pb-mob-tog');
-      if (mobBtn) {
-        mobBtn.classList.toggle('on', mobOn);
-        mobBtn.title = mobOn ? 'Switch to Desktop View' : 'Switch to Mobile / Touch View';
-      }
     }
     state.syncBotUI = sync;
     sync();
@@ -1028,7 +1023,6 @@
     zchoiceSel.onchange = () => { cfg.zoneChoiceMode = zchoiceSel.value; save(); sync(); };
     delay.onchange = () => { cfg.restartDelay = Math.max(0, Math.min(60, +delay.value || 0)); save(); sync(); };
     max.onchange = () => { cfg.maxRuns = Math.max(0, Math.floor(+max.value || 0)); save(); sync(); };
-    $('pb-mob-tog').onclick = () => { cfg.mobileView = !cfg.mobileView; save(); sync(); };
     $('pb-move-tog').onclick = () => { cfg.moveHudOpen = !(cfg.moveHudOpen !== false); save(); sync(); };
     $('pb-live-tog').onclick = () => { cfg.liveDetailsOpen = !(cfg.liveDetailsOpen !== false); save(); sync(); };
     $('pb-min').onclick = () => { cfg.collapsed = !cfg.collapsed; save(); sync(); };

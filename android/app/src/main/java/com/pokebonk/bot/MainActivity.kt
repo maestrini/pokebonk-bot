@@ -113,10 +113,11 @@ class MainActivity : AppCompatActivity() {
             )
         )
 
-        // Tiny native overlay pill (bottom-left): Mobile/Desktop View toggle + Bot Panel toggle
+        // Tiny native overlay pill (bottom-left): Mobile/Desktop View toggle + Bot Panel toggle (50% transparent)
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            alpha = 0.5f
             val bg = GradientDrawable().apply {
                 setColor(Color.argb(195, 16, 20, 30))
                 cornerRadius = dp(18).toFloat()

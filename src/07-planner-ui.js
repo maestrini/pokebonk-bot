@@ -1640,7 +1640,7 @@
           if (!first) { doneMaps(); return; }
           const tabs = first.regionTabs || [];
           const origKey = first.activeRegion?.key || tabs[0]?.key || '';
-          const toVisit = tabs.map((t) => t.key); // Always scan ALL unlocked regions (Kanto, Johto, Hoenn, ...)
+          const toVisit = tabs.length ? tabs.map((t) => t.key) : [origKey || 'kanto']; // Fallback to current visible maps if region tabs aren't shown (e.g. mobile / 1 region)
           let idx = 0;
           const stepReg = () => {
             if (!alive() || idx >= toVisit.length) {
@@ -1902,7 +1902,7 @@
         if (!first) { finishMaps('Map scan: Choose Map screen not found'); return; }
         const tabs = first.regionTabs || [];
         const origKey = first.activeRegion?.key || tabs[0]?.key || '';
-        const toVisit = tabs.map((t) => t.key); // Always scan ALL unlocked regions (Kanto, Johto, Hoenn, ...)
+        const toVisit = tabs.length ? tabs.map((t) => t.key) : [origKey || 'kanto']; // Fallback to current visible maps if region tabs aren't shown (e.g. mobile / 1 region)
         let idx = 0;
         const stepReg = () => {
           if (!alive() || idx >= toVisit.length) {

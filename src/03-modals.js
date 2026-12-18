@@ -1729,21 +1729,22 @@
           if (!txt || txt.length < 3 || txt.length > 48 || MAP_STRIP_DENY_RE.test(txt) || REGION_TAB_RE.test(txt)) return false;
           try {
             const r = el.getBoundingClientRect();
-            if (r.top < 45 || r.top > 240 || r.height < 26 || r.height > 115 || r.width < 80 || r.width > 320) return false;
+            const maxTop = Math.max(360, (typeof innerHeight === 'number' ? innerHeight : 720) * 0.68);
+            if (r.top < 16 || r.top > maxTop || r.height < 18 || r.height > 140 || r.width < 48 || r.width > 380) return false;
           } catch { return false; }
           return true;
         });
-        // Group by horizontal row (top Y within 18px) and pick the widest row of >=2 map pills (excluding nested children)
+        // Group by horizontal row (top Y within 20px) and pick the widest row of map pills (excluding nested children)
         const dedup = rawStrip.filter((el) => !rawStrip.some((other) => other !== el && other.contains?.(el)));
         const rows = [];
         for (const el of dedup) {
           let y = 0; try { y = el.getBoundingClientRect().top; } catch {}
-          let row = rows.find((rw) => Math.abs(rw.y - y) <= 18);
+          let row = rows.find((rw) => Math.abs(rw.y - y) <= 20);
           if (!row) { row = { y, els: [] }; rows.push(row); }
           row.els.push(el);
         }
         rows.sort((a, b) => b.els.length - a.els.length);
-        if (rows[0]?.els.length >= 2) maps = rows[0].els;
+        if (rows[0]?.els.length >= 2 || (rows[0]?.els.length >= 1 && document.querySelector('.rg-tier'))) maps = rows[0].els;
       }
     }
     if (!maps.length) return null;
@@ -1770,8 +1771,8 @@
       if (genHits.length > 1) continue;
       try {
         const r = el.getBoundingClientRect();
-        if (r.height < 20 || r.height > 84 || r.width < 55 || r.width > 280) continue;
-        if (Number.isFinite(mapTopY) && mapTopY < 9000 && r.top > mapTopY - 4) continue;
+        if (r.height < 16 || r.height > 96 || r.width < 36 || r.width > 320) continue;
+        if (Number.isFinite(mapTopY) && mapTopY < 9000 && r.top > mapTopY - 2) continue;
       } catch {}
       const rk = canonRegionKey(txt);
       if (!rk || seenRegKeys.has(rk)) continue;
