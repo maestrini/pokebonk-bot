@@ -2829,25 +2829,6 @@
         }
       }
 
-      state.moveHud = {
-        spd: Math.round(velSpdB * 10) / 10,
-        base: Math.round(baseA * 10) / 10,
-        mul: baseA > 0 ? Math.round((velSpdB / baseA) * 100) / 100 : 1,
-        grounded: !!pl.grounded,
-        strafe: bonkAirStrafeActive ? (state.bonkStrafeSign > 0 ? 'R' : 'L') : '',
-        glide: !!state.holdSpace,
-        climb: !!pl.climbing,
-        surf: !!pl.surfing,
-        ice: (pl.slip || 0) > 0.5,
-        slide: (pl.slideT || 0) > 0.02,
-        dive: !!pl.diving,
-        jumps: Math.max(0, Math.floor(pl.jumpsLeft || 0)),
-        locked: (run.lockTarget ?? -1) >= 0,
-        mega: !!run.forms?.on,
-        mode: cfg.jumpMode || 'always',
-        at: now,
-      };
-
       if (!moveDir) { state.smoothDir = null; state.lastSmoothAt = now; return; }
       dir = moveDir;
       // Frame-rate-independent angular turn-rate smoothing: eliminates jerky 1-frame snaps and micro-twitches at any FPS
@@ -2891,6 +2872,52 @@
       const fwd = dir[0] * -Math.sin(yaw) + dir[1] * -Math.cos(yaw);
       const right = dir[0] * Math.cos(yaw) + dir[1] * -Math.sin(yaw);
       input.stickX = right; input.stickY = fwd;  // Write virtual stick; keyboard arrows/WASD override it
+
+      // Publish visual movement trainer telemetry (camera-relative WASD, velocity vs wishdir compass, tap flash timestamps & coaching tip)
+      if (input.pressed.has('Space')) state.mhSpaceTapAt = now;
+      if (input.pressed.has('ShiftLeft')) state.mhShiftTapAt = now;
+      const vFwd = velSpdB > 0.2 ? ((vxB / velSpdB) * -Math.sin(yaw) + (vzB / velSpdB) * -Math.cos(yaw)) : fwd;
+      const vRight = velSpdB > 0.2 ? ((vxB / velSpdB) * Math.cos(yaw) + (vzB / velSpdB) * -Math.sin(yaw)) : right;
+      const strafeDeg = (velSpdB > 0.5)
+        ? Math.round(Math.abs(Math.atan2(vRight * fwd - vFwd * right, vRight * right + vFwd * fwd)) * 180 / Math.PI)
+        : 0;
+      const landBufOn = (pl.landBuffer || 0) > 0;
+      let moveTip = '';
+      if (pl.diving) moveTip = '💥 Dive-Slam: Shift in air → AoE stun + i-frames';
+      else if (bonkAirStrafeActive) moveTip = `⚡ Air-strafe ${state.bonkStrafeSign > 0 ? 'R' : 'L'} (${strafeDeg}° off vel) → +speed`;
+      else if (state.holdSpace) moveTip = '🪂 Gliding: hold Space to float over mobs';
+      else if (pl.climbing) moveTip = '🧗 Climbing cliff straight up';
+      else if ((pl.slideT || 0) > 0.02) moveTip = (pl.slip || 0) > 0.5 ? '❄️ Ice Slide (2.3× burst!)' : '💨 Slide burst (tap Shift)';
+      else if (landBufOn) moveTip = '🦘 Landing buffer (120ms) → tap Space now!';
+      else if (pl.surfing) moveTip = '🌊 Surfing water (+35% speed)';
+      else if ((pl.slip || 0) > 0.5) moveTip = '❄️ Ice skating: smooth turns keep +50% speed';
+      else if (cfg.jumpMode === 'bonk' && pl.grounded) moveTip = '⚡ B-hop ready: tap Space on landing';
+      else moveTip = pl.grounded ? '🏃 Running' : '🦘 Airborne';
+      state.moveHud = {
+        spd: Math.round(velSpdB * 10) / 10,
+        base: Math.round(baseA * 10) / 10,
+        mul: baseA > 0 ? Math.round((velSpdB / baseA) * 100) / 100 : 1,
+        grounded: !!pl.grounded,
+        landBuf: landBufOn,
+        strafe: bonkAirStrafeActive ? (state.bonkStrafeSign > 0 ? 'R' : 'L') : '',
+        strafeDeg,
+        glide: !!state.holdSpace,
+        climb: !!pl.climbing,
+        surf: !!pl.surfing,
+        ice: (pl.slip || 0) > 0.5,
+        slide: (pl.slideT || 0) > 0.02,
+        dive: !!pl.diving,
+        jumps: Math.max(0, Math.floor(pl.jumpsLeft || 0)),
+        locked: (run.lockTarget ?? -1) >= 0,
+        mega: !!run.forms?.on,
+        mode: cfg.jumpMode || 'always',
+        w: fwd > 0.28, s: fwd < -0.28, d: right > 0.28, a: right < -0.28,
+        spaceTap: (now - (state.mhSpaceTapAt || 0)) < 280,
+        shiftTap: (now - (state.mhShiftTapAt || 0)) < 280,
+        wx: right, wy: -fwd, vx: vRight, vy: -vFwd,
+        tip: moveTip,
+        at: now,
+      };
     } catch (e) {
       // Never crash the game; record a throttled error fingerprint and log it to the panel so breakage after updates is visible
       try {

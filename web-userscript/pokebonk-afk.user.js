@@ -2236,22 +2236,26 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     } else if (!holdAttacks && settings.spaceMode !== 'bonk' && settings.shiftMode === 'tap' && now - lastShift >= num(settings.shiftEvery, 2000)) {
       lastShift = now; tap(KEY.shift, num(settings.shiftHold, 150), now); want.add(KEY.shift.code);
     }
-    // v2.14.0 Live Movement Indicators strip
+    // v2.14.0 Visual Movement Trainer Keycap Pad (WASD + Shift + Space + coaching tip)
     var mhEl = document.getElementById('pbafk-move-hud');
     if (mhEl && settings.moveHudOpen !== false) {
-      var mTags = [];
-      if (settings.spaceMode === 'bonk') mTags.push('⚡ B-HOP');
-      else if (settings.spaceMode === 'hold') mTags.push('🪂 GLIDE');
-      else if (settings.spaceMode === 'tap') mTags.push('🦘 JUMP');
-      if (deep.flee) mTags.push('🛡 FLEE');
-      else if (deep.bossRush) mTags.push('👹 BOSS');
-      else if (catchMode) mTags.push('🔴 CATCH');
-      if (want.has(KEY.w.code)) mTags.push('W');
-      if (want.has(KEY.a.code)) mTags.push('A');
-      if (want.has(KEY.s.code)) mTags.push('S');
-      if (want.has(KEY.d.code)) mTags.push('D');
-      var mhTxt = '🏃 ' + (mTags.length ? mTags.join(' · ') : 'Idle');
-      if (mhEl.textContent !== mhTxt) mhEl.textContent = mhTxt;
+      var kOn = function (lbl, on, col) {
+        return '<span style="display:inline-block;padding:1px 4px;margin:1px;border-radius:3px;font:700 9px/1.2 monospace;border:1px solid '
+          + (on ? (col || '#38bdf8') : 'rgba(255,255,255,.15)') + ';background:'
+          + (on ? 'rgba(56,189,248,.32)' : 'rgba(255,255,255,.06)') + ';color:' + (on ? '#fff' : '#7b8aa6') + '">' + lbl + '</span>';
+      };
+      var spOn = want.has(KEY.space.code) || (now - lastSpace < 260);
+      var shOn = want.has(KEY.shift.code) || (now - lastShift < 260);
+      var tipW = settings.spaceMode === 'bonk' ? '⚡ B-hop + Air-strafe (tap Space on land)'
+        : settings.spaceMode === 'hold' ? '🪂 Gliding (hold Space)'
+        : deep.flee ? '🛡 Fleeing low HP'
+        : deep.bossRush ? '👹 Rushing Boss'
+        : catchMode ? '🔴 Catching target' : '🏃 Moving';
+      var mhHtml = '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px">'
+        + '<div>' + kOn('▲W', want.has(KEY.w.code)) + kOn('◀A', want.has(KEY.a.code)) + kOn('▼S', want.has(KEY.s.code)) + kOn('D▶', want.has(KEY.d.code)) + '</div>'
+        + '<div>' + kOn('⇧', shOn, '#fbbf24') + kOn(settings.spaceMode === 'hold' ? '🪂␣' : '␣', spOn, '#4ade80') + '</div></div>'
+        + '<div style="margin-top:3px;font-size:9.5px;color:#cde4ff">' + tipW + '</div>';
+      if (mhEl.__html !== mhHtml) { mhEl.__html = mhHtml; mhEl.innerHTML = mhHtml; }
     }
 
     // v2.14.0 Auto-Use Orbs (KeyB): fire carried Orbs when crowds, Boss, or low HP

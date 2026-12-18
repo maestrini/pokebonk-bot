@@ -26,14 +26,28 @@
         #pb-bot .live-stats{display:none;margin:4px 10px 4px;padding:4px 6px;border-radius:6px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);font-size:10.5px;color:#cfd5ec;grid-template-columns:repeat(3,1fr);gap:2px 6px;text-align:center}
         #pb-bot .live-stats span{color:#8f96b0;display:block;font-size:9.5px}
         #pb-bot .live-stats b{color:#fff;font-weight:600}
-        #pb-bot .move-hud{display:none;margin:4px 10px 4px;padding:4px 6px;border-radius:6px;background:rgba(16,26,38,.72);border:1px solid rgba(56,189,248,.28);border-left:3px solid #38bdf8;font-size:10px;color:#d6ecff;line-height:1.35}
+        #pb-bot .move-hud{display:none;margin:4px 10px 4px;padding:5px 7px;border-radius:7px;background:rgba(14,22,34,.82);border:1px solid rgba(56,189,248,.3);border-left:3px solid #38bdf8;font-size:10px;color:#d6ecff;line-height:1.3}
         #pb-bot.move-off .move-hud{display:none!important}
         #pb-bot .move-hud .mh-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:700}
         #pb-bot .move-hud .mh-spd{color:#7dd3fc}
         #pb-bot .move-hud .mh-spd.fast{color:#4ade80}
         #pb-bot .move-hud .mh-spd.turbo{color:#fbbf24}
-        #pb-bot .move-hud .mh-bar{height:3px;border-radius:2px;background:rgba(255,255,255,.1);margin-top:3px;overflow:hidden}
-        #pb-bot .move-hud .mh-bar i{display:block;height:100%;background:linear-gradient(90deg,#38bdf8,#4ade80,#fbbf24);transition:width .18s ease}
+        #pb-bot .move-hud .mh-bar{position:relative;height:4px;border-radius:2px;background:rgba(255,255,255,.1);margin-top:3px;overflow:hidden}
+        #pb-bot .move-hud .mh-bar i{display:block;height:100%;background:linear-gradient(90deg,#38bdf8,#4ade80,#fbbf24);transition:width .16s ease}
+        #pb-bot .move-hud .mh-bar::after{content:"";position:absolute;top:0;bottom:0;left:55.5%;width:1px;background:rgba(255,255,255,.45)}
+        #pb-bot .move-hud .mh-vis{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:5px}
+        #pb-bot .move-hud .mh-keys{display:flex;flex-direction:column;gap:3px;flex:0 0 auto;width:90px}
+        #pb-bot .move-hud .mh-krow{display:flex;gap:3px;align-items:center}
+        #pb-bot .move-hud .mh-k{display:inline-flex;align-items:center;justify-content:center;width:28px;flex:0 0 28px;height:17px;padding:0;box-sizing:border-box;border-radius:4px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.15);color:#7c8ca8;font:700 8.5px/1 ui-monospace,Consolas,monospace;transition:all .08s;white-space:nowrap}
+        #pb-bot .move-hud .mh-k.sh{width:28px;flex:0 0 28px}
+        #pb-bot .move-hud .mh-k.sp{width:59px;flex:0 0 59px}
+        #pb-bot .move-hud .mh-k.on{background:rgba(56,189,248,.32);border-color:#38bdf8;color:#fff;box-shadow:0 0 6px rgba(56,189,248,.45)}
+        #pb-bot .move-hud .mh-k.jump{background:rgba(74,222,128,.35);border-color:#4ade80;color:#fff;box-shadow:0 0 7px rgba(74,222,128,.55)}
+        #pb-bot .move-hud .mh-k.glide{background:rgba(56,189,248,.38);border-color:#7dd3fc;color:#fff;box-shadow:0 0 7px rgba(125,211,252,.6)}
+        #pb-bot .move-hud .mh-k.slide{background:rgba(251,191,36,.35);border-color:#fbbf24;color:#fff;box-shadow:0 0 7px rgba(251,191,36,.55)}
+        #pb-bot .move-hud .mh-k.dive{background:rgba(248,113,113,.38);border-color:#f87171;color:#fff;box-shadow:0 0 7px rgba(248,113,113,.6)}
+        #pb-bot .move-hud .mh-comp{flex:0 0 auto;width:46px;height:46px}
+        #pb-bot .move-hud .mh-tip{margin-top:4px;padding:2px 5px;border-radius:4px;background:rgba(255,255,255,.06);color:#e2f1ff;font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         #pb-bot .move-hud .mh-pills{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px}
         #pb-bot .move-hud .mh-p{padding:1px 4px;border-radius:3px;background:rgba(255,255,255,.09);color:#cde2ff;font-size:9px;font-weight:700;letter-spacing:.2px}
         #pb-bot .move-hud .mh-p.on{background:rgba(74,222,128,.24);color:#bbf7d0}
@@ -1209,7 +1223,7 @@
             : `⏹ Stop ${stkTag}League Auto-Run`;
         }
       }
-      // Live Movement Indicators HUD (speed multiplier, Bonk B-hop/air-strafe, glide, ice, surf, climb, lock, mega)
+      // Live Visual Movement Trainer HUD (WASD + Shift + Space keycaps, Vel vs Wishdir SVG compass, speed bar & live coaching tip)
       const moveHudEl = $('pb-move-hud');
       if (moveHudEl) {
         const mh = state.moveHud;
@@ -1217,21 +1231,37 @@
           const mul = Number.isFinite(mh.mul) ? mh.mul : 1;
           const spdCls = mul >= 1.55 ? 'turbo' : mul >= 1.12 ? 'fast' : '';
           const barPct = Math.max(4, Math.min(100, Math.round((mul / 1.8) * 100)));
+          const spCls = mh.glide ? ' glide' : (mh.spaceTap ? ' jump' : '');
+          const shCls = mh.dive ? ' dive' : ((mh.slide || mh.shiftTap) ? ' slide' : '');
+          const vx2 = 23 + Math.round((mh.vx || 0) * 16), vy2 = 23 + Math.round((mh.vy || 0) * 16);
+          const wx2 = 23 + Math.round((mh.wx || 0) * 16), wy2 = 23 + Math.round((mh.wy || 0) * 16);
+          const rimCol = mh.landBuf ? '#4ade80' : (mh.strafe ? '#fbbf24' : 'rgba(148,163,184,.35)');
+          const wishCol = mh.strafe ? '#fbbf24' : '#38bdf8';
+          const compSvg = `<svg class="mh-comp" viewBox="0 0 46 46" title="White = Velocity · Gold/Cyan = Input Wishdir · Green rim = 120ms B-hop window">`
+            + `<circle cx="23" cy="23" r="20" fill="rgba(8,12,20,.75)" stroke="${rimCol}" stroke-width="${mh.landBuf ? 2.2 : 1.3}"/>`
+            + `<line x1="23" y1="5" x2="23" y2="41" stroke="rgba(255,255,255,.08)" stroke-width="1"/>`
+            + `<line x1="5" y1="23" x2="41" y2="23" stroke="rgba(255,255,255,.08)" stroke-width="1"/>`
+            + `<line x1="23" y1="23" x2="${vx2}" y2="${vy2}" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>`
+            + `<line x1="23" y1="23" x2="${wx2}" y2="${wy2}" stroke="${wishCol}" stroke-width="2" stroke-linecap="round"/>`
+            + `<circle cx="${wx2}" cy="${wy2}" r="2.4" fill="${wishCol}"/>`
+            + `<circle cx="23" cy="23" r="2" fill="#fff"/></svg>`;
+          const keyPad = `<div class="mh-keys">`
+            + `<div class="mh-krow"><span style="width:28px;flex:0 0 28px"></span><span class="mh-k${mh.w ? ' on' : ''}">▲W</span></div>`
+            + `<div class="mh-krow"><span class="mh-k${mh.a ? ' on' : ''}">◀A</span><span class="mh-k${mh.s ? ' on' : ''}">▼S</span><span class="mh-k${mh.d ? ' on' : ''}">D▶</span></div>`
+            + `<div class="mh-krow"><span class="mh-k sh${shCls}" title="Shift (Slide / Dive)">⇧</span><span class="mh-k sp${spCls}">${mh.glide ? '🪂 HOLD' : '␣ SPACE'}</span></div>`
+            + `</div>`;
           const pills = [];
-          if (mh.mode === 'bonk') pills.push(`<span class="mh-p${mh.strafe ? ' hi' : ' cy'}">${mh.strafe ? `⚡ STRAFE ${mh.strafe}` : '⚡ B-HOP'}</span>`);
           pills.push(`<span class="mh-p${mh.grounded ? '' : ' cy'}">${mh.grounded ? 'GND' : 'AIR'}</span>`);
-          if (mh.glide) pills.push('<span class="mh-p on">🪂 GLIDE</span>');
-          if (mh.slide) pills.push('<span class="mh-p hi">💨 SLIDE</span>');
+          if (mh.jumps > 0) pills.push(`<span class="mh-p cy">🎈 +${mh.jumps}</span>`);
           if (mh.ice) pills.push('<span class="mh-p cy">❄️ ICE</span>');
           if (mh.surf) pills.push('<span class="mh-p cy">🌊 SURF</span>');
-          if (mh.climb) pills.push('<span class="mh-p on">🧗 CLIMB</span>');
-          if (mh.dive) pills.push('<span class="mh-p hi">💥 DIVE</span>');
-          if (mh.jumps > 0) pills.push(`<span class="mh-p cy">🎈 +${mh.jumps}</span>`);
           if (mh.locked) pills.push('<span class="mh-p hi">🎯 LOCK</span>');
           if (mh.mega) pills.push('<span class="mh-p on">🔥 MEGA</span>');
-          const mHtml = `<div class="mh-top"><span>🏃 Movement</span><span class="mh-spd ${spdCls}">${mul.toFixed(2)}× (${mh.spd.toFixed(1)} m/s)</span></div>`
-            + `<div class="mh-bar"><i style="width:${barPct}%"></i></div>`
-            + `<div class="mh-pills">${pills.join('')}</div>`;
+          const mHtml = `<div class="mh-top"><span>🏃 Movement</span><span class="mh-spd ${spdCls}">${mul.toFixed(2)}× · ${mh.spd.toFixed(1)} m/s</span></div>`
+            + `<div class="mh-bar" title="Tick = 1.0× base speed · Max = 1.7× B-hop cap"><i style="width:${barPct}%"></i></div>`
+            + `<div class="mh-vis">${keyPad}${compSvg}</div>`
+            + `<div class="mh-tip">${mh.tip || ''}</div>`
+            + (pills.length ? `<div class="mh-pills">${pills.join('')}</div>` : '');
           if (moveHudEl.__html !== mHtml) { moveHudEl.__html = mHtml; moveHudEl.innerHTML = mHtml; }
           moveHudEl.style.display = 'block';
         } else {
