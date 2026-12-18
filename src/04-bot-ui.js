@@ -2974,7 +2974,7 @@
     const handleHudActivation = (ev) => {
       if (!ev || (ev.pointerType === 'mouse' && ev.button > 0)) return;
       const t = ev.target;
-      if (t?.closest?.('#pb-bot, #pb-league, #pb-analytics, #pb-notifs')) return;
+      if (t?.closest?.('#pb-bot, #pb-league, #pb-analytics, #pb-notifs, .bigmap, .bm-modal')) return;
 
       // 0) Clicking/tapping a marker or coordinate on PokéBonk's EXPANDED Map (all platforms: Desktop, Mobile & Userscript)
       const inRunNow = !!(state.run && performance.now() - (state.lastFrame || 0) < 3500);

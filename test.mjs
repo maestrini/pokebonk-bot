@@ -4361,11 +4361,32 @@ test('Clicking map / markers overrides Goal #1 until target is completed, then r
   assert.equal(run.mapPin, null, 'Reaching native pin must remove run.mapPin automatically');
   assert.equal(bot.state.manualGoal, null, 'Reaching native pin must clear manualGoal');
 
-  // 4b) Semitransparent / finished map objects (alpha < 0.85 or done/usesLeft=0) must be ignored even if pinned!
-  const fadedNpc = { kind: 'npc_event', x: 22, z: -18, used: false, alpha: 0.4, pinned: true };
-  run.interactables.list.push(fadedNpc);
+  // 4b) PokéBonk's native run.ui.marks array (up to 3 highlighted map pins) overrides Goal #1 and clears ONLY the highlight on arrival!
+  run.player.pos = { x: 0, z: 0 };
+  const altarObj = { kind: 'altar', x: -50, z: 40, used: false };
+  run.interactables.list.push(altarObj);
+  run.ui = { marks: [{ x: -50, z: 40, kind: 'altar' }] };
   bot.frame(run, inp);
-  assert.equal(bot.state.manualGoal, null, 'Semitransparent (alpha < 0.85) finished object must be ignored');
+  assert.match(bot.state.target, /📍.*Altar/i, `Native run.ui.marks must override Goal #1 (got "${bot.state.target}")`);
+  assert.equal(bot.state.manualGoal?.iaRef, altarObj, 'Native run.ui.marks must snap to matching interactable');
+  // Once completed, the highlight mark is spliced from run.ui.marks while altarObj stays in interactables.list!
+  altarObj.used = true;
+  bot.frame(run, inp);
+  assert.equal(run.ui.marks.length, 0, 'Completing pinned target must remove its highlight from run.ui.marks');
+  assert.ok(run.interactables.list.includes(altarObj), 'Map object itself must remain in interactables.list');
+  assert.equal(bot.state.manualGoal, null, 'Completing run.ui.marks target must clear manualGoal');
+
+  // 4c) Semitransparent / finished map objects (alpha < 0.85 OR Rhydon when bossSpawned=true) must be ignored!
+  const fadedNpc = { kind: 'npc_event', x: 22, z: -18, used: false, alpha: 0.4, pinned: true };
+  const awakeRhydon = { kind: 'rhydon', x: 18, z: 12, used: false };
+  run.bossSpawned = true;
+  run.interactables.list.push(fadedNpc, awakeRhydon);
+  run.ui.marks = [{ x: 18, z: 12, kind: 'rhydon' }];
+  bot.frame(run, inp);
+  assert.equal(bot.state.manualGoal, null, 'Semitransparent object and already-awake Rhydon (bossSpawned=true) must be ignored');
+  assert.doesNotMatch(bot.state.target, /rhydon/i, `Already-awake Rhydon must never be targeted (got "${bot.state.target}")`);
+  run.bossSpawned = false;
+  run.ui.marks = [];
 
   // 5) Toggling mapClickGoal OFF disables setting manual goals & native pin overrides
   bot.cfg.mapClickGoal = false;

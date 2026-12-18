@@ -351,17 +351,20 @@
   }
   state.shouldVisitDitto = shouldVisitDitto;
 
-  // Detect finished / unavailable / semitransparent map objects (e.g. completed NPCs/shrines that fade on the map)
-  function isInteractableDone(o) {
+  // Detect finished / unavailable / semitransparent map objects (e.g. completed NPCs/shrines or Rhydon when boss is already awake)
+  function isInteractableDone(o, runRef = state.run) {
     if (!o) return true;
     if (o.kind === 'portal') return false;
     if (o.used || o.done || o.completed || o.finished || o.spent || o.claimed || o.disabled || o.exhausted || o.inactive || o.locked || o.cleared || o.dimmed || o.faded) return true;
     if (o.usesLeft === 0 || o.charges === 0 || o.remaining === 0) return true;
     if ((typeof o.alpha === 'number' && o.alpha < 0.85) || (typeof o.opacity === 'number' && o.opacity < 0.85)) return true;
+    // PokéBonk dims Rhydon on the map via uN=(run,ia)=>ia.kind==='rhydon'&&(ia.used||run.bossSpawned) when the boss is already awake
+    if (o.kind === 'rhydon' && (runRef?.bossSpawned || (runRef?.roars || 0) >= 3)) return true;
+    if ((o.kind === 'boss' || o.kind === 'shrine') && runRef?.bossSpawned) return true;
     return false;
   }
   function objectWeight(run, o) {                // Weight for map interactables (0 = ignore)
-    if (!o || isInteractableDone(o)) return 0;   // Skip already-used, finished, or semitransparent objects (except portals)
+    if (!o || isInteractableDone(o, run)) return 0;   // Skip already-used, finished, or semitransparent objects (except portals)
     const seen = state.visited.get(o);                        // Cooldown for interacted objects: NPCs once per stage; Bill dynamic retry cd; portals 1.5s (0.5s when escaping); others 4s
     const billCd = o.kind === 'bill' ? (getFusionPlan(run).billCdMs || 10000) : 0;
     if (seen && performance.now() - seen < (o.kind === 'bill' ? billCd : NPC_KINDS.has(o.kind) ? Infinity : o.kind === 'portal' ? (state.portalEscape ? 500 : 1500) : 4000)) return 0; // Chests retry after 4s (1.7s open cooldown); portals retry fast when escaping (requires 2 presses if unopened Great Balls are nearby)
@@ -1967,28 +1970,60 @@
       forced = { x: leadX, z: leadZ, label: roamTarget.label, keep: 3.5, noOrbit: true };
     }
     // ---- Native In-Game Minimap Pin / Navigation Marker Detector (zero hardcoding!) ----
-    // Detects highlighted/pinned minimap markers from PokéBonk's live run state (interactable flags or pin/waypoint/nav objects)
+    // Detects PokéBonk's native run.ui.marks array (up to 3 highlighted pins placed on the expanded map)
+    // as well as any future interactable flags or single-pin fields.
     const detectNativeMapPin = () => {
       if (cfg.mapClickGoal === false) return null;
       const list = ia?.list || [];
+      const limChk = Math.max(120, (run.terrain?.walkLim || 120) * 1.6);
+      const snapToIa = (px0, pz0) => {
+        let snapIa = null, snapD = 8;
+        for (const o of list) {
+          if (!o || !Number.isFinite(o.x) || !Number.isFinite(o.z)) continue;
+          const d = Math.hypot(o.x - px0, o.z - pz0);
+          if (d < snapD) {
+            if (isInteractableDone(o, run)) return { blocked: true, ia: null };
+            snapD = d; snapIa = o;
+          }
+        }
+        return { blocked: false, ia: snapIa };
+      };
+      // 0) PokéBonk's native big-map / minimap navigation pins: run.ui.marks = [{ x, z, kind? }, ...]
+      const marksArr = Array.isArray(run.ui?.marks) ? run.ui.marks : (Array.isArray(run.marks) ? run.marks : null);
+      if (marksArr && marksArr.length) {
+        for (let mi = 0; mi < marksArr.length; mi++) {
+          const mk = marksArr[mi];
+          if (!mk || typeof mk !== 'object') continue;
+          const px0 = Number.isFinite(mk.pos?.x) ? mk.pos.x : mk.x;
+          const pz0 = Number.isFinite(mk.pos?.z) ? mk.pos.z : mk.z;
+          if (!Number.isFinite(px0) || !Number.isFinite(pz0)) continue;
+          if (Math.abs(px0) > limChk || Math.abs(pz0) > limChk) continue;
+          const sn = snapToIa(px0, pz0);
+          if (sn.blocked) continue; // Points to a finished/dimmed interactable (e.g. Rhydon when boss is awake) -> ignore!
+          if (sn.ia) {
+            return { x: sn.ia.x, z: sn.ia.z, label: cn(sn.ia.kind || mk.kind || 'Pin'), iaRef: sn.ia, enemyIdx: -1, isNativePin: true, marksArr, markRef: mk };
+          }
+          const lbl = mk.kind ? cn(mk.kind) : String(mk.label || mk.name || `Pin (${Math.round(px0)}, ${Math.round(pz0)})`).slice(0, 28);
+          return { x: px0, z: pz0, label: lbl, iaRef: null, enemyIdx: -1, isNativePin: true, marksArr, markRef: mk };
+        }
+      }
       // 1) Check if any unused, non-dimmed interactable itself is marked pinned / tracked / highlighted / selected
       for (const o of list) {
-        if (!o || isInteractableDone(o) || !Number.isFinite(o.x) || !Number.isFinite(o.z)) continue;
+        if (!o || isInteractableDone(o, run) || !Number.isFinite(o.x) || !Number.isFinite(o.z)) continue;
         if (o.pinned || o.tracked || o.highlighted || o.marked || o.navTarget || o.isPinned || o.isTracked) {
           return { x: o.x, z: o.z, label: cn(o.kind || o.name || 'Pin'), iaRef: o, enemyIdx: -1, isNativePin: true };
         }
       }
-      // 2) Check common native pin/waypoint containers on run, run.ui, run.minimap, run.map, run.nav
-      const limChk = Math.max(120, (run.terrain?.walkLim || 120) * 1.6);
+      // 2) Check common native single-pin/waypoint containers on run, run.minimap, run.map, run.ui, run.nav
       const extractPin = (val, pinRoot = null, pinKey = '') => {
-        if (!val || typeof val !== 'object') return null;
+        if (!val || typeof val !== 'object' || Array.isArray(val)) return null;
         if (val.active === false || val.enabled === false || val.visible === false || val.used === true || val.done === true || val.disabled === true || val.dimmed === true) return null;
         if ((typeof val.alpha === 'number' && val.alpha < 0.85) || (typeof val.opacity === 'number' && val.opacity < 0.85)) return null;
         // Direct reference to an interactable in list
-        if (val.ia && !isInteractableDone(val.ia) && Number.isFinite(val.ia.x) && Number.isFinite(val.ia.z)) {
+        if (val.ia && !isInteractableDone(val.ia, run) && Number.isFinite(val.ia.x) && Number.isFinite(val.ia.z)) {
           return { x: val.ia.x, z: val.ia.z, label: cn(val.ia.kind || val.label || 'Pin'), iaRef: val.ia, enemyIdx: -1, isNativePin: true, pinRoot, pinKey };
         }
-        if (val.target && typeof val.target === 'object' && !isInteractableDone(val.target) && Number.isFinite(val.target.x) && Number.isFinite(val.target.z)) {
+        if (val.target && typeof val.target === 'object' && !isInteractableDone(val.target, run) && Number.isFinite(val.target.x) && Number.isFinite(val.target.z)) {
           const isIa = list.includes(val.target);
           return { x: val.target.x, z: val.target.z, label: cn(val.target.kind || val.label || val.name || 'Pin'), iaRef: isIa ? val.target : null, enemyIdx: -1, isNativePin: true, pinRoot, pinKey };
         }
@@ -1996,17 +2031,9 @@
         const pz0 = Number.isFinite(val.pos?.z) ? val.pos.z : val.z;
         if (!Number.isFinite(px0) || !Number.isFinite(pz0)) return null;
         if (Math.abs(px0) > limChk || Math.abs(pz0) > limChk) return null;
-        // Snap pin coordinates to nearest interactable within 8m (skipping finished/semitransparent ones!)
-        let snapIa = null, snapD = 8;
-        for (const o of list) {
-          if (!o || !Number.isFinite(o.x) || !Number.isFinite(o.z)) continue;
-          const d = Math.hypot(o.x - px0, o.z - pz0);
-          if (d < snapD) {
-            if (isInteractableDone(o)) return null; // Pin points to a finished/semitransparent object -> ignore!
-            snapD = d; snapIa = o;
-          }
-        }
-        if (snapIa) return { x: snapIa.x, z: snapIa.z, label: cn(snapIa.kind || val.label || 'Pin'), iaRef: snapIa, enemyIdx: -1, isNativePin: true, pinRoot, pinKey };
+        const sn = snapToIa(px0, pz0);
+        if (sn.blocked) return null;
+        if (sn.ia) return { x: sn.ia.x, z: sn.ia.z, label: cn(sn.ia.kind || val.label || 'Pin'), iaRef: sn.ia, enemyIdx: -1, isNativePin: true, pinRoot, pinKey };
         return { x: px0, z: pz0, label: String(val.label || val.name || val.kind || `Pin (${Math.round(px0)}, ${Math.round(pz0)})`).slice(0, 28), iaRef: null, enemyIdx: -1, isNativePin: true, pinRoot, pinKey };
       };
       const pinKeys = ['pin', 'mapPin', 'minimapPin', 'waypoint', 'navTarget', 'navPin', 'tracked', 'trackTarget', 'selectedMarker', 'highlightedMarker', 'markerPin', 'guideTarget', 'compassTarget'];
@@ -2041,6 +2068,10 @@
     const clearNativeMapPin = (pin) => {
       if (!pin) return;
       try {
+        if (Array.isArray(pin.marksArr) && pin.markRef) {
+          const idx = pin.marksArr.indexOf(pin.markRef);
+          if (idx >= 0) pin.marksArr.splice(idx, 1);
+        }
         if (pin.iaRef) {
           for (const fk of ['pinned', 'tracked', 'highlighted', 'marked', 'navTarget', 'isPinned', 'isTracked']) {
             if (pin.iaRef[fk]) pin.iaRef[fk] = false;
@@ -2061,23 +2092,29 @@
     const nativePin = detectNativeMapPin();
     if (nativePin) {
       const reachedPin = Math.hypot(nativePin.x - p.x, nativePin.z - p.z) <= 3.5;
-      // If we reached a coordinate pin (or an interactable pin that is now done/visited), clear the native marker too!
+      // If we reached a coordinate pin (or an interactable pin that is now done/visited), clear the highlight!
       if (!nativePin.iaRef && reachedPin) {
         clearNativeMapPin(nativePin);
-        log(`📍 Reached & cleared map pin: ${nativePin.label}`);
+        log(`📍 Reached & cleared map highlight: ${nativePin.label}`);
         state.manualGoal = null;
-      } else if (nativePin.iaRef && (isInteractableDone(nativePin.iaRef) || (reachedPin && state.visited.has(nativePin.iaRef)))) {
+      } else if (nativePin.iaRef && (isInteractableDone(nativePin.iaRef, run) || (reachedPin && state.visited.has(nativePin.iaRef)))) {
         clearNativeMapPin(nativePin);
-        log(`📍 Completed & cleared map marker: ${nativePin.label}`);
+        log(`📍 Completed & cleared map highlight: ${nativePin.label}`);
         state.manualGoal = null;
       } else {
         activeManualGoal = nativePin;
         state.manualGoal = { ...nativePin, stage: run.stage || 1, setAt: performance.now() };
       }
     } else if (state.manualGoal?.isNativePin) {
-      // Native in-game pin was cleared/completed by PokéBonk -> immediately resume natural goal!
-      clearNativeMapPin(state.manualGoal);
-      state.manualGoal = null;
+      // PokéBonk auto-clears run.ui.marks at < 4m; if we are right next to an unfinished iaRef, finish interacting before clearing!
+      const mg0 = state.manualGoal;
+      const nearUnfinishedIa = !!(mg0.iaRef && !isInteractableDone(mg0.iaRef, run) && !state.visited.has(mg0.iaRef) && Math.hypot(mg0.iaRef.x - p.x, mg0.iaRef.z - p.z) <= 5.5);
+      if (nearUnfinishedIa) {
+        state.manualGoal = { ...mg0, isNativePin: false, marksArr: null, markRef: null };
+      } else {
+        clearNativeMapPin(mg0);
+        state.manualGoal = null;
+      }
     }
     if (!activeManualGoal && state.manualGoal) {
       const mg = state.manualGoal;
