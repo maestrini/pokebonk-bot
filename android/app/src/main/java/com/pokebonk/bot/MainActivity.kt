@@ -668,7 +668,8 @@ class MainActivity : AppCompatActivity() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
             val pendingOpen = PendingIntent.getActivity(this, 201, openIntent, piFlags)
             val n = NotificationCompat.Builder(this, KeepAliveService.CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_pokebonk)
+                .setColor(Color.rgb(230, 57, 70))
                 .setContentTitle("🔋 PokéBonk Auto-Run Stopped")
                 .setContentText("Battery dropped to $pct% (unplugged). WakeLock released to protect battery.")
                 .setAutoCancel(true)

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Pure-white monochrome Poké Ball silhouette on transparent background (required by Android status bar & lock screen) -->
+    <!-- Top half dome -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2C6.82,2 2.55,5.94 2.05,11H8.13C8.58,9.28 10.14,8 12,8C13.86,8 15.42,9.28 15.87,11H21.95C21.45,5.94 17.18,2 12,2Z" />
+    <!-- Bottom half ring (hollowed for instant Poké Ball recognition) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M15.87,13C15.42,14.72 13.86,16 12,16C10.14,16 8.58,14.72 8.13,13H2.05C2.55,18.06 6.82,22 12,22C17.18,22 21.45,18.06 21.95,13H15.87ZM12,19.6C8.6,19.6 5.72,17.34 4.78,14.25H6.54C7.34,16.43 9.48,18 12,18C14.52,18 16.66,16.43 17.46,14.25H19.22C18.28,17.34 15.4,19.6 12,19.6Z" />
+    <!-- Center button -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,9.8A2.2,2.2 0 1,0 12,14.2A2.2,2.2 0 1,0 12,9.8Z" />
+</vector>

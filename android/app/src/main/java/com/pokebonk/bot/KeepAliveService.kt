@@ -8,6 +8,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
@@ -34,6 +37,7 @@ class KeepAliveService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var largeIconBitmap: Bitmap? = null
     private var lastStatus: String = "Auto-Run active · Tap to return"
     private var lastMuted: Boolean = false
 
@@ -131,8 +135,13 @@ class KeepAliveService : Service() {
         val pendingOpen = PendingIntent.getActivity(this, 0, openIntent, piFlags)
 
         val muteLabel = if (muted) "🔊 Unmute" else "🔇 Mute"
+        if (largeIconBitmap == null) {
+            largeIconBitmap = runCatching { BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher) }.getOrNull()
+        }
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_pokebonk)
+            .setLargeIcon(largeIconBitmap)
+            .setColor(Color.rgb(230, 57, 70))
             .setContentTitle("PokéBonk Bot · Auto-Run")
             .setContentText(status)
             .setStyle(NotificationCompat.BigTextStyle().bigText(status))
