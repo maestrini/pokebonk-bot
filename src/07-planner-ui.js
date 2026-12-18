@@ -5573,6 +5573,7 @@
         scanBtn.textContent = scanning === 'all' ? `⏹ Stop (${scanStage || 'Scan'})` : '🔍 Scan All Screens';
         scanBtn.className = 'lbtn ' + (scanning === 'all' ? 'stop' : 'pri');
       }
+      try { state.setScanMute?.(!!scanning && el.style.display !== 'none'); } catch {}
       const isMapsTab = tab === 'maps';
       const curDiff = isMapsTab
         ? ((cfg.speedrunDiff && cfg.speedrunDiff !== 'auto') ? cfg.speedrunDiff : 'highest')
@@ -6090,6 +6091,11 @@
       addEventListener('pointercancel', end); addEventListener('blur', end);
       e.preventDefault();
     });
+    // Safety net: ensure audio unmutes promptly if a scan ends or the planner hides during a run
+    every(() => {
+      try { state.setScanMute?.(!!scanning && el.style.display !== 'none'); } catch {}
+    }, 350);
+
     for (const ev of ['mousedown', 'mouseup', 'click', 'keydown', 'pointerdown', 'wheel']) el.addEventListener(ev, (e) => e.stopPropagation());
     placeLeague();
     if (state.wasHotReload) {

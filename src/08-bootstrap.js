@@ -1,4 +1,5 @@
   function stop() {                              // Tear down this instance: clear timers, hotkeys, and panels (for hot-reload or launcher close)
+    try { state.setScanMute?.(false); } catch {}
     timers.forEach(clearInterval); timers.length = 0;
     keyHandlers.forEach((h) => removeEventListener('keydown', h, true)); keyHandlers.length = 0;
     if (state.onResize) { removeEventListener('resize', state.onResize); state.onResize = null; }

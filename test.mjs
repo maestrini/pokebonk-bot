@@ -3691,4 +3691,40 @@ test('Shrine Boss shape evasion handles Calm Bubbles, rotating sweeps, flame con
   bot.stop();
 });
 
+test('Auto-scan audio mute suspends AudioContext & mutes media during scan, then cleanly restores on finish', () => {
+  const { win } = createMockBrowser();
+  const fakeCtx = { state: 'running', suspendedN: 0, resumedN: 0 };
+  function FakeAudioContext() {}
+  FakeAudioContext.prototype.suspend = function () { this.state = 'suspended'; this.suspendedN++; return Promise.resolve(); };
+  FakeAudioContext.prototype.resume = function () { this.state = 'running'; this.resumedN++; return Promise.resolve(); };
+  Object.setPrototypeOf(fakeCtx, FakeAudioContext.prototype);
+  win.AudioContext = FakeAudioContext;
+  const aud1 = { muted: false }, aud2 = { muted: true };
+  const origQsa = win.document.querySelectorAll;
+  win.document.querySelectorAll = (sel) => (sel === 'audio, video' ? [aud1, aud2] : origQsa(sel));
+
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  // Simulate game registering its AudioContext via resume()
+  fakeCtx.resume();
+  assert.equal(fakeCtx.resumedN, 1);
+
+  // Mute during autoscan
+  bot.state.setScanMute(true);
+  assert.equal(fakeCtx.state, 'suspended', 'AudioContext must be suspended while scanning');
+  assert.equal(aud1.muted, true, 'Unmuted <audio> must be muted while scanning');
+  assert.equal(aud2.muted, true, 'Already-muted <audio> must stay muted');
+  // Game click trying to resume() during scan must be blocked!
+  fakeCtx.resume();
+  assert.equal(fakeCtx.state, 'suspended', 'AudioContext.resume() must be blocked during active scan');
+
+  // Unmute right after autoscan
+  bot.state.setScanMute(false);
+  assert.equal(fakeCtx.state, 'running', 'AudioContext must resume immediately after scan');
+  assert.equal(aud1.muted, false, 'Previously unmuted <audio> must unmute after scan');
+  assert.equal(aud2.muted, true, 'Previously user-muted <audio> must remain muted after scan');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

@@ -338,6 +338,75 @@
     }, 0);
   }
 
+  // ==================== Auto-Scan Audio Mute (silences rapid UI clicks/cries during scans, restores immediately after) ====================
+  if (typeof window !== 'undefined' && !window.__pbAudioHooked) {
+    window.__pbAudioHooked = true;
+    window.__pbAudioCtxs = new Set();
+    window.__pbScanMuted = false;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC && AC.prototype) {
+      const origResume = AC.prototype.resume;
+      window.__pbOrigAudioResume = origResume;
+      if (typeof origResume === 'function') {
+        AC.prototype.resume = function (...a) {
+          try { window.__pbAudioCtxs.add(this); } catch {}
+          if (window.__pbScanMuted) return Promise.resolve();
+          return origResume.apply(this, a);
+        };
+      }
+      const AN = window.AudioNode;
+      if (AN && AN.prototype && typeof AN.prototype.connect === 'function') {
+        const origConnect = AN.prototype.connect;
+        AN.prototype.connect = function (...a) {
+          try { if (this.context) window.__pbAudioCtxs.add(this.context); } catch {}
+          return origConnect.apply(this, a);
+        };
+      }
+    }
+  }
+  const mutedMediaEls = new Set();
+  const suspendedCtxs = new Set();
+  state.setScanMute = function setScanMute(on) {
+    const want = !!on;
+    if (!!state.scanMuted === want) return;
+    state.scanMuted = want;
+    try { window.__pbScanMuted = want; } catch {}
+    try {
+      if (want) {
+        if (window.__pbAudioCtxs) {
+          for (const ctx of window.__pbAudioCtxs) {
+            try {
+              if (ctx && ctx.state === 'running' && typeof ctx.suspend === 'function') {
+                suspendedCtxs.add(ctx);
+                ctx.suspend().catch(() => {});
+              }
+            } catch {}
+          }
+        }
+        if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+          for (const el of document.querySelectorAll('audio, video')) {
+            if (!el.muted) { mutedMediaEls.add(el); el.muted = true; }
+          }
+        }
+      } else {
+        const rawResume = window.__pbOrigAudioResume;
+        for (const ctx of suspendedCtxs) {
+          try {
+            if (ctx && ctx.state === 'suspended') {
+              if (typeof rawResume === 'function') rawResume.call(ctx).catch(() => {});
+              else if (typeof ctx.resume === 'function') ctx.resume().catch(() => {});
+            }
+          } catch {}
+        }
+        suspendedCtxs.clear();
+        for (const el of mutedMediaEls) {
+          try { el.muted = false; } catch {}
+        }
+        mutedMediaEls.clear();
+      }
+    } catch {}
+  };
+
   // ==================== [Online / Ranked Mode Check] (always on, cannot be disabled) ====================
   // Returns [allowed, statusText].
   // Data source: run.meta.ticket — the "run ticket" returned by POST /runs at run start:
