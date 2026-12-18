@@ -2683,6 +2683,13 @@
         }
       }
       const showAn = !inRun && isMainMenuVisible();
+      if (showAn && !state.__wasOnMainMenu) {
+        if (typeof window.__pbSetDesktopWidth === 'function' && window.__pbDesktopVpWidth) {
+          try { window.__pbSetDesktopWidth(window.__pbDesktopVpWidth); } catch {}
+        }
+        try { state.clampAllPanels?.(); } catch {}
+      }
+      state.__wasOnMainMenu = showAn;
       anEl.style.display = showAn ? 'block' : 'none';
       if (showAn && analyticsDirty) { analyticsDirty = false; renderAnalytics(); }
     }, 300);

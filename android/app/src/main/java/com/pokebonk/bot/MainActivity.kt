@@ -218,6 +218,9 @@ class MainActivity : AppCompatActivity() {
                 if (::viewToggleBtn.isInitialized) {
                     viewToggleBtn.visibility = if (inRun) View.GONE else View.VISIBLE
                 }
+                if (!inRun && !mobileView) {
+                    reapplyDesktopScaleNow()
+                }
             }
         }
 
@@ -469,6 +472,10 @@ class MainActivity : AppCompatActivity() {
                 if (url != null && url.contains("pokebonk.com")) {
                     pageLoaded = true
                     triggerBotInjection(forceReload = false)
+                    if (!mobileView) {
+                        reapplyDesktopScaleNow()
+                        webView.postDelayed({ if (!mobileView) reapplyDesktopScaleNow() }, 500L)
+                    }
                 }
             }
         }
@@ -523,6 +530,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun targetGameUrl(): String = if (mobileView) "${GAME_URL}?touch=1" else "${GAME_URL}?touch=0"
+
+    private fun reapplyDesktopScaleNow() {
+        if (mobileView || !::webView.isInitialized) return
+        val w = desktopViewportWidth.coerceIn(MIN_DESKTOP_WIDTH, MAX_DESKTOP_WIDTH)
+        webView.evaluateJavascript(
+            "(function(){if(window.__pbSetDesktopWidth)window.__pbSetDesktopWidth($w);})();",
+            null
+        )
+    }
 
     private fun applyViewMode() {
         webView.settings.apply {
@@ -888,6 +904,8 @@ class MainActivity : AppCompatActivity() {
                     try { window.dispatchEvent(new Event('resize')); } catch (e) {}
                   };
                   document.documentElement.style.touchAction = 'manipulation';
+                  window.addEventListener('DOMContentLoaded', function(){ window.__pbSetDesktopWidth(window.__pbDesktopVpWidth || $vpWidth); });
+                  window.addEventListener('load', function(){ window.__pbSetDesktopWidth(window.__pbDesktopVpWidth || $vpWidth); });
                 } catch (e) {}
         """.trimIndent() else """
                 try { localStorage.setItem('pokebonk.touch', 'on'); } catch (e) {}
