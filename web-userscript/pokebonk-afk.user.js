@@ -1,7 +1,9 @@
 // ==UserScript==
 // @name         PokéBonk Background AFK Helper (AFK Auto-Player)
 // @namespace    pokebonk-afk
-// @version 2.14.0
+// @version 2.15.0
+// @updateURL    https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js
+// @downloadURL  https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js
 // @description  Prevents auto-pause on tab switch, runs continuously in background, auto WASD circling + main menu auto-start + auto modal handling (Psyduck, 1->2->3->4 encounters, Leave Overtime #1, Between-Zones Shiny-priority choice) + Speedrun (Time Attack, 0 seals) + Boss & Rift Ult spam + future-proof unknown/Unown map object discovery + mobile touch pill & Screen Wake Lock (Android/iOS) + 3-incense Fused Rift + Relic Take-none on downgrade + N-consecutive Win/Loss diagnosis & adaptive Difficulty/Boss Seals + Build Plan vs Rarity gap + Sanctuary Overtime & Tier priority + Boss Burst Alignment; F8 toggle, F9 hide/show panel, F2 collapse/expand. Active only on pokebonk.com.
 // @author       ZCode
 // @match        https://pokebonk.com/*
@@ -22,7 +24,7 @@
  * ============================================================ */
 function PB_AFK_CORE() {
   'use strict';
-  var PB_AFK_VERSION = "2.14.0"; // Synced with userscript @version / extension manifest (verified by build.js)
+  var PB_AFK_VERSION = "2.15.0"; // Synced with userscript @version / extension manifest (verified by build.js)
   if (window.__pbg_run) return;
   window.__pbg_run = true;
 
@@ -94,10 +96,10 @@ function PB_AFK_CORE() {
     goldGate: 1000,                             // v2.7.7: prioritize coins / skip paid spots below this gold amount (0 = unlimited)
     autoPick: true,                             // Auto-pick level-up cards
     keepAlive: true,                            // Near-silent keep-alive audio to prevent background throttling
-    panelVisible: true,
+    panelVisible: !(typeof window !== 'undefined' && ((window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || window.innerWidth <= 900)),
     moveHudOpen: true,
     collapsed: false,
-    panelX: null, panelY: null
+    panelX: null, panelY: null, fabX: null, fabY: null
   };
   var settings = Object.assign({}, DEFAULTS);
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS_KEY) || '{}')); } catch (e) {}
@@ -2566,12 +2568,17 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       'border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.5);user-select:none;max-width:calc(100vw - 16px)}',
       '#pbafk-panel *{box-sizing:border-box;margin:0}',
       '.pb-head{display:flex;align-items:center;gap:7px;padding:8px 10px;cursor:move;touch-action:none;font-weight:700;font-size:12.5px}',
-      '#pbafk-fab{position:fixed;bottom:14px;right:14px;z-index:2147483647;display:none;align-items:center;gap:4px;padding:4px;border-radius:999px;background:rgba(16,18,28,.92);border:1px solid rgba(110,168,255,.35);box-shadow:0 4px 16px rgba(0,0,0,.55);font:700 12px/1 system-ui,sans-serif;user-select:none;touch-action:manipulation}',
-      '#pbafk-fab button{border:none;border-radius:999px;padding:7px 11px;color:#fff;font:700 12px/1 system-ui,sans-serif;cursor:pointer}',
+      '#pbafk-fab{position:fixed;bottom:calc(14px + env(safe-area-inset-bottom,0px));right:14px;z-index:2147483647;display:none;align-items:center;gap:4px;padding:4px;border-radius:999px;background:rgba(16,18,28,.92);border:1px solid rgba(110,168,255,.35);box-shadow:0 4px 16px rgba(0,0,0,.55);font:700 12px/1 system-ui,sans-serif;user-select:none;touch-action:none}',
+      '#pbafk-fab button{border:none;border-radius:999px;padding:8px 11px;color:#fff;font:700 12px/1 system-ui,sans-serif;cursor:pointer;touch-action:manipulation}',
       '#pbafk-fab .pb-fab-go{background:#2fae4f}',
       '#pbafk-fab .pb-fab-go.on{background:#d64545}',
+      '#pbafk-fab .pb-fab-mode{background:#3b2d5e;color:#fde68a}',
+      '#pbafk-fab .pb-fab-mode.sr{background:#b45309;color:#fffbeb}',
       '#pbafk-fab .pb-fab-ui{background:#2b3552;color:#dce8ff}',
-      '@media (pointer:coarse),(max-width:900px){#pbafk-fab{display:flex}}',
+      '.pb-presets{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:2px 0 4px}',
+      '.pb-pre{border:1px solid rgba(255,255,255,.16);border-radius:7px;background:rgba(255,255,255,.07);color:#dce4f5;font:700 10.5px/1.2 system-ui,sans-serif;padding:6px 2px;cursor:pointer;text-align:center;touch-action:manipulation}',
+      '.pb-pre:active,.pb-pre.on{background:rgba(56,189,248,.28);border-color:#38bdf8;color:#fff}',
+      '@media (pointer:coarse),(max-width:900px){#pbafk-fab{display:flex}#pbafk-panel{width:min(280px,calc(100vw - 16px));top:calc(8px + env(safe-area-inset-top,0px));right:8px}.pb-body{max-height:70dvh;-webkit-overflow-scrolling:touch}.pb-toggle{padding:11px;font-size:14px}.pb-sel,.pb-num{padding:6px 6px;font-size:13px}.pb-sechd{padding:9px 10px 5px;font-size:13px}.pb-pre{padding:8px 2px;font-size:11px}.pb-min{width:28px;height:26px;font-size:13px}}',
       '.pb-dot{width:9px;height:9px;border-radius:50%;background:#5a5a6a;flex:none}',
       '.pb-dot.on{background:#3fd769;box-shadow:0 0 7px #3fd769}',
       '.pb-title{flex:1;pointer-events:none}',
@@ -2611,7 +2618,7 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     (document.head || document.documentElement).appendChild(st);
   }
 
-  var fabEl = null, fabGoBtn = null, wakeLockSentinel = null;
+  var fabEl = null, fabGoBtn = null, fabModeBtn = null, wakeLockSentinel = null;
   function syncWakeLock(active) {
     try {
       if (active) {
@@ -2637,6 +2644,11 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     if (fabGoBtn) {
       fabGoBtn.textContent = settings.enabled ? '⏹ AFK' : '▶ AFK';
       fabGoBtn.classList.toggle('on', !!settings.enabled);
+    }
+    if (fabModeBtn) {
+      var isSrF = settings.goalMode === 'speedrun';
+      fabModeBtn.textContent = isSrF ? '⚡ SR' : '💰 Farm';
+      fabModeBtn.classList.toggle('sr', isSrF);
     }
   }
   function setPanelVisible(v) {
@@ -2737,6 +2749,25 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     body.appendChild(toggleBtn);
     body.appendChild(statusEl);
     body.appendChild(moveHudEl);
+
+    // v2.15.0 One-Tap Mobile Quick Presets (Speedrun / Farm / Shiny / Safe AFK)
+    var preRow = document.createElement('div'); preRow.className = 'pb-presets';
+    var PRESETS_MOB = [
+      { id: 'speedrun', lbl: '⚡ Speed', apply: function () { settings.goalMode = 'speedrun'; settings.spaceMode = 'bonk'; settings.bossRiftUltSpam = true; settings.speedrunZeroSeals = true; settings.bossRush = true; settings.enterOvertime = false; } },
+      { id: 'farm', lbl: '💰 Farm', apply: function () { settings.goalMode = 'auto'; settings.spaceMode = 'bonk'; settings.smartPick = true; settings.smartUlt = true; settings.autoOrbs = true; settings.autoReleaseLevels = true; settings.fleeHp = 30; } },
+      { id: 'shiny', lbl: '✨ Shiny', apply: function () { settings.goalMode = 'catch'; settings.zoneChoiceMode = 'shiny'; settings.zonePreferShiny = true; settings.hunt = true; settings.catchPriority = true; settings.smartCatch = true; } },
+      { id: 'safe', lbl: '🌙 Safe', apply: function () { settings.goalMode = 'heal'; settings.smartFlee = true; settings.fleeHp = 40; settings.autoRestart = true; settings.autoReconnect = true; settings.autoUnpause = true; settings.keepAlive = true; } }
+    ];
+    PRESETS_MOB.forEach(function (pr) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'pb-pre'; b.textContent = pr.lbl;
+      b.addEventListener('click', function () {
+        pr.apply(); save(); syncFabUI(); updateStatus();
+        pbToastOnce('pre_' + pr.id, 1800, 'Preset applied: ' + pr.lbl, '#38bdf8');
+      });
+      preRow.appendChild(b);
+    });
+    body.appendChild(preRow);
 
     // Collapsible sections so settings don't overflow the viewport
     var GROUPS = [
@@ -2876,6 +2907,18 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     fabGoBtn.className = 'pb-fab-go';
     fabGoBtn.textContent = '▶ AFK';
     fabGoBtn.addEventListener('click', function () { toggleAutomation(); syncFabUI(); syncWakeLock(settings.enabled); });
+    fabModeBtn = document.createElement('button');
+    fabModeBtn.type = 'button';
+    fabModeBtn.className = 'pb-fab-mode';
+    fabModeBtn.textContent = settings.goalMode === 'speedrun' ? '⚡ SR' : '💰 Farm';
+    fabModeBtn.title = '1-Tap Toggle: Speedrun ↔ Farm';
+    fabModeBtn.addEventListener('click', function () {
+      var nextSr = settings.goalMode !== 'speedrun';
+      settings.goalMode = nextSr ? 'speedrun' : 'auto';
+      if (nextSr) { settings.spaceMode = 'bonk'; settings.speedrunZeroSeals = true; settings.enterOvertime = false; }
+      save(); syncFabUI(); updateStatus();
+      pbToastOnce('fabMode', 1800, nextSr ? '⚡ Switched to Speedrun mode' : '💰 Switched to Farm mode', '#fbbf24');
+    });
     var fabUiBtn = document.createElement('button');
     fabUiBtn.type = 'button';
     fabUiBtn.className = 'pb-fab-ui';
@@ -2883,8 +2926,40 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
     fabUiBtn.title = 'Show / Hide AFK Panel';
     fabUiBtn.addEventListener('click', function () { setPanelVisible(settings.panelVisible === false); });
     fabEl.appendChild(fabGoBtn);
+    fabEl.appendChild(fabModeBtn);
     fabEl.appendChild(fabUiBtn);
     document.body.appendChild(fabEl);
+    // Touch-draggable floating thumb pill (drag anywhere away from PokéBonk's mobile joystick)
+    var fDrag = false, fMoved = false, fOx = 0, fOy = 0;
+    fabEl.addEventListener('pointerdown', function (e) {
+      fDrag = true; fMoved = false;
+      var r = fabEl.getBoundingClientRect();
+      fOx = e.clientX - r.left; fOy = e.clientY - r.top;
+    });
+    window.addEventListener('pointermove', function (e) {
+      if (!fDrag) return;
+      var nx = Math.max(6, Math.min(window.innerWidth - fabEl.offsetWidth - 6, e.clientX - fOx));
+      var ny = Math.max(6, Math.min(window.innerHeight - fabEl.offsetHeight - 6, e.clientY - fOy));
+      if (Math.abs(nx - (fabEl.offsetLeft || 0)) > 6 || Math.abs(ny - (fabEl.offsetTop || 0)) > 6) fMoved = true;
+      if (fMoved) {
+        fabEl.style.left = nx + 'px'; fabEl.style.top = ny + 'px';
+        fabEl.style.right = 'auto'; fabEl.style.bottom = 'auto';
+      }
+    });
+    window.addEventListener('pointerup', function () {
+      if (!fDrag) return;
+      fDrag = false;
+      if (fMoved) {
+        settings.fabX = parseInt(fabEl.style.left, 10) || null;
+        settings.fabY = parseInt(fabEl.style.top, 10) || null;
+        save();
+      }
+    });
+    if (settings.fabX != null && settings.fabY != null) {
+      fabEl.style.left = Math.min(window.innerWidth - 120, Math.max(6, settings.fabX)) + 'px';
+      fabEl.style.top = Math.min(window.innerHeight - 50, Math.max(6, settings.fabY)) + 'px';
+      fabEl.style.right = 'auto'; fabEl.style.bottom = 'auto';
+    }
     setInterval(function () { syncFabUI(); syncWakeLock(settings.enabled); }, 2500);
 
     // Panel dragging
