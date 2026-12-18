@@ -18,7 +18,7 @@
   window.__pbBot = {
     frame, levelUp, itemChoice, blessing,
     sanctuaryPath, seals, cashOvertime, leaveSanctuary, shinySwap,
-    shopData, dittoData, forgetData, zoneRouteData,
+    shopData, dittoData, forgetData, zoneRouteData, pactData,
     cfg, state, stop,
   }; // Exposed for launcher conditional breakpoints
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', panel); else panel(); // Build panel once DOM is ready

@@ -1043,6 +1043,11 @@ class MainActivity : AppCompatActivity() {
             changed = true
         }
 
+        // 14) Endless Milestone Pact
+        hookAfterBrace(Regex("""showPact\(([\w$]+),([\w$]+),([\w$]+)\)\{""")) { m, _ ->
+            "(window.__pbBot&&window.__pbBot.pactData?.(${m.groupValues[1]},${m.groupValues[2]},${m.groupValues[3]}));"
+        }
+
         if (!changed) return null
 
         val headers = mapOf(

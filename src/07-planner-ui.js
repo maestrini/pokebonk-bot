@@ -3018,6 +3018,21 @@
       }
       if (added) { cache.__rev = (cache.__rev || 0) + 1; saveLeagueCache(cache); if (cfg.leagueOpen) render(); }
     };
+    state.registerMapEndlessBest = (mapName, sec) => {
+      if (!mapName || !(sec > 0)) return;
+      if (!cache.maps || typeof cache.maps !== 'object') cache.maps = {};
+      const k = normId(mapName);
+      if (!k || k.length < 3 || cache.mons?.[k]) return;
+      const prev = cache.maps[k] || { id: k, name: mapName, region: cache.meta?.mapRegions?.[k] || '', unlocked: true, grade: 'none', bestTimeText: '', bestTimeSec: null, byDiff: {} };
+      if ((prev.endlessBestSec || 0) >= sec) return;
+      const mm = Math.floor(sec / 60), ss = Math.floor(sec % 60);
+      const txt = `${mm}:${String(ss).padStart(2, '0')}`;
+      cache.maps[k] = { ...prev, endlessBestSec: sec, endlessBestText: txt };
+      cache.__rev = (cache.__rev || 0) + 1;
+      saveLeagueCache(cache);
+      if (cfg.leagueOpen) render();
+      log(`♾️ Survival PB on ${prev.name}: ${txt}`);
+    };
     state.registerMapTimeAttack = (ta) => {
       if (!ta || !ta.mapName) return;
       if (!cache.maps || typeof cache.maps !== 'object') cache.maps = {};
@@ -5054,10 +5069,11 @@
                 : (m.unown.masterRankNeed ? `<span class="ltag" title="Win with Unown Glyphs at Danger ${m.unown.masterRankNeed.danger} for ${escHtml(m.unown.masterRankNeed.rank)}">🔮 Danger ${m.unown.masterRankNeed.danger} → ${escHtml(m.unown.masterRankNeed.rank.replace(/^Master\s+Rank\s+/i, 'MR '))}</span>` : ''))
             : '';
           const regTag = isDone && m.region ? `<span class="ltag">${escHtml(titleCase(m.region))}</span>` : '';
+          const endlessBadge = m.endlessBestText ? `<span class="ltag dust" title="Best Survival (Endless) survival time on this map">♾️ ${escHtml(m.endlessBestText)}</span>` : '';
           c.innerHTML = `<div class="lcard-top"><b>${isDone ? '✓ ' : '🗺️ '}${escHtml(m.name)}</b><span class="lacts">` +
             `<button type="button" class="lbtn sm ${isTuned ? 'act' : ''}" data-a="tune">${isTuned ? 'Tuned ✓' : '⚡ Tune'}</button>` +
             `<button type="button" class="lbtn sm ${isPinnedRun ? 'stop' : 'run'}" data-a="run">${isPinnedRun ? '⏹ Stop' : '▶ Run'}</button></span></div>` +
-            `<div class="ltags">${isNextAuto ? '<span class="ltag ok" style="background:linear-gradient(90deg,#f59e0b,#eab308);color:#141720;font-weight:700">★ Next</span>' : ''}${regTag}${gradeBadge(cardG)}${cardT ? `<span class="ltag ok">⏱ ${escHtml(cardT)}</span>` : ''}${unownBadge}<span class="ltag" title="Suggested Stage-1 Boss summon wait (Stage 2: 65%, Stage 3: 50%; max ${cardBudget.maxWaitSec}s for ${titleCase(srGoalGrade)} assuming ≤2m/boss)">⏳ Wait ${activeWait}s</span>${srPick.name ? `<span class="ltag ok">Play: ${escHtml(srPick.name)}${srPick.reason ? ` (${escHtml(srPick.reason)})` : ''}</span>` : ''}</div>` +
+            `<div class="ltags">${isNextAuto ? '<span class="ltag ok" style="background:linear-gradient(90deg,#f59e0b,#eab308);color:#141720;font-weight:700">★ Next</span>' : ''}${regTag}${gradeBadge(cardG)}${cardT ? `<span class="ltag ok">⏱ ${escHtml(cardT)}</span>` : ''}${endlessBadge}${unownBadge}<span class="ltag" title="Suggested Stage-1 Boss summon wait (Stage 2: 65%, Stage 3: 50%; max ${cardBudget.maxWaitSec}s for ${titleCase(srGoalGrade)} assuming ≤2m/boss)">⏳ Wait ${activeWait}s</span>${srPick.name ? `<span class="ltag ok">Play: ${escHtml(srPick.name)}${srPick.reason ? ` (${escHtml(srPick.reason)})` : ''}</span>` : ''}</div>` +
             diffRows;
           c.querySelector('[data-a="tune"]').onclick = () => {
             if (isTuned) { applyLeagueTune(null, syncBot); render(); return; }

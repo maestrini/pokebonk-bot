@@ -145,6 +145,8 @@ const HOOKS = [
     cond: (m) => `(window.__pbBot&&window.__pbBot.forgetData?.(${m[1]},${m[2]}),false)` },
   { name: 'Between-Zones Route', re: /this\.routeOffer\[Number\(([\w$]+)\)\]/, at: 'start',
     cond: () => `(window.__pbBot&&window.__pbBot.zoneRouteData?.(this.run,this.routeOffer),false)` },
+  { name: 'Milestone Pact', re: /showPact\(([\w$]+),([\w$]+),([\w$]+)\)\{/, at: 'end',
+    cond: (m) => `(window.__pbBot&&window.__pbBot.pactData?.(${m[1]},${m[2]},${m[3]}),false)` },
 ];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

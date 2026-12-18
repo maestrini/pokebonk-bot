@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokéBonk Full Bot + Background AFK Helper
 // @namespace    pokebonk-afk
-// @version 3.0.5
+// @version 3.0.6
 // @updateURL    https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js
 // @downloadURL  https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js
 // @description  Runs the FULL PokéBonk Auto-Bot + Autonomous Progression Planner (all 13 engine hooks, 3D combat/evasion, Bonk Tech v2, live Radar, League/Map/Dust/Builds/Lab auto-scanner, auto-updating live from GitHub main) directly in the browser via ES-module importmap patching — with automatic fallback to the no-hook AFK helper if module interception is unavailable. Active only on pokebonk.com.
@@ -31,7 +31,7 @@ function PB_FULL_BOT_BOOTSTRAP(fallbackToLite) {
   if (window.__pbFullBootRan || window.__pbAndroid || window.__pbBot) return;
   if (document.querySelector && document.querySelector('script[data-pb-importmap]')) return;
   window.__pbFullBootRan = true;
-  var LOCAL_US_VER = '3.0.5';
+  var LOCAL_US_VER = '3.0.6';
   var USERSCRIPT_RAW = 'https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js';
   console.log('[PokéBonk Userscript v' + LOCAL_US_VER + '] Booting on', location.href);
 
@@ -92,7 +92,7 @@ function PB_FULL_BOT_BOOTSTRAP(fallbackToLite) {
 
   var RAW_BASE = 'https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/src/';
   var USERSCRIPT_RAW = 'https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js';
-  var LOCAL_US_VER = '3.0.5';
+  var LOCAL_US_VER = '3.0.6';
   var SRC_PARTS = [
     '01-core.js', '02-combat.js', '03-modals.js', '04-bot-ui.js',
     '05-league-analyzer.js', '06-dust-lab-builds.js', '07-planner-ui.js', '08-bootstrap.js'
@@ -222,6 +222,10 @@ function PB_FULL_BOT_BOOTSTRAP(fallbackToLite) {
       patched = patched.slice(0, rm.index) + rCall + patched.slice(rm.index);
       count++;
     }
+    // 14) Endless Milestone Pact
+    hookAfter(/showPact\(([\w$]+),([\w$]+),([\w$]+)\)\{/, function (m) {
+      return '(window.__pbBot&&window.__pbBot.pactData?.(' + m[1] + ',' + m[2] + ',' + m[3] + '));';
+    });
     return { code: patched, count: count };
   }
 
@@ -343,7 +347,7 @@ function PB_FULL_BOT_BOOTSTRAP(fallbackToLite) {
  * ============================================================ */
 function PB_AFK_CORE() {
   'use strict';
-  var PB_AFK_VERSION = "3.0.5"; // Synced with userscript @version / extension manifest (verified by build.js)
+  var PB_AFK_VERSION = "3.0.6"; // Synced with userscript @version / extension manifest (verified by build.js)
   if (window.__pbg_run) return;
   window.__pbg_run = true;
 

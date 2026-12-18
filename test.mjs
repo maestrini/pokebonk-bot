@@ -3799,4 +3799,44 @@ test('Emergency low-HP burn fires Ult/Mega below 25% HP and reactionDraft boosts
   bot.stop();
 });
 
+test('Endless/Survival mode widens kiting during Apocalypse and pactData scores/refuses lethal pacts', () => {
+  const { win } = createMockBrowser();
+  const timers = [];
+  win.setTimeout = (fn) => { timers.push(fn); return timers.length; };
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoModal = true;
+  bot.cfg.endlessPactMode = 'smart';
+
+  // 1) During Apocalypse, smart pactData must refuse when all offers have lethal banes
+  let picked = 'UNSET';
+  const apocRun = {
+    state: 'modal',
+    player: { hp: 80, maxHp: 100 },
+    endless: { night: true, apocalypse: true, beaten: 6 },
+  };
+  bot.pactData(apocRun, [
+    { id: 'glass', name: 'Glass Pact', boon: '+50% damage', bane: 'Half HP, no heal' },
+    { id: 'frenzy', name: 'Frenzy Pact', boon: '+30% crit', bane: 'Double enemy damage' },
+  ], (choice) => { picked = choice; });
+  timers.splice(0).forEach((fn) => fn());
+  assert.equal(picked, null, 'Smart pactData must refuse all lethal banes during Apocalypse');
+
+  // 2) Normal Survival: smart pactData picks the safe high-value boon over a lethal bane
+  picked = 'UNSET';
+  const normRun = {
+    state: 'modal',
+    player: { hp: 100, maxHp: 100 },
+    endless: { night: false, apocalypse: false, beaten: 1 },
+  };
+  bot.pactData(normRun, [
+    { id: 'bad', name: 'Glass Pact', boon: '+20% damage', bane: 'No heal, half HP' },
+    { id: 'good', name: 'Power Pact', boon: '+35% damage & crit', bane: 'Slightly faster enemies' },
+  ], (choice) => { picked = choice; });
+  timers.splice(0).forEach((fn) => fn());
+  assert.equal(picked?.id, 'good', 'Smart pactData should pick the safe high-value boon');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

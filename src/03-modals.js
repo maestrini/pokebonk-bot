@@ -233,6 +233,10 @@
     if (cfg.adaptiveTempo && state.runTempo?.tier === 'struggling' && (st.some((x) => LIVE.has(x)) || /heal|regen|armor|shield|max\s*hp|lifesteal|vida|armadura/i.test(txt))) {
       g += 900;
     }
+    // 4b) Endless / Survival Cataclysm & Apocalypse survival scaling
+    if (run?.endless && (run.endless.night || run.endless.apocalypse) && (st.some((x) => LIVE.has(x)) || /heal|regen|armor|shield|evasion|dodge|max\s*hp|lifesteal|vida|armadura|esquiv/i.test(txt))) {
+      g += run.endless.apocalypse ? 2600 : 1500;
+    }
     // 5) General Elemental Reaction Combo Drafting: boost newMove offers that complete a missing elemental reaction pair
     if (cfg.reactionDraft !== false && gm !== 'off' && o?.kind === 'newMove' && run?.player?.moves?.length) {
       const eqTxt = run.player.moves.map((m) => `${m?.def?.name || m?.name || ''} ${m?.def?.type || ''} ${m?.def?.desc || ''}`).join(' ').toLowerCase();
@@ -2346,6 +2350,19 @@
             log('Auto-start: difficulty ' + lbl);
             return true;
           } },
+          // 4c) Select Classic vs Survival (Endless) mode on Choose Map (.rg-mode)
+          { action: () => {
+            const wantEndless = cfg.runGameMode === 'endless' || cfg.autoPlan === 'endless';
+            const modeBtns = [...document.querySelectorAll('button.rg-mode')].filter(isVis);
+            if (modeBtns.length < 2) return false;
+            const targetBtn = wantEndless
+              ? modeBtns.find((b) => b.classList.contains('endless'))
+              : modeBtns.find((b) => !b.classList.contains('endless'));
+            if (!targetBtn || targetBtn.classList.contains('on')) return false;
+            targetBtn.click();
+            log(`Auto-start: mode ${wantEndless ? 'Survival (Endless)' : 'Classic'}`);
+            return true;
+          } },
           // 5) Select Suggested Starter Pokémon (when Auto-Run is active and starter selector is open)
           { action: () => {
             if (keepPick || !plan?.partner || /any\s*(unlocked\s*)?partner/i.test(plan.partner)) return false;
@@ -2573,6 +2590,13 @@
     d.lastCause = causeLabel;
     const N = Math.max(0, Math.floor(cfg.autoAdjustStreak ?? 3));
     log(`${outcome === 'win' ? '🏆 Win' : '💀 Loss'} [${d.count}${N > 0 ? `/${N}` : ''}]: ${causeLabel}`);
+    // Record Survival (Endless) best survival time per map automatically
+    if (runObj?.endless && sec > 0) {
+      const eMap = state.actualRunMap || runObj?.biome?.name || cfg.leagueTarget?.map || '';
+      if (eMap) {
+        try { state.registerMapEndlessBest?.(eMap, sec); } catch {}
+      }
+    }
     // Immediately adjust Speedrun Boss summon wait on death/win (covers direct "Play Again" restarts without returning to menu!)
     try {
       if (typeof state.adjustSpeedrunWaitOnEnd === 'function' && (cfg.autoPlan === 'speedrun' || cfg.goalMode === 'speedrun')) {
@@ -2698,6 +2722,59 @@
   };
 
   // ==================== Direct CDP Modal & Structured Data Hooks (Zero-Regex, Language-Independent) ====================
+  function pactData(run, offers, cb) {
+    try {
+      if (!run || !checkAllowed(run)[0] || typeof cb !== 'function') return;
+      const mode = cfg.endlessPactMode || 'smart';
+      if (mode === 'manual' || !cfg.autoModal) return;
+      state.hookHandledModalAt = performance.now();
+      const list = Array.isArray(offers) ? offers : [];
+      if (!list.length || mode === 'skip') {
+        setTimeout(() => { try { cb(null); log('♾️ Milestone Pact (hook): refused'); } catch {} }, 220);
+        return;
+      }
+      const hpR = run.player?.maxHp ? (run.player.hp / run.player.maxHp) : 1;
+      const apoc = !!run.endless?.apocalypse;
+      const night = !!run.endless?.night;
+      const lethalBaneRe = /no\s*heal|sin\s*curaci|half\s*hp|-\d+%\s*(?:max\s*)?hp|double\s*(?:enemy|boss)?\s*dmg|enemy\s*damage|da[ñn]o\s*enemigo|one\s*hit|fragile|glass|lethal|wounds|herida/i;
+      const modBaneRe = /faster\s*enem|more\s*elite|swarm|horde|curse|maldici|cooldown|slow/i;
+      const topBoonRe = /damage|dmg|da[ñn]o|crit|attack\s*speed|velocidad|pierce|projectile|area|armor|armadura|heal|lifesteal|regen|revive|relic|legendary|xp|level/i;
+      let best = null, bestScore = -Infinity;
+      for (const p of list) {
+        const boonTxt = `${p?.name || ''} ${p?.boon || ''}`;
+        const baneTxt = `${p?.bane || ''}`;
+        const isLethal = lethalBaneRe.test(baneTxt);
+        const isMod = modBaneRe.test(baneTxt);
+        const goodBoon = topBoonRe.test(boonTxt);
+        let sc = goodBoon ? 100 : 40;
+        if (mode === 'greedy') {
+          sc += goodBoon ? 60 : 0;
+          if (isLethal) sc -= 15;
+        } else if (mode === 'safe') {
+          if (isLethal) sc -= 220;
+          else if (isMod) sc -= 60;
+        } else {
+          // smart: protect life during Apocalypse / Cataclysm / low HP
+          if (isLethal) sc -= (apoc || hpR < 0.65) ? 240 : (night ? 140 : 85);
+          else if (isMod) sc -= (apoc ? 70 : 30);
+        }
+        if (sc > bestScore) { bestScore = sc; best = p; }
+      }
+      const refuseThreshold = mode === 'safe' ? 0 : ((apoc || hpR < 0.55) ? -20 : -150);
+      const chosen = (best && bestScore >= refuseThreshold) ? best : null;
+      setTimeout(() => {
+        try {
+          cb(chosen);
+          if (chosen) {
+            state.notifyDecision?.({ cat: 'Pact', title: String(chosen.name || 'Pact').slice(0, 32), sub: String(chosen.boon || mode).slice(0, 42), fallback: '♾️', accent: '#c297ff' });
+            log(`♾️ Milestone Pact (hook): accepted "${chosen.name || chosen.id}" (${mode})`);
+          } else {
+            log(`♾️ Milestone Pact (hook): refused all (${mode}, too risky)`);
+          }
+        } catch {}
+      }, 240);
+    } catch {}
+  }
   function sanctuaryPath(run, species, cb) {
     try {
       if (!run || !checkAllowed(run)[0] || typeof cb !== 'function') return;

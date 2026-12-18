@@ -83,6 +83,10 @@
     keepBanish: 1,        // Number of banishes to keep in reserve
     flee: true,           // Survival protection: drop everything at low HP, flee + look for healing
     fleeHp: 30,           // HP percentage threshold to start fleeing
+    runGameMode: 'classic', // Classic vs Survival (Endless) mode selection on Choose Map
+    endlessPactMode: 'smart', // Survival 5-min Milestone Pact choice: smart | greedy | safe | skip | manual
+    endlessApocSafe: true, // Widen kiting & disable full-HP hazard ignore during Cataclysm / Apocalypse in Survival
+    endlessRiftPrio: true, // Prioritize sealing Rifts in Survival before they overflow and buff the horde
     emergencyBurn: true,  // Critical low-HP panic save (<25% HP): fire Ult (R), Mega (F), or Orb (B) immediately before dying
     reactionDraft: true,  // Boost newMove level-up offers that complete an elemental reaction pair (Water+Electric/Ice, Fire+Grass/Poison/Ice)
     watchdog: true,       // AFK watchdog: auto-restart run if stuck or modal won't close

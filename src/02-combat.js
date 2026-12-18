@@ -690,7 +690,12 @@
     const nowMob = performance.now();
     const hpPre = run.player.maxHp > 0 ? (run.player.hp / run.player.maxHp) : 1;
     const justHit = !!(state.lastActualDmgAt && nowMob - state.lastActualDmgAt < 1500);
-    const atFullHp = hpPre >= 0.99 && !justHit;
+    const endlessObj = run.endless || null;
+    const inEndless = !!endlessObj;
+    const inCataclysm = !!(endlessObj && endlessObj.night);
+    const inApocalypse = !!(endlessObj && endlessObj.apocalypse);
+    const endlessSafeOn = !!(inEndless && cfg.endlessApocSafe !== false && (inCataclysm || inApocalypse));
+    const atFullHp = hpPre >= 0.99 && !justHit && !endlessSafeOn;
     if (atFullHp) {
       if (!state.fullHpSince) state.fullHpSince = nowMob;
     } else {
@@ -698,13 +703,13 @@
     }
     const fullHpSec = state.fullHpSince ? Math.max(0, (nowMob - state.fullHpSince) / 1000) : 0;
     let mobEvasionMul = 1;
-    if (cfg.hpScaledEvasion !== false) {
+    if (cfg.hpScaledEvasion !== false && !endlessSafeOn) {
       const hpScale = hpPre <= 0.5 ? 1 : (1 - 0.45 * Math.min(1, (hpPre - 0.5) / 0.5)); // 1.0 at <=50% HP -> 0.55 at 100% HP
       const fullScale = fullHpSec > 0 ? (1 - 0.65 * Math.min(1, fullHpSec / 30)) : 1;   // Extra ramp down over 30s untouched at full HP
       mobEvasionMul = Math.max(0.18, hpScale * fullScale);
     }
     // Relax evasive maneuvers (dashes & extra repulsion) after staying untouched at full HP for >= 8s (snaps to 0 on hit)
-    const evasiveRelax = (cfg.relaxEvasiveFullHp !== false && atFullHp && fullHpSec >= 8) ? Math.min(1, (fullHpSec - 8) / 22) : 0;
+    const evasiveRelax = (!endlessSafeOn && cfg.relaxEvasiveFullHp !== false && atFullHp && fullHpSec >= 8) ? Math.min(1, (fullHpSec - 8) / 22) : 0;
     // Mega / Max Form (run.forms.on) zeroes out enemy crowd push (crowdX = crowdZ = 0) -> stay tight on Bosses & objectives!
     const megaActive = !!(cfg.megaAggro !== false && run.forms?.on);
     if (megaActive && hpPre > 0.35) mobEvasionMul *= 0.35;
@@ -791,11 +796,15 @@
     const fpEarly = getFusionPlan(run);
     const tempo = updateRunTempo(run, hp, fpEarly, false);
     const tempoKeepAdj = tempo.tier === 'struggling' ? 2.0 : (tempo.tier === 'snowballing' && hp > 0.78 ? -0.8 : 0);
-    const bossKeepDist = cfg.safeDash === false ? 11
-      : Math.max(8, (hp < 0.45 ? 14 : hp > 0.8 ? Math.max(8.5, Math.min(11.5, moveRangeHint + 2.5)) : 11) + tempoKeepAdj);
+    const endlessKeepAdj = endlessSafeOn ? (inApocalypse ? 4.5 : 2.2) : 0;
+    const bossKeepDist = (cfg.safeDash === false ? 11
+      : Math.max(8, (hp < 0.45 ? 14 : hp > 0.8 ? Math.max(8.5, Math.min(11.5, moveRangeHint + 2.5)) : 11) + tempoKeepAdj)) + endlessKeepAdj;
     info.bossKeep = bossKeepDist;
-    const combatKeepDist = cfg.safeDash === false ? (hurt ? cfg.fightDist + 3 : cfg.fightDist)
-      : Math.max(3.5, (hurt ? Math.max(cfg.fightDist + 3, 7) : hp > 0.82 ? Math.max(3.5, Math.min(cfg.fightDist, moveRangeHint * 0.78)) : cfg.fightDist) + tempoKeepAdj);
+    const combatKeepDist = (cfg.safeDash === false ? (hurt ? cfg.fightDist + 3 : cfg.fightDist)
+      : Math.max(3.5, (hurt ? Math.max(cfg.fightDist + 3, 7) : hp > 0.82 ? Math.max(3.5, Math.min(cfg.fightDist, moveRangeHint * 0.78)) : cfg.fightDist) + tempoKeepAdj)) + endlessKeepAdj;
+    info.inEndless = inEndless;
+    info.inCataclysm = inCataclysm;
+    info.inApocalypse = inApocalypse;
     // Count ground XP orbs once per frame for Smart Magnet hold/release timing
     const pkCount = run.pickups;
     let xpOnGround = 0;

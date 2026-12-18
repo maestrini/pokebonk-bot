@@ -441,6 +441,19 @@
           ${swRow('speedrunSkipNpcs', 'Skip NPC power-ups (Snorlax/Porygon/Nest/Rocks)', '', 'Pure Boss-rush: skip Snorlax, Porygon, Nest, Psyduck, and Rocks during Speedrun')}
           ${swRow('speedrunUseDittoNear', 'Allow nearby Ditto without Max Revive', '', 'Duplicate a strong item at a nearby Ditto (within Bill detour distance) during Speedrun even when Start with Max Revive is OFF')}
         </div></div>
+        <div class="sec" data-sec="Endless"><h4><span>♾️ Endless / Survival</span><i>▾</i></h4><div class="sec-b">
+          <label class="row">Game mode <select id="pb-gmode" title="Select Classic or Survival (Endless) mode automatically on the Choose Map screen">
+            <option value="classic">Classic (3 Zones + Shrine)</option>
+            <option value="endless">♾️ Survival (Endless)</option></select></label>
+          <label class="row">Milestone Pact <select id="pb-epact" title="How to choose 5-minute Milestone Pacts in Survival (Endless)">
+            <option value="smart">Smart (HP &amp; Phase-aware)</option>
+            <option value="greedy">Greedy (Max Boon)</option>
+            <option value="safe">Safe (Avoid lethal banes)</option>
+            <option value="skip">Skip (Always refuse)</option>
+            <option value="manual">Manual (let me pick)</option></select></label>
+          ${swRow('endlessApocSafe', 'Cataclysm / Apocalypse safe kiting', '', 'Widen kiting distance, disable full-HP hazard ignore, and boost survival cards once Endless Night or Apocalypse begins')}
+          ${swRow('endlessRiftPrio', 'Prioritize Rifts in Survival', '', 'Prioritize sealing open Rifts in Survival so they do not overflow and buff the horde')}
+        </div></div>
         <div class="sec" data-sec="Cards & Build Plan"><h4><span>🃏 Cards &amp; Build Plan</span><i>▾</i></h4><div class="sec-b">
           ${swRow('autoPick', 'Auto-pick level-up cards', 'F9')}
           <label class="row">Card preference <select id="pb-pref">
@@ -1026,12 +1039,17 @@
         muteBtn.classList.toggle('on', mutedOn);
         muteBtn.title = mutedOn ? 'Unmute Game Audio' : 'Mute Game Audio';
       }
+      const gmodeSel = $('pb-gmode'); if (gmodeSel) gmodeSel.value = cfg.runGameMode || 'classic';
+      const epactSel = $('pb-epact'); if (epactSel) epactSel.value = cfg.endlessPactMode || 'smart';
       const buildAndroidBgStatus = (runObj, isInRun) => {
-        const modeLbl = cfg.autoPlan ? (cfg.autoPlan === 'speedrun' ? '⚡ Speedrun' : `Auto-Run (${cfg.autoPlan})`) : 'Auto-Restart';
+        const isEndl = !!(runObj?.endless || cfg.runGameMode === 'endless');
+        const modeLbl = isEndl ? '♾️ Survival' : (cfg.autoPlan ? (cfg.autoPlan === 'speedrun' ? '⚡ Speedrun' : `Auto-Run (${cfg.autoPlan})`) : 'Auto-Restart');
         const mapLbl = state.actualRunMap || cfg.leagueTarget?.map || '';
         const runsPart = state.runsDone > 0 ? ` · ${state.runsDone} run${state.runsDone === 1 ? '' : 's'}` : '';
         if (isInRun && runObj?.player) {
-          const stg = runObj.sanctuary ? 'Sanct' : `S${runObj.stage || 1}`;
+          const stg = runObj.endless
+            ? (runObj.endless.apocalypse ? 'Apoc' : runObj.endless.night ? 'Catac' : `M${runObj.endless.beaten || 0}`)
+            : (runObj.sanctuary ? 'Sanct' : `S${runObj.stage || 1}`);
           const lv = runObj.player.level || 1;
           const hpPct = runObj.player.maxHp ? Math.round((runObj.player.hp / runObj.player.maxHp) * 100) : 100;
           const tSec = Math.max(0, Math.floor(runObj.time || 0));
@@ -1067,6 +1085,8 @@
     planwSel.onchange = () => { cfg.planWeight = planwSel.value; save(); sync(); };
     ottierSel.onchange = () => { cfg.overtimeTierMode = ottierSel.value; save(); sync(); };
     zchoiceSel.onchange = () => { cfg.zoneChoiceMode = zchoiceSel.value; save(); sync(); };
+    const gmodeSelEl = $('pb-gmode'); if (gmodeSelEl) gmodeSelEl.onchange = () => { cfg.runGameMode = gmodeSelEl.value; save(); sync(); };
+    const epactSelEl = $('pb-epact'); if (epactSelEl) epactSelEl.onchange = () => { cfg.endlessPactMode = epactSelEl.value; save(); sync(); };
     delay.onchange = () => { cfg.restartDelay = Math.max(0, Math.min(60, +delay.value || 0)); save(); sync(); };
     max.onchange = () => { cfg.maxRuns = Math.max(0, Math.floor(+max.value || 0)); save(); sync(); };
     $('pb-mute-tog').onclick = () => { state.setUserMute?.(!cfg.userMuted); sync(); };
