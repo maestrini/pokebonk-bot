@@ -27,7 +27,7 @@ import java.util.concurrent.Executors
  * - Loads bundled assets/pokebonk-bot.js (or cached GitHub update) synchronously BEFORE loading pokebonk.com.
  * - Serves the full 780KB bot via shouldInterceptRequest at https://pokebonk.com/__pb_bot.js (avoids evaluateJavascript IPC limits!).
  * - Refreshes src/01-core.js..08-bootstrap.js from GitHub `main` in the background and hot-reloads if newer.
- * - Patches all 13 desktop hooks into https://pokebonk.com/assets/*.js in memory via shouldInterceptRequest().
+ * - Patches all 13 desktop hooks into PokéBonk JS asset bundles in memory via shouldInterceptRequest().
  */
 class MainActivity : AppCompatActivity() {
 
