@@ -233,6 +233,27 @@
     if (cfg.adaptiveTempo && state.runTempo?.tier === 'struggling' && (st.some((x) => LIVE.has(x)) || /heal|regen|armor|shield|max\s*hp|lifesteal|vida|armadura/i.test(txt))) {
       g += 900;
     }
+    // 5) General Elemental Reaction Combo Drafting: boost newMove offers that complete a missing elemental reaction pair
+    if (cfg.reactionDraft !== false && gm !== 'off' && o?.kind === 'newMove' && run?.player?.moves?.length) {
+      const eqTxt = run.player.moves.map((m) => `${m?.def?.name || m?.name || ''} ${m?.def?.type || ''} ${m?.def?.desc || ''}`).join(' ').toLowerCase();
+      const hasWater = /\bwater\b|\bwet\b|\bsoak|surf|hydro|bubble|aqua|rain|whirlpool/.test(eqTxt);
+      const hasElec = /\belectric\b|thunder|volt|spark|shock|discharge|paraly/.test(eqTxt);
+      const hasIce = /\bice\b|frost|blizzard|freeze|chill|icy|aurora/.test(eqTxt);
+      const hasFire = /\bfire\b|flame|ember|inferno|burn|heat|magma|blaze/.test(eqTxt);
+      const hasGrassPois = /\bgrass\b|\bpoison\b|vine|leaf|razor|spore|sludge|toxic|venom|acid/.test(eqTxt);
+      const candTxt = `${String(o.name || o.id || '')} ${String(o.type || '')} ${txt}`.toLowerCase();
+      const isWater = /\bwater\b|\bwet\b|\bsoak|surf|hydro|bubble|aqua|rain|whirlpool/.test(candTxt);
+      const isElec = /\belectric\b|thunder|volt|spark|shock|discharge|paraly/.test(candTxt);
+      const isIce = /\bice\b|frost|blizzard|freeze|chill|icy|aurora/.test(candTxt);
+      const isFire = /\bfire\b|flame|ember|inferno|burn|heat|magma|blaze/.test(candTxt);
+      const isGrassPois = /\bgrass\b|\bpoison\b|vine|leaf|razor|spore|sludge|toxic|venom|acid/.test(candTxt);
+      if ((hasWater && !hasElec && isElec) || (hasElec && !hasWater && isWater)
+        || (hasWater && !hasIce && isIce) || (hasIce && !hasWater && isWater)
+        || (hasFire && !hasGrassPois && isGrassPois) || (hasGrassPois && !hasFire && isFire)
+        || (hasFire && !hasIce && isIce) || (hasIce && !hasFire && isFire)) {
+        g += 950;
+      }
+    }
     return g;
   }
 

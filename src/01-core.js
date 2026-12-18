@@ -83,6 +83,8 @@
     keepBanish: 1,        // Number of banishes to keep in reserve
     flee: true,           // Survival protection: drop everything at low HP, flee + look for healing
     fleeHp: 30,           // HP percentage threshold to start fleeing
+    emergencyBurn: true,  // Critical low-HP panic save (<25% HP): fire Ult (R), Mega (F), or Orb (B) immediately before dying
+    reactionDraft: true,  // Boost newMove level-up offers that complete an elemental reaction pair (Water+Electric/Ice, Fire+Grass/Poison/Ice)
     watchdog: true,       // AFK watchdog: auto-restart run if stuck or modal won't close
     watchMin: 2,          // Minutes stuck before triggering watchdog restart
     getMeta: true,        // Meta resources (Bonk tokens, quest leads)

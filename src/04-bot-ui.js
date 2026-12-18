@@ -312,6 +312,7 @@
           <label class="row">Ult: min enemies within 10m <input type="number" id="pb-ult" min="1" max="60"></label>
           ${swRow('ultDive', 'Dive into crowd for Ult, then retreat')}
           ${swRow('autoForm', 'Auto Mega / Max Form (F)')}
+          ${swRow('emergencyBurn', 'Emergency low-HP burn (<25% HP)', '', 'When HP drops below 25% near enemies, immediately fire Ult (R) or Mega (F) as a panic survival save (overrides crowd min & boss hold)')}
           <label class="row">Mega / Max Form <select id="pb-fmode">
             <option value="smart">Boss + End/Swarm/Low HP</option><option value="boss">Boss only</option>
             <option value="always">Whenever ready</option></select></label>
@@ -453,6 +454,7 @@
           ${swRow('protectPlanSlots', 'Protect move slots for Build Plan')}
           ${swRow('stageDrafting', 'Stage-aware drafting (Econ → DPS)')}
           ${swRow('inRunCriteriaDraft', 'Boost cards for active challenge criteria')}
+          ${swRow('reactionDraft', 'Elemental reaction combo drafting', '', 'Boost new-move level-up offers that complete an elemental reaction pair with your equipped moves (Water+Electric/Ice, Fire+Grass/Poison/Ice)')}
           ${swRow('autoPivotChallenge', 'Auto-pivot when challenge met')}
           ${swRow('allowCurse', 'Allow Difficulty / Curse cards')}
         </div></div>

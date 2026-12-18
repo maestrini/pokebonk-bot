@@ -2454,9 +2454,10 @@
         ? Math.max(16, (info.bossKeep || 11) + 5)
         : (burstAlign ? Math.min(15, Math.max(12.5, (info.bossKeep || 11) + 2)) : 15);
       const bossInUltRange = formBossAlive && info.bossD != null && info.bossD <= bossUltMaxD;
-      const generalUltTrig = info.near10 >= cfg.ultMin || info.bossNear || (hpR < 0.3 && info.near10 >= 5) ||
+      const emergencyPanic = !!(cfg.emergencyBurn !== false && hpR > 0 && hpR < 0.25 && (info.near10 >= 1 || formBossAlive || info.inTelegraph));
+      const generalUltTrig = emergencyPanic || info.near10 >= cfg.ultMin || info.bossNear || (hpR < 0.3 && info.near10 >= 5) ||
         (info.diving && info.near10 >= 5 && (info.diveD < 4 || now - state.diveSince > 3500));
-      const ultReadyTrig = (ultSpamNow || bossRiftSpamNow) ? true : sanctHasFoe
+      const ultReadyTrig = (ultSpamNow || bossRiftSpamNow || emergencyPanic) ? true : sanctHasFoe
         ? true
         : formBossAlive
           ? (bossInUltRange || info.near10 >= cfg.ultMin || (hpR < 0.3 && info.near10 >= 5))
@@ -2490,7 +2491,8 @@
       const curBossStage = (run.sanctuary || isEndless(run)) ? 4 : (run.stage || 1);
       const megaBossStageOk = curBossStage >= megaMinStg;
       const holdFormForBoss = bossSummonPlanned && megaBossStageOk && hpR >= 0.45 && formMode !== 'always';
-      const formReason = formSpamNow ? 'camp spam' : sanctHasFoe ? (formBossAlive ? 'sanctuary boss' : 'sanctuary')
+      const formReason = emergencyPanic ? 'emergency <25% HP'
+        : formSpamNow ? 'camp spam' : sanctHasFoe ? (formBossAlive ? 'sanctuary boss' : 'sanctuary')
         : (formBossAlive && (megaBossStageOk || hpR < 0.35)) ? (megaBossStageOk ? 'boss fight' : 'boss low HP')
         : holdFormForBoss ? ''
         : formMode === 'always' && info.near10 >= 1 ? 'ready'

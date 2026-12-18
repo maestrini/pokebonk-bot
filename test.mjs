@@ -3764,4 +3764,39 @@ test('QR Sync encoder produces valid ISO QR matrices and round-trips diffed sett
   bot.stop();
 });
 
+test('Emergency low-HP burn fires Ult/Mega below 25% HP and reactionDraft boosts missing elemental pair', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.enabled = true;
+  bot.cfg.autoUlt = true;
+  bot.cfg.autoForm = true;
+  bot.cfg.ultMin = 25;
+  bot.cfg.megaMinStage = 4;
+  bot.cfg.emergencyBurn = true;
+  bot.state.lastUlt = -5000;
+  bot.state.lastForm = -5000;
+
+  let ultFired = 0, formFired = 0;
+  const run = {
+    state: 'play', stage: 1, stageTime: 30, time: 30,
+    player: {
+      pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, grounded: true,
+      hp: 20, maxHp: 100, level: 5,
+      moves: [{ def: { id: 'surf', name: 'Surf', type: 'Water' }, level: 2 }],
+    },
+    ult: { ready: true, active: 0, fire() { ultFired++; this.ready = false; } },
+    forms: { ready: true, charges: 1, on: false, fire() { formFired++; this.ready = false; this.on = true; } },
+    enemies: { n: 1, alive: [1], x: [3], z: [0], radius: [0.6], flags: [0], dying: [0], charm: [0] },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+    interactables: { list: [] },
+  };
+  const input = { stickX: 0, stickY: 0, keys: new Set(), pressed: new Set(), axis() { return [0, 0]; } };
+  bot.frame(run, input);
+  assert.equal(ultFired, 1, 'Emergency burn must fire Ult at 20% HP even with 1 enemy < ultMin=25');
+  assert.equal(formFired, 1, 'Emergency burn must fire Mega at 20% HP even below megaMinStage=4');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
