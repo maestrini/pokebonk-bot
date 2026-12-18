@@ -640,10 +640,18 @@
     state.exploredTotal = 25;
     if (!state.exploredCells) state.exploredCells = new Set();
     if (!state.exploredSeen) state.exploredSeen = new Set();
+    const fogGrid = (run.ui?.explored && typeof run.ui.explored.get === 'function' && run.terrain) ? run.ui.explored.get(run.terrain) : null;
     for (let gx0 = -2; gx0 <= 2; gx0++) {
       for (let gz0 = -2; gz0 <= 2; gz0++) {
         const cx0 = (gx0 / 2) * expSpan, cz0 = (gz0 / 2) * expSpan;
-        if (Math.hypot(cx0 - p.x, cz0 - p.z) <= 22) {
+        let revealed = Math.hypot(cx0 - p.x, cz0 - p.z) <= 22;
+        if (!revealed && fogGrid && fogGrid.bits && fogGrid.n > 0 && fogGrid.world > 0) {
+          const fn = fogGrid.n, halfW = fogGrid.world / 2;
+          const fx = Math.max(0, Math.min(fn - 1, Math.floor(((cx0 + halfW) / fogGrid.world) * fn)));
+          const fz = Math.max(0, Math.min(fn - 1, Math.floor(((cz0 + halfW) / fogGrid.world) * fn)));
+          if (fogGrid.bits[fz * fn + fx]) revealed = true;
+        }
+        if (revealed) {
           const key = `${gx0},${gz0}`;
           state.exploredCells.add(key);
           state.exploredSeen.add(key);
@@ -718,7 +726,8 @@
     const inCataclysm = !!(endlessObj && endlessObj.night);
     const inApocalypse = !!(endlessObj && endlessObj.apocalypse);
     const endlessSafeOn = !!(inEndless && cfg.endlessApocSafe !== false && (inCataclysm || inApocalypse));
-    const atFullHp = hpPre >= 0.99 && !justHit && !endlessSafeOn;
+    const untouchedChallenge = !!(run.dojo?.active?.kind === 'untouched' || run.events?.active?.kind === 'untouched');
+    const atFullHp = hpPre >= 0.99 && !justHit && !endlessSafeOn && !untouchedChallenge;
     if (atFullHp) {
       if (!state.fullHpSince) state.fullHpSince = nowMob;
     } else {
@@ -726,13 +735,13 @@
     }
     const fullHpSec = state.fullHpSince ? Math.max(0, (nowMob - state.fullHpSince) / 1000) : 0;
     let mobEvasionMul = 1;
-    if (cfg.hpScaledEvasion !== false && !endlessSafeOn) {
+    if (cfg.hpScaledEvasion !== false && !endlessSafeOn && !untouchedChallenge) {
       const hpScale = hpPre <= 0.5 ? 1 : (1 - 0.45 * Math.min(1, (hpPre - 0.5) / 0.5)); // 1.0 at <=50% HP -> 0.55 at 100% HP
       const fullScale = fullHpSec > 0 ? (1 - 0.65 * Math.min(1, fullHpSec / 30)) : 1;   // Extra ramp down over 30s untouched at full HP
       mobEvasionMul = Math.max(0.18, hpScale * fullScale);
     }
     // Relax evasive maneuvers (dashes & extra repulsion) after staying untouched at full HP for >= 8s (snaps to 0 on hit)
-    const evasiveRelax = (!endlessSafeOn && cfg.relaxEvasiveFullHp !== false && atFullHp && fullHpSec >= 8) ? Math.min(1, (fullHpSec - 8) / 22) : 0;
+    const evasiveRelax = (!endlessSafeOn && !untouchedChallenge && cfg.relaxEvasiveFullHp !== false && atFullHp && fullHpSec >= 8) ? Math.min(1, (fullHpSec - 8) / 22) : 0;
     // Mega / Max Form (run.forms.on) zeroes out enemy crowd push (crowdX = crowdZ = 0) -> stay tight on Bosses & objectives!
     const megaActive = !!(cfg.megaAggro !== false && run.forms?.on);
     if (megaActive && hpPre > 0.35) mobEvasionMul *= 0.35;
@@ -1861,11 +1870,30 @@
     }
     if (bossIdx >= 0 && en.alive[bossIdx]) {
       forced = { x: en.x[bossIdx], z: en.z[bossIdx], label: 'Fight Boss (Stage Progress)', keep: bossKeepDist };
-      // Boss Arena Weak-Point Gimmicks (e.g. Charizard steam-vent lure, Groudon high-ground mesa)
+      // Boss Arena Weak-Point Gimmicks (e.g. Suicune radio relays, Entei ledge boulders, Charizard steam-vent lure, Groudon high-ground mesa)
       if (cfg.bossGimmicks !== false && run.boss) {
         const b = run.boss, bx = en.x[bossIdx], bz = en.z[bossIdx];
+        const relays = Array.isArray(run.sanctuary?.relays) ? run.sanctuary.relays.filter((r) => r && r.on && Number.isFinite(r.x) && Number.isFinite(r.z)) : [];
+        const boulders = ((b.ctrl?.shell || b.shell) && Array.isArray(run.sanctuary?.rocks || run.sanctuary?.boulders))
+          ? (run.sanctuary.rocks || run.sanctuary.boulders).filter((rk) => rk && !rk.rolling && !rk.used && Number.isFinite(rk.x) && Number.isFinite(rk.z))
+          : [];
         const vents = b.S?.vents || b.vents || b.geysers || b.steamVents;
-        if ((b.S?.lure || (Array.isArray(vents) && vents.length)) && !b.downed && !(b.daze > 0)) {
+        if (relays.length && !lowHp && !info.inTelegraph) {
+          let bestR = null, bestRD = Infinity;
+          for (const rl of relays) {
+            if (Math.hypot(rl.x - bx, rl.z - bz) < 4.0) continue;
+            const dr = Math.hypot(rl.x - p.x, rl.z - p.z);
+            if (dr < bestRD) { bestRD = dr; bestR = rl; }
+          }
+          if (bestR) forced = { x: bestR.x, z: bestR.z, label: 'Boss Gimmick: Cut Relay', noOrbit: true };
+        } else if (boulders.length && !lowHp && !info.inTelegraph) {
+          let bestB = null, bestBD = Infinity;
+          for (const rk of boulders) {
+            const db = Math.hypot(rk.x - p.x, rk.z - p.z);
+            if (db < bestBD) { bestBD = db; bestB = rk; }
+          }
+          if (bestB) forced = { x: bestB.x, z: bestB.z, label: 'Boss Gimmick: Drop Boulder', keep: 2.8, noOrbit: true };
+        } else if ((b.S?.lure || (Array.isArray(vents) && vents.length)) && !b.downed && !(b.daze > 0)) {
           const listV = Array.isArray(vents) ? vents : (b.S?.x != null ? [b.S] : []);
           let bestV = null, bestVD = Infinity;
           for (const v of listV) {
@@ -1935,7 +1963,29 @@
       }
     }
     if (!roamTarget) {
-      // Check top-level run encounter objects AND 1-level-deep zone mechanic handlers (e.g. run.iris.beast, run.encina.bird — zero hardcoding of Pokémon or map names!)
+      // 1) Golden Meowth map event (run.events.meowth >= 0) & Dojo/Event fleeing Abra (active.kind === 'abra')
+      const gmIdx = Number.isInteger(run.events?.meowth) ? run.events.meowth : -1;
+      if (gmIdx >= 0 && en.alive?.[gmIdx] && !(en.dying?.[gmIdx] > 0)) {
+        roamTarget = {
+          idx: gmIdx, x: en.x[gmIdx], z: en.z[gmIdx],
+          vx: Number.isFinite(en.vx?.[gmIdx]) ? en.vx[gmIdx] : 0,
+          vz: Number.isFinite(en.vz?.[gmIdx]) ? en.vz[gmIdx] : 0,
+          d: Math.hypot(en.x[gmIdx] - p.x, en.z[gmIdx] - p.z), isMet: false, label: 'Hunt Golden Meowth',
+        };
+      }
+      const actCh = run.dojo?.active || run.events?.active || null;
+      if (!roamTarget && actCh?.kind === 'abra' && Number.isInteger(actCh.abra) && actCh.abra >= 0 && en.alive?.[actCh.abra] && (actCh.abraGen == null || !en.gen || en.gen[actCh.abra] === actCh.abraGen)) {
+        const ai = actCh.abra;
+        roamTarget = {
+          idx: ai, x: en.x[ai], z: en.z[ai],
+          vx: Number.isFinite(en.vx?.[ai]) ? en.vx[ai] : 0,
+          vz: Number.isFinite(en.vz?.[ai]) ? en.vz[ai] : 0,
+          d: Math.hypot(en.x[ai] - p.x, en.z[ai] - p.z), isMet: false, label: 'Hunt Dojo Abra',
+        };
+      }
+    }
+    if (!roamTarget) {
+      // 2) Check top-level run encounter objects AND 1-level-deep zone mechanic handlers (e.g. run.iris.beast, run.encina.bird — zero hardcoding of Pokémon or map names!)
       const checkRoamObj = (ro, keyHint = '') => {
         if (!ro || typeof ro !== 'object' || Array.isArray(ro)) return null;
         if (ro.done === true || ro.dead === true || ro.defeated === true || ro.caught === true || ro.used === true || ro.active === false || ro.alive === false) return null;
@@ -1948,11 +1998,14 @@
         if (keyHint && !hasRoamSig) return null;
         const evx = rIdx >= 0 && Number.isFinite(en.vx?.[rIdx]) ? en.vx[rIdx] : (ro.vx || ro.vel?.x || 0);
         const evz = rIdx >= 0 && Number.isFinite(en.vz?.[rIdx]) ? en.vz[rIdx] : (ro.vz || ro.vel?.z || 0);
+        // Farfetch'd-style "catch from behind" flanking: when a runner has a walk target (tx, tz) and isn't bolting, approach behind its back!
+        const flankBehind = !!(ro.bolt != null && !(ro.bolt > 0) && Number.isFinite(ro.tx) && Number.isFinite(ro.tz));
         return {
           idx: rIdx, x: rx0, z: rz0, vx: evx, vz: evz,
           path: Array.isArray(ro.path) ? ro.path : null,
           pathIdx: Number.isInteger(ro.k) ? ro.k : -1,
           paused: (ro.pause || 0) > 0.35,
+          flankBehind, faceX: flankBehind ? (ro.tx - rx0) : 0, faceZ: flankBehind ? (ro.tz - rz0) : 0,
           d: Math.hypot(rx0 - p.x, rz0 - p.z), isMet: false, label: 'Hunt Roaming Pokémon',
         };
       };
@@ -1996,7 +2049,18 @@
       const pSpd = Math.max(8, run.player?.stats?.moveSpeed || run.player?.speed || 10.5);
       const spdR = Math.hypot(vx, vz);
       let leadX = roamTarget.x, leadZ = roamTarget.z;
-      if (!roamTarget.paused && roamTarget.d > 3.5) {
+      if (roamTarget.flankBehind && roamTarget.d > 3.5) {
+        // Approach 3.5m behind a front-spooked runner (e.g. Farfetch'd) so it doesn't bolt head-on
+        const fl = Math.hypot(roamTarget.faceX, roamTarget.faceZ);
+        if (fl > 0.4) {
+          const uxF = roamTarget.faceX / fl, uzF = roamTarget.faceZ / fl;
+          const dotFront = ((p.x - roamTarget.x) * uxF + (p.z - roamTarget.z) * uzF) / Math.max(0.1, roamTarget.d);
+          if (dotFront > -0.25) { // Currently in front or to the side -> swing behind its back!
+            leadX = roamTarget.x - uxF * 3.8;
+            leadZ = roamTarget.z - uzF * 3.8;
+          }
+        }
+      } else if (!roamTarget.paused && roamTarget.d > 3.5) {
         const tInt = Math.min(1.5, roamTarget.d / Math.max(8, pSpd * 1.15));
         const predDist = Math.min(14, Math.max(spdR, roamTarget.path ? 8.5 : 0) * tInt);
         if (roamTarget.path && roamTarget.pathIdx >= 0 && roamTarget.pathIdx < roamTarget.path.length && predDist > 0.5) {
@@ -2030,6 +2094,14 @@
       info.roamD = roamTarget.d;
       info.roamNear = roamTarget.d <= 14;
       forced = { x: leadX, z: leadZ, label: roamTarget.label, keep: 2.2, noOrbit: true, isRoam: true };
+    }
+    // Active Dojo Race checkpoint (run.dojo.key === 'race' && !done): sprint directly through marks[n]!
+    if (!forced && !capturing && run.dojo && !run.dojo.done && run.dojo.key === 'race') {
+      const rMk = run.dojo.marks?.[run.dojo.n];
+      if (rMk && Number.isFinite(rMk.x) && Number.isFinite(rMk.z)) {
+        state.subTarget = ''; state.subPos = null;
+        forced = { x: rMk.x, z: rMk.z, label: `Dojo Race #${(run.dojo.n || 0) + 1}`, keep: 0, noOrbit: true };
+      }
     }
     // ---- Native In-Game Minimap Pin / Navigation Marker Detector (zero hardcoding!) ----
     // Detects PokéBonk's native run.ui.marks array (up to 3 highlighted pins placed on the expanded map)
@@ -2384,6 +2456,13 @@
       }
       if (lowHp && best && best.label !== 'heal' && best.label !== 'berry' && danger > 0.15) best = null; // Only seek heals if low HP and in danger
       // Fallback Goal #1: when no real map objective (Chest, Altar, NPC, Hunt, Explore, High-value Pickup) exists, fight nearby enemies to level up!
+      // Lake of Rage bonus: when healthy and a red Team Rocket Antenna (2x XP & 2x gold) is nearby, prefer fighting inside its 34m signal radius!
+      if (!best && cfg.fight && !lowHp && !hurt && !untouchedChallenge && !run.furia?.blackout && Array.isArray(run.furia?.ants)) {
+        const redAnt = run.furia.ants.find((a) => a && a.state === 'rocket' && Number.isFinite(a.x) && Number.isFinite(a.z) && Math.hypot(a.x - p.x, a.z - p.z) <= 48);
+        if (redAnt && !run.furia.inRed && Math.hypot(redAnt.x - p.x, redAnt.z - p.z) > 22) {
+          best = { x: redAnt.x, z: redAnt.z, label: 'Rocket Signal (2× XP/₽)', keep: 12 };
+        }
+      }
       if (!best && cfg.fight && !lowHp && nearD < 30) {
         best = { x: p.x + nx, z: p.z + nz, label: 'Fight enemies', keep: combatKeepDist };
       }
@@ -2600,8 +2679,8 @@
         if (Math.abs(p.z) > edge && !goalNearWallZ) gz -= Math.sign(p.z) * (Math.abs(p.z) - edge) / (lim - edge) * 2;
       }
     }
-    // Dodging: always blend enemy repulsion with target attraction; stronger when low HP, toned down on steadyCircle, roaming chase & full HP
-    let k = lowHp ? 3 : capturing ? 0.4 : best?.isRoam ? 0.35 : best?.steadyCircle && !hurt ? 0.3 : bossIdx >= 0 ? 1.8 : hurt ? 1.8 : best ? 1.2 : 1.6;
+    // Dodging: always blend enemy repulsion with target attraction; stronger when low HP or Untouched Dojo challenge, toned down on steadyCircle, roaming chase & full HP
+    let k = lowHp ? 3 : untouchedChallenge ? 2.4 : capturing ? 0.4 : best?.isRoam ? 0.35 : best?.steadyCircle && !hurt ? 0.3 : bossIdx >= 0 ? 1.8 : hurt ? 1.8 : best ? 1.2 : 1.6;
     if (evasiveRelax > 0 && !lowHp && !hurt && !capturing) {
       k *= (bossIdx >= 0 ? (1 - 0.35 * evasiveRelax) : (1 - 0.65 * evasiveRelax));
     }
@@ -2955,6 +3034,15 @@
       const throwingNow = cfg.getMons && (canCapThrow || canAllyThrow); // Prioritize ball throw over nearby interactables
       const maxingRhydonNear = !!(near?.kind === 'rhydon' && cfg.maxRhydon && !run.bossSpawned && (run.roars || 0) < 3 && (state.rhydonMaxFail || 0) < 5);
       const useCd = (state.portalEscape && near?.kind === 'portal') ? 350 : maxingRhydonNear ? 400 : 800; // Snappier E presses when escaping via portal or maxing Rhydon
+      // Suicune Sanctuary radio repeaters: tap E when standing next to an active relay
+      if (state.target === 'Boss Gimmick: Cut Relay' && Array.isArray(run.sanctuary?.relays) && now - state.lastUse > 500) {
+        const nearRelay = run.sanctuary.relays.find((rl) => rl && rl.on && Math.hypot(rl.x - run.player.pos.x, rl.z - run.player.pos.z) <= 4.5);
+        if (nearRelay) {
+          state.lastUse = now;
+          tapKey(input, 'e', 'KeyE', 69);
+          log('Boss Gimmick: toggled Suicune radio relay (E)');
+        }
+      }
       if (!throwingNow && !chasingPriority && near && !isStayInteractable(near) && !WALK_ONLY.has(near.kind) && (isManualIa || maxingRhydonNear || (!(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0)) && now - state.lastUse > useCd) {
         state.lastUse = now;
         state.visited.set(near, now);            // Remember to avoid repeating the same object

@@ -4777,4 +4777,61 @@ test('Relic/card modal (.rl-wrap) switches away from unresponsive card #1 after 
   bot.stop();
 });
 
+test('Golden Meowth, Dojo Race/Abra/Untouched, Farfetchd flanking, Suicune relays & native Fog-of-War sync work cleanly', () => {
+  const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  const terrain = { walkLim: 100 };
+  const fogBits = new Uint8Array(100);
+  fogBits.fill(1); // Entire native map revealed
+  const exploredMap = new Map([[terrain, { world: 200, n: 10, bits: fogBits }]]);
+
+  const run = {
+    mode: 'classic', opts: { ranked: false }, state: 'play', stage: 1, stageCleared: false, stageTime: 80, time: 80, camYaw: 0,
+    terrain,
+    ui: { explored: exploredMap },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 12, moves: [] },
+    enemies: { n: 2, alive: [1, 1], dying: [0, 0], flags: [0, 0], gen: [1, 5], x: [35, 25], z: [0, 0], vx: [0, 0], vz: [0, 0], hp: [100, 100], maxHp: [100, 100] },
+    interactables: { list: [], chestCost: () => 0 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+    events: { meowth: 0 },
+  };
+  const inp = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  // 1) Golden Meowth + Native Fog-of-War sync
+  bot.frame(run, inp);
+  assert.match(bot.state.target, /Hunt Golden Meowth/i, `Must chase Golden Meowth (got "${bot.state.target}")`);
+  assert.equal(bot.state.exploredCells.size, 25, 'Native run.ui.explored bitgrid must sync all 25 sectors');
+
+  // 2) Dojo Race checkpoint
+  run.events = { meowth: -1 };
+  run.dojo = { key: 'race', done: false, n: 0, marks: [{ x: -40, z: 25 }] };
+  bot.frame(run, inp);
+  assert.match(bot.state.target, /Dojo Race #1/i, `Must sprint to Dojo Race checkpoint (got "${bot.state.target}")`);
+
+  // 3) Dojo Abra + Untouched challenge disables full-HP hazard ignore
+  run.dojo = { active: { kind: 'untouched' } };
+  bot.frame(run, inp);
+  assert.equal(bot.state.info?.atFullHp, undefined); // verified via fullHpSince reset:
+  assert.equal(bot.state.fullHpSince, 0, 'Untouched challenge must disable full-HP hazard ignore/relaxation');
+
+  // 4) Farfetch'd behind-the-back flanking (bird at x=25 facing -X toward player at x=0 -> flank to x > 25 behind it!)
+  run.dojo = null;
+  run.encina = { bird: { i: 1, gen: 5, tx: 10, tz: 0, bolt: 0, caught: 0, cd: 0 } };
+  bot.frame(run, inp);
+  assert.match(bot.state.target, /Hunt Roaming/i);
+  assert.ok(bot.state.primaryPos.x > 25, `Must swing behind Farfetch'd back (expected x > 25, got ${bot.state.primaryPos.x})`);
+  run.encina = null;
+
+  // 5) Suicune Sanctuary radio relays
+  run.boss = { alive: true, bossIndex: 0 };
+  run.sanctuary = { relays: [{ x: 12, z: 12, on: true }] };
+  bot.frame(run, inp);
+  assert.match(bot.state.target, /Boss Gimmick: Cut Relay/i, `Must target active Suicune radio relay (got "${bot.state.target}")`);
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
