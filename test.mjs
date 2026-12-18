@@ -4134,16 +4134,17 @@ test('Pause menu protection never closes pause modal and no-op option fallback s
   // 2 more unchanged clicks on B -> switches to C (2)
   assert.equal(bot.state.pickWithNoOpFallback(modalBox, opts, scoreFn, 'test'), 1);
   assert.equal(bot.state.pickWithNoOpFallback(modalBox, opts, scoreFn, 'test'), 2, '3rd no-op click on B must switch to C');
-  // When modal text changes, tracker resets back to top option (0)
-  modalBox.textContent = 'Choose Upgrade: New Offer X | Option Y | Option Z';
-  assert.equal(bot.state.pickWithNoOpFallback(modalBox, opts, scoreFn, 'test'), 0, 'State change must reset fallback back to top option');
-  // Re-rendered calm-down encounter (brand-new DOM object with same text/heading) MUST preserve no-op count and switch!
-  const calmDom1 = { textContent: 'Agitated Pokémon\nCalm down\nSoothe\nLeave', querySelector: () => ({ textContent: 'Agitated Pokémon' }) };
-  const calmDom2 = { textContent: 'Agitated Pokémon\nCalm down\nSoothe\nLeave', querySelector: () => ({ textContent: 'Agitated Pokémon' }) };
-  const calmDom3 = { textContent: 'Agitated Pokémon\nCalm down\nSoothe\nLeave', querySelector: () => ({ textContent: 'Agitated Pokémon' }) };
-  assert.equal(bot.state.pickWithNoOpFallback(calmDom1, opts, [0, 1, 2], 'calm_enc'), 0);
-  assert.equal(bot.state.pickWithNoOpFallback(calmDom2, opts, [0, 1, 2], 'calm_enc'), 0);
-  assert.equal(bot.state.pickWithNoOpFallback(calmDom3, opts, [0, 1, 2], 'calm_enc'), 1, 'Re-rendered calm-down modal must preserve no-op count and switch to option #2');
+  // When options change to a new offer set, tracker picks top option (0)
+  const newOpts = [{ id: 'X', textContent: 'New Offer X' }, { id: 'Y', textContent: 'Option Y' }, { id: 'Z', textContent: 'Option Z' }];
+  assert.equal(bot.state.pickWithNoOpFallback(modalBox, newOpts, (o) => (o.id === 'X' ? 300 : 100), 'test'), 0, 'New option set must pick top option');
+  // Re-rendered calm-down encounter with changing attempt counter text (and modal closing/reopening) MUST preserve no-op count and switch!
+  const calmOpts = [{ textContent: 'Calm down' }, { textContent: 'Soothe' }, { textContent: 'Leave' }];
+  const calmDom1 = { textContent: 'Agitated Pokémon (Attempt 1)', querySelector: () => ({ textContent: 'Agitated Pokémon' }) };
+  const calmDom2 = { textContent: 'Agitated Pokémon (Attempt 2)', querySelector: () => ({ textContent: 'Agitated Pokémon' }) };
+  const calmDom3 = { textContent: 'Agitated Pokémon (Attempt 3)', querySelector: () => ({ textContent: 'Agitated Pokémon' }) };
+  assert.equal(bot.state.pickWithNoOpFallback(calmDom1, calmOpts, [0, 1, 2], 'calm_enc'), 0);
+  assert.equal(bot.state.pickWithNoOpFallback(calmDom2, calmOpts, [0, 1, 2], 'calm_enc'), 0);
+  assert.equal(bot.state.pickWithNoOpFallback(calmDom3, calmOpts, [0, 1, 2], 'calm_enc'), 1, 'Re-rendered calm-down modal with changing text must still switch to option #2');
   bot.stop();
 });
 

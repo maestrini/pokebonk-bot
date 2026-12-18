@@ -745,9 +745,10 @@
     };
     state.isPauseModal = isPauseModal;
 
-    // Repeated-No-Change Option Fallback: if clicking the same option N times (cfg.retrySwitchAfter, default 10)
-    // produces no DOM/state change (even if the game re-renders a fresh .modal DOM node!), mark it skipped
-    // and automatically switch to the next best option.
+    // Persistent Repeated-Option Fallback: if selecting the exact same option N times in a row
+    // (cfg.retrySwitchAfter, default 10) produces no real progression — even if the modal closes and reopens
+    // seconds later, re-renders its DOM node, or changes a timer/attempt counter in its body text —
+    // mark that option skipped and immediately switch to the next best option!
     const pickWithNoOpFallback = (modalEl, options, scoreOrOrder, scopeKey = 'modal', maxRepeatsOverride = 0) => {
       if (!options?.length) return -1;
       const ranked = Array.isArray(scoreOrOrder)
@@ -758,41 +759,46 @@
       if (!ranked.length) return 0;
       const cfgLim = Math.max(1, Math.floor(Number(cfg.retrySwitchAfter) || 10));
       const limit = maxRepeatsOverride > 0 ? Math.min(cfgLim, maxRepeatsOverride) : cfgLim;
-      const headKey = (modalEl?.querySelector?.('h1, h2, .title')?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
-      const sig = `${(modalEl?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 220)}|${options.length}|${Math.floor(state.run?.gold || 0)}|${state.run?.player?.level || 0}`;
-      let tr = state.noOpTracker;
-      const sameDialog = !!tr && tr.scope === scopeKey && (tr.modalEl === modalEl || (headKey && tr.headKey === headKey) || tr.sig === sig);
-      if (!sameDialog) {
-        tr = { scope: scopeKey, modalEl, headKey, sig, idx: -1, count: 0, skipped: new Set() };
-        state.noOpTracker = tr;
-      } else {
-        tr.modalEl = modalEl;
-        if (tr.sig !== sig) {
-          // State actually changed! Reset streak and skipped options.
-          tr.sig = sig;
-          tr.idx = -1;
-          tr.count = 0;
-          tr.skipped.clear();
-        }
+      const normTxt = (s) => String(s || '').replace(/\d+/g, '#').replace(/\s+/g, ' ').trim().toLowerCase();
+      const optKey = (o, idx) => {
+        const t = normTxt(o?.querySelector?.('.bd h3, h3')?.textContent || o?.textContent || o?.name || o?.id || '');
+        return t ? t.slice(0, 48) : `idx_${idx}`;
+      };
+      const headKey = normTxt(modalEl?.querySelector?.('h1, h2, .title')?.textContent || '').slice(0, 60);
+      const optSig = options.map((o, i) => optKey(o, i)).join('|').slice(0, 180);
+      const dialogKey = `${scopeKey}|${headKey}|${optSig}`;
+      const curStage = state.run?.stage ?? 0;
+      const nowT = performance.now();
+      if (!state.noOpHistory || state.noOpHistoryStage !== curStage) {
+        state.noOpHistory = new Map();
+        state.noOpHistoryStage = curStage;
       }
-      let chosen = ranked.find((i) => !tr.skipped.has(i));
+      let tr = state.noOpHistory.get(dialogKey);
+      if (!tr || nowT - tr.lastAt > 90000) {
+        tr = { choiceKey: '', count: 0, skipped: new Set(), lastAt: nowT };
+        state.noOpHistory.set(dialogKey, tr);
+      }
+      tr.lastAt = nowT;
+      let chosen = ranked.find((i) => !tr.skipped.has(optKey(options[i], i)));
       if (chosen == null) {
         tr.skipped.clear();
         chosen = ranked[0];
       }
-      if (tr.idx === chosen) {
+      const cKey = optKey(options[chosen], chosen);
+      if (tr.choiceKey === cKey) {
         tr.count++;
         if (tr.count >= limit && ranked.length > 1) {
-          tr.skipped.add(chosen);
-          const next = ranked.find((i) => !tr.skipped.has(i));
+          tr.skipped.add(cKey);
+          const next = ranked.find((i) => !tr.skipped.has(optKey(options[i], i)));
           const switched = next != null ? next : ranked[(ranked.indexOf(chosen) + 1) % ranked.length];
-          log(`Option #${chosen + 1} made no change after ${limit} clicks — switching to option #${switched + 1}`);
-          tr.idx = switched;
+          const nextKey = optKey(options[switched], switched);
+          log(`Option "${cKey}" selected ${limit}x with no change — switching to option #${switched + 1} ("${nextKey}")`);
+          tr.choiceKey = nextKey;
           tr.count = 1;
           return switched;
         }
       } else {
-        tr.idx = chosen;
+        tr.choiceKey = cKey;
         tr.count = 1;
       }
       return chosen;
@@ -805,14 +811,9 @@
     if (state.modalEl && state.modalEl !== m && state.modalOurs) state.oursGoneAt = now; // Bot-opened modal just closed (e.g. shop refreshes after purchase)
     if (!m || m.classList.contains('sm-modal')) {
       state.modalEl = m || null;
-      if (!m) {
-        state.modalOurs = false;
-        if (!state.modalClosedAt) state.modalClosedAt = now;
-        if (now - state.modalClosedAt > 1800) state.noOpTracker = null; // Keep tracker briefly across instant modal re-renders
-      }
+      if (!m) state.modalOurs = false;
       return;
     }
-    state.modalClosedAt = 0;
     if (isPauseModal(m)) return;                 // Pause menu: never touch!
     if (m.querySelector('.card.offer')) {
       // Normally handled immediately by levelUp() hook; fallback to DOM picking if hook missed and modal sits >3.5s
