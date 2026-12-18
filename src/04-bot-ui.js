@@ -1282,7 +1282,11 @@
           const dk = /nightmare/i.test(rawDk) ? 'nightmare' : /hard/i.test(rawDk) ? 'hard' : 'normal';
           const dkLbl = dk[0].toUpperCase() + dk.slice(1);
           let cMap = null;
-          try { cMap = JSON.parse(localStorage.getItem('pbBot.leagueCache.v2') || '{}')?.maps?.[normS(mapNm)] || null; } catch {}
+          try {
+            const rawC = localStorage.getItem('pbBot.leagueCache.v2') || '';
+            if (rawC !== state._hudMapsRaw) { state._hudMapsRaw = rawC; state._hudMapsObj = rawC ? (JSON.parse(rawC)?.maps || {}) : {}; }
+            cMap = state._hudMapsObj?.[normS(mapNm)] || null;
+          } catch {}
           const bud = state.computeSpeedrunWaitBudget ? state.computeSpeedrunWaitBudget(cMap, dk, wantG) : null;
           const fmtT = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
           const tgtSec = bud?.targetSec || null;
@@ -1360,7 +1364,11 @@
             const dkLive = String(state.actualRunDiff || diff || 'normal').toLowerCase();
             const mapKLive = normK(map);
             let cachedMap = null;
-            try { cachedMap = JSON.parse(localStorage.getItem('pbBot.leagueCache.v2') || '{}')?.maps?.[mapKLive] || null; } catch {}
+            try {
+              const rawC = localStorage.getItem('pbBot.leagueCache.v2') || '';
+              if (rawC !== state._hudMapsRaw) { state._hudMapsRaw = rawC; state._hudMapsObj = rawC ? (JSON.parse(rawC)?.maps || {}) : {}; }
+              cachedMap = state._hudMapsObj?.[mapKLive] || null;
+            } catch {}
             const bud = state.computeSpeedrunWaitBudget ? state.computeSpeedrunWaitBudget(cachedMap, dkLive, wantG) : null;
             const fmtT = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
             const tgtSec = bud?.targetSec || null;
