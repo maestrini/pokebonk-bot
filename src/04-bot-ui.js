@@ -290,6 +290,7 @@
           ${swRow('megaAggro', 'Mega Form crowd-push immunity', '', 'Relaxes crowd-repulsion while Mega/Max Form is active (enemies cannot push you), keeping full DPS uptime on Bosses & objectives')}
           ${swRow('autoOrbs', 'Auto-use Orbs (B)', '', 'Automatically fires carried Orbs via KeyB: Light immediately, Heal below 65% HP, Magnet on high XP/post-boss, Blast/Sleep/Stun on crowds & Bosses')}
           ${swRow('bossGimmicks', 'Boss arena weak-point gimmicks', '', 'Automatically plays boss arena mechanics such as luring Charizard over steam vents and taking high-ground mesas against Groudon quakes')}
+          ${swRow('shrineBossEvade', 'Shrine Boss shape &amp; giant-circle evasion', '', 'Evades Shrine/Legendary special attack shapes even at full HP: Calm Bubbles, rotating multi-arm sweeps, flame cones, shockwave jumps, hazard pools & wall-safe giant circles')}
           ${swRow('clearMob', 'Clear large crowds (orbit edge)')}
           <label class="row">Clear mob: min within 15m <input type="number" id="pb-clr" min="5" max="200"></label>
         </div></div>

@@ -3650,4 +3650,45 @@ test('Direct CDP modal hooks (sanctuaryPath, seals, cashOvertime, leaveSanctuary
   bot.stop();
 });
 
+test('Shrine Boss shape evasion handles Calm Bubbles, rotating sweeps, flame cones, shockwave jumps, and wall-safe giant circles', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.autoMove = true;
+  bot.cfg.autoJump = true;
+  bot.cfg.jumpMode = 'stuck'; // Only jump when stuck OR shockwave!
+  bot.cfg.shrineBossEvade = true;
+
+  // 1) Safe Calm Bubble during Psystrike -> steers directly into nearest bubble even at full HP!
+  const run = {
+    state: 'play', stage: 4, stageTime: 60, time: 60, camYaw: 0, sanctuary: { active: true },
+    terrain: { walkLim: 100, arenaR: 32 },
+    boss: { alive: true, bossIndex: 0, bubbles: [{ x: 12, z: 0, r: 3 }, { x: -20, z: 0, r: 3 }] },
+    player: { pos: { x: 0, y: 0, z: 0 }, hp: 100, maxHp: 100, level: 40, grounded: true, vel: { x: 0, y: 0, z: 0 }, moves: [] },
+    enemies: { n: 1, alive: [1], dying: [0], flags: [0], x: [0], z: [10], radius: [1.5] },
+    interactables: { list: [], chestCost: () => 50, cageCost: () => 60 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  const inpBub = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.frame(run, inpBub);
+  assert.match(bot.state.target || '', /Safe Bubble/i, 'Must rush to Safe Calm Bubble during Psystrike');
+  assert.ok(inpBub.stickX > 0.8, `Must steer directly toward +X Safe Bubble (got stickX=${inpBub.stickX.toFixed(2)})`);
+
+  // 2) Expanding Ground Shockwave ring approaching player (dist=10, wave.r=8.5) -> jumps cleanly over it!
+  run.boss = { alive: true, bossIndex: 0, waves: [{ x: 0, z: 10, r: 8.5, speed: 12 }] };
+  const inpWave = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.frame(run, inpWave);
+  assert.ok(inpWave.pressed.has('Space'), 'Must press Space to jump over incoming Boss shockwave ring');
+
+  // 3) Giant ground circle (r=14m) near right wall (x=22, arenaR=32) -> dodges inward/rim instead of into the right wall!
+  run.boss = { alive: true, bossIndex: 0 };
+  run.player.pos = { x: 25, y: 0, z: 0 };
+  run.vfx = { ground: { list: [{ x: 22, z: 0, size: 28, life: 1.0 }] } };
+  const inpBig = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.frame(run, inpBig);
+  assert.ok(inpBig.stickX < 0.2, `Giant circle near right Shrine wall must not push outward into wall (got stickX=${inpBig.stickX.toFixed(2)})`);
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

@@ -851,19 +851,35 @@
             info.hazardNear = true;
           }
         };
-        const addZoneDodge = (zx, zz, zr = 4) => {
+        const addZoneDodge = (zx, zz, zr = 4, mulOverride = null) => {
           if (!Number.isFinite(zx) || !Number.isFinite(zz)) return;
-          const rad = Math.max(1.8, Math.min(28, Number(zr) || 4));
+          const rad = Math.max(1.8, Math.min(34, Number(zr) || 4));
           const ox = p.x - zx, oz = p.z - zz;
           const dist = Math.hypot(ox, oz);
-          const margin = rad + 2.2;
+          const margin = rad + 2.4;
           if (dist < margin) {
-            const ux = dist > 0.1 ? ox / dist : (-p.x / (Math.hypot(p.x, p.z) || 1));
-            const uz = dist > 0.1 ? oz / dist : (-p.z / (Math.hypot(p.x, p.z) || 1));
-            const strength = (dist < rad ? 6.5 : 2.8 * (1 - (dist - rad) / 2.2)) * hazEvasionMul;
+            let ux = dist > 0.1 ? ox / dist : (-p.x / (Math.hypot(p.x, p.z) || 1));
+            let uz = dist > 0.1 ? oz / dist : (-p.z / (Math.hypot(p.x, p.z) || 1));
+            // For really big circles (r >= 7.5m): if straight-outward runs into the circular Shrine wall, steer to the closest safe rim point INSIDE the arena!
+            if (rad >= 7.5 && bndH.lim > 0 && isPastWall(zx + ux * (rad + 2.5), zz + uz * (rad + 2.5), bndH, 0.90)) {
+              let bestRim = null, bestRimD = Infinity;
+              for (let k = 0; k < 12; k++) {
+                const ang = (k / 12) * Math.PI * 2;
+                const ex = zx + Math.cos(ang) * (rad + 2.5), ez = zz + Math.sin(ang) * (rad + 2.5);
+                if (isPastWall(ex, ez, bndH, 0.90)) continue;
+                const dRim = Math.hypot(ex - p.x, ez - p.z);
+                if (dRim < bestRimD) { bestRimD = dRim; bestRim = [ex - p.x, ez - p.z]; }
+              }
+              if (bestRim) {
+                const rl = Math.hypot(bestRim[0], bestRim[1]) || 1;
+                ux = bestRim[0] / rl; uz = bestRim[1] / rl;
+              }
+            }
+            const mulZ = mulOverride != null ? mulOverride : hazEvasionMul;
+            const strength = (dist < rad ? 7.2 : 3.0 * (1 - (dist - rad) / 2.4)) * mulZ;
             rx += ux * strength;
             rz += uz * strength;
-            danger += dist < rad ? 4.5 : 1.5;
+            danger += dist < rad ? 5.0 : 1.6;
             if (dist < rad + 0.5) info.inTelegraph = true;
           }
         };
@@ -945,6 +961,133 @@
         scanPool(run.boss?.hazards || run.boss?.telegraphs || run.boss?.aoes || run.boss?.beams || run.boss?.attacks, true, true);
         if (run.boss?.telegraph && Number.isFinite(run.boss.telegraph.x)) addZoneDodge(run.boss.telegraph.x, run.boss.telegraph.z, run.boss.telegraph.r ?? run.boss.telegraph.radius ?? 5);
         info.danger = danger;
+      } catch {}
+    }
+
+    // ---- Shrine / Legendary Boss Special Attack Shape Evasion (runs even at full HP since Shrine specials can one-shot!) ----
+    // Handles: Safe Calm Bubbles (Psystrike), Rotating Multi-Arm Sweeps, Sweeping Beams, Flame Cones, Expanding Shockwave Jumps, Hazard Pools/Twisters & Wall-Safe Giant Circles!
+    if (cfg.shrineBossEvade !== false && (bossIdx >= 0 || run.sanctuary?.boss || run.boss?.alive)) {
+      try {
+        const sb = run.sanctuary?.boss || run.boss;
+        const bndS = getArenaBounds(run);
+        const sbx = (bossIdx >= 0 && en.alive[bossIdx]) ? en.x[bossIdx] : (Number.isFinite(sb?.bx) ? sb.bx : 0);
+        const sbz = (bossIdx >= 0 && en.alive[bossIdx]) ? en.z[bossIdx] : (Number.isFinite(sb?.bz) ? sb.bz : 0);
+        const wrapAng = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+        // 1) Safe Calm Bubbles (Mewtwo Psystrike / arena-wide blast): rush straight inside the nearest safe bubble!
+        if (Array.isArray(sb?.bubbles) && sb.bubbles.length > 0) {
+          let bestB = null, bestBD = Infinity;
+          for (const bub of sb.bubbles) {
+            if (!bub || !Number.isFinite(bub.x) || !Number.isFinite(bub.z)) continue;
+            const db = Math.hypot(bub.x - p.x, bub.z - p.z);
+            if (db < bestBD) { bestBD = db; bestB = bub; }
+          }
+          if (bestB) {
+            state.goalTier = 0;
+            state.target = 'Shrine Evade: Safe Bubble';
+            state.primaryPos = { x: bestB.x, z: bestB.z };
+            if (bestBD > 1.2) {
+              info.inTelegraph = true;
+              return [(bestB.x - p.x) / bestBD, (bestB.z - p.z) / bestBD];
+            }
+            return null; // Already safe inside Calm Bubble!
+          }
+        }
+        // 2) Rotating Multi-Arm Sweep (boss.sweep = { t, a, spd, arms }): rotate tangentially WITH sweep direction (or jump if arm is close)
+        if (sb?.sweep && Number.isFinite(sb.sweep.a)) {
+          const arms = Math.max(1, Math.min(8, Math.round(sb.sweep.arms || 3)));
+          const pAng = Math.atan2(p.z - sbz, p.x - sbx);
+          const pDist = Math.hypot(p.x - sbx, p.z - sbz);
+          if (pDist > 1.5 && pDist < 34) {
+            let minDiff = Infinity, nearDiff = 0;
+            for (let k = 0; k < arms; k++) {
+              const armA = sb.sweep.a + (k * Math.PI * 2) / arms;
+              const diff = wrapAng(pAng - armA);
+              if (Math.abs(diff) < minDiff) { minDiff = Math.abs(diff); nearDiff = diff; }
+            }
+            if (minDiff < 0.52) { // Within ~30° of a sweeping laser/leaf arm
+              const sgn = (sb.sweep.spd || 1) >= 0 ? 1 : -1;
+              const tanA = pAng + sgn * (Math.PI / 2);
+              const str = minDiff < 0.25 ? 8.5 : 4.5;
+              rx += Math.cos(tanA) * str;
+              rz += Math.sin(tanA) * str;
+              info.inTelegraph = true;
+              if (minDiff < 0.24) info.wantWaveJump = true;
+            }
+          }
+        }
+        // 3) Sweeping Single Beam (boss.beam = { t, a0, dir }): sidestep tangentially ahead of beam sweep
+        if (sb?.beam && Number.isFinite(sb.beam.a0)) {
+          const prog = 1 - Math.max(0, sb.beam.t || 0) / 2.2;
+          const bAng = sb.beam.a0 + (sb.beam.dir || 1) * 3.5 * Math.min(1, Math.max(0, prog));
+          const pAng = Math.atan2(p.z - sbz, p.x - sbx);
+          const diff = Math.abs(wrapAng(pAng - bAng));
+          if (diff < 0.45 && Math.hypot(p.x - sbx, p.z - sbz) < 28) {
+            const sgn = (sb.beam.dir || 1) >= 0 ? 1 : -1;
+            const tanA = pAng + sgn * (Math.PI / 2);
+            rx += Math.cos(tanA) * 8.0;
+            rz += Math.sin(tanA) * 8.0;
+            info.inTelegraph = true;
+          }
+        }
+        // 4) Flamethrower / Cone Sector (boss.flame = { t, a0, a1 }): exit out the nearest cone edge (wall-aware)
+        if (sb?.flame && Number.isFinite(sb.flame.a0) && Number.isFinite(sb.flame.a1)) {
+          const pAng = Math.atan2(p.z - sbz, p.x - sbx);
+          const pDist = Math.hypot(p.x - sbx, p.z - sbz);
+          const mid = sb.flame.a0 + wrapAng(sb.flame.a1 - sb.flame.a0) * 0.5;
+          const halfSpan = Math.abs(wrapAng(sb.flame.a1 - sb.flame.a0)) * 0.5 + 0.22;
+          const dMid = wrapAng(pAng - mid);
+          if (pDist < 24 && Math.abs(dMid) < halfSpan) {
+            const exitSgn = dMid >= 0 ? 1 : -1;
+            const tanA = pAng + exitSgn * (Math.PI / 2);
+            rx += Math.cos(tanA) * 7.8;
+            rz += Math.sin(tanA) * 7.8;
+            info.inTelegraph = true;
+          }
+        }
+        // 5) Expanding Ground Shockwave Rings (boss.waves): jump cleanly over incoming rings!
+        if (Array.isArray(sb?.waves)) {
+          for (const w of sb.waves) {
+            if (!w || !Number.isFinite(w.x) || !Number.isFinite(w.z) || !Number.isFinite(w.r)) continue;
+            const dw = Math.hypot(p.x - w.x, p.z - w.z);
+            if (dw > 1.2 && Math.abs(dw - w.r) < 3.6) {
+              info.wantWaveJump = true;
+              info.hazardNear = true;
+            }
+          }
+        }
+        // 6) Persistent Hazard Pools & Twisters (boss.pools / boss.twisters) + Giant Ground Circles (vfx.ground)
+        const dodgeBigCircle = (cx, cz, rad) => {
+          if (!Number.isFinite(cx) || !Number.isFinite(cz) || !(rad > 0)) return;
+          const ox = p.x - cx, oz = p.z - cz, dist = Math.hypot(ox, oz);
+          if (dist >= rad + 2.4) return;
+          let ux = dist > 0.1 ? ox / dist : (-p.x / (Math.hypot(p.x, p.z) || 1));
+          let uz = dist > 0.1 ? oz / dist : (-p.z / (Math.hypot(p.x, p.z) || 1));
+          if (rad >= 7.0 && bndS.lim > 0 && isPastWall(cx + ux * (rad + 2.5), cz + uz * (rad + 2.5), bndS, 0.90)) {
+            let bestR = null, bestRD = Infinity;
+            for (let k = 0; k < 12; k++) {
+              const ang = (k / 12) * Math.PI * 2;
+              const ex = cx + Math.cos(ang) * (rad + 2.5), ez = cz + Math.sin(ang) * (rad + 2.5);
+              if (isPastWall(ex, ez, bndS, 0.90)) continue;
+              const dRim = Math.hypot(ex - p.x, ez - p.z);
+              if (dRim < bestRD) { bestRD = dRim; bestR = [ex - p.x, ez - p.z]; }
+            }
+            if (bestR) { const rl = Math.hypot(bestR[0], bestR[1]) || 1; ux = bestR[0] / rl; uz = bestR[1] / rl; }
+          }
+          const str = dist < rad ? 7.8 : 3.2 * (1 - (dist - rad) / 2.4);
+          rx += ux * str; rz += uz * str;
+          if (dist < rad + 0.5) info.inTelegraph = true;
+        };
+        if (Array.isArray(sb?.pools)) for (const plO of sb.pools) dodgeBigCircle(plO.x, plO.z, plO.r || 4.8);
+        if (Array.isArray(sb?.twisters)) for (const tw of sb.twisters) dodgeBigCircle(tw.x, tw.z, tw.r || 3.5);
+        const gList = run.vfx?.ground?.list || run.vfx?.ground?.active;
+        if (Array.isArray(gList)) {
+          for (let i = 0; i < Math.min(gList.length, 40); i++) {
+            const g = gList[i];
+            if (!g || (g.life != null && g.life <= 0)) continue;
+            const sz = Number(g.size || 0);
+            if (sz >= 14 && sz < 55) dodgeBigCircle(g.x, g.z, sz * 0.5); // Giant ground telegraph circles (r = 7m..27m)
+          }
+        }
       } catch {}
     }
     state.subTarget = '';                        // Clear secondary goal each frame unless actively used
@@ -2697,7 +2840,7 @@
       const canGlide = !!(pl.floats || pl.canGlide || pl.glide || pl.types?.includes?.('flying') || hasAirBalloon);
       const nearGroundGoal = !!(state.curTarget && !state.curTarget.keep && !/^Fight |^Clear mob|^Roam map|^Seek enemies/i.test(state.curTarget.label || '') && Math.hypot(state.curTarget.x - pos.x, state.curTarget.z - pos.z) < 2.8);
       const airUrgent = !!(stuck || info.fleeing || info.inTelegraph || info.hazardNear);
-      const wantJumpNow = wantWaterJump || (cfg.jumpMode === 'always'
+      const wantJumpNow = wantWaterJump || !!info.wantWaveJump || (cfg.jumpMode === 'always'
         ? !nearGroundGoal || stuck
         : cfg.jumpMode === 'combat'
           ? (airUrgent || (!nearGroundGoal && !!(state.curTarget && Math.hypot(state.curTarget.x - pos.x, state.curTarget.z - pos.z) > 10)))

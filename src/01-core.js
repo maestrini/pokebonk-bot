@@ -30,6 +30,7 @@
     autoReleaseLevels: true, // Auto-release held level-ups (KeyL) when PokéBonk's "Hold level-ups" is on before Boss/Portal or at 3+ stacked levels
     smartCollapse: true,  // Exit Portal Camp / Overtime automatically using PokéBonk's exact Final Swarm collapseIn() countdown & tideHealK() heal-throttle
     bossGimmicks: true,   // Play Boss arena weak-point gimmicks (e.g. lure Charizard over steam vents, hold high-ground mesa against Groudon quakes)
+    shrineBossEvade: true, // Evade Shrine/Legendary Boss special shapes: safe Calm Bubbles, multi-arm rotating sweeps, flame cones, expanding shockwave jumps, pools/twisters & wall-safe giant circles
     exploreMap: false,    // Systematically explore all 25 sectors of the map in every zone before leaving
     exploreAfterClear: false, // Start exploring the remaining map after the active enemies in the zone are cleared
     noExploreSanctuary: true, // Skip map exploration while inside Sanctuary (Stage 4)
