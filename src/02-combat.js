@@ -695,6 +695,7 @@
     const R = 10;                                // Enemies within 10m generate repulsion
     const foes = [];                             // Nearby enemy coordinates (for crowd density checks)
     const hunts = [];                            // Priority Pokémon to hunt: [index, weight, label, keepDistance]
+    let roamTarget = null;                       // Active roaming/fleeing Pokémon (detected dynamically, zero hardcoding)
     let livingEnemyCount = 0;
     const nowMob = performance.now();
     const hpPre = run.player.maxHp > 0 ? (run.player.hp / run.player.maxHp) : 1;
@@ -734,12 +735,23 @@
       if (i === capIdx || i === amigoIdx) continue; // Don't dodge the Pokémon we're throwing a ball at
       // Target enemy flags: capture=128, shiny=2048, treasure=16384, elite=1 / alpha=2 / totem=4096
       const f = en.flags?.[i] || 0;
-      const enMeta = `${en.kind?.[i] || ''} ${en.name?.[i] || ''} ${en.species?.[i] || ''} ${en.tag?.[i] || ''}`;
-      const isRoamEvent = !!(en.fleeing?.[i] || en.roaming?.[i] || /raikou|entei|suicune|roam|meteor|comet/i.test(enMeta));
+      // Zero-hardcoding dynamic detection of roaming / fleeing / timed event Pokémon (by flags, timers, or role metadata — never Pokémon names!)
+      const enMeta = `${en.kind?.[i] || ''} ${en.role?.[i] || ''} ${en.ai?.[i] || ''} ${en.tag?.[i] || ''}`;
+      const isRoamEvent = i !== bossIdx && !!(
+        en.fleeing?.[i] || en.roaming?.[i] || en.wander?.[i] || en.legendary?.[i] || en.isRoamer?.[i]
+        || (en.fleeT?.[i] > 0) || (en.despawnT?.[i] > 0 && (f !== 0 || (en.maxHp?.[i] || 0) >= 300))
+        || /\b(?:roam(?:er|ing)?|flee(?:ing)?|wander(?:er|ing)?|legend(?:ary)?|mythic(?:al)?|beast|runner|escape|meteor|comet)\b/i.test(enMeta)
+      );
+      if (isRoamEvent && i !== capIdx && i !== amigoIdx) {
+        if (!roamTarget || d < roamTarget.d) {
+          const isMet = /\b(?:meteor|comet)\b/i.test(enMeta);
+          roamTarget = { idx: i, x: en.x[i], z: en.z[i], vx: en.vx?.[i] || 0, vz: en.vz?.[i] || 0, d, isMet, label: isMet ? 'Crack Meteorite' : 'Hunt Roaming Pokémon' };
+        }
+      }
       if (cfg.hunt) {
         const srNoSideHunt = isSpeedrun() && cfg.speedrunSkipHunts !== false;
         if (i === capFight && !srNoSideHunt) hunts.push([i, 9.5, 'Weaken to catch', 5]);
-        else if (isRoamEvent && !srNoSideHunt) hunts.push([i, 22, /meteor|comet/i.test(enMeta) ? 'Crack Meteorite' : 'Chase Legendary Beast', 4.5]);
+        else if (isRoamEvent && cfg.huntRoaming !== false && !srNoSideHunt) hunts.push([i, 24, /\b(?:meteor|comet)\b/i.test(enMeta) ? 'Crack Meteorite' : 'Hunt Roaming Pokémon', 3.5]);
         else if (i === bossIdx) hunts.push([i, 6, 'Fight Boss', 11]); // Boss hits hard; kite from farther away
         else if (f & 2048) hunts.push([i, 16, 'Shiny Pokémon', 5]);
         else if ((f & 16384) && !srNoSideHunt) hunts.push([i, 8, 'Treasure Pokémon', 5]);
@@ -753,7 +765,7 @@
       if (i === bossIdx) info.bossD = d;                                    // Distance to boss (for dashing)
       const isBoss = i === bossIdx;
       if (d < (isBoss ? 16 : R)) {             // Boss: start dodging at 16m
-        const baseW = (i === capFight || i === alphaIdx ? 0.4 : isBoss ? 3 : 1) / Math.max(0.3, d * d) * (isBoss ? 4 : 1); // Stronger push when closer; softer for hunt target; much stronger for boss
+        const baseW = (isRoamEvent ? 0.25 : i === capFight || i === alphaIdx ? 0.4 : isBoss ? 3 : 1) / Math.max(0.3, d * d) * (isBoss ? 4 : 1); // Stronger push when closer; softer for hunt/roaming targets; much stronger for boss
         const w = isBoss ? baseW : baseW * mobEvasionMul; // Scale trash-mob evasion down at high/full HP (boss repulsion stays 100%)
         rx += dx * w; rz += dz * w; danger += baseW;
       }
@@ -1905,13 +1917,53 @@
         consider(exBest.x, exBest.z, 12 + fp.urgency * 40 + (fp.rushBillNow ? 28 : 0), 'Explore for Bill', false, 0, 0.3, Infinity);
       }
     }
+    if (!roamTarget) {
+      // Also check top-level run roaming/event encounter objects (zero hardcoding of Pokémon names)
+      const roamObjs = [run.roamer, run.roaming, run.wanderer, run.beast, run.legendary, run.eventMon, run.specialEvent];
+      for (const ro of roamObjs) {
+        if (!ro || typeof ro !== 'object' || ro.dead || ro.defeated || ro.caught || ro.used || ro.active === false || ro.alive === false) continue;
+        const rIdx = Number.isInteger(ro.index) ? ro.index : (Number.isInteger(ro.enemyIdx) ? ro.enemyIdx : -1);
+        const rx0 = rIdx >= 0 && en.alive?.[rIdx] ? en.x[rIdx] : (ro.pos?.x ?? ro.x);
+        const rz0 = rIdx >= 0 && en.alive?.[rIdx] ? en.z[rIdx] : (ro.pos?.z ?? ro.z);
+        if (Number.isFinite(rx0) && Number.isFinite(rz0)) {
+          roamTarget = { idx: rIdx, x: rx0, z: rz0, vx: ro.vx || ro.vel?.x || 0, vz: ro.vz || ro.vel?.z || 0, d: Math.hypot(rx0 - p.x, rz0 - p.z), isMet: false, label: 'Hunt Roaming Pokémon' };
+          break;
+        }
+      }
+    }
+    const wantRoamHunt = !!(roamTarget && cfg.hunt && cfg.huntRoaming !== false && !capturing && bossIdx < 0 && !state.portalEscape && !(isSpeedrun() && cfg.speedrunSkipHunts !== false) && (isInOvertime(run) || isEndless(run) || (run.stageTime || 0) < 572));
+    if (wantRoamHunt) {
+      // Predictive lead pursuit: aim ahead along the roamer's travel vector to intercept fast runners
+      const prevR = state.roamTrack;
+      let vx = roamTarget.vx || 0, vz = roamTarget.vz || 0;
+      const nowR = performance.now();
+      if (!vx && !vz && prevR && prevR.idx === roamTarget.idx && nowR - prevR.at > 10 && nowR - prevR.at < 500) {
+        const dtR = (nowR - prevR.at) / 1000;
+        vx = (roamTarget.x - prevR.x) / dtR;
+        vz = (roamTarget.z - prevR.z) / dtR;
+      }
+      state.roamTrack = { idx: roamTarget.idx, x: roamTarget.x, z: roamTarget.z, at: nowR };
+      const spdR = Math.hypot(vx, vz);
+      const leadSec = roamTarget.d > 5 ? Math.min(0.55, roamTarget.d / 28) : 0;
+      const leadMag = Math.min(6, spdR * leadSec);
+      const leadX = spdR > 0.5 ? roamTarget.x + (vx / spdR) * leadMag : roamTarget.x;
+      const leadZ = spdR > 0.5 ? roamTarget.z + (vz / spdR) * leadMag : roamTarget.z;
+      if (state.roamLoggedStage !== run.stage || state.roamLoggedIdx !== roamTarget.idx) {
+        state.roamLoggedStage = run.stage;
+        state.roamLoggedIdx = roamTarget.idx;
+        log(`⚡ ${roamTarget.label} spotted (${Math.round(roamTarget.d)}m) — intercepting!`);
+      }
+      info.roamD = roamTarget.d;
+      info.roamNear = roamTarget.d <= 14;
+      forced = { x: leadX, z: leadZ, label: roamTarget.label, keep: 3.5, noOrbit: true };
+    }
     if (capturing) {                             // Catching Pokémon: overrides all other targets
       if (capIdx >= 0) forced = { x: en.x[capIdx], z: en.z[capIdx], label: 'Catch Pokémon: throw Poké Ball', keep: 0 };
       else if (amigoPos) forced = { x: amigoPos.x, z: amigoPos.z, label: 'Catch Alpha: throw Friend Ball', keep: 0 };
       else if (capFight >= 0) forced = { x: en.x[capFight], z: en.z[capFight], label: 'Catch Pokémon: weaken', keep: 2.5, noOrbit: true };
       else forced = { x: en.x[alphaIdx], z: en.z[alphaIdx], label: 'Catch Alpha: defeat for Friend Ball', keep: 6 };
     }
-    const lockIdx = capturing ? (capFight >= 0 ? capFight : alphaIdx >= 0 ? alphaIdx : -1) : -1;
+    const lockIdx = capturing ? (capFight >= 0 ? capFight : alphaIdx >= 0 ? alphaIdx : -1) : (wantRoamHunt && roamTarget.idx >= 0 ? roamTarget.idx : -1);
     if (lockIdx >= 0) { run.lockTarget = lockIdx; state.lockSet = true; }           // Lock onto Pokémon being weakened to focus attacks
     else if (state.lockSet) { if (run.lockTarget >= 0) run.lockTarget = -1; state.lockSet = false; } // Release bot lock once done
     if (forced && (state.portalCamp || forced.isPortalPrimary || !(lowHp && danger > 0.15))) {   // Portal stays Goal #1 when present; otherwise yield to survival if low HP and in danger
@@ -1929,7 +1981,7 @@
       }
       // Direct-trajectory goals (Summon Boss, Portal Exit, Rift Entrance, Active Boss Fight, Catching, Emergency Escape)
       // NEVER allow any sidegoal to modify their trajectory — head straight there!
-      const isDirectTrajectoryGoal = !!(forced.isPortalPrimary || /^(?:portal|boss|shrine|Heading to Rift|Fight Boss|Catch )/i.test(forced.label || ''));
+      const isDirectTrajectoryGoal = !!(forced.isPortalPrimary || /^(?:portal|boss|shrine|Heading to Rift|Fight Boss|Catch |Hunt Roaming|Crack Meteorite)/i.test(forced.label || ''));
       const isTravelForced = !forced.isSecondary && !isDirectTrajectoryGoal && !state.altar && !capturing && bossIdx < 0 && !state.portalEscape && !state.portalCamp
         && (run.stageTime || 0) < 578;
       if (isTravelForced) {
@@ -2485,7 +2537,7 @@
         : (burstAlign ? Math.min(15, Math.max(12.5, (info.bossKeep || 11) + 2)) : 15);
       const bossInUltRange = formBossAlive && info.bossD != null && info.bossD <= bossUltMaxD;
       const emergencyPanic = !!(cfg.emergencyBurn !== false && hpR > 0 && hpR < 0.25 && (info.near10 >= 1 || formBossAlive || info.inTelegraph));
-      const generalUltTrig = emergencyPanic || info.near10 >= cfg.ultMin || info.bossNear || (hpR < 0.3 && info.near10 >= 5) ||
+      const generalUltTrig = emergencyPanic || info.roamNear || info.near10 >= cfg.ultMin || info.bossNear || (hpR < 0.3 && info.near10 >= 5) ||
         (info.diving && info.near10 >= 5 && (info.diveD < 4 || now - state.diveSince > 3500));
       const ultReadyTrig = (ultSpamNow || bossRiftSpamNow || emergencyPanic) ? true : sanctHasFoe
         ? true

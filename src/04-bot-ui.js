@@ -297,6 +297,7 @@
           ${swRow('fight', 'Fight to level up (approach &amp; orbit)')}
           <label class="row">Combat priority (0-10) <input type="number" id="pb-fw" min="0" max="10"></label>
           ${swRow('hunt', 'Hunt: capture / shiny / treasure / elite / boss')}
+          ${swRow('huntRoaming', 'Hunt roaming Pokémon', '', 'Immediately chase and intercept roaming/fleeing Legendary or timed event Pokémon with predictive lead pursuit')}
           ${swRow('focusLock', 'Focus-fire target lock (Boss / Shiny)', '', 'Sets PokéBonk target lock onto active Boss, Shiny, Treasure, or Elite so you and all allies focus-fire priority enemies')}
           ${swRow('itemSlideTech', 'Item &amp; Dive-Slam combat tech', '', 'Uses Shed Shell i-frame slides against AoEs, Mach Bike ramming slides through crowds, Iron Ball quake landings, and airborne Dive-Slam with Air Balloon / dive relics')}
           ${swRow('megaAggro', 'Mega Form crowd-push immunity', '', 'Relaxes crowd-repulsion while Mega/Max Form is active (enemies cannot push you), keeping full DPS uptime on Bosses & objectives')}

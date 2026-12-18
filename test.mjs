@@ -2433,7 +2433,7 @@ test('Johto & Hoenn map mechanics: stand-to-charge pillars, Sootopolis Red/Blue 
     enemies: { n: 1, alive: [1], x: [12], z: [0], radius: [1], flags: [0], name: ['Raikou'], fleeing: [1] },
   };
   bot.frame(run3, { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 });
-  assert.equal(bot.state.target, 'Chase Legendary Beast', 'Bot must aggressively chase wandering Ecruteak Legendary Beast');
+  assert.equal(bot.state.target, 'Hunt Roaming Pokémon', 'Bot must aggressively chase wandering Ecruteak Legendary Beast');
   bot.stop();
 });
 
@@ -4186,6 +4186,41 @@ test('Portal Camp circling ignores stray XP orbs, enforces leash return, and one
   run.player.pos = { x: 25, z: 0 };
   bot.frame(run, inp);
   assert.match(bot.state.target, /leash/i, `Beyond leash must force clean leash return (got "${bot.state.target}")`);
+  bot.stop();
+});
+
+test('Zero-hardcoding Roaming Pokémon Hunter detects, focus-locks, and intercepts roaming runners with lead pursuit', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.hunt = true;
+  bot.cfg.huntRoaming = true;
+
+  // Dynamic roaming enemy (no Pokémon name needed — detected via fleeing/roaming flag)
+  const run = {
+    mode: 'classic', opts: { ranked: false }, state: 'play', stage: 1, stageCleared: false, stageTime: 120, time: 120, camYaw: 0,
+    terrain: { walkLim: 120 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 10, moves: [] },
+    enemies: {
+      n: 2, alive: [1, 1], x: [5, 45], z: [0, 0], vx: [0, 0], vz: [0, 12],
+      hp: [20, 500], maxHp: [20, 500], roaming: [false, true], flags: [0, 0],
+    },
+    interactables: { list: [{ kind: 'chest', x: 6, z: 0, used: false }], chestCost: () => 0 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  const inp = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  // 1) Even with a free chest 6m away, Roaming Pokémon 45m away becomes forced Goal #1 with lockTarget + lead pursuit!
+  bot.frame(run, inp);
+  assert.match(bot.state.target, /Hunt Roaming/i, `Must prioritize roaming Pokémon over nearby chest (got "${bot.state.target}")`);
+  assert.equal(run.lockTarget, 1, 'Must focus-lock onto the roaming Pokémon');
+  assert.ok(bot.state.primaryPos.z > 0, `Lead pursuit must aim ahead along roamer +Z velocity (got z=${bot.state.primaryPos.z})`);
+
+  // 2) Toggling huntRoaming OFF stops forced roaming chase
+  bot.cfg.huntRoaming = false;
+  bot.frame(run, inp);
+  assert.doesNotMatch(bot.state.target, /Hunt Roaming/i, 'When huntRoaming is OFF, must not force-chase roaming Pokémon');
   bot.stop();
 });
 

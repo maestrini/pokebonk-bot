@@ -62,6 +62,7 @@
     restartOnCatch: false, // Auto-restart the run after catching a Pokémon with a Poké Ball
     ultDive: true,        // When Ultimate is ready, dive into the densest enemy cluster, cast, then retreat
     hunt: true,           // Actively hunt high-value Pokémon: capture targets, shinies, treasure, elites, bosses
+    huntRoaming: true,    // Immediately chase & intercept roaming/fleeing Legendary/event Pokémon (zero hardcoding)
     fight: true,          // Fight enemies to level up: approach and orbit nearby enemies
     fightW: 3,            // Fighting priority weight (relative to looting; higher = prefer combat; adjustable in panel)
     fightDist: 5,         // Preferred distance (m) to maintain while fighting
