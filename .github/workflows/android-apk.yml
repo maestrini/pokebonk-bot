@@ -37,10 +37,12 @@ jobs:
           node build.mjs --out android/app/src/main/assets/pokebonk-bot.js
 
       - name: Decode persistent signing keystore (if configured)
-        if: ${{ secrets.ANDROID_KEYSTORE_B64 != '' }}
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-        run: echo "$ANDROID_KEYSTORE_B64" | base64 -d > android/release.keystore
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > android/release.keystore
+          fi
 
       - name: Build installable Android APK
         working-directory: android
