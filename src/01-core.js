@@ -426,22 +426,38 @@
         wrappedDecode.__pbWrapped = true;
         AC.prototype.decodeAudioData = wrappedDecode;
       }
-      // Block ALL new Web Audio source starts while scan-muted (plus one-shot suppress late scan-era cry buffers)!
-      // Note: AudioBufferSourceNode.prototype.start is an OWN method (3-arg signature), separate from AudioScheduledSourceNode.prototype.start!
+      // Block ALL new Web Audio source starts while muted (plus one-shot suppress late scan-era cry buffers)!
+      // Also wrap .stop() on the same prototypes so calling node.stop() after a suppressed .start() NEVER throws InvalidStateError!
       for (const Ctor of [window.AudioScheduledSourceNode, window.AudioBufferSourceNode, window.OscillatorNode, window.ConstantSourceNode]) {
         if (Ctor && Ctor.prototype && typeof Ctor.prototype.start === 'function' && !Ctor.prototype.start.__pbWrapped) {
           const origStart = Ctor.prototype.start;
           const wrappedStart = function (...a) {
             suspendIfMuted(this.context);
-            if (window.__pbScanMuted) return;
+            if (window.__pbScanMuted) {
+              try { this.__pbStartSkipped = true; } catch {}
+              return;
+            }
             if (this.buffer && window.__pbMutedScanBufs && window.__pbMutedScanBufs.has(this.buffer)) {
               window.__pbMutedScanBufs.delete(this.buffer);
+              try { this.__pbStartSkipped = true; } catch {}
               return;
             }
             return origStart.apply(this, a);
           };
           wrappedStart.__pbWrapped = true;
           Ctor.prototype.start = wrappedStart;
+        }
+        if (Ctor && Ctor.prototype && typeof Ctor.prototype.stop === 'function' && !Ctor.prototype.stop.__pbWrapped) {
+          const origStop = Ctor.prototype.stop;
+          const wrappedStop = function (...a) {
+            if (this.__pbStartSkipped) return;
+            try { return origStop.apply(this, a); } catch (e) {
+              if (e && (e.name === 'InvalidStateError' || /without calling start/i.test(String(e.message || e)))) return;
+              throw e;
+            }
+          };
+          wrappedStop.__pbWrapped = true;
+          Ctor.prototype.stop = wrappedStop;
         }
       }
       // Also drop unmounted HTMLAudioElement / <audio> .play() calls while scan-muted so cries never queue up

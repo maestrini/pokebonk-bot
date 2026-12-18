@@ -2476,22 +2476,28 @@
         const btns = document.querySelectorAll('.season-modal .cl-mbtns button'); // Order: Cancel / Play Offline / Retry
         if (btns.length === 3) { btns[1].click(); log('Playing offline'); state.restartAt = 0; }
       }
-      // Diagnose finished run once as soon as summary modal appears (works for both Auto-Run and manual runs)
-      if (run && run.state === 'over' && state.runAllowed && state.diagnosedRunRef !== run) {
-        const smDiag = document.querySelector('.sm-modal');
-        if (smDiag) {
-          state.diagnosedRunRef = run;
-          try { state.diagnoseRunOutcome?.(run, smDiag); } catch {}
+      // Diagnose finished run once as soon as summary modal appears (works even if run was already disposed!)
+      const sm = document.querySelector('.sm-modal');
+      const runEnded = !!(sm && (!run || run.state === 'over' || run.__pbDisposed || now - (state.lastFrame || 0) > 1500));
+      if (runEnded && state.runAllowed !== false) {
+        const diagRef = run || sm;
+        if (state.diagnosedRunRef !== diagRef) {
+          state.diagnosedRunRef = diagRef;
+          try { state.diagnoseRunOutcome?.(run, sm); } catch {}
         }
       }
 
-      if (!wantMenuAuto || !run || run.state !== 'over' || state.restartTimer) return;
-      if (!state.runAllowed) return;             // Previous run was not allowed (e.g. ranked) -> do not auto-restart
-      const sm = document.querySelector('.sm-modal');
-      if (!sm) return;
-      const again = sm.querySelector('button.btn.green.big, button.btn.green');
-      const menuBtn = [...sm.querySelectorAll('button')].find((b) => !b.disabled && /menu|menú|lobby|home|volver|主菜单|返回|exit|salir/i.test((b.textContent || '').trim()))
-        || [...sm.querySelectorAll('button.btn.ghost')].find((b) => !b.disabled && b !== again);
+      if (!wantMenuAuto || !runEnded || state.restartTimer) return;
+      if (state.runAllowed === false) return;    // Previous run was not allowed (e.g. ranked) -> do not auto-restart
+      const pickSummaryButtons = (modalEl) => {
+        const ag = modalEl.querySelector('button.btn.green.big, button.btn.green');
+        const allBtns = [...modalEl.querySelectorAll('button')].filter((b) => !b.disabled);
+        const mb = allBtns.find((b) => b !== ag && /menu|menú|lobby|home|volver|back|return|title|主菜单|返回|exit|salir|leave|finish|done/i.test((b.textContent || '').trim()))
+          || [...modalEl.querySelectorAll('button.btn.ghost')].find((b) => !b.disabled && b !== ag && !/share|screenshot|copy|replay|stats|details|compartir/i.test((b.textContent || '').trim()))
+          || allBtns.find((b) => b !== ag && !/share|screenshot|copy|replay|stats|details|compartir|again|retry|reintentar/i.test((b.textContent || '').trim()));
+        return { ag, mb };
+      };
+      const { ag: again, mb: menuBtn } = pickSummaryButtons(sm);
       const exitBtn = cfg.autoPlan ? (menuBtn || again) : again;
       if (!exitBtn) return;
       if (cfg.maxRuns > 0 && state.runsDone >= cfg.maxRuns) {
@@ -2500,7 +2506,7 @@
         return;
       }
       state.runsDone++;
-      state.totalKills += run.stats?.kills || 0;
+      state.totalKills += run?.stats?.kills || 0;
       log(cfg.autoPlan
         ? `Run #${state.runsDone} finished — returning to menu in ${cfg.restartDelay}s for next suggestion`
         : `Run #${state.runsDone} finished, starting next in ${cfg.restartDelay}s`);
@@ -2508,9 +2514,7 @@
         state.restartTimer = null;
         const smNow = document.querySelector('.sm-modal');
         if (!smNow || !(cfg.autoRestart || cfg.autoPlan)) return;
-        const ag = smNow.querySelector('button.btn.green.big, button.btn.green');
-        const mb = [...smNow.querySelectorAll('button')].find((b) => !b.disabled && /menu|menú|lobby|home|volver|主菜单|返回|exit|salir/i.test((b.textContent || '').trim()))
-          || [...smNow.querySelectorAll('button.btn.ghost')].find((b) => !b.disabled && b !== ag);
+        const { ag, mb } = pickSummaryButtons(smNow);
         const btn = cfg.autoPlan ? (mb || ag) : ag;
         if (btn) {
           state.restartAt = performance.now();
