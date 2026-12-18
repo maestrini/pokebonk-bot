@@ -4355,9 +4355,11 @@ test('Clicking map / markers overrides Goal #1 until target is completed, then r
   run.mapPin = { x: 35, z: 45, label: 'Nav Pin', active: true };
   bot.frame(run, inp);
   assert.match(bot.state.target, /📍.*Nav Pin/i, `Native run.mapPin must override Goal #1 (got "${bot.state.target}")`);
-  run.mapPin = null;
+  // Reaching the native pin automatically removes/clears run.mapPin too!
+  run.player.pos = { x: 34, z: 44 };
   bot.frame(run, inp);
-  assert.equal(bot.state.manualGoal, null, 'Clearing native run.mapPin must immediately resume natural goal');
+  assert.equal(run.mapPin, null, 'Reaching native pin must remove run.mapPin automatically');
+  assert.equal(bot.state.manualGoal, null, 'Reaching native pin must clear manualGoal');
 
   // 4b) Semitransparent / finished map objects (alpha < 0.85 or done/usesLeft=0) must be ignored even if pinned!
   const fadedNpc = { kind: 'npc_event', x: 22, z: -18, used: false, alpha: 0.4, pinned: true };

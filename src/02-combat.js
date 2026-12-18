@@ -1980,17 +1980,17 @@
       }
       // 2) Check common native pin/waypoint containers on run, run.ui, run.minimap, run.map, run.nav
       const limChk = Math.max(120, (run.terrain?.walkLim || 120) * 1.6);
-      const extractPin = (val) => {
+      const extractPin = (val, pinRoot = null, pinKey = '') => {
         if (!val || typeof val !== 'object') return null;
         if (val.active === false || val.enabled === false || val.visible === false || val.used === true || val.done === true || val.disabled === true || val.dimmed === true) return null;
         if ((typeof val.alpha === 'number' && val.alpha < 0.85) || (typeof val.opacity === 'number' && val.opacity < 0.85)) return null;
         // Direct reference to an interactable in list
         if (val.ia && !isInteractableDone(val.ia) && Number.isFinite(val.ia.x) && Number.isFinite(val.ia.z)) {
-          return { x: val.ia.x, z: val.ia.z, label: cn(val.ia.kind || val.label || 'Pin'), iaRef: val.ia, enemyIdx: -1, isNativePin: true };
+          return { x: val.ia.x, z: val.ia.z, label: cn(val.ia.kind || val.label || 'Pin'), iaRef: val.ia, enemyIdx: -1, isNativePin: true, pinRoot, pinKey };
         }
         if (val.target && typeof val.target === 'object' && !isInteractableDone(val.target) && Number.isFinite(val.target.x) && Number.isFinite(val.target.z)) {
           const isIa = list.includes(val.target);
-          return { x: val.target.x, z: val.target.z, label: cn(val.target.kind || val.label || val.name || 'Pin'), iaRef: isIa ? val.target : null, enemyIdx: -1, isNativePin: true };
+          return { x: val.target.x, z: val.target.z, label: cn(val.target.kind || val.label || val.name || 'Pin'), iaRef: isIa ? val.target : null, enemyIdx: -1, isNativePin: true, pinRoot, pinKey };
         }
         const px0 = Number.isFinite(val.pos?.x) ? val.pos.x : val.x;
         const pz0 = Number.isFinite(val.pos?.z) ? val.pos.z : val.z;
@@ -2006,8 +2006,8 @@
             snapD = d; snapIa = o;
           }
         }
-        if (snapIa) return { x: snapIa.x, z: snapIa.z, label: cn(snapIa.kind || val.label || 'Pin'), iaRef: snapIa, enemyIdx: -1, isNativePin: true };
-        return { x: px0, z: pz0, label: String(val.label || val.name || val.kind || `Pin (${Math.round(px0)}, ${Math.round(pz0)})`).slice(0, 28), iaRef: null, enemyIdx: -1, isNativePin: true };
+        if (snapIa) return { x: snapIa.x, z: snapIa.z, label: cn(snapIa.kind || val.label || 'Pin'), iaRef: snapIa, enemyIdx: -1, isNativePin: true, pinRoot, pinKey };
+        return { x: px0, z: pz0, label: String(val.label || val.name || val.kind || `Pin (${Math.round(px0)}, ${Math.round(pz0)})`).slice(0, 28), iaRef: null, enemyIdx: -1, isNativePin: true, pinRoot, pinKey };
       };
       const pinKeys = ['pin', 'mapPin', 'minimapPin', 'waypoint', 'navTarget', 'navPin', 'tracked', 'trackTarget', 'selectedMarker', 'highlightedMarker', 'markerPin', 'guideTarget', 'compassTarget'];
       const roots = [run, run.minimap, run.map, run.ui, run.nav];
@@ -2015,7 +2015,7 @@
         if (!rt || typeof rt !== 'object') continue;
         for (const k of pinKeys) {
           if (rt[k]) {
-            const pRes = extractPin(rt[k]);
+            const pRes = extractPin(rt[k], rt, k);
             if (pRes) return pRes;
           }
         }
@@ -2028,30 +2028,55 @@
         for (const k of Object.keys(run)) {
           if (/^__|lockTarget|player|enemies|pickups|interactables|terrain|boss|capture|ally|rifts|ult|forms|meta|opts|stats/i.test(k)) continue;
           if (/pin|waypoint|nav|track|marker|beacon|highlight|compass/i.test(k)) {
-            const pRes = extractPin(run[k]);
+            const pRes = extractPin(run[k], run, k);
             if (pRes) { state.pinScanKey = k; return pRes; }
           }
         }
       } else if (state.pinScanKey && run[state.pinScanKey]) {
-        const pRes = extractPin(run[state.pinScanKey]);
+        const pRes = extractPin(run[state.pinScanKey], run, state.pinScanKey);
         if (pRes) return pRes;
       }
       return null;
+    };
+    const clearNativeMapPin = (pin) => {
+      if (!pin) return;
+      try {
+        if (pin.iaRef) {
+          for (const fk of ['pinned', 'tracked', 'highlighted', 'marked', 'navTarget', 'isPinned', 'isTracked']) {
+            if (pin.iaRef[fk]) pin.iaRef[fk] = false;
+          }
+        }
+        if (pin.pinRoot && pin.pinKey) {
+          const rt = pin.pinRoot;
+          if (typeof rt.clearPin === 'function') { try { rt.clearPin(); } catch {} }
+          else if (typeof rt.clearWaypoint === 'function') { try { rt.clearWaypoint(); } catch {} }
+          else if (typeof rt.clearTrack === 'function') { try { rt.clearTrack(); } catch {} }
+          if (rt[pin.pinKey] != null) rt[pin.pinKey] = null;
+        }
+      } catch {}
     };
 
     // ---- Manual Map / Marker Goal Override (set by native in-game minimap pin, Map Radar click, or expanded map click) ----
     let activeManualGoal = null;
     const nativePin = detectNativeMapPin();
     if (nativePin) {
-      // Ignore native pin if we already arrived at a pure coordinate pin (< 3.5m)
-      if (nativePin.iaRef || Math.hypot(nativePin.x - p.x, nativePin.z - p.z) > 3.5) {
+      const reachedPin = Math.hypot(nativePin.x - p.x, nativePin.z - p.z) <= 3.5;
+      // If we reached a coordinate pin (or an interactable pin that is now done/visited), clear the native marker too!
+      if (!nativePin.iaRef && reachedPin) {
+        clearNativeMapPin(nativePin);
+        log(`📍 Reached & cleared map pin: ${nativePin.label}`);
+        state.manualGoal = null;
+      } else if (nativePin.iaRef && (isInteractableDone(nativePin.iaRef) || (reachedPin && state.visited.has(nativePin.iaRef)))) {
+        clearNativeMapPin(nativePin);
+        log(`📍 Completed & cleared map marker: ${nativePin.label}`);
+        state.manualGoal = null;
+      } else {
         activeManualGoal = nativePin;
         state.manualGoal = { ...nativePin, stage: run.stage || 1, setAt: performance.now() };
-      } else if (state.manualGoal?.isNativePin) {
-        state.manualGoal = null;
       }
     } else if (state.manualGoal?.isNativePin) {
       // Native in-game pin was cleared/completed by PokéBonk -> immediately resume natural goal!
+      clearNativeMapPin(state.manualGoal);
       state.manualGoal = null;
     }
     if (!activeManualGoal && state.manualGoal) {
