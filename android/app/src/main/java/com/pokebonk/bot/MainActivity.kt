@@ -103,6 +103,7 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var apkDownloading: Boolean = false
     @Volatile private var lastUpdateCheckAt: Long = 0L
     @Volatile private var bgKeepAliveActive: Boolean = false
+    @Volatile private var activityInForeground: Boolean = true
     @Volatile private var lowBatteryStopEnabled: Boolean = true
     private var lastBgNotifStatus: String = ""
     private var lastBgNotifMuted: Boolean = false
@@ -276,7 +277,16 @@ class MainActivity : AppCompatActivity() {
         setBotBundle(loadInitialBotBundle(botCacheFile))
 
         val root = FrameLayout(this)
-        webView = WebView(this)
+        webView = object : WebView(this) {
+            override fun onWindowVisibilityChanged(visibility: Int) {
+                // Keep Chromium WebView ticking at full speed in background even when muted (ONLY while Auto-Run is active!)
+                if (bgKeepAliveActive && visibility != View.VISIBLE) {
+                    super.onWindowVisibilityChanged(View.VISIBLE)
+                    return
+                }
+                super.onWindowVisibilityChanged(visibility)
+            }
+        }
         root.addView(
             webView,
             FrameLayout.LayoutParams(
@@ -554,8 +564,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        activityInForeground = false
         super.onPause()
-        // When background Auto-Run is active, keep WebView JS timers and rendering ticking!
+        // When background Auto-Run is active, keep WebView JS timers and rendering ticking (even when muted)!
         if (bgKeepAliveActive) {
             runCatching {
                 webView.onResume()
@@ -564,7 +575,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStop() {
+        activityInForeground = false
+        super.onStop()
+        if (bgKeepAliveActive) {
+            runCatching {
+                webView.onResume()
+                webView.resumeTimers()
+            }
+            webView.postDelayed({
+                if (bgKeepAliveActive) {
+                    runCatching {
+                        webView.onResume()
+                        webView.resumeTimers()
+                    }
+                }
+            }, 150L)
+        }
+    }
+
     override fun onResume() {
+        activityInForeground = true
         super.onResume()
         runCatching {
             webView.onResume()
@@ -636,6 +667,16 @@ class MainActivity : AppCompatActivity() {
             action = KeepAliveService.ACTION_STOP
         }
         runCatching { stopService(svcIntent) }
+        if (!activityInForeground && ::webView.isInitialized) {
+            runOnUiThread {
+                runCatching {
+                    if (!bgKeepAliveActive && !activityInForeground) {
+                        webView.dispatchWindowVisibilityChanged(View.GONE)
+                        webView.onPause()
+                    }
+                }
+            }
+        }
     }
 
     private fun setBotBundle(src: String) {
