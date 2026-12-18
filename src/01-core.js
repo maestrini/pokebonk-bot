@@ -339,13 +339,21 @@
   }
 
   // ==================== Auto-Scan Audio Mute (silences rapid UI clicks/cries during scans, restores immediately after) ====================
-  if (typeof window !== 'undefined' && !window.__pbAudioHooked) {
-    window.__pbAudioHooked = true;
-    window.__pbAudioCtxs = new Set();
+  if (typeof window !== 'undefined' && !window.__pbAudioHookedV2) {
+    window.__pbAudioHookedV2 = true;
+    window.__pbAudioCtxs = window.__pbAudioCtxs || new Set();
+    window.__pbSuspendedCtxs = window.__pbSuspendedCtxs || new Set();
     window.__pbScanMuted = false;
+    const suspendIfMuted = (ctx) => {
+      if (!ctx) return;
+      try { window.__pbAudioCtxs.add(ctx); } catch {}
+      if (window.__pbScanMuted && ctx.state === 'running' && typeof ctx.suspend === 'function') {
+        try { window.__pbSuspendedCtxs.add(ctx); ctx.suspend().catch(() => {}); } catch {}
+      }
+    };
     const AC = window.AudioContext || window.webkitAudioContext;
     if (AC && AC.prototype) {
-      const origResume = AC.prototype.resume;
+      const origResume = window.__pbOrigAudioResume || AC.prototype.resume;
       window.__pbOrigAudioResume = origResume;
       if (typeof origResume === 'function') {
         AC.prototype.resume = function (...a) {
@@ -355,29 +363,43 @@
         };
       }
       const AN = window.AudioNode;
-      if (AN && AN.prototype && typeof AN.prototype.connect === 'function') {
+      if (AN && AN.prototype && typeof AN.prototype.connect === 'function' && !AN.prototype.connect.__pbWrapped) {
         const origConnect = AN.prototype.connect;
-        AN.prototype.connect = function (...a) {
-          try { if (this.context) window.__pbAudioCtxs.add(this.context); } catch {}
+        const wrappedConnect = function (...a) {
+          suspendIfMuted(this.context);
           return origConnect.apply(this, a);
         };
+        wrappedConnect.__pbWrapped = true;
+        AN.prototype.connect = wrappedConnect;
+      }
+      // Block new one-shot sound/oscillator starts immediately while scan-muted (works even if AudioContext was created hours before bot injection!)
+      const ASN = window.AudioScheduledSourceNode;
+      if (ASN && ASN.prototype && typeof ASN.prototype.start === 'function' && !ASN.prototype.start.__pbWrapped) {
+        const origStart = ASN.prototype.start;
+        const wrappedStart = function (...a) {
+          suspendIfMuted(this.context);
+          if (window.__pbScanMuted) return;
+          return origStart.apply(this, a);
+        };
+        wrappedStart.__pbWrapped = true;
+        ASN.prototype.start = wrappedStart;
       }
     }
   }
   const mutedMediaEls = new Set();
-  const suspendedCtxs = new Set();
   state.setScanMute = function setScanMute(on) {
     const want = !!on;
     if (!!state.scanMuted === want) return;
     state.scanMuted = want;
     try { window.__pbScanMuted = want; } catch {}
+    const suspSet = (typeof window !== 'undefined' && window.__pbSuspendedCtxs) ? window.__pbSuspendedCtxs : new Set();
     try {
       if (want) {
         if (window.__pbAudioCtxs) {
           for (const ctx of window.__pbAudioCtxs) {
             try {
               if (ctx && ctx.state === 'running' && typeof ctx.suspend === 'function') {
-                suspendedCtxs.add(ctx);
+                suspSet.add(ctx);
                 ctx.suspend().catch(() => {});
               }
             } catch {}
@@ -390,7 +412,7 @@
         }
       } else {
         const rawResume = window.__pbOrigAudioResume;
-        for (const ctx of suspendedCtxs) {
+        for (const ctx of suspSet) {
           try {
             if (ctx && ctx.state === 'suspended') {
               if (typeof rawResume === 'function') rawResume.call(ctx).catch(() => {});
@@ -398,7 +420,7 @@
             }
           } catch {}
         }
-        suspendedCtxs.clear();
+        suspSet.clear();
         for (const el of mutedMediaEls) {
           try { el.muted = false; } catch {}
         }
