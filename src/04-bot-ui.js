@@ -2636,5 +2636,167 @@
       anEl.style.display = showAn ? 'block' : 'none';
       if (showAn && analyticsDirty) { analyticsDirty = false; renderAnalytics(); }
     }, 300);
+
+    // ---- Clickable Keybound HUD Elements (Desktop Mode / Mouse / Touch) ----
+    // Lets players click/tap any keybound HUD widget (Ult [R], Mega [F], Orbs [B], Held Level [L],
+    // Interact/Catch [E], Move Focus [C]/[X], [1]-[9], [Space], [Esc], [Tab], etc.) to trigger its keybind.
+    if (!document.getElementById('pb-hud-click-style')) {
+      const hSt = document.createElement('style');
+      hSt.id = 'pb-hud-click-style';
+      hSt.textContent = `
+        .hud kbd,.hud .key,.hud .hotkey,.hud .keycap,.hud .key-badge,.hud .key-hint,.hud .bind,
+        #hud kbd,#hud .key,#hud .hotkey,#hud .keycap,#hud .key-badge,#hud .key-hint,#hud .bind,
+        .hud [data-key],.hud [data-code],.hud .hud-ult,.hud .hud-mega,.hud .hud-form,.hud .hud-orb,
+        .hud .hud-orbs,.hud .hud-lvl,.hud .hud-level,.hud .hud-ball,.hud .hud-interact,.hud .hud-skill,
+        .hud .hud-slot,.hud .ult-box,.hud .mega-box,.hud .orb-box,.hud .held-lvl {
+          pointer-events: auto !important;
+          cursor: pointer !important;
+        }
+      `;
+      (document.head || document.documentElement).appendChild(hSt);
+    }
+    const KEY_MAP = {
+      SPACE: { key: ' ', code: 'Space', keyCode: 32 },
+      SPC: { key: ' ', code: 'Space', keyCode: 32 },
+      SHIFT: { key: 'Shift', code: 'ShiftLeft', keyCode: 16 },
+      TAB: { key: 'Tab', code: 'Tab', keyCode: 9 },
+      ESC: { key: 'Escape', code: 'Escape', keyCode: 27 },
+      ESCAPE: { key: 'Escape', code: 'Escape', keyCode: 27 },
+      ENTER: { key: 'Enter', code: 'Enter', keyCode: 13 },
+    };
+    const parseHudKeyToken = (raw) => {
+      const s = String(raw || '').trim().replace(/^[\[\(\<\{\s]+|[\]\)\>\}\s]+$/g, '').toUpperCase();
+      if (!s) return null;
+      if (KEY_MAP[s]) return KEY_MAP[s];
+      if (/^KEY([A-Z])$/.test(s)) {
+        const ch = s.slice(3);
+        return { key: ch.toLowerCase(), code: `Key${ch}`, keyCode: ch.charCodeAt(0) };
+      }
+      if (/^DIGIT([0-9])$/.test(s)) {
+        const d = s.slice(5);
+        return { key: d, code: `Digit${d}`, keyCode: 48 + Number(d) };
+      }
+      if (/^[RFEBLCXQGMP]$/.test(s)) {
+        return { key: s.toLowerCase(), code: `Key${s}`, keyCode: s.charCodeAt(0) };
+      }
+      if (/^[1-9]$/.test(s)) {
+        return { key: s, code: `Digit${s}`, keyCode: 48 + Number(s) };
+      }
+      return null;
+    };
+    const resolveHudKeybind = (target) => {
+      try {
+        if (!target || typeof target !== 'object') return null;
+        if (target.closest?.('#pb-bot, #pb-league, #pb-analytics, #pb-notifs')) return null;
+        const tag = String(target.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return null;
+        const inHud = !!target.closest?.('.hud, #hud, .hud-top, .hud-bot, .hud-bottom, .hud-left, .hud-right, .hud-skills, .hud-bar, .action-bar, .pz-end');
+        const inRunNow = !!(state.run && performance.now() - (state.lastFrame || 0) < 2500);
+        if (!inHud && !inRunNow) return null;
+
+        let cur = target;
+        for (let depth = 0; depth < 5 && cur && cur !== document.body && cur !== document.documentElement; depth++, cur = cur.parentElement) {
+          // 1) Explicit data-key / data-code / data-hotkey / data-bind attributes
+          const attrVal = cur.dataset?.code || cur.dataset?.key || cur.dataset?.hotkey || cur.dataset?.bind || cur.getAttribute?.('data-key') || cur.getAttribute?.('data-code');
+          if (attrVal) {
+            const p = parseHudKeyToken(attrVal);
+            if (p) return { ...p, el: cur };
+          }
+          // 2) Self or descendant keycap badge element
+          const isKeycap = cur.matches?.('kbd, .key, .hotkey, .keycap, .key-badge, .key-hint, .bind, .kbd, .shortcut, .hk');
+          if (isKeycap) {
+            const p = parseHudKeyToken(cur.textContent || '');
+            if (p) return { ...p, el: cur };
+          }
+          const badge = cur.querySelector?.('kbd, .key, .hotkey, .keycap, .key-badge, .key-hint, .bind, .kbd, .shortcut, .hk');
+          if (badge) {
+            const rect = cur.getBoundingClientRect?.();
+            const compact = !rect || (rect.width <= 260 && rect.height <= 180);
+            if (compact) {
+              const p = parseHudKeyToken(badge.textContent || '');
+              if (p) return { ...p, el: cur };
+            }
+          }
+          // 3) Compact HUD element: check semantic HUD classes first (so counts like "3" on .hud-orb map to KeyB, not Digit3!)
+          if (inHud) {
+            const rect = cur.getBoundingClientRect?.();
+            const compact = !rect || (rect.width <= 240 && rect.height <= 160);
+            if (compact) {
+              const cls = `${cur.id || ''} ${typeof cur.className === 'string' ? cur.className : ''}`.toLowerCase();
+              if (/\b(?:hud-?ult|ult-?box|ult-?btn|ultimate)\b/.test(cls)) return { ...parseHudKeyToken('R'), el: cur };
+              if (/\b(?:hud-?(?:mega|form)|mega-?box|form-?box)\b/.test(cls)) return { ...parseHudKeyToken('F'), el: cur };
+              if (/\b(?:hud-?orbs?|orb-?box)\b/.test(cls)) return { ...parseHudKeyToken('B'), el: cur };
+              if (/\b(?:hud-?(?:lvl|level)|held-?(?:lvl|level))\b/.test(cls)) return { ...parseHudKeyToken('L'), el: cur };
+              if (/\b(?:hud-?(?:ball|interact|catch))\b/.test(cls)) return { ...parseHudKeyToken('E'), el: cur };
+              const txt = String(cur.innerText || cur.textContent || '').trim();
+              if (txt.length <= 28) {
+                const bracketM = /\[([A-Za-z0-9]+)\]/.exec(txt);
+                if (bracketM) {
+                  const bp = parseHudKeyToken(bracketM[1]);
+                  if (bp) return { ...bp, el: cur };
+                }
+                const lines = txt.split(/\s*\n\s*|\s+/).filter(Boolean);
+                const firstTok = parseHudKeyToken(lines[0]);
+                const isBareDigit = /^[1-9]$/.test(lines[0] || '');
+                if (firstTok && !isBareDigit && (lines.length === 1 || /ult|mega|form|orb|lvl|level|catch|ball|use|interact|focus|dash|jump|pause|menu|map|stat|skill/i.test(txt))) {
+                  return { ...firstTok, el: cur };
+                }
+              }
+            }
+          }
+        }
+        return null;
+      } catch { return null; }
+    };
+    state.resolveHudKeybind = resolveHudKeybind;
+
+    const triggerHudKey = (info) => {
+      if (!info?.code) return false;
+      const nowT = performance.now();
+      if (state.__lastHudKeyCode === info.code && nowT - (state.__lastHudKeyAt || 0) < 120) return false;
+      state.__lastHudKeyCode = info.code;
+      state.__lastHudKeyAt = nowT;
+      // 1) Inject directly into PokéBonk's live frame input object (instant response!)
+      const inp = state.lastInput;
+      if (inp) {
+        try { inp.pressed?.add?.(info.code); } catch {}
+        try { inp.keys?.add?.(info.code); } catch {}
+        setTimeout(() => { try { inp.keys?.delete?.(info.code); } catch {} }, 90);
+      }
+      // 2) Dispatch synthetic keyboard events for DOM-level hotkeys (Esc, Tab, L, B, 1-9, E, etc.)
+      try {
+        const kd = new KeyboardEvent('keydown', { key: info.key, code: info.code, keyCode: info.keyCode, which: info.keyCode, bubbles: true, cancelable: true });
+        window.dispatchEvent(kd);
+        setTimeout(() => {
+          try {
+            const ku = new KeyboardEvent('keyup', { key: info.key, code: info.code, keyCode: info.keyCode, which: info.keyCode, bubbles: true, cancelable: true });
+            window.dispatchEvent(ku);
+          } catch {}
+        }, 90);
+      } catch {}
+      // 3) Subtle visual tap feedback on the clicked HUD element
+      try {
+        const elT = info.el;
+        if (elT?.style) {
+          const prevTf = elT.style.transform || '';
+          elT.style.transform = prevTf ? `${prevTf} scale(0.93)` : 'scale(0.93)';
+          setTimeout(() => { try { elT.style.transform = prevTf; } catch {} }, 95);
+        }
+      } catch {}
+      return true;
+    };
+    state.triggerHudKey = triggerHudKey;
+
+    state.onHudClick = (ev) => {
+      if (!ev || ev.button > 0) return;
+      // Avoid double-triggering native interactive buttons that already handle clicks outside HUD keycaps
+      const t = ev.target;
+      const isNativeBtn = !!t?.closest?.('button, a');
+      const isDirectKeycap = !!t?.closest?.('kbd, .key, .hotkey, .keycap, .key-badge, .key-hint, .bind, .kbd, .shortcut, .hk');
+      if (isNativeBtn && !isDirectKeycap) return;
+      const info = resolveHudKeybind(t);
+      if (info) triggerHudKey(info);
+    };
+    addEventListener('click', state.onHudClick, true);
   }
 

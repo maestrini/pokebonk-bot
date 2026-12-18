@@ -66,6 +66,11 @@ class MainActivity : AppCompatActivity() {
         private const val TAG = "PokeBonkBot"
         private const val PREFS = "pb_android_prefs"
         private const val KEY_MOBILE_VIEW = "mobile_view"
+        private const val KEY_DESKTOP_WIDTH = "desktop_viewport_width"
+        private const val DEFAULT_DESKTOP_WIDTH = 1280
+        private const val MIN_DESKTOP_WIDTH = 800
+        private const val MAX_DESKTOP_WIDTH = 2200
+        private const val STEP_DESKTOP_WIDTH = 120
         private const val GAME_URL = "https://pokebonk.com/"
         private const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private const val CHUNK_SIZE = 65536
@@ -86,7 +91,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var defaultMobileUa: String
     private lateinit var viewToggleBtn: TextView
+    private lateinit var scaleDownBtn: TextView
+    private lateinit var scaleUpBtn: TextView
     private lateinit var updateBtn: TextView
+    @Volatile private var desktopViewportWidth: Int = DEFAULT_DESKTOP_WIDTH
     private val ioPool = Executors.newCachedThreadPool()
     private lateinit var botCacheFile: File
     @Volatile private var botBundle: String = ""
@@ -260,6 +268,8 @@ class MainActivity : AppCompatActivity() {
 
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         mobileView = prefs.getBoolean(KEY_MOBILE_VIEW, true)
+        desktopViewportWidth = prefs.getInt(KEY_DESKTOP_WIDTH, DEFAULT_DESKTOP_WIDTH)
+            .coerceIn(MIN_DESKTOP_WIDTH, MAX_DESKTOP_WIDTH)
 
         // 1) Synchronously load cached or APK-bundled bot BEFORE WebView loads pokebonk.com
         botCacheFile = File(filesDir, "pokebonk-bot-cache.js")
@@ -288,10 +298,27 @@ class MainActivity : AppCompatActivity() {
             background = bg
             setPadding(dp(4), dp(3), dp(4), dp(3))
         }
+        fun syncScaleButtons() {
+            val vis = if (mobileView) View.GONE else View.VISIBLE
+            scaleDownBtn.visibility = vis
+            scaleUpBtn.visibility = vis
+        }
+        fun applyDesktopScale(newWidth: Int) {
+            val clamped = newWidth.coerceIn(MIN_DESKTOP_WIDTH, MAX_DESKTOP_WIDTH)
+            desktopViewportWidth = clamped
+            prefs.edit().putInt(KEY_DESKTOP_WIDTH, clamped).apply()
+            val pct = Math.round((DEFAULT_DESKTOP_WIDTH.toFloat() / clamped.toFloat()) * 100f)
+            webView.evaluateJavascript(
+                "(function(){if(window.__pbSetDesktopWidth)window.__pbSetDesktopWidth($clamped);})();",
+                null
+            )
+            Toast.makeText(this, "Desktop Scale: $pct%", Toast.LENGTH_SHORT).show()
+        }
         viewToggleBtn = makePillBtn(if (mobileView) "📱" else "🖥️") {
             mobileView = !mobileView
             prefs.edit().putBoolean(KEY_MOBILE_VIEW, mobileView).apply()
             viewToggleBtn.text = if (mobileView) "📱" else "🖥️"
+            syncScaleButtons()
             applyViewMode()
             Toast.makeText(
                 this,
@@ -300,6 +327,19 @@ class MainActivity : AppCompatActivity() {
             ).show()
             webView.loadUrl(targetGameUrl())
         }
+        scaleDownBtn = makePillBtn("−") {
+            applyDesktopScale(desktopViewportWidth + STEP_DESKTOP_WIDTH)
+        }.apply {
+            textSize = 15f
+            setTextColor(Color.rgb(220, 232, 255))
+        }
+        scaleUpBtn = makePillBtn("+") {
+            applyDesktopScale(desktopViewportWidth - STEP_DESKTOP_WIDTH)
+        }.apply {
+            textSize = 15f
+            setTextColor(Color.rgb(220, 232, 255))
+        }
+        syncScaleButtons()
         val botToggleBtn = makePillBtn("🤖") {
             webView.evaluateJavascript(
                 "(function(){var el=document.getElementById('pb-bot');if(!el){if(window.__pbRunAndroidLoader)window.__pbRunAndroidLoader(false);return;}el.style.display=(el.style.display==='none')?'':'none';})();",
@@ -316,6 +356,8 @@ class MainActivity : AppCompatActivity() {
             textSize = 12f
         }
         bar.addView(viewToggleBtn)
+        bar.addView(scaleDownBtn)
+        bar.addView(scaleUpBtn)
         bar.addView(botToggleBtn)
         bar.addView(updateBtn)
         val barLp = FrameLayout.LayoutParams(
@@ -791,9 +833,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun interceptMainHtml(urlStr: String): WebResourceResponse {
         var html = httpGetText(urlStr, 15_000)
-        // In Desktop View, rewrite viewport to a real 1280px desktop width so PokéBonk renders its full desktop layout
+        // In Desktop View, rewrite viewport to configured desktop width (default 1280px) so PokéBonk renders its full desktop layout
+        val vpWidth = desktopViewportWidth.coerceIn(MIN_DESKTOP_WIDTH, MAX_DESKTOP_WIDTH)
         if (!mobileView) {
-            val desktopVp = """<meta name="viewport" content="width=1280, user-scalable=yes">"""
+            val desktopVp = """<meta name="viewport" content="width=$vpWidth, user-scalable=yes">"""
             val vpRe = Regex("""<meta[^>]+name\s*=\s*["']viewport["'][^>]*>""", RegexOption.IGNORE_CASE)
             html = if (vpRe.containsMatchIn(html)) {
                 vpRe.replaceFirst(html, desktopVp)
@@ -806,6 +849,7 @@ class MainActivity : AppCompatActivity() {
         val desktopSpoof = if (!mobileView) """
                 try {
                   localStorage.setItem('pokebonk.touch', 'off');
+                  window.__pbDesktopVpWidth = $vpWidth;
                   Object.defineProperty(navigator, 'maxTouchPoints', { get: function(){ return 0; }, configurable: true });
                   var origMM = window.matchMedia.bind(window);
                   var fakeMql = function(q, m) {
@@ -821,13 +865,26 @@ class MainActivity : AppCompatActivity() {
                     }
                     return origMM(q);
                   };
-                  // Prevent PokéBonk from overwriting the 1280px desktop viewport back to device-width
+                  // Prevent PokéBonk from overwriting the desktop viewport back to device-width
                   var origSetAttr = Element.prototype.setAttribute;
                   Element.prototype.setAttribute = function(k, v) {
                     if (this.tagName === 'META' && String(this.getAttribute('name') || '').toLowerCase() === 'viewport' && String(k).toLowerCase() === 'content') {
-                      return origSetAttr.call(this, k, 'width=1280, user-scalable=yes');
+                      var tw = window.__pbDesktopVpWidth || $vpWidth;
+                      return origSetAttr.call(this, k, 'width=' + tw + ', user-scalable=yes');
                     }
                     return origSetAttr.call(this, k, v);
+                  };
+                  window.__pbSetDesktopWidth = function(w) {
+                    var nw = Math.max($MIN_DESKTOP_WIDTH, Math.min($MAX_DESKTOP_WIDTH, Math.round(Number(w) || $DEFAULT_DESKTOP_WIDTH)));
+                    window.__pbDesktopVpWidth = nw;
+                    var vp = document.querySelector('meta[name="viewport"]');
+                    if (!vp) {
+                      vp = document.createElement('meta');
+                      vp.setAttribute('name', 'viewport');
+                      (document.head || document.documentElement).appendChild(vp);
+                    }
+                    origSetAttr.call(vp, 'content', 'width=' + nw + ', user-scalable=yes');
+                    try { window.dispatchEvent(new Event('resize')); } catch (e) {}
                   };
                 } catch (e) {}
         """.trimIndent() else """

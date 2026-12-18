@@ -2268,6 +2268,7 @@
     try {
       const now = performance.now();
       state.lastFrame = now;                     // Used by panel to check if actively in a run
+      state.lastInput = input;                   // Used by clickable desktop HUD keybind dispatcher
       if (state.run !== run) {                   // Started a new run
         state.run = run;                         // Track current run (for auto-restart and panel)
         state.runStartingUntil = 0;              // Clear menu launch grace window once run frames begin

@@ -3982,4 +3982,51 @@ test('Auto-Run Limit enforces infinite, max runs, time (hours & minutes), target
   bot.stop();
 });
 
+test('Clickable Desktop HUD resolves keybound elements (kbd, [Key], semantic HUD classes) and triggers input + keydown', () => {
+  const { win } = createMockBrowser();
+  const dispatched = [];
+  win.KeyboardEvent = function (type, opts) { return { type, ...opts }; };
+  win.dispatchEvent = (ev) => { dispatched.push(ev); return true; };
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.state.run = { state: 'play' };
+  bot.state.lastFrame = win.performance.now();
+  const inp = { pressed: new Set(), keys: new Set() };
+  bot.state.lastInput = inp;
+
+  const mkNode = ({ tag = 'DIV', text = '', cls = '', inHud = true, isKeycap = false, badge = null, dataKey = '' }) => ({
+    tagName: tag, textContent: text, innerText: text, className: cls, id: '', dataset: dataKey ? { key: dataKey } : {},
+    style: {}, parentElement: null,
+    closest: (sel) => (inHud && sel.includes('.hud') ? {} : null),
+    matches: (sel) => isKeycap && sel.includes('kbd'),
+    querySelector: () => badge,
+    getBoundingClientRect: () => ({ width: 80, height: 60 }),
+  });
+
+  // 1) Explicit <kbd>R</kbd> badge
+  const kbdR = mkNode({ tag: 'KBD', text: 'R', isKeycap: true });
+  const rInfo = bot.state.resolveHudKeybind(kbdR);
+  assert.equal(rInfo?.code, 'KeyR', 'Must resolve <kbd>R</kbd> to KeyR');
+  assert.equal(bot.state.triggerHudKey(rInfo), true);
+  assert.ok(inp.pressed.has('KeyR'), 'Must inject KeyR into live input.pressed');
+  assert.ok(dispatched.some((e) => e.type === 'keydown' && e.code === 'KeyR'), 'Must dispatch keydown KeyR');
+
+  // 2) Compact HUD box with "[F] Mega" text
+  const megaBox = mkNode({ text: '[F] Mega' });
+  const fInfo = bot.state.resolveHudKeybind(megaBox);
+  assert.equal(fInfo?.code, 'KeyF', 'Must resolve [F] Mega to KeyF');
+
+  // 3) Semantic HUD class (.hud-orb)
+  const orbBox = mkNode({ text: '3', cls: 'hud-orb' });
+  const bInfo = bot.state.resolveHudKeybind(orbBox);
+  assert.equal(bInfo?.code, 'KeyB', 'Must resolve .hud-orb to KeyB');
+
+  // 4) Non-HUD element when not in a run returns null
+  bot.state.run = null;
+  const menuDiv = mkNode({ text: 'R', inHud: false });
+  assert.equal(bot.state.resolveHudKeybind(menuDiv), null, 'Must not hijack menu elements outside a run');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
