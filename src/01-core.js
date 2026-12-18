@@ -372,7 +372,7 @@
         wrappedConnect.__pbWrapped = true;
         AN.prototype.connect = wrappedConnect;
       }
-      // Track cries/*.ogg fetches started during scan-mute so late-resolving fetches (1-10s after scan ends)
+      // Track cries/* fetches started during scan-mute so late-resolving fetches (1-10s after scan ends)
       // still populate PokéBonk's cry cache silently without bursting all at once after unmute!
       if (!window.__pbMutedScanBufs) window.__pbMutedScanBufs = new WeakSet();
       if (typeof window.__pbScanCryFetches !== 'number') window.__pbScanCryFetches = 0;
@@ -380,11 +380,11 @@
         const origFetch = window.fetch;
         const wrappedFetch = function (input, init) {
           const url = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : '');
-          const isScanCry = !!window.__pbScanMuted && /\/cries\/[^/?#]+\.(?:ogg|mp3|wav)/i.test(url);
+          const isScanCry = !!window.__pbScanMuted && /(?:^|\/)cries\//i.test(url);
           if (!isScanCry) return origFetch.apply(this, arguments);
           window.__pbScanCryFetches++;
           const p = origFetch.apply(this, arguments);
-          const done = () => { setTimeout(() => { window.__pbScanCryFetches = Math.max(0, (window.__pbScanCryFetches || 1) - 1); }, 1500); };
+          const done = () => { setTimeout(() => { window.__pbScanCryFetches = Math.max(0, (window.__pbScanCryFetches || 1) - 1); }, 4000); };
           if (p && typeof p.then === 'function') p.then(done, done);
           else done();
           return p;
@@ -395,22 +395,23 @@
       if (typeof AC.prototype.decodeAudioData === 'function' && !AC.prototype.decodeAudioData.__pbWrapped) {
         const origDecode = AC.prototype.decodeAudioData;
         const wrappedDecode = function (arrBuf, okCb, errCb) {
-          const tagMuted = !!window.__pbScanMuted || (window.__pbScanCryFetches || 0) > 0;
-          const wrapOk = (buf) => {
-            if (tagMuted && buf && window.__pbMutedScanBufs) {
+          const inScanOrGrace = () => !!window.__pbScanMuted || (window.__pbScanCryFetches || 0) > 0 || (performance.now() - (window.__pbScanEndAt || 0)) < 5000;
+          const startedDuringScan = inScanOrGrace();
+          const maybeTag = (buf) => {
+            if (!buf || !window.__pbMutedScanBufs) return;
+            const isShortCry = !(buf.duration > 6); // Never suppress long background music tracks (>6s)
+            if (isShortCry && (startedDuringScan || inScanOrGrace())) {
               try { window.__pbMutedScanBufs.add(buf); } catch {}
             }
+          };
+          const wrapOk = (buf) => {
+            maybeTag(buf);
             if (typeof okCb === 'function') okCb(buf);
             return buf;
           };
           const res = origDecode.call(this, arrBuf, okCb ? wrapOk : undefined, errCb);
           if (res && typeof res.then === 'function') {
-            return res.then((buf) => {
-              if (tagMuted && buf && window.__pbMutedScanBufs) {
-                try { window.__pbMutedScanBufs.add(buf); } catch {}
-              }
-              return buf;
-            });
+            return res.then((buf) => { maybeTag(buf); return buf; });
           }
           return res;
         };
@@ -453,7 +454,7 @@
   const applyScanMute = (want) => {
     if (!!state.scanMuted === want) return;
     state.scanMuted = want;
-    try { window.__pbScanMuted = want; } catch {}
+    try { window.__pbScanMuted = want; if (!want) window.__pbScanEndAt = performance.now(); } catch {}
     const suspSet = (typeof window !== 'undefined' && window.__pbSuspendedCtxs) ? window.__pbSuspendedCtxs : new Set();
     try {
       if (want) {
