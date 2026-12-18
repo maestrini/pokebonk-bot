@@ -29,6 +29,12 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      - name: Fetch latest PokéBonk app icon
+        run: |
+          mkdir -p android/app/src/main/res/mipmap-xxxhdpi
+          curl -fsSL "https://pokebonk.com/icons/icon-512.png" -o android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          cp android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
+
       - name: Build installable Android APK
         working-directory: android
         run: gradle assembleDebug --no-daemon
