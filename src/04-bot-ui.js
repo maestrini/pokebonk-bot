@@ -514,6 +514,7 @@
             <button type="button" class="pbtn" id="pb-qr-exp" title="Show a scannable QR code (and copyable sync code) of your Bot &amp; Planner settings">📱 QR Export</button>
             <button type="button" class="pbtn" id="pb-qr-imp" title="Scan a QR code with your camera (or paste a sync code) to import settings">📷 QR Import</button>
           </div>
+          ${swRow('lowBatteryStop', 'Stop Auto-Run below 15% battery (Android)', '', 'Automatically stops background Auto-Run and releases the WakeLock when Android battery drops below 15% while unplugged')}
         </div></div>
         <div class="sec" style="color:#8f96b0;font-size:11px">F1 Planner · F2 Bot · F3 Live · F4 Notifs · WASD/Arrows override anytime · Auto-pauses in Ranked/Co-op/Duel</div>
       </div>`;
@@ -1025,12 +1026,15 @@
         muteBtn.classList.toggle('on', mutedOn);
         muteBtn.title = mutedOn ? 'Unmute Game Audio' : 'Mute Game Audio';
       }
-      // Sync Android background keep-alive & persistent notification whenever Auto-Run is active
+      // Sync Android background keep-alive, low-battery guard & persistent notification whenever Auto-Run is active
       try {
         const bgOn = !!(cfg.autoPlan || (cfg.enabled && cfg.autoRestart));
         window.__pbBgKeepAlive = bgOn;
         if (window.__pbAndroid) {
-          const modeLbl = cfg.autoPlan ? `Auto-Run (${cfg.autoPlan})` : 'Auto-Restart active';
+          if (typeof window.__pbAndroid.setLowBatteryStop === 'function') {
+            window.__pbAndroid.setLowBatteryStop(cfg.lowBatteryStop !== false);
+          }
+          const modeLbl = cfg.autoPlan ? `Auto-Run (${cfg.autoPlan})` : 'Auto-Restart';
           const mapLbl = state.actualRunMap || cfg.leagueTarget?.map || '';
           const statusTxt = `${modeLbl}${mapLbl ? ` · ${mapLbl}` : ''} · Tap to return`;
           if (typeof window.__pbAndroid.setBackgroundStateWithMute === 'function') {
@@ -1600,6 +1604,32 @@
       if (state.lastAndroidInRun !== inRun) {
         state.lastAndroidInRun = inRun;
         try { window.__pbAndroid?.setInRun?.(inRun); } catch {}
+      }
+      // Push live run progress to the Android persistent notification every ~8s while Auto-Run is active
+      const bgActiveNow = !!(cfg.autoPlan || (cfg.enabled && cfg.autoRestart));
+      if (bgActiveNow && window.__pbAndroid && performance.now() - (state.lastBgNotifPushAt || 0) >= 8000) {
+        state.lastBgNotifPushAt = performance.now();
+        try {
+          const modeLbl = cfg.autoPlan ? (cfg.autoPlan === 'speedrun' ? '⚡ Speedrun' : `Auto-Run (${cfg.autoPlan})`) : 'Auto-Restart';
+          const mapLbl = state.actualRunMap || cfg.leagueTarget?.map || '';
+          const runsPart = state.runsDone > 0 ? ` · ${state.runsDone} run${state.runsDone === 1 ? '' : 's'}` : '';
+          let statusTxt;
+          if (inRun && run?.player) {
+            const stg = run.sanctuary ? 'Sanct' : `S${run.stage || 1}`;
+            const lv = run.player.level || 1;
+            const hpPct = run.player.maxHp ? Math.round((run.player.hp / run.player.maxHp) * 100) : 100;
+            const tSec = Math.max(0, Math.floor(run.time || 0));
+            const tStr = `${Math.floor(tSec / 60)}:${String(tSec % 60).padStart(2, '0')}`;
+            statusTxt = `${modeLbl}${mapLbl ? ` · ${mapLbl}` : ''} · ${stg} Lv${lv} · ${tStr} · HP ${hpPct}%${runsPart}`;
+          } else {
+            statusTxt = `${modeLbl}${mapLbl ? ` · ${mapLbl}` : ''} · Lobby${runsPart}`;
+          }
+          if (typeof window.__pbAndroid.setBackgroundStateWithMute === 'function') {
+            window.__pbAndroid.setBackgroundStateWithMute(true, statusTxt, !!cfg.userMuted);
+          } else if (typeof window.__pbAndroid.setBackgroundState === 'function') {
+            window.__pbAndroid.setBackgroundState(true, statusTxt);
+          }
+        } catch {}
       }
       const busy = inRun && !fresh;              // In run but paused / choosing
       st.textContent = state.restartTimer ? 'Starting next run...' : inRun ? state.reason + (busy ? ' (choosing)' : '') : 'Not in a run';

@@ -2,11 +2,17 @@ package com.pokebonk.bot
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -31,6 +37,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import org.json.JSONObject
@@ -85,8 +92,39 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var pendingApkUrl: String? = null
     @Volatile private var apkDownloading: Boolean = false
     @Volatile private var bgKeepAliveActive: Boolean = false
+    @Volatile private var lowBatteryStopEnabled: Boolean = true
     private var lastBgNotifStatus: String = ""
     private var lastBgNotifMuted: Boolean = false
+    private var lowBatTriggered: Boolean = false
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent == null) return
+            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+            if (level < 0) return
+            val pct = (level * 100) / scale
+            val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+            val charging = plugged != 0 || status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+            if (charging || pct >= 20) {
+                lowBatTriggered = false
+                return
+            }
+            if (lowBatteryStopEnabled && bgKeepAliveActive && pct in 1..14 && !lowBatTriggered) {
+                lowBatTriggered = true
+                bgKeepAliveActive = false
+                lastBgNotifStatus = ""
+                stopKeepAliveService()
+                runOnUiThread {
+                    webView.evaluateJavascript(
+                        "(function(){var b=window.__pbBot;if(b&&b.cfg){try{var btn=document.getElementById('pb-stop-ap');if(btn&&btn.style.display!=='none'){btn.click();}else{b.cfg.autoPlan=null;b.cfg.autoRestart=false;if(b.state&&b.state.syncBotUI)b.state.syncBotUI();}}catch(e){}try{if(b.log)b.log('🔋 Low battery (" + pct + "%, unplugged) — stopped Auto-Run');}catch(e){}}})();",
+                        null
+                    )
+                    showLowBatteryNotice(pct)
+                }
+            }
+        }
+    }
     private var notifPermAsked: Boolean = false
     private val notifPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
     private var pendingCameraWebReq: PermissionRequest? = null
@@ -119,6 +157,11 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun setBackgroundStateWithMute(active: Boolean, status: String?, muted: Boolean) {
             updateKeepAliveService(active, status ?: "", muted)
+        }
+
+        @JavascriptInterface
+        fun setLowBatteryStop(enabled: Boolean) {
+            lowBatteryStopEnabled = enabled
         }
 
         @JavascriptInterface
@@ -314,7 +357,9 @@ class MainActivity : AppCompatActivity() {
         fetchLatestBotAsync(cacheFile)
         // 2b) Check if a newer Android APK release is available on GitHub Releases
         checkApkUpdateAsync()
-        // 2c) Wire persistent notification action buttons (Mute/Unmute, Stop Auto-Run, Close App)
+        // 2c) Register low-battery safety monitor (<15% unplugged auto-stops background Auto-Run)
+        runCatching { registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }
+        // 2d) Wire persistent notification action buttons (Mute/Unmute, Stop Auto-Run, Close App)
         KeepAliveService.onControlAction = { action ->
             runOnUiThread {
                 when (action) {
@@ -394,11 +439,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(batteryReceiver) }
         KeepAliveService.onControlAction = null
         stopKeepAliveService()
         ioPool.shutdownNow()
         webView.destroy()
         super.onDestroy()
+    }
+
+    private fun showLowBatteryNotice(pct: Int) {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                action = Intent.ACTION_MAIN
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+            val pendingOpen = PendingIntent.getActivity(this, 201, openIntent, piFlags)
+            val n = NotificationCompat.Builder(this, KeepAliveService.CHANNEL_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle("🔋 PokéBonk Auto-Run Stopped")
+                .setContentText("Battery dropped to $pct% (unplugged). WakeLock released to protect battery.")
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setContentIntent(pendingOpen)
+                .build()
+            nm.notify(4202, n)
+        } catch (_: Throwable) {}
     }
 
     private fun updateKeepAliveService(active: Boolean, status: String, muted: Boolean) {

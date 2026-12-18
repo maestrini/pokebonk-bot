@@ -127,6 +127,7 @@
     liveDetailsOpen: true, // Toggleable Live Run Details drawer (button next to Collapse/Expand in #pb-bot header)
     moveHudOpen: true,     // Toggleable Live Movement Indicators card (🏃 button next to 📊 in #pb-bot header)
     userMuted: false,      // Manual game audio mute toggle (🔇 / 🔊 button in #pb-bot header; persists across reloads)
+    lowBatteryStop: true,  // Android APK: auto-stop background Auto-Run below 15% battery when unplugged
     mobileView: !!(typeof window !== 'undefined' && (window.__pbAndroid?.isMobileView?.() || (window.matchMedia?.('(pointer: coarse)')?.matches && window.innerWidth <= 960))), // Touch-friendly Mobile View for #pb-bot & #pb-league (📱 button in header)
     portal: true,         // Enter portal once available
     stayAtPortal: false,  // Stay in the map as long as possible: camp at portal after clearing until HP <= portalLeaveHp%
