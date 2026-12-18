@@ -544,6 +544,16 @@
             <option value="classic">Classic Dark</option>
             <option value="midnight">Midnight OLED</option>
             <option value="bright">Bright / Light</option></select></label>
+          <div class="row" style="align-items:center;gap:6px"><span>Primary color</span><div id="pb-primaries" style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
+            <button type="button" class="pb-swch" data-pri="auto" title="Theme Default" style="background:linear-gradient(135deg,#1d1236 50%,#f5f8fe 50%)"></button>
+            <button type="button" class="pb-swch" data-pri="indigo" title="PokéBonk Violet" style="background:#1d1236"></button>
+            <button type="button" class="pb-swch" data-pri="slate" title="Classic Slate" style="background:#151a28"></button>
+            <button type="button" class="pb-swch" data-pri="obsidian" title="Midnight Black" style="background:#06080f"></button>
+            <button type="button" class="pb-swch" data-pri="navy" title="Deep Ocean" style="background:#0d1f36"></button>
+            <button type="button" class="pb-swch" data-pri="forest" title="Viridian Forest" style="background:#0f241b"></button>
+            <button type="button" class="pb-swch" data-pri="crimson" title="Rocket Crimson" style="background:#2b111a"></button>
+            <button type="button" class="pb-swch" data-pri="light" title="Daylight Pearl" style="background:#eef3fc"></button>
+          </div></div>
           <div class="row" style="align-items:center;gap:6px"><span>Accent color</span><div id="pb-accents" style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
             <button type="button" class="pb-swch" data-acc="blue" title="Classic Blue" style="background:#2f81f7"></button>
             <button type="button" class="pb-swch" data-acc="gold" title="PokéBonk Gold" style="background:#f2b705"></button>
@@ -1114,7 +1124,16 @@
     xpIn.addEventListener('change', () => { cfg.xpWSet = true; save(); });   // Mark user-customized weights; numeric inputs auto-clamp
 
     // ==================== Global UI Style / Theme Engine (Bot, Planner, Analytics & Notifications) ====================
-    const themeSel = $('pb-theme'), uopIn = $('pb-uop'), accWrap = $('pb-accents');
+    const themeSel = $('pb-theme'), uopIn = $('pb-uop'), priWrap = $('pb-primaries'), accWrap = $('pb-accents');
+    const PRIMARY_PALETTE = {
+      indigo:   { bg: '29,18,54',   hd: '48,31,88',   ctrl: '#140c28', bd: '#594092', light: false },
+      slate:    { bg: '17,19,28',   hd: '24,28,42',   ctrl: '#0e111a', bd: '#2a334a', light: false },
+      obsidian: { bg: '5,7,12',     hd: '10,13,22',   ctrl: '#0b0e17', bd: '#1e2638', light: false },
+      navy:     { bg: '13,27,46',   hd: '20,41,69',   ctrl: '#0a1526', bd: '#2a4d78', light: false },
+      forest:   { bg: '14,31,24',   hd: '21,46,36',   ctrl: '#0a1913', bd: '#295e45', light: false },
+      crimson:  { bg: '38,16,24',   hd: '58,24,36',   ctrl: '#1c0b12', bd: '#6e2c42', light: false },
+      light:    { bg: '245,248,254', hd: '232,239,252', ctrl: '#ffffff', bd: '#c6d1e6', light: true },
+    };
     const ACCENT_PALETTE = {
       blue:    { main: '#2f81f7', hi: '#5aa9ff', bg: 'rgba(47,129,247,.22)', bd: 'rgba(90,169,255,.55)' },
       gold:    { main: '#f2b705', hi: '#ffd23a', bg: 'rgba(242,183,5,.22)',  bd: 'rgba(255,210,58,.6)' },
@@ -1126,7 +1145,10 @@
       pink:    { main: '#ec6cb9', hi: '#ff9bce', bg: 'rgba(236,108,185,.22)', bd: 'rgba(255,155,206,.58)' },
     };
     const applyUiTheme = () => {
-      const theme = ['classic', 'game', 'midnight', 'bright'].includes(cfg.uiTheme) ? cfg.uiTheme : 'classic';
+      const theme = ['classic', 'game', 'midnight', 'bright'].includes(cfg.uiTheme) ? cfg.uiTheme : 'game';
+      const priKey = PRIMARY_PALETTE[cfg.uiPrimary] ? cfg.uiPrimary : 'auto';
+      const pri = priKey !== 'auto' ? PRIMARY_PALETTE[priKey] : null;
+      const isLightSurface = pri ? pri.light : (theme === 'bright');
       const accKey = ACCENT_PALETTE[cfg.uiAccent] ? cfg.uiAccent : (theme === 'game' ? 'gold' : 'blue');
       const acc = ACCENT_PALETTE[accKey];
       const opPct = Math.max(60, Math.min(100, Math.round(+cfg.uiOpacity || 95)));
@@ -1135,6 +1157,7 @@
       const compact = !!cfg.uiCompact;
       try {
         document.documentElement.dataset.pbTheme = theme;
+        document.documentElement.dataset.pbPrimary = priKey;
         document.documentElement.dataset.pbAccent = accKey;
         document.documentElement.dataset.pbCompact = compact ? '1' : '0';
       } catch {}
@@ -1167,27 +1190,72 @@
           #pb-notifs .pbn-item{background:rgba(16,19,30,${aSoft})!important}
         `;
       } else if (theme === 'game') {
+        const bgMix = `color-mix(in srgb, var(--w97, var(--paper, #1e2436)) ${opPct}%, transparent)`;
+        const hdMix = `color-mix(in srgb, var(--paper-2, #171c2b) ${Math.min(100, opPct + 3)}%, transparent)`;
+        const btnGradOn = `linear-gradient(180deg, color-mix(in srgb, ${acc.main} 82%, white) 0%, ${acc.main} 60%, color-mix(in srgb, ${acc.main} 78%, black) 100%)`;
+        const btnLipOn = `0 3px 0 color-mix(in srgb, ${acc.main} 58%, black), var(--shadow-sm, 0 2px 6px rgba(0,0,0,.25))`;
+        const btnLipOff = `0 2px 0 color-mix(in srgb, var(--line, rgba(0,0,0,.35)) 85%, black), var(--shadow-sm, 0 1px 4px rgba(0,0,0,.18))`;
         themeCss = `
           #pb-bot,#pb-league,#pb-analytics,#pb-notifs .pbn-item{
-            font-family:Fredoka,Nunito,"Arial Rounded MT Bold",system-ui,sans-serif!important;
-            background:rgba(29,18,54,${a})!important;color:#fff8e7!important;
-            border:2px solid #594092!important;border-radius:14px!important;
-            box-shadow:0 8px 26px rgba(10,4,26,.68),inset 0 1px 0 rgba(255,235,170,.16)!important
+            font-family:var(--font,"Nunito",system-ui,sans-serif)!important;
+            background:${bgMix}!important;
+            color:var(--ink,#eef3ff)!important;
+            border:1px solid var(--line,rgba(255,255,255,.14))!important;
+            border-radius:var(--radius,18px)!important;
+            box-shadow:var(--shadow,0 10px 28px rgba(0,0,0,.38)),inset 0 0 0 1px var(--edge,rgba(255,255,255,.08))!important
           }
           #pb-bot .hd,#pb-league .hd,#pb-analytics .pba-hd{
-            background:linear-gradient(180deg,rgba(56,37,102,.96),rgba(38,24,72,.96))!important;
-            border-bottom:2px solid #594092!important;color:#ffe680!important
+            font-family:var(--font-title,"M PLUS Rounded 1c","Nunito",system-ui,sans-serif)!important;
+            background:${hdMix}!important;
+            border-bottom:1px solid var(--line,rgba(255,255,255,.12))!important;
+            color:var(--ink,#eef3ff)!important
           }
-          #pb-bot .sec,#pb-league .sec{border-color:rgba(255,210,58,.16)!important}
-          #pb-bot .sec h4,#pb-league .sec h4{color:#ffd23a!important;letter-spacing:.2px}
-          #pb-bot input,#pb-bot select,#pb-bot .pbtn,#pb-bot .chip,#pb-bot .log,#pb-bot .stats,
-          #pb-league input,#pb-league select,#pb-league .pbtn,#pb-league .ltab,#pb-league .ldiff-btn,#pb-league .lmode-btn,#pb-league .llim-btn,
+          #pb-bot .hd b,#pb-league .hd b,#pb-analytics .pba-hd b{color:var(--ink,#eef3ff)!important;font-weight:900}
+          #pb-bot .sec,#pb-league .sec{border-color:var(--line,rgba(255,255,255,.1))!important}
+          #pb-bot .sec h4,#pb-league .sec h4{
+            font-family:var(--font-title,"M PLUS Rounded 1c","Nunito",system-ui,sans-serif)!important;
+            color:var(--ink,#eef3ff)!important;font-weight:900;letter-spacing:.2px
+          }
+          #pb-bot .row,#pb-league .row,#pb-bot .muted,#pb-league .muted{color:var(--ink-2,var(--ink,#c8d0e4))}
+          #pb-bot input,#pb-bot select,#pb-bot .log,#pb-bot .stats,
+          #pb-league input,#pb-league select,
           #pb-analytics .pba-k,#pb-analytics .pba-sp{
-            background:rgba(20,12,40,.9)!important;color:#fff8e7!important;
-            border-color:#5b4394!important;border-radius:10px!important
+            font-family:var(--font,"Nunito",system-ui,sans-serif)!important;
+            background:var(--paper-2,#151a28)!important;color:var(--ink,#eef3ff)!important;
+            border:1px solid var(--line,rgba(255,255,255,.14))!important;border-radius:10px!important
           }
-          #pb-notifs .pbn-item{border-left:4px solid ${acc.hi}!important}
-          #pb-notifs .pbn-sub{color:#d3c6ee!important}
+          #pb-bot .pbtn,#pb-bot .chip,#pb-bot .live-tog,#pb-bot .move-tog,#pb-bot .mute-tog,
+          #pb-league .pbtn,#pb-league .ltab,#pb-league .ldiff-btn,#pb-league .lmode-btn,#pb-league .llim-btn{
+            font-family:var(--font-title,"M PLUS Rounded 1c","Nunito",system-ui,sans-serif)!important;
+            font-weight:800!important;letter-spacing:.2px;
+            background:var(--paper-2,#1a2133)!important;color:var(--ink,#eef3ff)!important;
+            border:1px solid var(--line,rgba(255,255,255,.14))!important;border-radius:999px!important;
+            box-shadow:${btnLipOff}!important;transition:transform .1s,box-shadow .1s,filter .12s!important
+          }
+          #pb-bot .pbtn:active,#pb-bot .chip:active,#pb-league .pbtn:active,#pb-league .ltab:active{transform:translateY(1px)!important}
+          #pb-bot .chip.y,#pb-bot .pbtn.on,#pb-bot .live-tog.on,#pb-bot .move-tog.on,
+          #pb-league .ltab.on,#pb-league .ldiff-btn.on,#pb-league .lmode-btn.on,#pb-league .llim-btn.on,#pb-league .pbtn.on{
+            background:${btnGradOn}!important;border-color:transparent!important;
+            color:${accKey === 'gold' || accKey === 'cyan' ? '#2c1e00' : '#ffffff'}!important;
+            box-shadow:${btnLipOn}!important
+          }
+          #pb-bot .sw,#pb-league .sw{
+            background:var(--paper-3,rgba(128,136,160,.35))!important;
+            box-shadow:inset 0 2px 4px rgba(0,0,0,.22)!important
+          }
+          #pb-bot .sw.y,#pb-league .sw.y{
+            background:${btnGradOn}!important;
+            box-shadow:0 2px 0 color-mix(in srgb, ${acc.main} 62%, black)!important
+          }
+          #pb-bot kbd,#pb-league kbd{
+            background:var(--paper-3,rgba(255,255,255,.14))!important;color:var(--ink,#fff)!important;
+            box-shadow:inset 0 -2px rgba(0,0,0,.3)!important;border-radius:6px!important;font-weight:800
+          }
+          #pb-notifs .pbn-item{border-radius:14px!important;border-left:4px solid ${acc.hi}!important}
+          #pb-notifs .pbn-ttl{font-family:var(--font-title,"M PLUS Rounded 1c","Nunito",system-ui,sans-serif)!important;color:var(--ink,#fff)!important;font-weight:900}
+          #pb-notifs .pbn-sub,#pb-notifs .pbn-goal-line{color:var(--ink-2,#a8b4cf)!important}
+          #pb-notifs .pbn-ico{background:var(--paper-2,rgba(255,255,255,.08))!important;border-color:var(--line,rgba(255,255,255,.12))!important}
+          #pb-notifs .pbn-cat{background:var(--paper-3,rgba(255,255,255,.1))!important;color:var(--ink,#eef3ff)!important;font-weight:800}
         `;
       } else if (theme === 'midnight') {
         themeCss = `
@@ -1227,20 +1295,41 @@
           #pb-notifs .pbn-cat{background:rgba(20,27,45,.08)!important;color:#273652!important}
         `;
       }
+      const priCss = pri ? `
+        #pb-bot,#pb-league,#pb-analytics,#pb-notifs .pbn-item{
+          background:rgba(${pri.bg},${a})!important;border-color:${pri.bd}!important;
+          color:${pri.light ? '#141b2d' : '#eef3ff'}!important
+        }
+        #pb-bot .hd,#pb-league .hd,#pb-analytics .pba-hd{
+          background:rgba(${pri.hd},0.97)!important;border-bottom-color:${pri.bd}!important;
+          color:${pri.light ? '#101727' : (theme === 'game' ? '#ffe680' : '#eef3ff')}!important
+        }
+        #pb-bot input,#pb-bot select,#pb-bot .pbtn,#pb-bot .chip,#pb-bot .log,#pb-bot .stats,
+        #pb-league input,#pb-league select,#pb-league .pbtn,#pb-league .ltab,#pb-league .ldiff-btn,#pb-league .lmode-btn,#pb-league .llim-btn,
+        #pb-analytics .pba-k,#pb-analytics .pba-sp{
+          background:${pri.ctrl}!important;border-color:${pri.bd}!important;
+          color:${pri.light ? '#141b2d' : '#eef3ff'}!important
+        }
+        ${pri.light ? '#pb-bot .hd b,#pb-bot .sec h4,#pb-league .hd b,#pb-league .sec h4,#pb-notifs .pbn-ttl{color:#101727!important}#pb-bot .row,#pb-league .row,#pb-bot span,#pb-league span{color:#182136}#pb-bot .sw,#pb-league .sw{background:#bcc7dc!important}#pb-notifs .pbn-sub,#pb-notifs .pbn-goal-line{color:#41506b!important}' : ''}
+      ` : '';
       const compactCss = compact ? `
         #pb-bot,#pb-league{font-size:11px!important}
         #pb-bot .sec,#pb-league .sec{padding:4px 7px!important}
         #pb-bot .row,#pb-league .row{padding:2px 0!important;min-height:20px!important}
         #pb-notifs .pbn-item{padding:4px 7px!important;width:224px!important}
       ` : '';
-      st.textContent = swatchCss + accentCss + themeCss + compactCss;
+      st.textContent = swatchCss + accentCss + themeCss + priCss + compactCss;
       if (themeSel) themeSel.value = theme;
       if (uopIn) uopIn.value = opPct;
+      if (priWrap) priWrap.querySelectorAll('.pb-swch').forEach((b) => b.classList.toggle('on', b.dataset.pri === priKey));
       if (accWrap) accWrap.querySelectorAll('.pb-swch').forEach((b) => b.classList.toggle('on', b.dataset.acc === accKey));
     };
     state.applyUiTheme = applyUiTheme;
     if (themeSel) themeSel.onchange = () => { cfg.uiTheme = themeSel.value; save(); applyUiTheme(); };
     if (uopIn) uopIn.onchange = () => { const v = Math.round(+uopIn.value); cfg.uiOpacity = Number.isFinite(v) ? Math.max(60, Math.min(100, v)) : 95; save(); applyUiTheme(); };
+    if (priWrap) priWrap.querySelectorAll('.pb-swch').forEach((b) => {
+      b.onclick = () => { cfg.uiPrimary = b.dataset.pri; save(); applyUiTheme(); };
+    });
     if (accWrap) accWrap.querySelectorAll('.pb-swch').forEach((b) => {
       b.onclick = () => { cfg.uiAccent = b.dataset.acc; save(); applyUiTheme(); };
     });

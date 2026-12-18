@@ -4668,17 +4668,19 @@ test('Style section applies Classic, PokéBonk In-Game, Midnight, Bright themes,
   assert.equal(win.document.documentElement.dataset.pbTheme, 'game');
   assert.equal(win.document.documentElement.dataset.pbAccent, 'gold');
   assert.equal(win.document.documentElement.dataset.pbCompact, '1');
-  assert.match(st.textContent, /Fredoka/i, 'Game theme must apply PokéBonk native rounded font stack');
+  assert.match(st.textContent, /var\(--font-title|var\(--paper/i, 'Game theme must use PokéBonk native CSS variables (--paper/--font-title)');
   assert.match(st.textContent, /#f2b705/i, 'Gold accent must be applied');
-  assert.match(st.textContent, /0\.85/, 'Panel opacity must be applied');
+  assert.match(st.textContent, /85%/, 'Panel opacity must be applied');
 
-  // 2) Bright / Light mode + Violet accent
+  // 2) Bright / Light mode + Violet accent + custom Primary surface (forest)
   bot.cfg.uiTheme = 'bright';
+  bot.cfg.uiPrimary = 'forest';
   bot.cfg.uiAccent = 'violet';
   bot.cfg.uiCompact = false;
   bot.state.applyUiTheme();
   assert.equal(win.document.documentElement.dataset.pbTheme, 'bright');
-  assert.match(st.textContent, /rgba\(245,248,254/i, 'Bright theme must apply light panel surface');
+  assert.equal(win.document.documentElement.dataset.pbPrimary, 'forest');
+  assert.match(st.textContent, /rgba\(14,31,24/i, 'Primary color override must apply Viridian Forest surface');
   assert.match(st.textContent, /#a371f7/i, 'Violet accent must be applied');
   bot.stop();
 });
