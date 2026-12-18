@@ -52,7 +52,7 @@ class MainActivity : AppCompatActivity() {
             "02-combat.js",
             "03-modals.js",
             "04-bot-ui.js",
-            "05-planner-core.js",
+            "05-league-analyzer.js",
             "06-dust-lab-builds.js",
             "07-planner-ui.js",
             "08-bootstrap.js"
@@ -312,8 +312,9 @@ class MainActivity : AppCompatActivity() {
         ioPool.execute {
             try {
                 val sb = StringBuilder(750_000)
+                val bust = "?v=${System.currentTimeMillis() / 1000}"
                 for (part in SRC_PARTS) {
-                    val text = httpGetText(RAW_BASE + part, 15_000)
+                    val text = httpGetText(RAW_BASE + part + bust, 15_000)
                     if (text.isBlank()) throw IllegalStateException("Empty module: $part")
                     sb.append(text).append('\n')
                 }
@@ -447,7 +448,9 @@ class MainActivity : AppCompatActivity() {
             requestMethod = "GET"
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
+            useCaches = false
             setRequestProperty("Accept", "*/*")
+            setRequestProperty("Cache-Control", "no-cache")
         }
         try {
             if (conn.responseCode !in 200..299) {
