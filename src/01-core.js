@@ -384,11 +384,22 @@
         wrappedStart.__pbWrapped = true;
         ASN.prototype.start = wrappedStart;
       }
+      // Also drop unmounted HTMLAudioElement / <audio> .play() calls while scan-muted so cries never queue up
+      const HME = window.HTMLMediaElement;
+      if (HME && HME.prototype && typeof HME.prototype.play === 'function' && !HME.prototype.play.__pbWrapped) {
+        const origPlay = HME.prototype.play;
+        const wrappedPlay = function (...a) {
+          if (window.__pbScanMuted) return Promise.resolve();
+          return origPlay.apply(this, a);
+        };
+        wrappedPlay.__pbWrapped = true;
+        HME.prototype.play = wrappedPlay;
+      }
     }
   }
   const mutedMediaEls = new Set();
-  state.setScanMute = function setScanMute(on) {
-    const want = !!on;
+  let scanUnmuteTimer = 0;
+  const applyScanMute = (want) => {
     if (!!state.scanMuted === want) return;
     state.scanMuted = want;
     try { window.__pbScanMuted = want; } catch {}
@@ -427,6 +438,29 @@
         mutedMediaEls.clear();
       }
     } catch {}
+  };
+  state.setScanMute = function setScanMute(on, unmuteDelayMs = 0) {
+    const want = !!on;
+    if (want) {
+      if (scanUnmuteTimer) { clearTimeout(scanUnmuteTimer); scanUnmuteTimer = 0; }
+      applyScanMute(true);
+      return;
+    }
+    if (!state.scanMuted) {
+      if (scanUnmuteTimer) { clearTimeout(scanUnmuteTimer); scanUnmuteTimer = 0; }
+      return;
+    }
+    if (unmuteDelayMs > 0) {
+      if (!scanUnmuteTimer) {
+        scanUnmuteTimer = setTimeout(() => {
+          scanUnmuteTimer = 0;
+          applyScanMute(false);
+        }, unmuteDelayMs);
+      }
+      return;
+    }
+    if (scanUnmuteTimer) { clearTimeout(scanUnmuteTimer); scanUnmuteTimer = 0; }
+    applyScanMute(false);
   };
 
   // ==================== [Online / Ranked Mode Check] (always on, cannot be disabled) ====================
