@@ -4101,4 +4101,43 @@ test('Viewport Bounds Clamping keeps every dropdown fully inside screen bounds a
   bot.stop();
 });
 
+test('Pause menu protection never closes pause modal and no-op option fallback switches after N unchanged clicks', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  // 1) Pause modal without .pz-end (text-based Paused + Resume) must be protected from handleModal
+  let resumeClicks = 0;
+  const resumeBtn = { textContent: 'Resume', disabled: false, style: {}, click() { resumeClicks++; } };
+  const pauseModal = {
+    textContent: 'Paused\nResume\nSettings\nAbandon',
+    classList: { contains: () => false },
+    querySelector: (sel) => (sel.includes('h1') ? { textContent: 'Paused' } : null),
+    querySelectorAll: () => [resumeBtn],
+  };
+  win.document.querySelector = (sel) => (sel === '.modal' ? pauseModal : null);
+  bot.state.handleModal({ state: 'pause', player: { hp: 100, maxHp: 100 } }, 5000);
+  assert.equal(bot.state.isPauseModal(pauseModal), true, 'Text-based Paused + Resume modal must be recognized as Pause menu');
+  assert.equal(resumeClicks, 0, 'Bot must never click Resume on the Pause menu');
+
+  // 2) Configurable no-op option fallback switches to next option after retrySwitchAfter unchanged clicks
+  assert.equal(bot.cfg.retrySwitchAfter, 10, 'Default retrySwitchAfter must be 10');
+  bot.cfg.retrySwitchAfter = 3;
+  const modalBox = { textContent: 'Choose Upgrade: Option A | Option B | Option C' };
+  const opts = [{ id: 'A' }, { id: 'B' }, { id: 'C' }];
+  const scoreFn = (o) => (o.id === 'A' ? 300 : o.id === 'B' ? 200 : 100);
+  // First 2 clicks stay on option 0 (A); 3rd unchanged click switches to option 1 (B)!
+  assert.equal(bot.state.pickWithNoOpFallback(modalBox, opts, scoreFn, 'test'), 0);
+  assert.equal(bot.state.pickWithNoOpFallback(modalBox, opts, scoreFn, 'test'), 0);
+  assert.equal(bot.state.pickWithNoOpFallback(modalBox, opts, scoreFn, 'test'), 1, '3rd no-op click must switch to next option (B)');
+  // 2 more unchanged clicks on B -> switches to C (2)
+  assert.equal(bot.state.pickWithNoOpFallback(modalBox, opts, scoreFn, 'test'), 1);
+  assert.equal(bot.state.pickWithNoOpFallback(modalBox, opts, scoreFn, 'test'), 2, '3rd no-op click on B must switch to C');
+  // When modal text changes, tracker resets back to top option (0)
+  modalBox.textContent = 'Choose Upgrade: New Offer X | Option Y | Option Z';
+  assert.equal(bot.state.pickWithNoOpFallback(modalBox, opts, scoreFn, 'test'), 0, 'State change must reset fallback back to top option');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

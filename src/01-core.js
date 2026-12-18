@@ -42,6 +42,7 @@
     smartMagnet: true,    // Hold ground Magnets until XP orb count is high, post-boss, or pre-exit sweep
     smartMagnetMinXp: 150, // Minimum ground XP orbs to trigger a held Magnet early (0 = hold strictly until late zone / post-boss)
     smartReroll: true,    // Spend spare rerolls/banishes for matched Build Plans & urgent Lv 8 fusions
+    retrySwitchAfter: 10, // If clicking the same modal option N times in a row changes nothing, switch to the next option
     autoPivotChallenge: true, // Auto-pivot mid-run to next unmet challenge as soon as current focused challenge is met
     adaptiveTempo: true,  // Live Run Tempo: dynamically adapts Boss Seals, Rift affixes, risky altars, kiting & sustain to run strength
     jumpMode: 'always',   // always = jump continuously | bonk = Megabonk B-hop & Slide-Jump tech | combat = travel/flee/stuck | stuck = only when stuck
@@ -340,6 +341,7 @@
   // Dispatch a synthetic key tap asynchronously so it enters input.pressed before the next frame's update loop
   // (also adds to input.pressed immediately if provided, covering handlers that run later in the same frame).
   function tapKey(input, key, code, keyCode) {
+    if (code !== 'Escape' && performance.now() - (state.userPausedAt || 0) < 1600) return;
     try { input?.pressed?.add?.(code); } catch {}
     setTimeout(() => {
       try {

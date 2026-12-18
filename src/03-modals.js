@@ -734,11 +734,72 @@
       return;
     }
 
+    // Robust pause-menu detector: catches .pz-end, .pause-menu, or any "Paused" + "Resume" modal so the bot NEVER unpauses the game
+    const isPauseModal = (modalEl) => {
+      if (!modalEl) return false;
+      if (modalEl.querySelector?.('.pz-end, .pause-menu') || modalEl.classList?.contains?.('pause-modal')) return true;
+      const head = (modalEl.querySelector?.('h1, h2, .title, .hd')?.textContent || '').trim();
+      const txt = (modalEl.textContent || '').slice(0, 400);
+      if (/^(?:paused|pausa|暂停)$/i.test(head) || (/\b(?:paused|pausa|暂停)\b/i.test(txt) && /\b(?:resume|continue|reanudar|继续)\b/i.test(txt))) return true;
+      return false;
+    };
+    state.isPauseModal = isPauseModal;
+
+    // Repeated-No-Change Option Fallback: if clicking the same option N times (cfg.retrySwitchAfter, default 10)
+    // produces no DOM/state change, mark it skipped and automatically switch to the next best option.
+    const pickWithNoOpFallback = (modalEl, options, scoreOrOrder, scopeKey = 'modal') => {
+      if (!options?.length) return -1;
+      const ranked = Array.isArray(scoreOrOrder)
+        ? scoreOrOrder.filter((i) => i >= 0 && i < options.length)
+        : options.map((o, i) => ({ i, s: typeof scoreOrOrder === 'function' ? scoreOrOrder(o, i) : -i }))
+            .sort((a, b) => b.s - a.s)
+            .map((x) => x.i);
+      if (!ranked.length) return 0;
+      const limit = Math.max(1, Math.floor(Number(cfg.retrySwitchAfter) || 10));
+      const sig = `${(modalEl?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 220)}|${options.length}|${Math.floor(state.run?.gold || 0)}|${state.run?.player?.level || 0}`;
+      let tr = state.noOpTracker;
+      if (!tr || tr.scope !== scopeKey || tr.modalEl !== modalEl) {
+        tr = { scope: scopeKey, modalEl, sig, idx: -1, count: 0, skipped: new Set() };
+        state.noOpTracker = tr;
+      } else if (tr.sig !== sig) {
+        // State actually changed! Reset streak and skipped options.
+        tr.sig = sig;
+        tr.idx = -1;
+        tr.count = 0;
+        tr.skipped.clear();
+      }
+      let chosen = ranked.find((i) => !tr.skipped.has(i));
+      if (chosen == null) {
+        tr.skipped.clear();
+        chosen = ranked[0];
+      }
+      if (tr.idx === chosen) {
+        tr.count++;
+        if (tr.count >= limit && ranked.length > 1) {
+          tr.skipped.add(chosen);
+          const next = ranked.find((i) => !tr.skipped.has(i));
+          const switched = next != null ? next : ranked[(ranked.indexOf(chosen) + 1) % ranked.length];
+          log(`Option #${chosen + 1} made no change after ${limit} clicks — switching to option #${switched + 1}`);
+          tr.idx = switched;
+          tr.count = 1;
+          return switched;
+        }
+      } else {
+        tr.idx = chosen;
+        tr.count = 1;
+      }
+      return chosen;
+    };
+    state.pickWithNoOpFallback = pickWithNoOpFallback;
+
+    if (performance.now() - (state.userPausedAt || 0) < 1600) return; // User just tapped Pause: never interfere while pause menu opens
+
     const m = document.querySelector('.modal');  // All other game modals use .modal
     if (state.modalEl && state.modalEl !== m && state.modalOurs) state.oursGoneAt = now; // Bot-opened modal just closed (e.g. shop refreshes after purchase)
     if (!m || m.classList.contains('sm-modal')) {
-      state.modalEl = m || null; if (!m) state.modalOurs = false; return;
+      state.modalEl = m || null; if (!m) { state.modalOurs = false; state.noOpTracker = null; } return;
     }
+    if (isPauseModal(m)) return;                 // Pause menu: never touch!
     if (m.querySelector('.card.offer')) {
       // Normally handled immediately by levelUp() hook; fallback to DOM picking if hook missed and modal sits >3.5s
       if (cfg.autoPick) {
@@ -746,8 +807,8 @@
         if (now - state.modalSeen > 3500) {
           const offersDom = [...m.querySelectorAll('.cards .card.offer')].filter((b) => !b.disabled && b.style.opacity !== '0.45');
           if (offersDom.length) {
-            const best = pickBest(offersDom, (el) => domCardScore(el, cfg.usePlan));
-            state.modalSeen = now;
+            const best = pickWithNoOpFallback(m, offersDom, (el) => domCardScore(el, cfg.usePlan), 'offer');
+            state.modalSeen = now - 2500; // Allow quicker retry/fallback if click was a no-op
             const dNm = (offersDom[best].querySelector('.bd h3, h3')?.textContent || `Card #${best + 1}`).trim().slice(0, 34);
             state.notifyDecision?.({ cat: 'Level-Up', title: dNm, sub: 'DOM fallback pick', el: offersDom[best], fallback: '🃏', accent: '#5aa9ff' });
             offersDom[best].click();
@@ -757,7 +818,6 @@
       }
       return;
     }
-    if (m.querySelector('.pz-end')) return;      // Pause menu: never touch
     if (now - (state.hookHandledModalAt || 0) < 550) return; // Direct CDP hook already resolving this modal cleanly
     // Safety net: if a follow-up "To Overtime!" confirmation modal is open and cfg.enterOvertime is ON, click it cleanly!
     if (cfg.enterOvertime && cfg.goalMode !== 'speedrun' && cfg.autoPlan !== 'speedrun' && !state.portalEscape && now - (state.overtimeConfirmAt || 0) > 1500) {
@@ -1605,7 +1665,8 @@
           else if (djMode === 'smart' && isRisky && hpNow < 0.55) s -= 4000;
           return s;
         };
-        const bestDj = cards[pickBest(cards, dojoScore)];
+        const bestDjIdx = pickWithNoOpFallback(m, cards, dojoScore, 'dojo');
+        const bestDj = cards[bestDjIdx];
         if (bestDj) {
           const nm = (bestDj.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 26);
           state.notifyDecision?.({ cat: cn(ses?.kind || 'Choice'), title: nm || 'Best Option', sub: `Mode: ${djMode}`, el: bestDj, fallback: '⚡', accent: '#79c0ff' });
@@ -1615,9 +1676,12 @@
         return;
       }
 
-      // Generic / Sanctuary card modal: pick Sanctuary choice or highest-scoring card (Build Plan > Priority Stat > Goal > Rarity)
-      const bestGeneric = cards.length ? cards[pickBest(cards, (c) => domCardScore(c, cfg.usePlan))] : null;
-      const card = isSanctuaryChoice ? sanctCards[sanctPick] : bestGeneric;
+      // Generic / Sanctuary card modal: pick Sanctuary choice or highest-scoring card (with N-no-op fallback)
+      const sanctOrder = isSanctuaryChoice ? [sanctPick, ...sanctCards.map((_, i) => i).filter((i) => i !== sanctPick)] : null;
+      const pickedIdx = isSanctuaryChoice
+        ? pickWithNoOpFallback(m, sanctCards, sanctOrder, 'sanct')
+        : pickWithNoOpFallback(m, cards, (c) => domCardScore(c, cfg.usePlan), 'generic');
+      const card = isSanctuaryChoice ? sanctCards[pickedIdx] : cards[pickedIdx];
       if (card) {
         const nm = (card.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 26);
         state.notifyDecision?.({
@@ -1641,7 +1705,15 @@
       }
       return;
     }
-    // Still open and bot-opened -> close it; retry every 2s for up to 20s (Leave is disabled while slots spin)
+    // Still open and bot-opened -> retry next option via no-op fallback if cards exist, or close after 5s
+    if (state.modalStep >= 1 && age > 1200 && now - (state.noOpRetryAt || 0) > 650) {
+      const retryCards = [...m.querySelectorAll('.cards .card, .card')].filter(visible);
+      if (retryCards.length > 1) {
+        state.noOpRetryAt = now;
+        const rIdx = pickWithNoOpFallback(m, retryCards, (c) => domCardScore(c, cfg.usePlan), 'retry');
+        if (retryCards[rIdx]) { retryCards[rIdx].click(); return; }
+      }
+    }
     if (state.modalStep >= 1 && age > 5000 && ours && age < 25000 && now - (state.exitTry || 0) > 2000) {
       state.modalStep = 2; state.exitTry = now;
       const exit = m.querySelector('.shop-exit') ||                    // Shop / Hypno "Done" button
@@ -1704,7 +1776,7 @@
   // Stuck modal check: if run is halted on a non-pause modal for > watchMin minutes -> restart
   function watchModal(run, now) {
     const m = document.querySelector('.modal, .rc-card, .rl-wrap');
-    const stuckModal = run && run.state !== 'play' && run.state !== 'over' && !run.__pbDisposed && m && !m.querySelector('.pz-end') && !m.classList.contains('sm-modal');
+    const stuckModal = run && run.state !== 'play' && run.state !== 'over' && !run.__pbDisposed && m && !state.isPauseModal?.(m) && !m.querySelector('.pz-end') && !m.classList.contains('sm-modal');
     if (!stuckModal) { state.wdModalSince = 0; return; }
     if (!state.wdModalSince) state.wdModalSince = now;
     else if (now - state.wdModalSince > cfg.watchMin * 60000) { state.wdModalSince = 0; restartRun(run, `modal stuck for ${cfg.watchMin} min`); }
