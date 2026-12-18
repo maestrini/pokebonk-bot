@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
@@ -67,6 +68,7 @@ class MainActivity : AppCompatActivity() {
         private const val PREFS = "pb_android_prefs"
         private const val KEY_MOBILE_VIEW = "mobile_view"
         private const val KEY_DESKTOP_WIDTH = "desktop_viewport_width"
+        private const val KEY_ASKED_BAT_OPT = "asked_battery_opt"
         private const val DEFAULT_DESKTOP_WIDTH = 1280
         private const val MIN_DESKTOP_WIDTH = 800
         private const val MAX_DESKTOP_WIDTH = 2200
@@ -589,7 +591,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemUI()
+        if (hasFocus) {
+            hideSystemUI()
+        } else if (bgKeepAliveActive && ::webView.isInitialized) {
+            // Notification shade, incoming call, or split-screen focus loss: keep Auto-Run ticking!
+            runCatching {
+                webView.onResume()
+                webView.resumeTimers()
+            }
+        }
     }
 
     override fun onPause() {
@@ -687,6 +697,7 @@ class MainActivity : AppCompatActivity() {
             notifPermAsked = true
             runOnUiThread { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
         }
+        maybeRequestBatteryWhitelist()
         val svcIntent = Intent(this, KeepAliveService::class.java).apply {
             action = KeepAliveService.ACTION_START
             putExtra(KeepAliveService.EXTRA_STATUS, cleanStatus)
@@ -694,6 +705,27 @@ class MainActivity : AppCompatActivity() {
         }
         runCatching { ContextCompat.startForegroundService(this, svcIntent) }
             .onFailure { Log.w(TAG, "KeepAliveService start failed: ${it.message}") }
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun maybeRequestBatteryWhitelist() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || !bgKeepAliveActive) return
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_ASKED_BAT_OPT, false)) return
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+        if (pm.isIgnoringBatteryOptimizations(packageName)) {
+            prefs.edit().putBoolean(KEY_ASKED_BAT_OPT, true).apply()
+            return
+        }
+        prefs.edit().putBoolean(KEY_ASKED_BAT_OPT, true).apply()
+        runOnUiThread {
+            runCatching {
+                val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(i)
+            }
+        }
     }
 
     private fun stopKeepAliveService() {
@@ -1011,6 +1043,10 @@ class MainActivity : AppCompatActivity() {
                 document.addEventListener('visibilitychange', blockBgEv, true);
                 window.addEventListener('blur', blockBgEv, true);
                 window.addEventListener('pagehide', blockBgEv, true);
+                // Prevent permanent WebGL canvas freeze if Android evicts GPU context while Auto-Run is backgrounded
+                window.addEventListener('webglcontextlost', function(ev) {
+                  if (window.__pbBgKeepAlive) { try { ev.preventDefault(); } catch (e) {} }
+                }, true);
                 // Pump requestAnimationFrame via setInterval whenever Android suspends hardware vsync
                 // (backgrounded OR screen-locked/off, even when View.VISIBLE is spoofed and origHidden() is false!).
                 var origRaf = window.requestAnimationFrame.bind(window);

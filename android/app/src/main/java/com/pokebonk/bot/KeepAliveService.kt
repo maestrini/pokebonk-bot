@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -31,6 +32,7 @@ class KeepAliveService : Service() {
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var lastStatus: String = "Auto-Run active · Tap to return"
     private var lastMuted: Boolean = false
 
@@ -142,11 +144,30 @@ class KeepAliveService : Service() {
 
     private fun acquireWakeLock() {
         try {
-            if (wakeLock?.isHeld == true) return
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PokeBonkBot::AutoRunBg").apply {
-                setReferenceCounted(false)
-                acquire(6L * 60L * 60L * 1000L) // Up to 6 hours per active Auto-Run session
+            if (wakeLock == null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PokeBonkBot::AutoRunBg").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            // Rolling 2-hour timeout renewed on every live status update so 8h+ overnight sessions never expire
+            wakeLock?.acquire(2L * 60L * 60L * 1000L)
+        } catch (_: Throwable) {}
+        try {
+            if (wifiLock?.isHeld != true) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                if (wm != null) {
+                    @Suppress("DEPRECATION")
+                    val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    } else {
+                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    }
+                    wifiLock = wm.createWifiLock(mode, "PokeBonkBot::AutoRunWifi").apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+                }
             }
         } catch (_: Throwable) {}
     }
@@ -156,5 +177,9 @@ class KeepAliveService : Service() {
             if (wakeLock?.isHeld == true) wakeLock?.release()
         } catch (_: Throwable) {}
         wakeLock = null
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (_: Throwable) {}
+        wifiLock = null
     }
 }
