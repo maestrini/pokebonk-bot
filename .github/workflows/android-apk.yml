@@ -43,12 +43,6 @@ jobs:
       - name: Rename APK
         run: cp android/app/build/outputs/apk/debug/app-debug.apk PokeBonk-Bot-Android.apk
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v5
-        with:
-          name: PokeBonk-Bot-Android-APK
-          path: PokeBonk-Bot-Android.apk
-
       - name: Publish rolling android-latest GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
