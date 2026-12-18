@@ -49,6 +49,7 @@
     autoUlt: true,        // Auto-cast Ultimate (R): hold until enough enemies are nearby
     bossRiftUltSpam: true, // Spam Ultimate (R) immediately whenever ready during Boss & Rift fights (ignores ultMin)
     autoForm: true,       // Auto-cast Mega Evolution / Forma Máxima (F) when charged
+    oneMegaPerZone: false, // Restrict Mega Evolution / Forma Máxima (F) to at most once per zone/stage
     formMode: 'smart',    // smart (Boss + End/Swarm/Rift/Low HP) | boss (Boss only) | always (Whenever ready)
     bossBurstAlign: true, // Hold Ult (R) & Mega Form (F) when Boss summon is imminent for a synchronized opening burst
     megaMinStage: 1,      // Minimum Boss stage/level to trigger Mega Form burst (1 = Stage 1+, 2 = Stage 2+, 3 = Stage 3+/Sanctuary, 4 = Sanctuary/OT)

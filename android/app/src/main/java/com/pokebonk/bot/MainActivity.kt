@@ -97,6 +97,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var scaleUpBtn: TextView
     private lateinit var updateBtn: TextView
     @Volatile private var desktopViewportWidth: Int = DEFAULT_DESKTOP_WIDTH
+    @Volatile private var botUiHidden: Boolean = false
     private val ioPool = Executors.newCachedThreadPool()
     private lateinit var botCacheFile: File
     @Volatile private var botBundle: String = ""
@@ -333,7 +334,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(4), dp(3), dp(4), dp(3))
         }
         fun syncScaleButtons() {
-            val vis = if (mobileView) View.GONE else View.VISIBLE
+            val vis = if (mobileView || botUiHidden) View.GONE else View.VISIBLE
             scaleDownBtn.visibility = vis
             scaleUpBtn.visibility = vis
         }
@@ -361,6 +362,15 @@ class MainActivity : AppCompatActivity() {
             ).show()
             webView.loadUrl(targetGameUrl())
         }
+        val botToggleBtn = makePillBtn("🤖") {
+            botUiHidden = !botUiHidden
+            syncScaleButtons()
+            val hideJs = if (botUiHidden) "true" else "false"
+            webView.evaluateJavascript(
+                "(function(){var el=document.getElementById('pb-bot');if(!el){if(window.__pbRunAndroidLoader)window.__pbRunAndroidLoader(false);return;}el.style.display=$hideJs?'none':'';})();",
+                null
+            )
+        }
         scaleDownBtn = makePillBtn("−") {
             applyDesktopScale(desktopViewportWidth + STEP_DESKTOP_WIDTH)
         }.apply {
@@ -374,12 +384,6 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.rgb(220, 232, 255))
         }
         syncScaleButtons()
-        val botToggleBtn = makePillBtn("🤖") {
-            webView.evaluateJavascript(
-                "(function(){var el=document.getElementById('pb-bot');if(!el){if(window.__pbRunAndroidLoader)window.__pbRunAndroidLoader(false);return;}el.style.display=(el.style.display==='none')?'':'none';})();",
-                null
-            )
-        }
         updateBtn = makePillBtn("⬆️ Update") {
             val url = pendingApkUrl ?: return@makePillBtn
             if (apkDownloading) return@makePillBtn
@@ -390,9 +394,9 @@ class MainActivity : AppCompatActivity() {
             textSize = 12f
         }
         bar.addView(viewToggleBtn)
+        bar.addView(botToggleBtn)
         bar.addView(scaleDownBtn)
         bar.addView(scaleUpBtn)
-        bar.addView(botToggleBtn)
         bar.addView(updateBtn)
         val barLp = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,

@@ -4140,4 +4140,53 @@ test('Pause menu protection never closes pause modal and no-op option fallback s
   bot.stop();
 });
 
+test('Portal Camp circling ignores stray XP orbs, enforces leash return, and oneMegaPerZone caps Mega to 1 per zone', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.stayAtPortal = true;
+  bot.cfg.portalCampCircle = true;
+  bot.cfg.portalCampLeash = 12;
+  bot.cfg.campNoDmgExpand = false;
+  bot.cfg.campCollectDrops = false;
+  bot.cfg.autoForm = true;
+  bot.cfg.formMode = 'always';
+  bot.cfg.oneMegaPerZone = true;
+
+  let megaFires = 0;
+  const run = {
+    mode: 'classic', opts: { ranked: false }, state: 'play', stage: 1, stageCleared: true, stageTime: 550, time: 550, camYaw: 0,
+    terrain: { walkLim: 120 },
+    player: { pos: { x: 8, z: 0 }, hp: 100, maxHp: 100, level: 20, moves: [] },
+    enemies: { n: 1, alive: [1], x: [5], z: [0], hp: [50], maxHp: [50] },
+    interactables: { list: [{ kind: 'portal', x: 0, z: 0, used: false }] },
+    pickups: { n: 2, alive: [1, 1], kind: [0, 1], x: [4, -4], z: [4, -4] }, // Stray XP (0) & coins (1)
+    forms: { ready: true, charges: 3, fire() { megaFires++; } },
+  };
+  const inp = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  // 1) Circling at portal must stay in circle mode even with stray XP/coins nearby, and fire Mega once in Stage 1
+  bot.frame(run, inp);
+  assert.match(bot.state.target, /circle/i, `Portal Camp circle must not be hijacked by stray XP/coins (got "${bot.state.target}")`);
+  assert.equal(megaFires, 1, 'Mega must fire once in Stage 1');
+
+  // 2) Second Mega attempt in Stage 1 must be blocked by oneMegaPerZone
+  bot.state.lastForm = 0;
+  bot.frame(run, inp);
+  assert.equal(megaFires, 1, 'oneMegaPerZone must block a second Mega in Stage 1');
+
+  // 3) Advancing to Stage 2 unlocks Mega once again for the new zone
+  run.stage = 2;
+  bot.state.lastForm = 0;
+  bot.frame(run, inp);
+  assert.equal(megaFires, 2, 'oneMegaPerZone must allow Mega again in Stage 2');
+
+  // 4) Drifting beyond leash forces a clean return toward the portal
+  run.player.pos = { x: 25, z: 0 };
+  bot.frame(run, inp);
+  assert.match(bot.state.target, /leash/i, `Beyond leash must force clean leash return (got "${bot.state.target}")`);
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

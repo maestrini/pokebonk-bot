@@ -1719,7 +1719,8 @@
             }
             state.campEffLeash = campLeash;
             const useCircle = !sanctStrict && (cfg.portalCampCircle || (cfg.sanctuaryCampCircle && isSanctuary(run)));
-            const circleMax = Math.max(3, Math.min(45, rawMaxLeash || 3));
+            // Circle radius starts tight at 3m on hit and smoothly expands up to min(24m, leash) over 25s undamaged
+            const circleMax = Math.max(3, Math.min(24, rawMaxLeash || 3));
             const circleBase = Math.min(circleMax, 3);
             const circleR = (cfg.campNoDmgExpand !== false && circleMax > circleBase)
               ? Math.round((circleBase + (circleMax - circleBase) * noDmgFrac) * 10) / 10
@@ -1727,24 +1728,23 @@
             if (useCircle) state.campCircleR = circleR;
             const actualDmgSec = state.lastActualDmgAt ? Math.max(0, (performance.now() - state.lastActualDmgAt) / 1000) : Infinity;
             const recentCampDamage = cfg.campReturnOnDamage !== false && actualDmgSec < 2.0 && pdPortal > 3.5;
+            const outsideLeash = maxLeash === 0 ? pdPortal > 3.5 : pdPortal > campLeash + 2.5;
             const campDangerLim = atFullHp ? (2.0 + evasiveRelax * 4.5) : 2.0;
             const campMaxCrowd = hurt ? 0 : (atFullHp && evasiveRelax > 0.35 ? 4 : 1);
-            const campSec = !recentCampDamage && campLeash > 0 && hpPctNow > leaveHp + 15 && pdPortal <= Math.max(campLeash, 4) && danger < campDangerLim
-              ? findSecondaryTarget({ mode: 'camp', anchorX: portalObj.x, anchorZ: portalObj.z, maxAnchorDist: campLeash, maxDist: campLeash + pdPortal + 2, maxCrowd: campMaxCrowd, highValueOnly: campLeash <= 11 })
+            // When circling at the portal, only step off the circle for high-value loot (chests/candies/keys/TMs/magnets/heals),
+            // never for stray XP/coins — the circle itself sweeps those up smoothly!
+            const campSec = !recentCampDamage && !outsideLeash && campLeash > 0 && hpPctNow > leaveHp + 15 && danger < campDangerLim
+              ? findSecondaryTarget({ mode: 'camp', anchorX: portalObj.x, anchorZ: portalObj.z, maxAnchorDist: campLeash, maxDist: campLeash + pdPortal + 2, maxCrowd: campMaxCrowd, highValueOnly: useCircle || campLeash <= 11 })
               : null;
             if (recentCampDamage) {
               forced = { x: portalObj.x, z: portalObj.z, label: 'Portal Camp (returning after damage)' };
+            } else if (outsideLeash) {
+              forced = { x: portalObj.x, z: portalObj.z, label: `Portal Camp (leash ${Math.round(campLeash)}m)` };
             } else if (campSec) {
-              // Soft tether only near outer leash edge (skip tether when roaming full map at full HP so far chests are cleanly reached)
-              const fullRoam = campLeash >= fullMapLeash * 0.85;
-              const tx = (!fullRoam && pdPortal > Math.max(5, campLeash * 0.88)) ? (campSec.x * 0.72 + portalObj.x * 0.28) : campSec.x;
-              const tz = (!fullRoam && pdPortal > Math.max(5, campLeash * 0.88)) ? (campSec.z * 0.72 + portalObj.z * 0.28) : campSec.z;
-              forced = { x: tx, z: tz, label: 'Portal Camp', subLabel: campSec.label, subRaw: { x: campSec.x, z: campSec.z }, isSecondary: true };
+              forced = { x: campSec.x, z: campSec.z, label: 'Portal Camp', subLabel: campSec.label, subRaw: { x: campSec.x, z: campSec.z }, isSecondary: true };
             } else if (useCircle) {
-              // Circle (any map via portalCampCircle, or Sanctuary-only via sanctuaryCampCircle; Sanctuary strict camp always wins).
-              // Radius scales identically with cfg.campNoDmgExpand (3m tight on hit -> up to portalCampLeash over 25s undamaged)
-              forced = pdPortal > circleR + 4.5
-                ? { x: portalObj.x, z: portalObj.z, label: 'Portal Camp (returning)' }
+              forced = pdPortal > circleR + 5.0
+                ? { x: portalObj.x, z: portalObj.z, label: 'Portal Camp (returning to circle)' }
                 : { x: portalObj.x, z: portalObj.z, label: `Portal Camp (circle ${Math.round(circleR)}m)`, keep: circleR, steadyCircle: true };
             } else {
               forced = pdPortal > 4.5
@@ -2236,8 +2236,8 @@
         if (Math.abs(p.z) > edge && !goalNearWallZ) gz -= Math.sign(p.z) * (Math.abs(p.z) - edge) / (lim - edge) * 2;
       }
     }
-    // Dodging: always blend enemy repulsion with target attraction; stronger when low HP, toned down after staying at full HP
-    let k = lowHp ? 3 : capturing ? 0.4 : bossIdx >= 0 ? 1.8 : hurt ? 1.8 : best ? 1.2 : 1.6;
+    // Dodging: always blend enemy repulsion with target attraction; stronger when low HP, toned down on steadyCircle & full HP
+    let k = lowHp ? 3 : capturing ? 0.4 : best?.steadyCircle && !hurt ? 0.3 : bossIdx >= 0 ? 1.8 : hurt ? 1.8 : best ? 1.2 : 1.6;
     if (evasiveRelax > 0 && !lowHp && !hurt && !capturing) {
       k *= (bossIdx >= 0 ? (1 - 0.35 * evasiveRelax) : (1 - 0.65 * evasiveRelax));
     }
@@ -2326,6 +2326,7 @@
         state.stageHadEnemies = false;
         state.enemiesClearedSince = 0;
         state.campEffLeash = 0;
+        state.megaUsedStage = '';
         state.exploredCells = new Set();
         state.exploredSeen = new Set();
         state.runTempo = { tier: 'steady', score: 0, fleeAt: [] };
@@ -2512,7 +2513,10 @@
 
       // --- Mega Evolution / Forma Máxima (F): transform based on cfg.formMode & cfg.megaMinStage (aligned with Boss burst; spams on cooldown in Sanctuary!) ---
       const fm = run.forms;
-      const fmReady = !!fm && (typeof fm.ready === 'boolean' ? fm.ready : (fm.charges > 0 && !fm.on && !fm.active && !run.player?.dead && !fm.locked));
+      const megaZoneKey = run.sanctuary ? 'sanct' : (isEndless(run) ? `endless_${run.endless?.beaten || 0}` : String(run.stage || 1));
+      if (fm && (fm.on || fm.active)) state.megaUsedStage = megaZoneKey;
+      const megaBlockedOnePerZone = !!(cfg.oneMegaPerZone && state.megaUsedStage === megaZoneKey);
+      const fmReady = !!fm && !megaBlockedOnePerZone && (typeof fm.ready === 'boolean' ? fm.ready : (fm.charges > 0 && !fm.on && !fm.active && !run.player?.dead && !fm.locked));
       const lateOrCamp = (state.portalCamp || (run.stageTime || 0) >= 540 || isEndless(run)) && info.near10 >= 1;
       const formEmergency = (hpR < 0.45 && info.near10 >= 4) || info.near10 >= Math.max(20, cfg.ultMin);
       const formMode = cfg.formMode || 'smart';
@@ -2531,6 +2535,7 @@
         : '';
       if (cfg.autoForm && fmReady && now - state.lastForm > ((formSpamNow || sanctHasFoe) ? 700 : 4000) && formReason) {
         state.lastForm = now;
+        state.megaUsedStage = megaZoneKey;
         let transformed = false;
         if (typeof fm.fire === 'function') { try { fm.fire(); transformed = true; } catch {} }
         // Verify the direct call actually transformed; otherwise fall back to a real F key press
@@ -2538,7 +2543,7 @@
         if (!transformed || stillReady) tapKey(input, 'f', 'KeyF', 70);
         log(`Mega / Max Form (${formReason}, charges: ${fm.charges ?? '?'})`);
       }
-      const fmStillReady = !!fm && (typeof fm.ready === 'boolean' ? fm.ready : (fm.charges > 0 && !fm.on && !fm.active && !run.player?.dead && !fm.locked));
+      const fmStillReady = !!fm && !(cfg.oneMegaPerZone && state.megaUsedStage === megaZoneKey) && (typeof fm.ready === 'boolean' ? fm.ready : (fm.charges > 0 && !fm.on && !fm.active && !run.player?.dead && !fm.locked));
       if (formSpamNow && cfg.autoForm && fmStillReady) { input.keys.add('KeyF'); state.holdForm = true; }
 
       // --- Catch Pokémon: throw ball when weakened Pokémon is within 9m ---

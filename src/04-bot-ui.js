@@ -312,6 +312,7 @@
           <label class="row">Ult: min enemies within 10m <input type="number" id="pb-ult" min="1" max="60"></label>
           ${swRow('ultDive', 'Dive into crowd for Ult, then retreat')}
           ${swRow('autoForm', 'Auto Mega / Max Form (F)')}
+          ${swRow('oneMegaPerZone', 'Only one Mega per zone', '', 'Restrict Mega Evolution / Forma Máxima (F) to at most once per zone/stage')}
           ${swRow('emergencyBurn', 'Emergency low-HP burn (<25% HP)', '', 'When HP drops below 25% near enemies, immediately fire Ult (R) or Mega (F) as a panic survival save (overrides crowd min & boss hold)')}
           <label class="row">Mega / Max Form <select id="pb-fmode">
             <option value="smart">Boss + End/Swarm/Low HP</option><option value="boss">Boss only</option>
