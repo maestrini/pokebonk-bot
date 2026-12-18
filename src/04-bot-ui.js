@@ -2698,7 +2698,7 @@
         body :not(#pb-bot):not(#pb-league):not(#pb-analytics):not(#pb-notifs) kbd,
         .hud .key,.hud .hotkey,.hud .keycap,.hud .key-badge,.hud .key-hint,.hud .bind,
         #hud .key,#hud .hotkey,#hud .keycap,#hud .key-badge,#hud .key-hint,#hud .bind,
-        .fm-ring,.inc-fk,[data-key],[data-code] {
+        .fm-ring,.inc-fk,.minimap,#minimap,.hud-map,.hud-player,.player-hud,.hud-portrait,.hud-mon,[data-key],[data-code] {
           cursor: pointer !important;
         }
       `;
@@ -2776,6 +2776,8 @@
               if (/\b(?:hud-?(?:lvl|level)|held-?(?:lvl|level))\b/.test(cls)) return { ...parseHudKeyToken('L', true), el: cur };
               if (/\b(?:hud-?(?:ball|interact|catch))\b/.test(cls)) return { ...parseHudKeyToken('E', true), el: cur };
               if (/\binc-fk\b/.test(cls)) return { ...parseHudKeyToken('X', true), el: cur };
+              if (/\b(?:minimap|hud-?map|map-?wrap)\b/.test(cls)) return { ...parseHudKeyToken('M', true), el: cur };
+              if (/\b(?:hud-?player|player-?hud|hud-?mon|hud-?portrait|hud-?avatar|hud-?starter|hud-?tl)\b/.test(cls)) return { ...parseHudKeyToken('ESC', true), el: cur };
               const txt = String(cur.innerText || cur.textContent || '').trim();
               if (txt.length <= 28) {
                 const bracketM = /\[([A-Za-z0-9]+)\]/.exec(txt);
@@ -2836,12 +2838,14 @@
         }
         if (best) return best;
 
-        // 2) Fallback: check known semantic HUD rings/boxes without <kbd> (e.g. .fm-ring Mega button)
+        // 2) Fallback: check known semantic HUD rings/boxes without <kbd> (e.g. .fm-ring Mega, .minimap, top-left Pokémon HUD -> Esc)
         const semMap = [
           ['.fm-ring, .hud-mega, .hud-form, .mega-box', 'F'],
           ['.hud-ult, .ult-box, .ult-btn', 'R'],
           ['.hud-orb, .hud-orbs, .orb-box', 'B'],
           ['.hud-lvl, .hud-level, .held-lvl', 'L'],
+          ['.minimap, #minimap, .hud-map, .map-wrap', 'M'],
+          ['.hud-player, .player-hud, .hud-mon, .hud-portrait, .hud-avatar, .hud-starter, .hud-tl', 'ESC'],
         ];
         for (const [sel, k] of semMap) {
           const nodes = document.querySelectorAll?.(sel) || [];
@@ -2850,6 +2854,21 @@
             const nr = nd.getBoundingClientRect?.();
             if (hits(nr, 8)) return { ...parseHudKeyToken(k, true), el: nd };
           }
+        }
+        // 3) Top-left selected Pokémon HUD portrait/bar during active run (no modal open) -> normal game pause (Escape)
+        if (inRunNow && x <= 380 && y <= 170 && !document.querySelector?.('.modal')) {
+          const tlNodes = document.querySelectorAll?.('.hud img, #hud img, .hud-top img, .hud-left img, .hud > div, #hud > div, .hud-top > div') || [];
+          let tlBest = null;
+          for (const nd of tlNodes) {
+            if (!nd || nd.closest?.('#pb-bot, #pb-league, #pb-analytics, #pb-notifs, .modal, .minimap')) continue;
+            const nr = nd.getBoundingClientRect?.();
+            if (!nr || nr.width < 24 || nr.height < 24 || nr.width > 380 || nr.height > 160) continue;
+            if (nr.left <= 160 && nr.top <= 120 && hits(nr, 8)) {
+              const area = nr.width * nr.height;
+              if (!tlBest || area < tlBest.area) tlBest = { ...parseHudKeyToken('ESC', true), el: nd, area };
+            }
+          }
+          if (tlBest) return tlBest;
         }
         return null;
       } catch { return null; }

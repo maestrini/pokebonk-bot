@@ -4039,7 +4039,24 @@ test('Clickable Desktop HUD resolves keybound elements (kbd, [Key], semantic HUD
   assert.equal(bot.state.triggerHudKey(ptInfo), true);
   assert.ok(bot.state.queuedHudKeys.includes('KeyX'), 'Must queue KeyX for next game frame injection');
 
-  // 5) Non-HUD element when not in a run returns null
+  // 5) Minimap click -> KeyM, and top-left selected Pokémon HUD click -> Escape (pause)
+  const miniEl = {
+    tagName: 'DIV', className: 'minimap', style: {}, closest: () => null,
+    getBoundingClientRect: () => ({ left: 1080, right: 1240, top: 20, bottom: 180, width: 160, height: 160 }),
+  };
+  const tlPortrait = {
+    tagName: 'IMG', className: '', style: {}, closest: () => null,
+    getBoundingClientRect: () => ({ left: 16, right: 80, top: 16, bottom: 80, width: 64, height: 64 }),
+  };
+  win.document.querySelectorAll = (sel) => {
+    if (sel.includes('.minimap')) return [miniEl];
+    if (sel.includes('.hud img')) return [tlPortrait];
+    return [];
+  };
+  assert.equal(bot.state.resolveHudKeybindAtPoint(1150, 100)?.code, 'KeyM', 'Clicking minimap must trigger KeyM');
+  assert.equal(bot.state.resolveHudKeybindAtPoint(48, 48)?.code, 'Escape', 'Clicking top-left selected Pokémon HUD must trigger Escape (pause)');
+
+  // 6) Non-HUD element when not in a run returns null
   bot.state.run = null;
   const menuDiv = mkNode({ text: 'R', inHud: false });
   assert.equal(bot.state.resolveHudKeybind(menuDiv), null, 'Must not hijack menu elements outside a run');
