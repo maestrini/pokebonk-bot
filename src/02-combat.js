@@ -602,6 +602,15 @@
   }
   function updateExplored(run, p) {              // Track visited 5x5 map sectors per stage (always live for HUD & exploration)
     if (state.exploredStage !== run.stage) {
+      const prevStg = state.exploredStage;
+      const tNowRun = Math.floor(run.time || 0);
+      if (!state.curRunSplits || run.stage === 1 || prevStg == null || run.stage < prevStg) {
+        state.curRunSplits = { s1: null, s2: null, s3: null, sanct: null, total: null };
+      } else if (tNowRun > 0) {
+        if (prevStg === 1 && state.curRunSplits.s1 == null) state.curRunSplits.s1 = tNowRun;
+        else if (prevStg === 2 && state.curRunSplits.s2 == null) state.curRunSplits.s2 = tNowRun;
+        else if (prevStg === 3 && state.curRunSplits.s3 == null) state.curRunSplits.s3 = tNowRun;
+      }
       state.exploredStage = run.stage;
       state.exploredCells = new Set();
       state.exploredSeen = new Set();

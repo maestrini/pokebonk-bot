@@ -1634,6 +1634,170 @@
     try { leagueApi = initLeaguePlanner(sync); } catch {}
     const stopApBtn = $('pb-stop-ap');
     if (stopApBtn) stopApBtn.onclick = () => { if (state.stopAutoPlan) state.stopAutoPlan(); else { cfg.autoPlan = null; save(); sync(); } };
+    // ==================== Main-Menu-Only Bottom-Right Run Analytics & Time Attack Split Tracker ====================
+    const ANALYTICS_KEY = 'pbBot.analytics.v1';
+    const loadAnalyticsRuns = () => {
+      try {
+        const arr = JSON.parse(localStorage.getItem(ANALYTICS_KEY) || '[]');
+        return Array.isArray(arr) ? arr : [];
+      } catch { return []; }
+    };
+    const saveAnalyticsRuns = (arr) => {
+      try { localStorage.setItem(ANALYTICS_KEY, JSON.stringify((arr || []).slice(0, 60))); } catch {}
+    };
+    let analyticsTab = 'overview';
+    let analyticsDirty = true;
+    const fmtClock = (s) => {
+      if (s == null || !Number.isFinite(s) || s <= 0) return '—';
+      const sec = Math.floor(s);
+      return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    };
+    const fmtDelta = (cur, ref) => {
+      if (cur == null || ref == null || !Number.isFinite(cur) || !Number.isFinite(ref)) return '';
+      const d = Math.round(cur - ref);
+      const sign = d <= 0 ? '−' : '+';
+      const ad = Math.abs(d);
+      const txt = `${sign}${Math.floor(ad / 60)}:${String(ad % 60).padStart(2, '0')}`;
+      return `<span style="color:${d <= 0 ? '#52e074' : '#f85149'};font-weight:700">${txt}</span>`;
+    };
+    const recordAnalyticsRun = (entry) => {
+      if (!entry || typeof entry !== 'object') return;
+      const list = loadAnalyticsRuns();
+      list.unshift({
+        ts: entry.ts || Date.now(),
+        outcome: entry.outcome === 'win' ? 'win' : 'loss',
+        cause: String(entry.cause || (entry.outcome === 'win' ? 'victory' : 'mid_death')),
+        stage: Number(entry.stage) || 1,
+        sec: Math.max(0, Math.floor(Number(entry.sec) || 0)),
+        kills: Math.max(0, Math.floor(Number(entry.kills) || 0)),
+        map: String(entry.map || 'Unknown').slice(0, 32),
+        diff: String(entry.diff || 'normal').toLowerCase(),
+        species: String(entry.species || '').slice(0, 24),
+        mode: String(entry.mode || 'classic'),
+        splits: entry.splits && typeof entry.splits === 'object' ? entry.splits : {},
+      });
+      saveAnalyticsRuns(list);
+      analyticsDirty = true;
+    };
+    const getAnalyticsSummary = () => {
+      const list = loadAnalyticsRuns();
+      const total = list.length;
+      const wins = list.filter((r) => r.outcome === 'win').length;
+      const winRate = total ? Math.round((wins / total) * 100) : 0;
+      const sumSec = list.reduce((a, r) => a + (r.sec || 0), 0);
+      const avgSec = total ? Math.round(sumSec / total) : 0;
+      const avgKills = total ? Math.round(list.reduce((a, r) => a + (r.kills || 0), 0) / total) : 0;
+      const runsPerHr = sumSec > 60 ? +(total / (sumSec / 3600)).toFixed(1) : 0;
+      const causes = { boss_death: 0, early_death: 0, mid_death: 0, timeout: 0 };
+      for (const r of list) if (r.outcome === 'loss' && causes[r.cause] != null) causes[r.cause]++;
+      let topCause = '', topCauseN = 0;
+      for (const [k, v] of Object.entries(causes)) if (v > topCauseN) { topCauseN = v; topCause = k; }
+      const advice = topCause === 'boss_death' ? 'Boss deaths top cause → raise Boss Wait or lower Seals'
+        : topCause === 'early_death' ? 'Early deaths top cause → raise Flee HP or lower Difficulty'
+        : topCause === 'timeout' ? 'Zone timeouts → lower Boss Summon Wait'
+        : topCause === 'mid_death' ? 'Mid-run defeats → check Build Plan & sustain cards'
+        : total ? 'Clean win streak — pace looks great!' : 'Finish a run to populate analytics & splits.';
+      const pbByMap = {};
+      for (const r of list) {
+        if (r.outcome !== 'win' || !(r.sec > 0)) continue;
+        const mk = `${r.map}|${r.diff}`;
+        if (!pbByMap[mk] || r.sec < pbByMap[mk].sec) pbByMap[mk] = r;
+      }
+      return { list, total, wins, winRate, avgSec, avgKills, runsPerHr, causes, topCause, advice, pbByMap };
+    };
+    state.recordAnalyticsRun = recordAnalyticsRun;
+    state.getAnalyticsSummary = getAnalyticsSummary;
+
+    const anEl = document.createElement('div');
+    anEl.id = 'pb-analytics';
+    anEl.style.display = 'none';
+    anEl.innerHTML = `<style>
+      #pb-analytics{position:fixed;right:10px;bottom:10px;z-index:999990;width:274px;max-width:calc(100vw - 20px);background:rgba(16,20,30,.93);color:#e8eefc;border:1px solid rgba(110,168,255,.32);border-radius:11px;font:11.5px/1.35 system-ui,sans-serif;box-shadow:0 10px 28px rgba(0,0,0,.55);overflow:hidden;transition:opacity .18s}
+      #pb-analytics.closed{width:auto;opacity:.5}
+      #pb-analytics.closed:hover{opacity:.85}
+      #pb-analytics.closed .an-bd{display:none}
+      #pb-analytics .an-hd{display:flex;align-items:center;gap:6px;padding:6px 9px;background:rgba(255,255,255,.04);cursor:pointer;user-select:none}
+      #pb-analytics .an-hd b{flex:1;font-size:12px;white-space:nowrap}
+      #pb-analytics .an-bd{padding:7px 9px;max-height:54vh;overflow:auto}
+      #pb-analytics .an-tabs{display:flex;gap:5px;margin-bottom:7px}
+      #pb-analytics .an-tab{flex:1;padding:4px 6px;border-radius:7px;border:1px solid #2b354b;background:#0e1320;color:#9aa7bd;cursor:pointer;font-size:11px;font-weight:600}
+      #pb-analytics .an-tab.on{background:#2f72e8;border-color:#5aa0ff;color:#fff}
+      #pb-analytics .an-kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-bottom:7px}
+      #pb-analytics .an-kpi div{background:#0d1220;border:1px solid #232c42;border-radius:7px;padding:4px;text-align:center}
+      #pb-analytics .an-kpi span{display:block;font-size:9.5px;color:#8f9bb3}
+      #pb-analytics .an-kpi b{font-size:12px;color:#fff}
+      #pb-analytics .an-spark{display:flex;gap:3px;height:10px;margin-bottom:6px}
+      #pb-analytics .an-spark i{flex:1;border-radius:2px;display:block}
+      #pb-analytics .an-tip{font-size:10.5px;color:#b8c7e0;background:rgba(56,189,248,.1);border-left:2px solid #38bdf8;padding:4px 6px;border-radius:4px;margin-bottom:6px}
+      #pb-analytics .an-row{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:10.5px}
+      #pb-analytics .an-row:last-child{border-bottom:0}
+      #pb-analytics .an-clr{margin-top:6px;width:100%;padding:3px 6px;border-radius:6px;border:1px solid #2b354b;background:#141a2b;color:#9aa7bd;cursor:pointer;font-size:10.5px}
+    </style>
+    <div class="an-hd" id="pb-an-hd"><b>📊 Analytics &amp; Splits</b><span id="pb-an-pill" style="font-size:10px;color:#9aa7bd"></span></div>
+    <div class="an-bd" id="pb-an-bd"></div>`;
+    for (const ev of ['mousedown', 'mouseup', 'click', 'keydown', 'pointerdown', 'wheel']) anEl.addEventListener(ev, (e) => e.stopPropagation());
+    document.body.appendChild(anEl);
+
+    const renderAnalytics = () => {
+      const open = !!cfg.analyticsOpen;
+      anEl.classList.toggle('closed', !open);
+      const sum = getAnalyticsSummary();
+      const pill = anEl.querySelector('#pb-an-pill');
+      if (pill) pill.textContent = sum.total ? `${sum.winRate}% W (${sum.total})` : '0 runs';
+      if (!open) return;
+      const bd = anEl.querySelector('#pb-an-bd');
+      const escA = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      let inner = `<div class="an-tabs">
+        <button type="button" class="an-tab ${analyticsTab === 'overview' ? 'on' : ''}" data-at="overview">📈 Overview</button>
+        <button type="button" class="an-tab ${analyticsTab === 'splits' ? 'on' : ''}" data-at="splits">⏱ Splits</button>
+      </div>`;
+      if (analyticsTab === 'overview') {
+        const spark = sum.list.slice(0, 14).reverse().map((r) => `<i style="background:${r.outcome === 'win' ? '#52e074' : '#f85149'}" title="${escA(r.map)} (${r.outcome} · ${fmtClock(r.sec)})"></i>`).join('');
+        const recent = sum.list.slice(0, 5).map((r) => `<div class="an-row"><span>${r.outcome === 'win' ? '🏆' : '💀'} ${escA(r.map)} <span style="color:#8f9bb3">[${escA(r.diff)}]</span></span><b>${fmtClock(r.sec)}</b></div>`).join('');
+        inner += `<div class="an-kpi">
+            <div><span>Win Rate</span><b>${sum.winRate}%</b></div>
+            <div><span>Runs/hr</span><b>${sum.runsPerHr || '—'}</b></div>
+            <div><span>Avg Time</span><b>${fmtClock(sum.avgSec)}</b></div>
+            <div><span>Kills/run</span><b>${sum.avgKills || '—'}</b></div>
+          </div>` +
+          (spark ? `<div class="an-spark">${spark}</div>` : '') +
+          `<div class="an-tip">${escA(sum.advice)}</div>` +
+          (recent || '<div style="color:#8f9bb3;font-size:10.5px;text-align:center;padding:6px">No runs recorded yet.</div>') +
+          (sum.total ? '<button type="button" class="an-clr" id="pb-an-clr">🧹 Clear Analytics</button>' : '');
+      } else {
+        const last = sum.list[0] || null;
+        if (!last) {
+          inner += '<div style="color:#8f9bb3;font-size:10.5px;text-align:center;padding:8px">Complete a run to see Stage 1/2/3/Sanctuary Time Attack splits vs PB!</div>';
+        } else {
+          const pb = sum.pbByMap[`${last.map}|${last.diff}`] || null;
+          const sp = last.splits || {};
+          const psp = pb?.splits || {};
+          const rows = [
+            ['Stage 1', sp.s1, psp.s1],
+            ['Stage 2', sp.s2, psp.s2],
+            ['Stage 3', sp.s3, psp.s3],
+            ['Sanctuary', sp.sanct, psp.sanct],
+            ['Total', sp.total || last.sec, pb?.sec],
+          ].map(([lbl, cur, ref]) => `<div class="an-row"><span>${lbl}</span><span><b>${fmtClock(cur)}</b> ${pb && pb !== last ? fmtDelta(cur, ref) : ''}</span></div>`).join('');
+          const pbRows = Object.values(sum.pbByMap).slice(0, 4).map((r) => `<div class="an-row"><span>👑 ${escA(r.map)} <span style="color:#8f9bb3">[${escA(r.diff)}]</span></span><b>${fmtClock(r.sec)}</b></div>`).join('');
+          inner += `<div style="font-size:10.5px;color:#9fd3ff;margin-bottom:4px"><b>Latest:</b> ${escA(last.map)} [${escA(last.diff)}] ${last.outcome === 'win' ? '🏆' : '💀'}</div>` +
+            rows +
+            (pbRows ? `<div style="font-size:10px;color:#8f9bb3;margin:6px 0 2px;font-weight:700">MAP PBs</div>${pbRows}` : '');
+        }
+      }
+      bd.innerHTML = inner;
+      bd.querySelectorAll('[data-at]').forEach((b) => { b.onclick = () => { analyticsTab = b.dataset.at; renderAnalytics(); }; });
+      const clr = bd.querySelector('#pb-an-clr');
+      if (clr) clr.onclick = () => { saveAnalyticsRuns([]); renderAnalytics(); };
+    };
+    anEl.querySelector('#pb-an-hd').onclick = () => { cfg.analyticsOpen = !cfg.analyticsOpen; save(); renderAnalytics(); };
+    const isMainMenuVisible = () => {
+      const playBtn = document.querySelector('button.mm-item.play');
+      if (!playBtn) return false;
+      if (playBtn.offsetParent !== null) return true;
+      try { const r = playBtn.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(playBtn).display !== 'none'; } catch { return false; }
+    };
+
     let lastPassiveScan = 0, lastBuildSnap = 0;
     every(() => {
       const st = $('pb-st'), run = state.run;
@@ -2466,6 +2630,9 @@
           leagueApi.passiveTick();
         }
       }
+      const showAn = !inRun && isMainMenuVisible();
+      anEl.style.display = showAn ? 'block' : 'none';
+      if (showAn && analyticsDirty) { analyticsDirty = false; renderAnalytics(); }
     }, 300);
   }
 

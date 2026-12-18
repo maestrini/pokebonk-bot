@@ -3839,4 +3839,26 @@ test('Endless/Survival mode widens kiting during Apocalypse and pactData scores/
   bot.stop();
 });
 
+test('Main-Menu Run Analytics & Split Tracker computes win rate, death forensics, and map PBs', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.state.recordAnalyticsRun({
+    outcome: 'win', cause: 'victory', stage: 4, sec: 640, kills: 1400,
+    map: 'Viridian Forest', diff: 'hard', splits: { s1: 150, s2: 320, s3: 490, sanct: 640, total: 640 },
+  });
+  bot.state.recordAnalyticsRun({
+    outcome: 'loss', cause: 'boss_death', stage: 2, sec: 290, kills: 500,
+    map: 'Viridian Forest', diff: 'hard', splits: { s1: 160, s2: 290, total: 290 },
+  });
+  const sum = bot.state.getAnalyticsSummary();
+  assert.equal(sum.total, 2);
+  assert.equal(sum.wins, 1);
+  assert.equal(sum.winRate, 50);
+  assert.equal(sum.topCause, 'boss_death');
+  assert.equal(sum.pbByMap['Viridian Forest|hard']?.sec, 640);
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

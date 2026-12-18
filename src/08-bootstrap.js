@@ -7,6 +7,7 @@
     if (state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; }
     document.getElementById('pb-bot')?.remove();
     document.getElementById('pb-league')?.remove();
+    document.getElementById('pb-analytics')?.remove();
     document.getElementById('pb-notifs')?.remove();
     document.getElementById('pb-notifs-style')?.remove();
     if (window.__pbBot?.stop === stop) window.__pbBot = null;

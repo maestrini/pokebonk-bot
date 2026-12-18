@@ -2601,6 +2601,30 @@
         try { state.registerMapEndlessBest?.(eMap, sec); } catch {}
       }
     }
+    // Record full Run Analytics & Time Attack Stage Splits for the Main-Menu Analytics widget
+    try {
+      const sp = { ...(state.curRunSplits || {}) };
+      if (sec > 0) {
+        if (outcome === 'win' && (stg >= 4 || runObj?.sanctuary)) sp.sanct = sec;
+        else if (stg === 1 && sp.s1 == null) sp.s1 = sec;
+        else if (stg === 2 && sp.s2 == null) sp.s2 = sec;
+        else if (stg === 3 && sp.s3 == null) sp.s3 = sec;
+        sp.total = sec;
+      }
+      state.recordAnalyticsRun?.({
+        ts: Date.now(),
+        outcome,
+        cause,
+        stage: stg,
+        sec,
+        kills: runObj?.stats?.kills || state.lastRunStats?.kills || 0,
+        map: state.actualRunMap || runObj?.biome?.name || cfg.leagueTarget?.map || 'Unknown',
+        diff: state.actualRunDiff || cfg.runDifficulty || 'normal',
+        species: String(runObj?.player?.starter || runObj?.player?.species || state.lastRunStats?.species || ''),
+        mode: runObj?.endless ? 'endless' : (cfg.autoPlan === 'speedrun' || cfg.goalMode === 'speedrun' ? 'speedrun' : 'classic'),
+        splits: sp,
+      });
+    } catch {}
     // Immediately adjust Speedrun Boss summon wait on death/win (covers direct "Play Again" restarts without returning to menu!)
     try {
       if (typeof state.adjustSpeedrunWaitOnEnd === 'function' && (cfg.autoPlan === 'speedrun' || cfg.goalMode === 'speedrun')) {

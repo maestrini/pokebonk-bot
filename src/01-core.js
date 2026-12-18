@@ -130,6 +130,7 @@
     goalHudOpen: true,    // Collapsible Active Challenge Visualization inside #pb-bot
     liveDetailsOpen: true, // Toggleable Live Run Details drawer (button next to Collapse/Expand in #pb-bot header)
     moveHudOpen: true,     // Toggleable Live Movement Indicators card (🏃 button next to 📊 in #pb-bot header)
+    analyticsOpen: false,  // Main-Menu-only bottom-right Run Analytics & Time Attack Split Tracker expanded state
     userMuted: false,      // Manual game audio mute toggle (🔇 / 🔊 button in #pb-bot header; persists across reloads)
     lowBatteryStop: true,  // Android APK: auto-stop background Auto-Run below 15% battery when unplugged
     mobileView: !!(typeof window !== 'undefined' && (window.__pbAndroid?.isMobileView?.() || (window.matchMedia?.('(pointer: coarse)')?.matches && window.innerWidth <= 960))), // Touch-friendly Mobile View for #pb-bot & #pb-league (📱 button in header)
