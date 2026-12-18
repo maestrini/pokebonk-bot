@@ -1930,20 +1930,42 @@
       }
     }
     if (!roamTarget) {
-      // Also check top-level run roaming/event encounter objects (zero hardcoding of Pokémon names)
-      const roamObjs = [run.roamer, run.roaming, run.wanderer, run.beast, run.legendary, run.eventMon, run.specialEvent];
-      for (const ro of roamObjs) {
-        if (!ro || typeof ro !== 'object' || ro.dead || ro.defeated || ro.caught || ro.used || ro.active === false || ro.alive === false) continue;
-        const rIdx = Number.isInteger(ro.index) ? ro.index : (Number.isInteger(ro.enemyIdx) ? ro.enemyIdx : -1);
+      // Check top-level run encounter objects AND 1-level-deep zone mechanic handlers (e.g. run.iris.beast, run.encina.bird — zero hardcoding of Pokémon or map names!)
+      const checkRoamObj = (ro, keyHint = '') => {
+        if (!ro || typeof ro !== 'object' || Array.isArray(ro)) return null;
+        if (ro.done === true || ro.dead === true || ro.defeated === true || ro.caught === true || ro.used === true || ro.active === false || ro.alive === false) return null;
+        const rIdx = Number.isInteger(ro.i) ? ro.i : (Number.isInteger(ro.index) ? ro.index : (Number.isInteger(ro.enemyIdx) ? ro.enemyIdx : -1));
+        if (rIdx >= 0 && (!en.alive?.[rIdx] || (ro.gen != null && en.gen && en.gen[rIdx] !== ro.gen))) return null;
         const rx0 = rIdx >= 0 && en.alive?.[rIdx] ? en.x[rIdx] : (ro.pos?.x ?? ro.x);
         const rz0 = rIdx >= 0 && en.alive?.[rIdx] ? en.z[rIdx] : (ro.pos?.z ?? ro.z);
-        if (Number.isFinite(rx0) && Number.isFinite(rz0)) {
-          roamTarget = { idx: rIdx, x: rx0, z: rz0, vx: ro.vx || ro.vel?.x || 0, vz: ro.vz || ro.vel?.z || 0, d: Math.hypot(rx0 - p.x, rz0 - p.z), isMet: false, label: 'Hunt Roaming Pokémon' };
-          break;
+        if (!Number.isFinite(rx0) || !Number.isFinite(rz0)) return null;
+        const hasRoamSig = !!(ro.path != null || ro.flee != null || ro.gauge != null || ro.bolt != null || /beast|bird|roam|wander|runner|chase|flee|legend|eventMon/i.test(keyHint));
+        if (keyHint && !hasRoamSig) return null;
+        return { idx: rIdx, x: rx0, z: rz0, vx: ro.vx || ro.vel?.x || 0, vz: ro.vz || ro.vel?.z || 0, d: Math.hypot(rx0 - p.x, rz0 - p.z), isMet: false, label: 'Hunt Roaming Pokémon' };
+      };
+      const roamObjs = [run.roamer, run.roaming, run.wanderer, run.beast, run.legendary, run.eventMon, run.specialEvent];
+      for (const ro of roamObjs) {
+        const hit = checkRoamObj(ro, '');
+        if (hit) { roamTarget = hit; break; }
+      }
+      if (!roamTarget) {
+        const SKIP_ZONE_KEYS = /^(?:__|player|enemies|pickups|interactables|terrain|boss|rifts|ui|audio|vfx|r|meta|opts|stats|director|allies|forms|ult|coop|versus|expedition|endless|events|capture|sanctuary|teamRifts|maxDens|camera|input|scene|combat|shop|dojo|mewtwo|relics)$/i;
+        for (const zk of Object.keys(run)) {
+          if (SKIP_ZONE_KEYS.test(zk)) continue;
+          const zObj = run[zk];
+          if (!zObj || typeof zObj !== 'object' || Array.isArray(zObj)) continue;
+          for (const sk of Object.keys(zObj)) {
+            if (sk === 'run' || sk === 'plan' || sk === 'rng' || sk === 'terrainRef') continue;
+            const sub = zObj[sk];
+            if (!sub || typeof sub !== 'object' || Array.isArray(sub)) continue;
+            const hit = checkRoamObj(sub, sk);
+            if (hit) { roamTarget = hit; break; }
+          }
+          if (roamTarget) break;
         }
       }
     }
-    const wantRoamHunt = !!(roamTarget && cfg.hunt && cfg.huntRoaming !== false && !capturing && bossIdx < 0 && !state.portalEscape && !(isSpeedrun() && cfg.speedrunSkipHunts !== false) && (isInOvertime(run) || isEndless(run) || (run.stageTime || 0) < 572));
+    const wantRoamHunt = !!(roamTarget && cfg.huntRoaming !== false && !capturing && bossIdx < 0 && !state.portalEscape && !(isSpeedrun() && cfg.speedrunSkipHunts !== false) && (isInOvertime(run) || isEndless(run) || (run.stageTime || 0) < 572));
     if (wantRoamHunt) {
       // Predictive lead pursuit: aim ahead along the roamer's travel vector to intercept fast runners
       const prevR = state.roamTrack;

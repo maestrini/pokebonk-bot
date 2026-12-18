@@ -4234,6 +4234,22 @@ test('Zero-hardcoding Roaming Pokémon Hunter detects, focus-locks, and intercep
   bot.cfg.huntRoaming = false;
   bot.frame(run, inp);
   assert.doesNotMatch(bot.state.target, /Hunt Roaming/i, 'When huntRoaming is OFF, must not force-chase roaming Pokémon');
+
+  // 3) PokéBonk's native valley beast structure (run.iris.beast with { i, gen, x, z, path, flee, gauge, done }) is detected with zero hardcoding!
+  bot.cfg.huntRoaming = true;
+  run.enemies.roaming = [false, false];
+  run.enemies.gen = [1, 7];
+  run.enemies.speed = [5, 0];
+  run.enemies.dmg = [10, 0];
+  run.enemies.flags = [0, 64]; // G.Treasure
+  run.iris = { beast: { kind: 0, i: 1, gen: 7, x: 45, z: 0, path: [[45, 0], [50, 20]], flee: 0, gauge: 0, need: 225, done: false } };
+  bot.frame(run, inp);
+  assert.match(bot.state.target, /Hunt Roaming/i, `Must detect nested valley beast run.iris.beast (got "${bot.state.target}")`);
+  assert.equal(run.lockTarget, 1, 'Must focus-lock onto valley beast enemy index');
+  // Once done=true, stops hunting immediately
+  run.iris.beast.done = true;
+  bot.frame(run, inp);
+  assert.doesNotMatch(bot.state.target, /Hunt Roaming/i, 'Must stop hunting valley beast once done=true');
   bot.stop();
 });
 
