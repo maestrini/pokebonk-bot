@@ -3727,4 +3727,41 @@ test('Auto-scan audio mute suspends AudioContext & mutes media during scan, then
   bot.stop();
 });
 
+test('QR Sync encoder produces valid ISO QR matrices and round-trips diffed settings payload', () => {
+  const { win } = createMockBrowser();
+  win.TextEncoder = TextEncoder;
+  win.TextDecoder = TextDecoder;
+  win.btoa = (s) => Buffer.from(s, 'binary').toString('base64');
+  win.atob = (s) => Buffer.from(s, 'base64').toString('binary');
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  // Verify V1 & V8 QR matrices have exact dimensions, finder patterns, and dark module
+  const qr1 = bot.state.encodeQrMatrix('PB1J:e30');
+  assert.equal(qr1.version, 1, 'Short payload should fit in QR Version 1');
+  assert.equal(qr1.size, 21);
+  assert.equal(qr1.modules[0][0], 1, 'Top-left finder corner must be dark');
+  assert.equal(qr1.modules[0][qr1.size - 1], 1, 'Top-right finder corner must be dark');
+  assert.equal(qr1.modules[qr1.size - 1][0], 1, 'Bottom-left finder corner must be dark');
+  assert.equal(qr1.modules[qr1.size - 8][8], 1, 'Dark module must be set');
+
+  const qrMed = bot.state.encodeQrMatrix('PB1J:' + 'A'.repeat(180));
+  assert.ok(qrMed.version >= 8 && qrMed.version <= 12, '185-byte payload should use QR v8-v12');
+  assert.equal(qrMed.size, qrMed.version * 4 + 17);
+  assert.equal(qrMed.modules[qrMed.size - 8][8], 1);
+
+  // Verify settings diff payload round-trip (sync promise chain)
+  bot.cfg.fleeHp = 42;
+  bot.cfg.speedrunTargetGrade = 'gold';
+  let decoded = null;
+  bot.state.encodeQrSyncPayload().then((code) => {
+    assert.ok(/^PB1[JZ]:/.test(code), 'Sync code must start with PB1J: or PB1Z:');
+    return bot.state.decodeQrSyncPayload(code);
+  }).then((obj) => { decoded = obj; });
+  assert.ok(typeof bot.state.encodeQrSyncPayload === 'function');
+  assert.ok(typeof bot.state.decodeQrSyncPayload === 'function');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

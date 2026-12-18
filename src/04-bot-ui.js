@@ -508,6 +508,10 @@
             <button type="button" class="pbtn" id="pb-import" title="Restore Bot settings, Custom Preset, Planner cache, and Run History from a JSON backup">📥 Import JSON</button>
             <input type="file" id="pb-import-file" accept=".json,application/json" style="display:none">
           </div>
+          <div class="bk-row" style="margin-top:4px">
+            <button type="button" class="pbtn" id="pb-qr-exp" title="Show a scannable QR code (and copyable sync code) of your Bot &amp; Planner settings">📱 QR Export</button>
+            <button type="button" class="pbtn" id="pb-qr-imp" title="Scan a QR code with your camera (or paste a sync code) to import settings">📷 QR Import</button>
+          </div>
         </div></div>
         <div class="sec" style="color:#8f96b0;font-size:11px">F1 Planner · F2 Bot · F3 Live · F4 Notifs · WASD/Arrows override anytime · Auto-pauses in Ranked/Co-op/Duel</div>
       </div>`;
@@ -1144,6 +1148,349 @@
         rd.readAsText(f);
       };
     }
+
+    // ==================== Zero-Dependency QR Export & Camera QR Import ====================
+    // Pure-JS ISO/IEC 18004 Byte-Mode QR encoder (Versions 1-20, ECC-L, up to 858 bytes) + compact diff payload
+    const QR_V_ECC_L = [
+      null,
+      [26, 7, 1, 19, 0, 0], [44, 10, 1, 34, 0, 0], [70, 15, 1, 55, 0, 0], [100, 20, 1, 80, 0, 0],
+      [134, 26, 1, 108, 0, 0], [172, 18, 2, 68, 0, 0], [196, 20, 2, 78, 0, 0], [242, 24, 2, 97, 0, 0],
+      [292, 30, 2, 116, 0, 0], [346, 18, 2, 68, 2, 69], [404, 20, 4, 81, 0, 0], [466, 24, 2, 92, 2, 93],
+      [532, 26, 4, 107, 0, 0], [581, 30, 3, 115, 1, 116], [655, 22, 5, 87, 1, 88], [733, 24, 5, 98, 1, 99],
+      [815, 28, 1, 107, 5, 108], [901, 30, 5, 120, 1, 121], [991, 28, 3, 113, 4, 114], [1085, 28, 3, 107, 5, 108],
+    ];
+    const QR_ALIGN = [
+      null, [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46],
+      [6, 28, 50], [6, 30, 54], [6, 32, 58], [6, 34, 62], [6, 26, 46, 66], [6, 26, 48, 70],
+      [6, 26, 50, 74], [6, 30, 54, 78], [6, 30, 56, 82], [6, 30, 58, 86], [6, 34, 62, 90],
+    ];
+    const encodeQrMatrix = (text) => {
+      const bytes = new TextEncoder().encode(String(text || ''));
+      let ver = 0;
+      for (let v = 1; v <= 20; v++) {
+        const [, , g1b, g1d, g2b, g2d] = QR_V_ECC_L[v];
+        const capBytes = g1b * g1d + g2b * g2d;
+        const hdrBits = 4 + (v < 10 ? 8 : 16);
+        if (Math.ceil((hdrBits + bytes.length * 8) / 8) <= capBytes) { ver = v; break; }
+      }
+      if (!ver) throw new Error(`Payload too large for QR (${bytes.length} B > 858 B)`);
+      const [, ecPerBlk, g1b, g1d, g2b, g2d] = QR_V_ECC_L[ver];
+      const totalData = g1b * g1d + g2b * g2d;
+      const bits = [];
+      const pushBits = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+      pushBits(0b0100, 4); // Byte mode
+      pushBits(bytes.length, ver < 10 ? 8 : 16);
+      for (const b of bytes) pushBits(b, 8);
+      for (let i = 0; i < 4 && bits.length < totalData * 8; i++) bits.push(0);
+      while (bits.length % 8) bits.push(0);
+      const dataCw = [];
+      for (let i = 0; i < bits.length; i += 8) {
+        let b = 0; for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j];
+        dataCw.push(b);
+      }
+      for (let p = 0; dataCw.length < totalData; p++) dataCw.push(p & 1 ? 0x11 : 0xec);
+      // GF(256) Reed-Solomon (poly 0x11d)
+      const gfExp = new Uint8Array(512), gfLog = new Uint8Array(256);
+      for (let i = 0, x = 1; i < 255; i++) { gfExp[i] = x; gfLog[x] = i; x = x & 0x80 ? ((x << 1) ^ 0x11d) & 255 : (x << 1); }
+      for (let i = 255; i < 512; i++) gfExp[i] = gfExp[i - 255];
+      const gfMul = (a, b) => (a && b ? gfExp[gfLog[a] + gfLog[b]] : 0);
+      let gen = [1];
+      for (let i = 0; i < ecPerBlk; i++) {
+        const next = new Array(gen.length + 1).fill(0);
+        for (let j = 0; j < gen.length; j++) { next[j] ^= gen[j]; next[j + 1] ^= gfMul(gen[j], gfExp[i]); }
+        gen = next;
+      }
+      const rsEc = (block) => {
+        const rem = new Uint8Array(ecPerBlk);
+        for (const d of block) {
+          const factor = d ^ rem[0];
+          for (let j = 0; j < ecPerBlk - 1; j++) rem[j] = rem[j + 1] ^ gfMul(gen[j + 1], factor);
+          rem[ecPerBlk - 1] = gfMul(gen[ecPerBlk], factor);
+        }
+        return rem;
+      };
+      const blocks = [], ecs = [];
+      let off = 0;
+      for (let i = 0; i < g1b; i++) { const b = dataCw.slice(off, off + g1d); off += g1d; blocks.push(b); ecs.push(rsEc(b)); }
+      for (let i = 0; i < g2b; i++) { const b = dataCw.slice(off, off + g2d); off += g2d; blocks.push(b); ecs.push(rsEc(b)); }
+      const codewords = [];
+      const maxD = Math.max(g1d, g2d);
+      for (let i = 0; i < maxD; i++) for (const b of blocks) if (i < b.length) codewords.push(b[i]);
+      for (let i = 0; i < ecPerBlk; i++) for (const e of ecs) codewords.push(e[i]);
+
+      const sz = ver * 4 + 17;
+      const mod = Array.from({ length: sz }, () => new Int8Array(sz)); // 0=unset, 1=dark, -1=light
+      const fn = Array.from({ length: sz }, () => new Uint8Array(sz));
+      const setFn = (r, c, dark) => { if (r >= 0 && r < sz && c >= 0 && c < sz) { mod[r][c] = dark ? 1 : -1; fn[r][c] = 1; } };
+      const drawFinder = (r0, c0) => {
+        for (let dr = -1; dr <= 7; dr++) for (let dc = -1; dc <= 7; dc++) {
+          const inB = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+          const dark = inB && (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
+          setFn(r0 + dr, c0 + dc, dark);
+        }
+      };
+      drawFinder(0, 0); drawFinder(0, sz - 7); drawFinder(sz - 7, 0);
+      for (let i = 8; i < sz - 8; i++) { setFn(6, i, i % 2 === 0); setFn(i, 6, i % 2 === 0); }
+      const ap = QR_ALIGN[ver];
+      for (const r of ap) for (const c of ap) {
+        if (fn[r][c]) continue;
+        for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) {
+          setFn(r + dr, c + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
+        }
+      }
+      setFn(sz - 8, 8, true); // Dark module
+      // Reserve format & version info areas
+      for (let i = 0; i < 9; i++) { if (!fn[8][i]) setFn(8, i, false); if (!fn[i][8]) setFn(i, 8, false); }
+      for (let i = 0; i < 8; i++) { setFn(8, sz - 1 - i, false); setFn(sz - 1 - i, 8, false); }
+      if (ver >= 7) {
+        let vInfo = ver << 12;
+        for (let i = 17; i >= 12; i--) if ((vInfo >>> i) & 1) vInfo ^= 0x1f25 << (i - 12);
+        const vBits = (ver << 12) | vInfo;
+        for (let i = 0; i < 18; i++) {
+          const dark = ((vBits >>> i) & 1) === 1;
+          const r = Math.floor(i / 3), c = sz - 11 + (i % 3);
+          setFn(r, c, dark); setFn(c, r, dark);
+        }
+      }
+      // Place data bits (mask 0: (r + c) % 2 === 0)
+      let bitIdx = 0;
+      const totalBits = codewords.length * 8;
+      for (let col = sz - 1; col >= 1; col -= 2) {
+        if (col === 6) col--;
+        const up = (((sz - 1 - col) >> 1) & 1) === 0;
+        for (let step = 0; step < sz; step++) {
+          const r = up ? (sz - 1 - step) : step;
+          for (let dx = 0; dx < 2; dx++) {
+            const c = col - dx;
+            if (fn[r][c]) continue;
+            const b = bitIdx < totalBits ? ((codewords[bitIdx >> 3] >>> (7 - (bitIdx & 7))) & 1) : 0;
+            bitIdx++;
+            const masked = b ^ (((r + c) & 1) === 0 ? 1 : 0);
+            mod[r][c] = masked ? 1 : -1;
+          }
+        }
+      }
+      // Format info for ECC-L (01) + Mask 0 (000) -> BCH(15,5) ^ 0x5412 = 0x77c4
+      const fmt = 0x77c4;
+      const fmtCoords1 = [[8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8], [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8]];
+      for (let i = 0; i < 15; i++) {
+        const dark = ((fmt >>> (14 - i)) & 1) === 1;
+        mod[fmtCoords1[i][0]][fmtCoords1[i][1]] = dark ? 1 : -1;
+        if (i < 8) mod[sz - 1 - i][8] = dark ? 1 : -1;
+        else mod[8][sz - 15 + i] = dark ? 1 : -1;
+      }
+      return { version: ver, size: sz, modules: mod };
+    };
+    state.encodeQrMatrix = encodeQrMatrix;
+
+    const toB64Url = (u8) => {
+      let s = ''; for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]);
+      return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    };
+    const fromB64Url = (s) => {
+      const p = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+      const bin = atob(p + '='.repeat((4 - (p.length % 4)) % 4));
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    };
+    const diffSettingsForQr = () => {
+      const diff = {};
+      const skipKeys = new Set(['panelX', 'panelY', 'leagueX', 'leagueY', 'notifX', 'notifY', 'leagueTarget', 'autoPlan']);
+      for (const k of Object.keys(cfg)) {
+        if (skipKeys.has(k)) continue;
+        if (JSON.stringify(cfg[k]) !== JSON.stringify(defaults[k])) diff[k] = cfg[k];
+      }
+      return diff;
+    };
+    const encodeQrSyncPayload = async () => {
+      const json = JSON.stringify(diffSettingsForQr());
+      const raw = new TextEncoder().encode(json);
+      if (typeof CompressionStream === 'function') {
+        try {
+          const cs = new CompressionStream('deflate-raw');
+          const w = cs.writable.getWriter(); w.write(raw); w.close();
+          const comp = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+          if (comp.length < raw.length) return 'PB1Z:' + toB64Url(comp);
+        } catch {}
+      }
+      return 'PB1J:' + toB64Url(raw);
+    };
+    const decodeQrSyncPayload = async (codeStr) => {
+      const clean = String(codeStr || '').trim();
+      if (clean.startsWith('PB1Z:')) {
+        if (typeof DecompressionStream !== 'function') throw new Error('Browser lacks DecompressionStream');
+        const comp = fromB64Url(clean.slice(5));
+        const ds = new DecompressionStream('deflate-raw');
+        const w = ds.writable.getWriter(); w.write(comp); w.close();
+        const raw = new Uint8Array(await new Response(ds.readable).arrayBuffer());
+        return JSON.parse(new TextDecoder().decode(raw));
+      }
+      if (clean.startsWith('PB1J:')) {
+        const raw = fromB64Url(clean.slice(5));
+        return JSON.parse(new TextDecoder().decode(raw));
+      }
+      throw new Error('Invalid sync code (expected PB1J: or PB1Z:)');
+    };
+    state.encodeQrSyncPayload = encodeQrSyncPayload;
+    state.decodeQrSyncPayload = decodeQrSyncPayload;
+
+    const openQrSyncModal = (startTab = 'export') => {
+      const prev = document.getElementById('pb-qr-modal');
+      if (prev) prev.remove();
+      let camStream = null, scanRaf = 0, closed = false;
+      const stopCam = () => {
+        if (scanRaf) { cancelAnimationFrame(scanRaf); scanRaf = 0; }
+        if (camStream) { try { camStream.getTracks().forEach((t) => t.stop()); } catch {} camStream = null; }
+      };
+      const ov = document.createElement('div');
+      ov.id = 'pb-qr-modal';
+      ov.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:rgba(8,10,18,.78);display:flex;align-items:center;justify-content:center;padding:12px;font:12px/1.4 system-ui,sans-serif;color:#e8eefc';
+      ov.innerHTML = `<div style="width:min(360px,96vw);max-height:92vh;overflow:auto;background:#141824;border:1px solid rgba(110,168,255,.35);border-radius:14px;padding:14px;box-shadow:0 16px 40px rgba(0,0,0,.6)">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+          <b style="font-size:14px">📱 Cross-Device QR Sync</b>
+          <button type="button" id="pb-qr-x" style="background:none;border:0;color:#9aa7bd;font-size:18px;cursor:pointer;padding:0 4px">×</button>
+        </div>
+        <div style="display:flex;gap:6px;margin-bottom:10px">
+          <button type="button" class="pbtn" id="pb-qr-t-exp" style="flex:1">📤 Show QR</button>
+          <button type="button" class="pbtn" id="pb-qr-t-imp" style="flex:1">📷 Scan QR</button>
+        </div>
+        <div id="pb-qr-body"></div>
+      </div>`;
+      const closeModal = () => { closed = true; stopCam(); ov.remove(); };
+      ov.onclick = (e) => { if (e.target === ov) closeModal(); };
+      ov.querySelector('#pb-qr-x').onclick = closeModal;
+      for (const ev of ['keydown', 'pointerdown', 'mousedown']) ov.addEventListener(ev, (e) => e.stopPropagation());
+      document.body.appendChild(ov);
+
+      const body = ov.querySelector('#pb-qr-body');
+      const tExp = ov.querySelector('#pb-qr-t-exp');
+      const tImp = ov.querySelector('#pb-qr-t-imp');
+      const applyImportedCode = async (rawCode, statusEl) => {
+        try {
+          const patch = await decodeQrSyncPayload(rawCode);
+          if (!patch || typeof patch !== 'object') throw new Error('Empty payload');
+          const keys = Object.keys(patch).filter((k) => Object.prototype.hasOwnProperty.call(defaults, k));
+          for (const k of keys) cfg[k] = patch[k];
+          save(); sync(); bindSections();
+          try { leagueApi?.render?.(); } catch {}
+          log(`📱 QR Sync imported ${keys.length} setting(s)`);
+          if (statusEl) { statusEl.textContent = `✓ Imported ${keys.length} setting(s)!`; statusEl.style.color = '#52e074'; }
+          setTimeout(closeModal, 900);
+        } catch (err) {
+          if (statusEl) { statusEl.textContent = `✗ ${err?.message || 'Invalid QR code'}`; statusEl.style.color = '#f85149'; }
+        }
+      };
+
+      const showExport = async () => {
+        stopCam();
+        tExp.style.background = '#2f72e8'; tImp.style.background = '';
+        body.innerHTML = '<div style="text-align:center;padding:20px;color:#9aa7bd">Generating QR…</div>';
+        try {
+          const code = await encodeQrSyncPayload();
+          let qrHtml = '';
+          let qrInfo = `${code.length} chars`;
+          try {
+            const qr = encodeQrMatrix(code);
+            qrInfo = `QR v${qr.version} (${qr.size}×${qr.size}) · ${code.length} chars`;
+            qrHtml = '<div style="display:flex;justify-content:center;margin:6px 0"><canvas id="pb-qr-cv" style="background:#fff;border-radius:8px;max-width:260px;width:100%;height:auto;image-rendering:pixelated"></canvas></div>';
+          } catch (qe) {
+            qrHtml = `<div style="padding:10px;border-radius:8px;background:rgba(242,165,22,.15);color:#ffd23f;margin:6px 0">${qe.message} — use Copy Code below!</div>`;
+          }
+          body.innerHTML = `${qrHtml}
+            <div style="text-align:center;color:#9aa7bd;font-size:11px;margin-bottom:8px">Scan on another device via <b>Backup → 📷 QR Import</b> (${qrInfo})</div>
+            <div style="display:flex;gap:6px">
+              <input id="pb-qr-txt" readonly style="flex:1;min-width:0;background:#0c101a;color:#9fd3ff;border:1px solid #2b354b;border-radius:7px;padding:5px 7px;font-size:11px">
+              <button type="button" class="pbtn" id="pb-qr-copy">📋 Copy</button>
+            </div>`;
+          const inp = body.querySelector('#pb-qr-txt'); inp.value = code;
+          body.querySelector('#pb-qr-copy').onclick = () => {
+            try { navigator.clipboard?.writeText(code); } catch { inp.select(); document.execCommand('copy'); }
+            body.querySelector('#pb-qr-copy').textContent = '✓ Copied';
+          };
+          const cv = body.querySelector('#pb-qr-cv');
+          if (cv) {
+            const qr = encodeQrMatrix(code);
+            const qz = 4, scale = Math.max(2, Math.floor(260 / (qr.size + qz * 2)));
+            cv.width = cv.height = (qr.size + qz * 2) * scale;
+            const cx = cv.getContext('2d');
+            cx.fillStyle = '#ffffff'; cx.fillRect(0, 0, cv.width, cv.height);
+            cx.fillStyle = '#000000';
+            for (let r = 0; r < qr.size; r++) for (let c = 0; c < qr.size; c++) {
+              if (qr.modules[r][c] === 1) cx.fillRect((c + qz) * scale, (r + qz) * scale, scale, scale);
+            }
+          }
+        } catch (err) {
+          body.innerHTML = `<div style="color:#f85149">Export error: ${err?.message || err}</div>`;
+        }
+      };
+
+      const showImport = async () => {
+        stopCam();
+        tImp.style.background = '#2f72e8'; tExp.style.background = '';
+        body.innerHTML = `<div style="position:relative;border-radius:10px;overflow:hidden;background:#0a0d14;aspect-ratio:4/3;display:flex;align-items:center;justify-content:center;margin-bottom:8px">
+            <video id="pb-qr-vid" playsinline muted style="width:100%;height:100%;object-fit:cover;display:none"></video>
+            <div style="position:absolute;inset:16%;border:2px solid rgba(82,224,116,.75);border-radius:10px;pointer-events:none"></div>
+            <div id="pb-qr-cammsg" style="padding:12px;text-align:center;color:#9aa7bd;font-size:11px">Starting camera…</div>
+          </div>
+          <div id="pb-qr-st" style="text-align:center;font-size:11px;min-height:16px;margin-bottom:8px;color:#9aa7bd">Point camera at a PokéBonk Bot QR code</div>
+          <div style="display:flex;gap:6px">
+            <input id="pb-qr-paste" placeholder="Or paste PB1J: / PB1Z: code…" style="flex:1;min-width:0;background:#0c101a;color:#e8eefc;border:1px solid #2b354b;border-radius:7px;padding:5px 7px;font-size:11px">
+            <button type="button" class="pbtn" id="pb-qr-apply">✓ Apply</button>
+          </div>`;
+        const vid = body.querySelector('#pb-qr-vid');
+        const camMsg = body.querySelector('#pb-qr-cammsg');
+        const st = body.querySelector('#pb-qr-st');
+        const pasteInp = body.querySelector('#pb-qr-paste');
+        body.querySelector('#pb-qr-apply').onclick = () => applyImportedCode(pasteInp.value, st);
+
+        const hasDetector = typeof window.BarcodeDetector === 'function';
+        if (!navigator.mediaDevices?.getUserMedia) {
+          camMsg.textContent = 'Camera unavailable in this browser — paste sync code below.';
+          return;
+        }
+        try {
+          camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+          if (closed) { stopCam(); return; }
+          vid.srcObject = camStream;
+          vid.style.display = 'block';
+          camMsg.style.display = 'none';
+          await vid.play();
+          if (!hasDetector) {
+            st.textContent = 'Live QR decoding needs Chrome/Edge/Android — scan with phone camera & paste code below.';
+            return;
+          }
+          const det = new window.BarcodeDetector({ formats: ['qr_code'] });
+          let lastCheck = 0;
+          const tick = async (ts) => {
+            if (closed || !camStream) return;
+            if (ts - lastCheck >= 220 && vid.readyState >= 2) {
+              lastCheck = ts;
+              try {
+                const hits = await det.detect(vid);
+                const hit = hits.find((h) => /^PB1[JZ]:/.test(h.rawValue || ''));
+                if (hit) {
+                  stopCam();
+                  await applyImportedCode(hit.rawValue, st);
+                  return;
+                }
+              } catch {}
+            }
+            scanRaf = requestAnimationFrame(tick);
+          };
+          scanRaf = requestAnimationFrame(tick);
+        } catch (err) {
+          camMsg.textContent = `Camera blocked (${err?.message || 'permission denied'}) — paste sync code below.`;
+        }
+      };
+
+      tExp.onclick = showExport;
+      tImp.onclick = showImport;
+      if (startTab === 'import') showImport(); else showExport();
+    };
+    const qrExpBtn = $('pb-qr-exp'), qrImpBtn = $('pb-qr-imp');
+    if (qrExpBtn) qrExpBtn.onclick = () => openQrSyncModal('export');
+    if (qrImpBtn) qrImpBtn.onclick = () => openQrSyncModal('import');
 
     // Dragging: drag the header to reposition the panel; position is persisted
     const hd = el.querySelector('.hd');

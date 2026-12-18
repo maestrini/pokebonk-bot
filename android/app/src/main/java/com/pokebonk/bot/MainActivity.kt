@@ -1,7 +1,9 @@
 package com.pokebonk.bot
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -15,6 +17,7 @@ import android.view.WindowManager
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -26,7 +29,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -79,6 +84,14 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var botChunks: List<String> = emptyList()
     @Volatile private var pendingApkUrl: String? = null
     @Volatile private var apkDownloading: Boolean = false
+    private var pendingCameraWebReq: PermissionRequest? = null
+    private val cameraPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val req = pendingCameraWebReq
+        pendingCameraWebReq = null
+        if (req != null) {
+            if (granted) req.grant(req.resources) else req.deny()
+        }
+    }
     private var mobileView: Boolean = true
     private var pageLoaded = false
     private var lastBackAt = 0L
@@ -202,6 +215,21 @@ class MainActivity : AppCompatActivity() {
         webView.addJavascriptInterface(AndroidBotBridge(), "__pbAndroid")
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                val wantsCam = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                if (!wantsCam) { request.deny(); return }
+                runOnUiThread {
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(request.resources)
+                    } else {
+                        pendingCameraWebReq?.deny()
+                        pendingCameraWebReq = request
+                        cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                }
+            }
+
             override fun onConsoleMessage(msg: ConsoleMessage?): Boolean {
                 if (msg != null && msg.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
                     Log.e(TAG, "JS Error: ${msg.message()} (${msg.sourceId()}:${msg.lineNumber()})")
