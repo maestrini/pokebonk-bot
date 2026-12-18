@@ -235,6 +235,7 @@
     x: null, y: null,     // Saved panel position after dragging
     leagueX: null, leagueY: null, // Saved position of the separate League Planner dropdown
     notifEnabled: true,   // Show movable decision notifications for picks & choices (not movement goals)
+    notifGoalPermanent: false, // Pin a permanent live Goals card at the oldest/top slot of the notification stack
     storeDecisions: true, // Store structured decision history for the run & JSON backup exports
     autoExportOnChange: false, // Automatically overwrite backups/pokebonk-bot-latest.json whenever settings, planner cache, or run history change (via launcher.mjs)
     logGoals: false,      // Log planned 1st & 2nd movement goals into the run log (off by default)

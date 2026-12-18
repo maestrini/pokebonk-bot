@@ -502,6 +502,7 @@
         </div></div>
         <div class="sec" data-sec="Notifications"><h4><span>🔔 Notifications</span><i>▾</i></h4><div class="sec-b">
           <div class="row" id="pb-ntog-row"><span>Show decision picks<kbd>F4</kbd></span><i class="sw" id="pb-ntog"></i></div>
+          <div class="row" id="pb-ngoal-row" title="Keep a permanent live Goals card pinned at the oldest/top slot of the notification stack"><span>Permanent goal notification</span><i class="sw" id="pb-ngoal"></i></div>
           <div class="row" id="pb-nstore-row"><span>Store decisions for export</span><i class="sw" id="pb-nstore"></i></div>
           <label class="row">Duration (sec) <input type="number" id="pb-ndur" min="1" max="20"></label>
           <label class="row">Max visible <input type="number" id="pb-nmax" min="1" max="12"></label>
@@ -724,7 +725,7 @@
     };
     const ult = $('pb-ult');
     ult.onchange = () => { cfg.ultMin = Math.max(1, Math.min(60, Math.floor(+ult.value || 12))); save(); sync(); }; // Ult enemy threshold
-    const nTogRow = $('pb-ntog-row'), nTogSw = $('pb-ntog'), nStoreRow = $('pb-nstore-row'), nStoreSw = $('pb-nstore'), logGRow = $('pb-logg-row'), logGSw = $('pb-logg'), nDurIn = $('pb-ndur'), nMaxIn = $('pb-nmax'), nStackSel = $('pb-nstack'), nAncSel = $('pb-nanc'), nPrevBtn = $('pb-nprev'), nRstBtn = $('pb-nrst');
+    const nTogRow = $('pb-ntog-row'), nTogSw = $('pb-ntog'), nGoalRow = $('pb-ngoal-row'), nGoalSw = $('pb-ngoal'), nStoreRow = $('pb-nstore-row'), nStoreSw = $('pb-nstore'), logGRow = $('pb-logg-row'), logGSw = $('pb-logg'), nDurIn = $('pb-ndur'), nMaxIn = $('pb-nmax'), nStackSel = $('pb-nstack'), nAncSel = $('pb-nanc'), nPrevBtn = $('pb-nprev'), nRstBtn = $('pb-nrst');
 
     // ==================== Movable Decision Notifications Overlay (picks & choices only, with game icons) ====================
     function extractGameIcon(el) {
@@ -831,6 +832,11 @@
         #pb-notifs .pbn-cat{flex:0 0 auto;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.35px;padding:1px 4px;border-radius:4px;background:rgba(255,255,255,.1);color:#cfe0ff}
         #pb-notifs .pbn-ttl{flex:1;min-width:0;font-weight:700;font-size:12px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         #pb-notifs .pbn-sub{margin-top:2px;font-size:10.5px;color:#a8b4cf;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-notifs .pbn-goal{border-left-color:#38bdf8;background:rgba(14,22,36,.95);animation:none}
+        #pb-notifs .pbn-goal .pbn-cat{background:rgba(56,189,248,.22);color:#7dd3fc}
+        #pb-notifs .pbn-goal-lines{margin-top:2px;display:flex;flex-direction:column;gap:1px}
+        #pb-notifs .pbn-goal-line{font-size:10.5px;color:#b8c7e0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #pb-notifs .pbn-goal-line b{color:#7dd3fc;font-weight:700}
         #pb-notifs .pbn-bar{position:absolute;left:0;right:0;bottom:0;height:2px;background:rgba(255,255,255,.08)}
         #pb-notifs .pbn-bar i{display:block;height:100%;width:100%;transform-origin:left center;background:#5aa9ff;animation:pbnDrain linear forwards}
         @keyframes pbnIn{from{opacity:0;transform:translateY(-4px) scale(.97)}to{opacity:1;transform:none}}
@@ -853,7 +859,7 @@
 
     const placeNotifs = () => {
       if (!notifWrap || !notifWrap.isConnected) return;
-      notifWrap.style.display = (cfg.notifEnabled || notifWrap.classList.contains('editing')) ? '' : 'none';
+      notifWrap.style.display = (cfg.notifEnabled || cfg.notifGoalPermanent || notifWrap.classList.contains('editing')) ? '' : 'none';
       const stack = ['down', 'up', 'right', 'left'].includes(cfg.notifStack) ? cfg.notifStack : 'down';
       notifWrap.dataset.stack = stack;
       notifWrap.style.left = ''; notifWrap.style.right = ''; notifWrap.style.top = ''; notifWrap.style.bottom = ''; notifWrap.style.transform = '';
@@ -975,13 +981,66 @@
       activeNotifs.push(entry);
       while (activeNotifs.length > maxN) dismissNotif(activeNotifs[0]);
       entry.timer = setTimeout(() => dismissNotif(entry), durSec * 1000);
+      if (cfg.notifGoalPermanent) updateGoalNotif();
       placeNotifs();
       return entry;
     };
     state.notifyDecision = notifyDecision;
     state.activeNotifs = activeNotifs;
+    state.notifListEl = notifListEl;
+
+    // Permanent live Goals notification card pinned at the oldest / disappear-first end of .pbn-list
+    let goalNotifEl = null;
+    let goalNotifSig = '';
+    const updateGoalNotif = () => {
+      if (!notifListEl || !notifWrap?.isConnected) return null;
+      if (!cfg.notifGoalPermanent) {
+        if (goalNotifEl) {
+          try { goalNotifEl.remove(); } catch {}
+          goalNotifEl = null;
+          goalNotifSig = '';
+          placeNotifs();
+        }
+        return null;
+      }
+      if (!goalNotifEl || !goalNotifEl.isConnected) {
+        goalNotifEl = document.createElement('div');
+        goalNotifEl.className = 'pbn-item pbn-goal';
+        goalNotifEl.id = 'pb-notif-goal';
+      }
+      // Keep pinned as the lastChild of .pbn-list (the oldest / disappear-first slot, on top when stacking up)
+      const lastC = notifListEl.lastChild || notifListEl.children?.[notifListEl.children.length - 1];
+      if (lastC !== goalNotifEl) notifListEl.appendChild(goalNotifEl);
+
+      const inRunG = !!(state.run && performance.now() - (state.lastFrame || 0) < 4000);
+      const ppG = inRunG ? state.run?.player?.pos : null;
+      const fmtD = (pos) => (ppG && pos && Number.isFinite(pos.x) && Number.isFinite(pos.z) ? ` (${Math.round(Math.hypot(pos.x - ppG.x, pos.z - ppG.z))}m)` : '');
+      const g1 = inRunG
+        ? (state.target ? `${cn(state.target)}${fmtD(state.primaryPos)}` : 'Exploring')
+        : (cfg.autoPlan ? `Auto-Run: ${cfg.autoPlan}` : (cfg.leagueTarget?.mon ? `Target: ${cfg.leagueTarget.mon}` : 'Idle (Main Menu)'));
+      const lines = [];
+      if (inRunG && state.subTarget) lines.push(`<b>2nd</b> ${escN(cn(state.subTarget))}${escN(fmtD(state.subPos))}`);
+      if (inRunG && state.nextTarget && state.nextTarget !== state.subTarget) lines.push(`<b>Next</b> ${escN(cn(state.nextTarget))}${escN(fmtD(state.nextPos))}`);
+      const pinCnt = inRunG && Array.isArray(state.run?.ui?.marks) ? state.run.ui.marks.length : 0;
+      if (pinCnt > 1) lines.push(`<b>Pins</b> +${pinCnt - 1} more queued`);
+      if (!lines.length && inRunG) lines.push(cfg.secondaryGoal !== false ? '<b>2nd</b> None' : '<b>Mode</b> Direct');
+      const sig = `${g1}|${lines.join('|')}`;
+      if (sig !== goalNotifSig) {
+        goalNotifSig = sig;
+        goalNotifEl.innerHTML =
+          `<div class="pbn-ico"><span>🎯</span></div>` +
+          `<div class="pbn-txt">` +
+            `<div class="pbn-top"><span class="pbn-cat">GOALS</span><span class="pbn-ttl">${escN(g1)}</span></div>` +
+            (lines.length ? `<div class="pbn-goal-lines">${lines.map((l) => `<div class="pbn-goal-line">${l}</div>`).join('')}</div>` : '') +
+          `</div>`;
+      }
+      placeNotifs();
+      return goalNotifEl;
+    };
+    state.updateGoalNotif = updateGoalNotif;
 
     if (nTogRow) nTogRow.onclick = () => { cfg.notifEnabled = !cfg.notifEnabled; save(); sync(); };
+    if (nGoalRow) nGoalRow.onclick = () => { cfg.notifGoalPermanent = !cfg.notifGoalPermanent; save(); updateGoalNotif(); sync(); };
     if (nStoreRow) nStoreRow.onclick = () => { cfg.storeDecisions = !cfg.storeDecisions; save(); sync(); };
     if (logGRow) logGRow.onclick = () => { cfg.logGoals = !cfg.logGoals; save(); sync(); };
     if (nDurIn) nDurIn.onchange = () => { const v = Math.floor(+nDurIn.value); cfg.notifDuration = Number.isFinite(v) ? Math.max(1, Math.min(20, v)) : 4; save(); sync(); };
@@ -1020,12 +1079,14 @@
       pref.value = cfg.prefer; planwSel.value = String(cfg.planWeight ?? '1'); ottierSel.value = cfg.overtimeTierMode || 'soft'; zchoiceSel.value = cfg.zoneChoiceMode || 'smart'; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); adjSel.value = String(cfg.autoAdjustStreak ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; mstageSel.value = String(cfg.megaMinStage ?? 1); dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; hypnoSel.value = cfg.hypnoMode || 'smart'; psyduckSel.value = cfg.psyduckMode || 'auto'; raffixSel.value = cfg.riftAffixMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
       fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; pleashIn.value = cfg.portalCampLeash ?? 11; otmaxIn.value = cfg.overtimeMaxMin ?? 0; srBillDIn.value = cfg.speedrunBillDist ?? 28; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; noopIn.value = cfg.retrySwitchAfter ?? 10; srestockIn.value = cfg.shopMaxRestocks ?? 5; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; xpRadIn.value = cfg.xpDensityRadius ?? 18; magXpIn.value = cfg.smartMagnetMinXp ?? 150; coneIn.value = cfg.secGoalConeDeg ?? 65; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       if (nTogSw) nTogSw.classList.toggle('y', !!cfg.notifEnabled);
+      if (nGoalSw) nGoalSw.classList.toggle('y', !!cfg.notifGoalPermanent);
       if (nStoreSw) nStoreSw.classList.toggle('y', cfg.storeDecisions !== false);
       if (logGSw) logGSw.classList.toggle('y', !!cfg.logGoals);
       if (nDurIn) nDurIn.value = cfg.notifDuration ?? 4;
       if (nMaxIn) nMaxIn.value = cfg.notifMax ?? 5;
       if (nStackSel) nStackSel.value = cfg.notifStack || 'down';
       if (nAncSel) nAncSel.value = cfg.notifAnchor || 'top-center';
+      updateGoalNotif();
       placeNotifs();
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';
@@ -2549,6 +2610,7 @@
           if (tgMini) { tgMini.classList.remove('on'); tgMini.__lastHtml = ''; }
         }
       }
+      if (cfg.notifGoalPermanent) updateGoalNotif();
       const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
       const left = run && !isEndless(run) && !run.tower && !run.expedition ? fmt(Math.max(0, 600 - (run.stageTime || 0))) : '-';
       const expTotal = state.exploredTotal || 25;

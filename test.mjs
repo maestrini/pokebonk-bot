@@ -4481,4 +4481,45 @@ test('Generic future-proof rarity detector compares options in unknown multi-opt
   bot.stop();
 });
 
+test('Permanent goal notification stays pinned at the oldest/top disappear-first slot and displays all active goals', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  bot.cfg.notifEnabled = true;
+  bot.cfg.notifMax = 2;
+  bot.cfg.notifGoalPermanent = true;
+  bot.state.run = { state: 'play', stage: 1, player: { pos: { x: 0, z: 0 } }, ui: { marks: [{ x: 10, z: 0 }, { x: 20, z: 0 }] } };
+  bot.state.lastFrame = win.performance.now();
+  bot.state.target = 'portal';
+  bot.state.primaryPos = { x: 30, z: 0 };
+  bot.state.subTarget = 'freechest';
+  bot.state.subPos = { x: 12, z: 0 };
+  bot.state.nextTarget = 'bill';
+  bot.state.nextPos = { x: 45, z: 0 };
+
+  const gEl = bot.state.updateGoalNotif();
+  assert.ok(gEl && gEl.id === 'pb-notif-goal', 'Permanent goal notification element must be created');
+  assert.match(gEl.innerHTML, /Portal.*30m/i, 'Must show Goal #1 and distance');
+  assert.match(gEl.innerHTML, /2nd.*Great Ball|2nd.*freechest/i, 'Must show Goal #2');
+  assert.match(gEl.innerHTML, /Next.*Bill/i, 'Must show Next goal');
+  assert.match(gEl.innerHTML, /\+1 more queued/i, 'Must show queued map pins');
+
+  // Push 3 decision notifications (> notifMax=2) -> permanent goal card must remain lastChild (disappear-first slot) and never be evicted!
+  bot.state.notifyDecision({ cat: 'Pick', title: 'Alert 1', sub: 'a' });
+  bot.state.notifyDecision({ cat: 'Pick', title: 'Alert 2', sub: 'b' });
+  bot.state.notifyDecision({ cat: 'Pick', title: 'Alert 3', sub: 'c' });
+  const listEl = bot.state.notifListEl;
+  assert.ok(listEl, '#pb-notifs .pbn-list must exist');
+  const lastNode = listEl.lastChild || listEl.children?.[listEl.children.length - 1];
+  assert.equal(lastNode, gEl, 'Permanent goal notification must stay pinned at lastChild (disappear-first end)');
+  assert.equal(bot.state.activeNotifs.length, 2, 'Permanent goal card must not count toward notifMax');
+
+  // Disabling toggle removes permanent goal card
+  bot.cfg.notifGoalPermanent = false;
+  assert.equal(bot.state.updateGoalNotif(), null, 'Turning off notifGoalPermanent must remove goal notification');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
