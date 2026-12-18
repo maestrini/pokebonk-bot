@@ -1026,6 +1026,20 @@
         muteBtn.classList.toggle('on', mutedOn);
         muteBtn.title = mutedOn ? 'Unmute Game Audio' : 'Mute Game Audio';
       }
+      const buildAndroidBgStatus = (runObj, isInRun) => {
+        const modeLbl = cfg.autoPlan ? (cfg.autoPlan === 'speedrun' ? '⚡ Speedrun' : `Auto-Run (${cfg.autoPlan})`) : 'Auto-Restart';
+        const mapLbl = state.actualRunMap || cfg.leagueTarget?.map || '';
+        const runsPart = state.runsDone > 0 ? ` · ${state.runsDone} run${state.runsDone === 1 ? '' : 's'}` : '';
+        if (isInRun && runObj?.player) {
+          const stg = runObj.sanctuary ? 'Sanct' : `S${runObj.stage || 1}`;
+          const lv = runObj.player.level || 1;
+          const hpPct = runObj.player.maxHp ? Math.round((runObj.player.hp / runObj.player.maxHp) * 100) : 100;
+          const tSec = Math.max(0, Math.floor(runObj.time || 0));
+          const tStr = `${Math.floor(tSec / 60)}:${String(tSec % 60).padStart(2, '0')}`;
+          return `${modeLbl}${mapLbl ? ` · ${mapLbl}` : ''} · ${stg} Lv${lv} · ${tStr} · HP ${hpPct}%${runsPart}`;
+        }
+        return `${modeLbl}${mapLbl ? ` · ${mapLbl}` : ''} · Lobby${runsPart}`;
+      };
       // Sync Android background keep-alive, low-battery guard & persistent notification whenever Auto-Run is active
       try {
         const bgOn = !!(cfg.autoPlan || (cfg.enabled && cfg.autoRestart));
@@ -1034,9 +1048,9 @@
           if (typeof window.__pbAndroid.setLowBatteryStop === 'function') {
             window.__pbAndroid.setLowBatteryStop(cfg.lowBatteryStop !== false);
           }
-          const modeLbl = cfg.autoPlan ? `Auto-Run (${cfg.autoPlan})` : 'Auto-Restart';
-          const mapLbl = state.actualRunMap || cfg.leagueTarget?.map || '';
-          const statusTxt = `${modeLbl}${mapLbl ? ` · ${mapLbl}` : ''} · Tap to return`;
+          const rNow = state.run;
+          const inRunNow = !!(rNow && rNow.state !== 'over' && !rNow.__pbDisposed);
+          const statusTxt = buildAndroidBgStatus(rNow, inRunNow);
           if (typeof window.__pbAndroid.setBackgroundStateWithMute === 'function') {
             window.__pbAndroid.setBackgroundStateWithMute(bgOn, statusTxt, !!cfg.userMuted);
           } else if (typeof window.__pbAndroid.setBackgroundState === 'function') {
