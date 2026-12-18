@@ -126,6 +126,7 @@
     goalHudOpen: true,    // Collapsible Active Challenge Visualization inside #pb-bot
     liveDetailsOpen: true, // Toggleable Live Run Details drawer (button next to Collapse/Expand in #pb-bot header)
     moveHudOpen: true,     // Toggleable Live Movement Indicators card (🏃 button next to 📊 in #pb-bot header)
+    userMuted: false,      // Manual game audio mute toggle (🔇 / 🔊 button in #pb-bot header; persists across reloads)
     mobileView: !!(typeof window !== 'undefined' && (window.__pbAndroid?.isMobileView?.() || (window.matchMedia?.('(pointer: coarse)')?.matches && window.innerWidth <= 960))), // Touch-friendly Mobile View for #pb-bot & #pb-league (📱 button in header)
     portal: true,         // Enter portal once available
     stayAtPortal: false,  // Stay in the map as long as possible: camp at portal after clearing until HP <= portalLeaveHp%
@@ -493,8 +494,10 @@
       }
     } catch {}
   };
+  let scanMuteActive = false;
   state.setScanMute = function setScanMute(on, unmuteDelayMs = 0) {
-    const want = !!on;
+    scanMuteActive = !!on;
+    const want = !!(scanMuteActive || cfg.userMuted);
     if (want) {
       if (scanUnmuteTimer) { clearTimeout(scanUnmuteTimer); scanUnmuteTimer = 0; }
       applyScanMute(true);
@@ -508,7 +511,7 @@
       if (!scanUnmuteTimer) {
         scanUnmuteTimer = setTimeout(() => {
           scanUnmuteTimer = 0;
-          applyScanMute(false);
+          if (!scanMuteActive && !cfg.userMuted) applyScanMute(false);
         }, unmuteDelayMs);
       }
       return;
@@ -516,6 +519,13 @@
     if (scanUnmuteTimer) { clearTimeout(scanUnmuteTimer); scanUnmuteTimer = 0; }
     applyScanMute(false);
   };
+  state.setUserMute = function setUserMute(on) {
+    cfg.userMuted = !!on;
+    save();
+    if (scanUnmuteTimer) { clearTimeout(scanUnmuteTimer); scanUnmuteTimer = 0; }
+    applyScanMute(!!(cfg.userMuted || scanMuteActive));
+  };
+  if (cfg.userMuted) applyScanMute(true);
 
   // ==================== [Online / Ranked Mode Check] (always on, cannot be disabled) ====================
   // Returns [allowed, statusText].

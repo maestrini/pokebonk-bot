@@ -206,7 +206,7 @@
         html.pb-mobile #pb-bot select,html.pb-mobile #pb-bot input[type=number]{padding:5px 6px;font-size:13px;max-width:150px}
         html.pb-mobile #pb-bot .pbtn,html.pb-mobile #pb-bot .chip{padding:7px 4px;font-size:12px}
       </style>
-      <div class="hd"><b>PokéBonk Bot</b><button type="button" id="pb-move-tog" class="live-btn" title="Show / Hide Movement Indicators">🏃</button><button type="button" id="pb-live-tog" class="live-btn" title="Show / Hide Live Run Details (F3)">📊</button><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
+      <div class="hd"><b>PokéBonk Bot</b><button type="button" id="pb-mute-tog" class="live-btn" title="Mute / Unmute Game Audio">🔊</button><button type="button" id="pb-move-tog" class="live-btn" title="Show / Hide Movement Indicators">🏃</button><button type="button" id="pb-live-tog" class="live-btn" title="Show / Hide Live Run Details (F3)">📊</button><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
       <div class="st off" id="pb-st">Waiting for run to start...</div>
       <button type="button" class="ap-stop" id="pb-stop-ap">⏹ Stop Auto-Run</button>
       <div class="tg-mini" id="pb-tg-mini"></div>
@@ -1018,6 +1018,13 @@
         moveBtn.classList.toggle('on', moveOn);
         moveBtn.title = moveOn ? 'Hide Movement Indicators' : 'Show Movement Indicators';
       }
+      const muteBtn = $('pb-mute-tog');
+      if (muteBtn) {
+        const mutedOn = !!cfg.userMuted;
+        muteBtn.textContent = mutedOn ? '🔇' : '🔊';
+        muteBtn.classList.toggle('on', mutedOn);
+        muteBtn.title = mutedOn ? 'Unmute Game Audio' : 'Mute Game Audio';
+      }
       const mobOn = !!cfg.mobileView;
       try { document.documentElement?.classList?.toggle('pb-mobile', mobOn); } catch {}
     }
@@ -1029,6 +1036,7 @@
     zchoiceSel.onchange = () => { cfg.zoneChoiceMode = zchoiceSel.value; save(); sync(); };
     delay.onchange = () => { cfg.restartDelay = Math.max(0, Math.min(60, +delay.value || 0)); save(); sync(); };
     max.onchange = () => { cfg.maxRuns = Math.max(0, Math.floor(+max.value || 0)); save(); sync(); };
+    $('pb-mute-tog').onclick = () => { state.setUserMute?.(!cfg.userMuted); sync(); };
     $('pb-move-tog').onclick = () => { cfg.moveHudOpen = !(cfg.moveHudOpen !== false); save(); sync(); };
     $('pb-live-tog').onclick = () => { cfg.liveDetailsOpen = !(cfg.liveDetailsOpen !== false); save(); sync(); };
     $('pb-min').onclick = () => { cfg.collapsed = !cfg.collapsed; save(); sync(); };
