@@ -1593,6 +1593,10 @@
       // frame() is not called while a modal is open or paused, so check run state and modals in addition to frame freshness
       const fresh = performance.now() - state.lastFrame < 1500;
       const inRun = !!run && run.state !== 'over' && !run.__pbDisposed && (fresh || run.state !== 'play' || !!document.querySelector('.modal, .rc-card, .rl-wrap'));
+      if (state.lastAndroidInRun !== inRun) {
+        state.lastAndroidInRun = inRun;
+        try { window.__pbAndroid?.setInRun?.(inRun); } catch {}
+      }
       const busy = inRun && !fresh;              // In run but paused / choosing
       st.textContent = state.restartTimer ? 'Starting next run...' : inRun ? state.reason + (busy ? ' (choosing)' : '') : 'Not in a run';
       st.className = 'st ' + ((inRun && state.allowed) || state.restartTimer ? 'on' : 'off');

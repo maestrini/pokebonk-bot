@@ -116,6 +116,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun setInRun(inRun: Boolean) {
+            runOnUiThread {
+                if (::viewToggleBtn.isInitialized) {
+                    viewToggleBtn.visibility = if (inRun) View.GONE else View.VISIBLE
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun onBotStatus(ok: Boolean, msg: String) {
             Log.i(TAG, "Bot status ok=$ok msg=$msg")
             if (!ok) {
