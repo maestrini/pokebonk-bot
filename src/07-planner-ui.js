@@ -158,6 +158,8 @@
         #pb-league .ldiff-btn.on[data-d="normal"]{background:#2a8a52;box-shadow:0 1px 4px rgba(42,138,82,.35)}
         #pb-league .ldiff-btn.on[data-d="hard"]{background:#c27803;box-shadow:0 1px 4px rgba(194,120,3,.35)}
         #pb-league .ldiff-btn.on[data-d="nightmare"]{background:#a8324c;box-shadow:0 1px 4px rgba(168,50,76,.35)}
+        html.pb-mobile #pb-league{width:min(360px,calc(100vw - 16px))!important;max-height:calc(100dvh - 16px)!important;font-size:13px;-webkit-overflow-scrolling:touch}
+        html.pb-mobile #pb-league .lbtn,html.pb-mobile #pb-league .ltab,html.pb-mobile #pb-league .ldiff-btn{padding:6px 8px;font-size:12px;min-height:30px}
         #pb-league .ldiff-btn.on[data-d="current"]{background:#4a5268;box-shadow:none}
         #pb-league .ldiff-btn.on[data-m="random"],#pb-league .ldiff-btn.on[data-p="random"]{background:#7c4dff;box-shadow:0 1px 4px rgba(124,77,255,.35)}
         #pb-league .ldiff-btn.on[data-m="cycle"],#pb-league .ldiff-btn.on[data-p="cycle"]{background:#0d9488;box-shadow:0 1px 4px rgba(13,148,136,.35)}

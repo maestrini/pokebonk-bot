@@ -193,8 +193,18 @@
         #pb-bot .bguide .bg-meta{margin-top:3px;font-size:10px;color:#a8c4b8;display:flex;justify-content:space-between;gap:6px}
         #pb-bot .bguide .bg-warn{margin-top:4px;padding:3px 6px;border-radius:4px;background:rgba(220,76,76,.18);border:1px solid rgba(224,96,96,.42);color:#ffc4c4;font-size:10px;font-weight:600}
         #pb-bot.min .body{display:none}
+        html.pb-mobile #pb-bot{width:min(300px,calc(100vw - 16px));max-height:calc(100dvh - 16px);font-size:13.5px;-webkit-overflow-scrolling:touch}
+        html.pb-mobile #pb-bot .hd{padding:10px 10px;gap:6px}
+        html.pb-mobile #pb-bot .hd button.live-btn{font-size:14px;padding:4px 7px}
+        html.pb-mobile #pb-bot .hd button#pb-min{font-size:18px;padding:2px 8px}
+        html.pb-mobile #pb-bot .row{padding:6px 0;min-height:32px}
+        html.pb-mobile #pb-bot .sw{width:38px;height:22px;border-radius:11px}
+        html.pb-mobile #pb-bot .sw::after{width:18px;height:18px;top:2px;left:2px}
+        html.pb-mobile #pb-bot .sw.y::after{left:18px}
+        html.pb-mobile #pb-bot select,html.pb-mobile #pb-bot input[type=number]{padding:5px 6px;font-size:13px;max-width:150px}
+        html.pb-mobile #pb-bot .pbtn,html.pb-mobile #pb-bot .chip{padding:7px 4px;font-size:12px}
       </style>
-      <div class="hd"><b>PokéBonk Bot</b><button type="button" id="pb-move-tog" class="live-btn" title="Show / Hide Movement Indicators">🏃</button><button type="button" id="pb-live-tog" class="live-btn" title="Show / Hide Live Run Details (F3)">📊</button><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
+      <div class="hd"><b>PokéBonk Bot</b><button type="button" id="pb-mob-tog" class="live-btn" title="Toggle Mobile / Touch View">📱</button><button type="button" id="pb-move-tog" class="live-btn" title="Show / Hide Movement Indicators">🏃</button><button type="button" id="pb-live-tog" class="live-btn" title="Show / Hide Live Run Details (F3)">📊</button><button id="pb-min" title="Collapse / Expand (F2)">–</button></div>
       <div class="st off" id="pb-st">Waiting for run to start...</div>
       <button type="button" class="ap-stop" id="pb-stop-ap">⏹ Stop Auto-Run</button>
       <div class="tg-mini" id="pb-tg-mini"></div>
@@ -1000,6 +1010,13 @@
         moveBtn.classList.toggle('on', moveOn);
         moveBtn.title = moveOn ? 'Hide Movement Indicators' : 'Show Movement Indicators';
       }
+      const mobOn = !!cfg.mobileView;
+      try { document.documentElement?.classList?.toggle('pb-mobile', mobOn); } catch {}
+      const mobBtn = $('pb-mob-tog');
+      if (mobBtn) {
+        mobBtn.classList.toggle('on', mobOn);
+        mobBtn.title = mobOn ? 'Switch to Desktop View' : 'Switch to Mobile / Touch View';
+      }
     }
     state.syncBotUI = sync;
     sync();
@@ -1009,6 +1026,7 @@
     zchoiceSel.onchange = () => { cfg.zoneChoiceMode = zchoiceSel.value; save(); sync(); };
     delay.onchange = () => { cfg.restartDelay = Math.max(0, Math.min(60, +delay.value || 0)); save(); sync(); };
     max.onchange = () => { cfg.maxRuns = Math.max(0, Math.floor(+max.value || 0)); save(); sync(); };
+    $('pb-mob-tog').onclick = () => { cfg.mobileView = !cfg.mobileView; save(); sync(); };
     $('pb-move-tog').onclick = () => { cfg.moveHudOpen = !(cfg.moveHudOpen !== false); save(); sync(); };
     $('pb-live-tog').onclick = () => { cfg.liveDetailsOpen = !(cfg.liveDetailsOpen !== false); save(); sync(); };
     $('pb-min').onclick = () => { cfg.collapsed = !cfg.collapsed; save(); sync(); };

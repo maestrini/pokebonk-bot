@@ -1,18 +1,25 @@
 package com.pokebonk.bot
 
 import android.annotation.SuppressLint
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.util.Log
+import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
@@ -25,16 +32,20 @@ import java.util.concurrent.Executors
 /**
  * Zero-maintenance Android WebView wrapper for PokéBonk Auto-Bot.
  * - Loads bundled assets/pokebonk-bot.js (or cached GitHub update) synchronously BEFORE loading pokebonk.com.
- * - Serves the full 780KB bot via shouldInterceptRequest at https://pokebonk.com/__pb_bot.js (avoids evaluateJavascript IPC limits!).
- * - Refreshes src/01-core.js..08-bootstrap.js from GitHub `main` in the background and hot-reloads if newer.
- * - Patches all 13 desktop hooks into PokéBonk JS asset bundles in memory via shouldInterceptRequest().
+ * - Injects the bot via chunked @JavascriptInterface (zero Binder IPC size limit, zero Service Worker interference).
+ * - Disables Service Worker registration on index.html so shouldInterceptRequest ALWAYS patches all 13 desktop hooks into PokéBonk JS assets.
+ * - Refreshes src/01-core.js..08-bootstrap.js live from GitHub `main` in the background and hot-reloads if newer.
+ * - Includes a tiny native Mobile View (📱) / Desktop View (🖥️) + Bot Panel (🤖) toggle pill.
  */
 class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "PokeBonkBot"
+        private const val PREFS = "pb_android_prefs"
+        private const val KEY_MOBILE_VIEW = "mobile_view"
         private const val GAME_URL = "https://pokebonk.com/"
-        private const val BOT_VIRTUAL_PATH = "/__pb_bot.js"
+        private const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        private const val CHUNK_SIZE = 65536
         private const val RAW_BASE = "https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/src/"
         private val SRC_PARTS = listOf(
             "01-core.js",
@@ -46,22 +57,38 @@ class MainActivity : AppCompatActivity() {
             "07-planner-ui.js",
             "08-bootstrap.js"
         )
-        private const val MOBILE_CSS_INJECT = """
-            (function(){
-              if(document.getElementById('pb-android-css'))return;
-              var s=document.createElement('style');
-              s.id='pb-android-css';
-              s.textContent='@media (pointer:coarse),(max-width:960px){#pb-bot{max-width:min(268px,calc(100vw - 16px));max-height:calc(100dvh - 16px);-webkit-overflow-scrolling:touch}#pb-league{max-width:calc(100vw - 16px)!important;max-height:calc(100dvh - 16px)!important;-webkit-overflow-scrolling:touch}}';
-              (document.head||document.documentElement).appendChild(s);
-            })();
-        """
     }
 
     private lateinit var webView: WebView
+    private lateinit var defaultMobileUa: String
+    private lateinit var viewToggleBtn: TextView
     private val ioPool = Executors.newCachedThreadPool()
     @Volatile private var botBundle: String = ""
+    @Volatile private var botChunks: List<String> = emptyList()
+    private var mobileView: Boolean = true
     private var pageLoaded = false
     private var lastBackAt = 0L
+
+    inner class AndroidBotBridge {
+        @JavascriptInterface
+        fun getChunkCount(): Int = botChunks.size
+
+        @JavascriptInterface
+        fun getChunk(index: Int): String = botChunks.getOrNull(index) ?: ""
+
+        @JavascriptInterface
+        fun isMobileView(): Boolean = mobileView
+
+        @JavascriptInterface
+        fun onBotStatus(ok: Boolean, msg: String) {
+            Log.i(TAG, "Bot status ok=$ok msg=$msg")
+            if (!ok) {
+                runOnUiThread {
+                    Toast.makeText(this@MainActivity, "Bot error: $msg", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,17 +96,70 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUI()
 
-        // 1) Synchronously load cached or APK-bundled bot BEFORE WebView loads pokebonk.com (zero race condition!)
-        val cacheFile = File(filesDir, "pokebonk-bot-cache.js")
-        botBundle = loadInitialBotBundle(cacheFile)
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        mobileView = prefs.getBoolean(KEY_MOBILE_VIEW, true)
 
+        // 1) Synchronously load cached or APK-bundled bot BEFORE WebView loads pokebonk.com
+        val cacheFile = File(filesDir, "pokebonk-bot-cache.js")
+        setBotBundle(loadInitialBotBundle(cacheFile))
+
+        val root = FrameLayout(this)
         webView = WebView(this)
-        setContentView(webView)
+        root.addView(
+            webView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        // Tiny native overlay pill (bottom-left): Mobile/Desktop View toggle + Bot Panel toggle
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            val bg = GradientDrawable().apply {
+                setColor(Color.argb(195, 16, 20, 30))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.argb(110, 110, 168, 255))
+            }
+            background = bg
+            setPadding(dp(4), dp(3), dp(4), dp(3))
+        }
+        viewToggleBtn = makePillBtn(if (mobileView) "📱" else "🖥️") {
+            mobileView = !mobileView
+            prefs.edit().putBoolean(KEY_MOBILE_VIEW, mobileView).apply()
+            viewToggleBtn.text = if (mobileView) "📱" else "🖥️"
+            applyViewMode()
+            Toast.makeText(
+                this,
+                if (mobileView) "Mobile View enabled" else "Desktop View enabled",
+                Toast.LENGTH_SHORT
+            ).show()
+            webView.reload()
+        }
+        val botToggleBtn = makePillBtn("🤖") {
+            webView.evaluateJavascript(
+                "(function(){var el=document.getElementById('pb-bot');if(!el){if(window.__pbRunAndroidLoader)window.__pbRunAndroidLoader(false);return;}el.style.display=(el.style.display==='none')?'':'none';})();",
+                null
+            )
+        }
+        bar.addView(viewToggleBtn)
+        bar.addView(botToggleBtn)
+        val barLp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.START
+        ).apply {
+            setMargins(dp(10), 0, 0, dp(10))
+        }
+        root.addView(bar, barLp)
+        setContentView(root)
 
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
         cm.setAcceptThirdPartyCookies(webView, true)
 
+        defaultMobileUa = webView.settings.userAgentString
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -92,7 +172,10 @@ class MainActivity : AppCompatActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             cacheMode = WebSettings.LOAD_DEFAULT
         }
+        applyViewMode()
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        webView.addJavascriptInterface(AndroidBotBridge(), "__pbAndroid")
+
         webView.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(msg: ConsoleMessage?): Boolean {
                 if (msg != null && msg.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
@@ -111,26 +194,17 @@ class MainActivity : AppCompatActivity() {
                 if (request.method != "GET") return null
                 val host = uri.host ?: return null
                 val path = uri.path ?: return null
+                if (!host.endsWith("pokebonk.com")) return null
 
-                // Serve assembled bot bundle cleanly as a real same-origin <script> (avoids evaluateJavascript size limits!)
-                if (host.endsWith("pokebonk.com") && path == BOT_VIRTUAL_PATH) {
-                    val code = MOBILE_CSS_INJECT + "\n" + botBundle
-                    val headers = mapOf(
-                        "Access-Control-Allow-Origin" to "*",
-                        "Cache-Control" to "no-store"
-                    )
-                    return WebResourceResponse(
-                        "application/javascript",
-                        "utf-8",
-                        200,
-                        "OK",
-                        headers,
-                        ByteArrayInputStream(code.toByteArray(Charsets.UTF_8))
-                    )
+                // 1) Intercept main HTML document to disable Service Worker (so /assets/*.js hooks ALWAYS fire!)
+                if ((path == "/" || path == "/index.html") && request.isForMainFrame) {
+                    return runCatching { interceptMainHtml(uri.toString()) }
+                        .onFailure { Log.w(TAG, "Main HTML intercept failed: ${it.message}") }
+                        .getOrNull()
                 }
 
-                // Intercept PokéBonk JS asset bundles to inject all 13 desktop hooks cleanly in memory
-                if (host.endsWith("pokebonk.com") && path.startsWith("/assets/") && path.endsWith(".js")) {
+                // 2) Intercept PokéBonk JS asset bundles to inject all 13 desktop hooks cleanly in memory
+                if (path.startsWith("/assets/") && path.endsWith(".js")) {
                     return runCatching { interceptAndPatchJs(uri.toString()) }
                         .onFailure { Log.w(TAG, "Hook intercept failed for $path: ${it.message}") }
                         .getOrNull()
@@ -142,7 +216,7 @@ class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 if (url != null && url.contains("pokebonk.com")) {
                     pageLoaded = true
-                    injectBotScriptTag(forceReload = false)
+                    triggerBotInjection(forceReload = false)
                 }
             }
         }
@@ -166,6 +240,22 @@ class MainActivity : AppCompatActivity() {
         webView.loadUrl(GAME_URL)
     }
 
+    private fun applyViewMode() {
+        webView.settings.userAgentString = if (mobileView) defaultMobileUa else DESKTOP_UA
+    }
+
+    private fun makePillBtn(label: String, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) hideSystemUI()
@@ -175,6 +265,11 @@ class MainActivity : AppCompatActivity() {
         ioPool.shutdownNow()
         webView.destroy()
         super.onDestroy()
+    }
+
+    private fun setBotBundle(src: String) {
+        botBundle = src
+        botChunks = if (src.isEmpty()) emptyList() else src.chunked(CHUNK_SIZE)
     }
 
     private fun loadInitialBotBundle(cacheFile: File): String {
@@ -214,10 +309,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 val assembled = sb.toString()
                 val changed = assembled != botBundle
-                botBundle = assembled
+                setBotBundle(assembled)
                 runCatching { cacheFile.writeText(assembled, Charsets.UTF_8) }
                 if (changed && pageLoaded) {
-                    runOnUiThread { injectBotScriptTag(forceReload = true) }
+                    runOnUiThread { triggerBotInjection(forceReload = true) }
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "GitHub live update skipped: ${t.message}")
@@ -225,32 +320,74 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun injectBotScriptTag(forceReload: Boolean) {
-        if (botBundle.length < 10_000) return
-        val js = if (forceReload) {
-            """
+    private fun buildLoaderJs(forceReload: Boolean): String {
+        val flag = if (forceReload) "true" else "false"
+        return """
             (function(){
-              window.__pbReload=true;
-              var old=document.getElementById('pb-android-loader');if(old)old.remove();
-              var s=document.createElement('script');
-              s.id='pb-android-loader';
-              s.src='https://pokebonk.com$BOT_VIRTUAL_PATH?t='+Date.now();
-              (document.head||document.documentElement).appendChild(s);
+              window.__pbRunAndroidLoader = function(force){
+                try {
+                  if (!window.__pbAndroid) return;
+                  if (window.__pbBot && !force) return;
+                  var n = window.__pbAndroid.getChunkCount();
+                  if (!n) return;
+                  var parts = [];
+                  for (var i = 0; i < n; i++) parts.push(window.__pbAndroid.getChunk(i));
+                  var css = document.getElementById('pb-android-css');
+                  if (!css) {
+                    css = document.createElement('style');
+                    css.id = 'pb-android-css';
+                    css.textContent = '@media (pointer:coarse),(max-width:960px){#pb-bot{max-width:min(264px,calc(100vw - 16px));max-height:calc(100dvh - 16px);-webkit-overflow-scrolling:touch}#pb-league{max-width:calc(100vw - 16px)!important;max-height:calc(100dvh - 16px)!important;-webkit-overflow-scrolling:touch}}';
+                    (document.head || document.documentElement).appendChild(css);
+                  }
+                  if (force) window.__pbReload = true;
+                  var s = document.createElement('script');
+                  s.textContent = parts.join('');
+                  (document.head || document.documentElement).appendChild(s);
+                  s.remove();
+                  window.__pbAndroid.onBotStatus(!!window.__pbBot, window.__pbBot ? 'ok' : 'no __pbBot');
+                } catch (e) {
+                  try { window.__pbAndroid.onBotStatus(false, String(e && e.message || e)); } catch (_) {}
+                }
+              };
+              window.__pbRunAndroidLoader($flag);
             })();
-            """.trimIndent()
+        """.trimIndent()
+    }
+
+    private fun triggerBotInjection(forceReload: Boolean) {
+        if (botChunks.isEmpty()) return
+        webView.evaluateJavascript(buildLoaderJs(forceReload), null)
+    }
+
+    private fun interceptMainHtml(urlStr: String): WebResourceResponse {
+        val html = httpGetText(urlStr, 15_000)
+        // Unregister any cached Service Worker and prevent future SW registration so WebViewClient.shouldInterceptRequest ALWAYS patches /assets/*.js!
+        val swDisableScript = """
+            <script>
+            (function(){
+              try {
+                if ('serviceWorker' in navigator) {
+                  navigator.serviceWorker.getRegistrations().then(function(rs){ rs.forEach(function(r){ r.unregister(); }); }).catch(function(){});
+                  Object.defineProperty(navigator.serviceWorker, 'register', { value: function(){ return Promise.resolve({}); } });
+                }
+              } catch (e) {}
+            })();
+            </script>
+        """.trimIndent()
+        val patchedHtml = if (html.contains("<head>", ignoreCase = true)) {
+            html.replaceFirst(Regex("<head>", RegexOption.IGNORE_CASE), "<head>\n$swDisableScript")
         } else {
-            """
-            (function(){
-              if(window.__pbBot)return;
-              var old=document.getElementById('pb-android-loader');if(old)old.remove();
-              var s=document.createElement('script');
-              s.id='pb-android-loader';
-              s.src='https://pokebonk.com$BOT_VIRTUAL_PATH?t='+Date.now();
-              (document.head||document.documentElement).appendChild(s);
-            })();
-            """.trimIndent()
+            swDisableScript + html
         }
-        webView.evaluateJavascript(js, null)
+        val headers = mapOf("Cache-Control" to "no-store")
+        return WebResourceResponse(
+            "text/html",
+            "utf-8",
+            200,
+            "OK",
+            headers,
+            ByteArrayInputStream(patchedHtml.toByteArray(Charsets.UTF_8))
+        )
     }
 
     private fun httpGetText(urlStr: String, timeoutMs: Int = 15_000): String {
