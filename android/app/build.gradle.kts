@@ -24,7 +24,7 @@ android {
 
     signingConfigs {
         val ksFile = rootProject.file("release.keystore")
-        val ksPass = System.getenv("ANDROID_KEYSTORE_PASS")
+        val ksPass = System.getenv("ANDROID_KEYSTORE_PASS")?.trim()
         if (ksFile.exists() && !ksPass.isNullOrBlank()) {
             create("persistent") {
                 storeFile = ksFile
