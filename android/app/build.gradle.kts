@@ -8,19 +8,41 @@ android {
     compileSdk = 35
 
     defaultConfig {
+        val runNum = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        val buildEpoch = System.currentTimeMillis() / 1000L
         applicationId = "com.pokebonk.bot"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = runNum
+        versionName = "1.0.$runNum"
+        buildConfigField("long", "APK_BUILD_EPOCH", "${buildEpoch}L")
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    signingConfigs {
+        val ksFile = rootProject.file("release.keystore")
+        val ksPass = System.getenv("ANDROID_KEYSTORE_PASS")
+        if (ksFile.exists() && !ksPass.isNullOrBlank()) {
+            create("persistent") {
+                storeFile = ksFile
+                storePassword = ksPass
+                keyAlias = "pokebonk"
+                keyPassword = ksPass
+            }
+        }
     }
 
     buildTypes {
         debug {
             isMinifyEnabled = false
+            signingConfigs.findByName("persistent")?.let { signingConfig = it }
         }
         release {
             isMinifyEnabled = false
+            signingConfigs.findByName("persistent")?.let { signingConfig = it }
         }
     }
 

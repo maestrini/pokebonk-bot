@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokéBonk Full Bot + Background AFK Helper
 // @namespace    pokebonk-afk
-// @version 3.0.4
+// @version 3.0.5
 // @updateURL    https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js
 // @downloadURL  https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js
 // @description  Runs the FULL PokéBonk Auto-Bot + Autonomous Progression Planner (all 13 engine hooks, 3D combat/evasion, Bonk Tech v2, live Radar, League/Map/Dust/Builds/Lab auto-scanner, auto-updating live from GitHub main) directly in the browser via ES-module importmap patching — with automatic fallback to the no-hook AFK helper if module interception is unavailable. Active only on pokebonk.com.
@@ -31,16 +31,28 @@ function PB_FULL_BOT_BOOTSTRAP(fallbackToLite) {
   if (window.__pbFullBootRan || window.__pbAndroid || window.__pbBot) return;
   if (document.querySelector && document.querySelector('script[data-pb-importmap]')) return;
   window.__pbFullBootRan = true;
-  console.log('[PokéBonk Userscript v3.0.3] Booting on', location.href);
+  var LOCAL_US_VER = '3.0.5';
+  var USERSCRIPT_RAW = 'https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js';
+  console.log('[PokéBonk Userscript v' + LOCAL_US_VER + '] Booting on', location.href);
+
+  function startLiteWithUpdateCheck() {
+    fallbackToLite();
+    try {
+      var s = document.createElement('script');
+      s.textContent = buildUserscriptUpdateCheckerSnippet(LOCAL_US_VER, USERSCRIPT_RAW);
+      (document.head || document.documentElement).appendChild(s);
+      s.remove();
+    } catch (e) {}
+  }
 
   try {
-    if (localStorage.getItem('pb.userscript.mode') === 'lite') { fallbackToLite(); return; }
+    if (localStorage.getItem('pb.userscript.mode') === 'lite') { startLiteWithUpdateCheck(); return; }
     if (sessionStorage.getItem('pb.userscript.fallbackOnce') === '1') {
       var prevErr = sessionStorage.getItem('pb.userscript.lastErr') || 'unknown';
       sessionStorage.removeItem('pb.userscript.fallbackOnce');
       sessionStorage.removeItem('pb.userscript.lastErr');
       console.warn('[PokéBonk Full Bot] Fell back to lite mode due to:', prevErr);
-      fallbackToLite();
+      startLiteWithUpdateCheck();
       return;
     }
   } catch (e) {}
@@ -49,7 +61,7 @@ function PB_FULL_BOT_BOOTSTRAP(fallbackToLite) {
     typeof HTMLScriptElement.supports !== 'function' || HTMLScriptElement.supports('importmap')
   );
   if (!supportsImportMap) {
-    fallbackToLite();
+    startLiteWithUpdateCheck();
     return;
   }
 
@@ -79,12 +91,34 @@ function PB_FULL_BOT_BOOTSTRAP(fallbackToLite) {
   } catch (e) {}
 
   var RAW_BASE = 'https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/src/';
+  var USERSCRIPT_RAW = 'https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js';
+  var LOCAL_US_VER = '3.0.5';
   var SRC_PARTS = [
     '01-core.js', '02-combat.js', '03-modals.js', '04-bot-ui.js',
     '05-league-analyzer.js', '06-dust-lab-builds.js', '07-planner-ui.js', '08-bootstrap.js'
   ];
   var CACHE_KEY = 'pb.userscript.botCache.v1';
   var detectedHooks = {};
+
+  function buildUserscriptUpdateCheckerSnippet(curVer, rawUrl) {
+    return '\n(function(){try{' +
+      'var cur=' + JSON.stringify(curVer) + ',url=' + JSON.stringify(rawUrl) + ';' +
+      'var cmp=function(a,b){var pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);for(var i=0;i<Math.max(pa.length,pb.length);i++){var da=pa[i]||0,db=pb[i]||0;if(da!==db)return da>db?1:-1;}return 0;};' +
+      'fetch(url+"?v="+Math.floor(Date.now()/1000),{cache:"no-store"}).then(function(r){return r.ok?r.text():"";}).then(function(txt){' +
+        'var m=/\\/\\/\\s*@version\\s+([0-9]+(?:\\.[0-9]+)*)/i.exec(txt.slice(0,1200));' +
+        'if(!m||cmp(m[1],cur)<=0)return;' +
+        'var show=function(){' +
+          'if(!document.body||document.getElementById("pb-us-upd"))return;' +
+          'var d=document.createElement("div");d.id="pb-us-upd";' +
+          'd.style.cssText="position:fixed;right:12px;bottom:12px;z-index:2147483647;display:flex;align-items:center;gap:8px;padding:7px 11px;border-radius:10px;background:rgba(16,20,30,.94);color:#e8eefc;border:1px solid rgba(82,224,116,.55);font:600 12px/1.2 system-ui,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.45)";' +
+          'd.innerHTML="<span>⬆️ Userscript v"+m[1]+" available</span><a href=\\""+url+"\\" target=\\"_blank\\" rel=\\"noopener\\" style=\\"padding:4px 9px;border-radius:7px;background:#2ea043;color:#fff;text-decoration:none;font-weight:700\\">Update</a><button type=\\"button\\" style=\\"background:none;border:0;color:#9aa7bd;cursor:pointer;font-size:14px;padding:0 2px\\">×</button>";' +
+          'd.querySelector("button").onclick=function(){d.remove();};' +
+          'document.body.appendChild(d);' +
+        '};' +
+        'if(document.body)show();else document.addEventListener("DOMContentLoaded",show,{once:true});' +
+      '}).catch(function(){});' +
+    '}catch(e){}})();\n';
+  }
 
   function safe(expr) {
     return '(()=>{try{return ' + expr + '}catch(_){return null}})()';
@@ -271,7 +305,8 @@ function PB_FULL_BOT_BOOTSTRAP(fallbackToLite) {
       var headInject = '\n<script data-pb-importmap="1" type="importmap">' + JSON.stringify({ imports: importsMap }) + '<\/script>' +
         '\n<script>window.__pbFullBootRan=true;window.__pbHooks=Object.assign(window.__pbHooks||{},' + JSON.stringify(detectedHooks) + ');<\/script>';
       var safeBotSrc = botSrc.replace(/<\/script/gi, '<\\/script');
-      var bodyInject = '\n<script id="pb-fullbot-boot">try{\n' + safeBotSrc + '\nconsole.log("[PokéBonk Full Bot] Active with ' + (dexPatched.count + gamePatched.count) + ' hooks via ES-module importmap!");\n}catch(e){console.error("[PokéBonk Full Bot] Boot error:",e);}<\/script>\n';
+      var usUpdateCheck = buildUserscriptUpdateCheckerSnippet(LOCAL_US_VER, USERSCRIPT_RAW);
+      var bodyInject = '\n<script id="pb-fullbot-boot">try{\n' + safeBotSrc + usUpdateCheck + '\nconsole.log("[PokéBonk Full Bot] Active with ' + (dexPatched.count + gamePatched.count) + ' hooks via ES-module importmap!");\n}catch(e){console.error("[PokéBonk Full Bot] Boot error:",e);}<\/script>\n';
 
       // Strip inline data-pb-recovery script so it cannot force a ?pb-reload redirect during patched module boot
       var cleanHtml = html.replace(/<script[^>]*data-pb-recovery[^>]*>[\s\S]*?<\/script>/i, '');
@@ -308,7 +343,7 @@ function PB_FULL_BOT_BOOTSTRAP(fallbackToLite) {
  * ============================================================ */
 function PB_AFK_CORE() {
   'use strict';
-  var PB_AFK_VERSION = "3.0.4"; // Synced with userscript @version / extension manifest (verified by build.js)
+  var PB_AFK_VERSION = "3.0.5"; // Synced with userscript @version / extension manifest (verified by build.js)
   if (window.__pbg_run) return;
   window.__pbg_run = true;
 

@@ -36,8 +36,16 @@ jobs:
           cp android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
           node build.mjs --out android/app/src/main/assets/pokebonk-bot.js
 
+      - name: Decode persistent signing keystore (if configured)
+        if: ${{ secrets.ANDROID_KEYSTORE_B64 != '' }}
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: echo "$ANDROID_KEYSTORE_B64" | base64 -d > android/release.keystore
+
       - name: Build installable Android APK
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
         run: gradle assembleDebug --no-daemon
 
       - name: Rename APK

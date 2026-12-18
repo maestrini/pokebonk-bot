@@ -1,9 +1,13 @@
 package com.pokebonk.bot
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -23,10 +27,16 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.Executors
 
 /**
@@ -46,6 +56,7 @@ class MainActivity : AppCompatActivity() {
         private const val GAME_URL = "https://pokebonk.com/"
         private const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private const val CHUNK_SIZE = 65536
+        private const val RELEASE_API = "https://api.github.com/repos/maestrini/pokebonk-bot/releases/tags/android-latest"
         private const val RAW_BASE = "https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/src/"
         private val SRC_PARTS = listOf(
             "01-core.js",
@@ -62,9 +73,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var defaultMobileUa: String
     private lateinit var viewToggleBtn: TextView
+    private lateinit var updateBtn: TextView
     private val ioPool = Executors.newCachedThreadPool()
     @Volatile private var botBundle: String = ""
     @Volatile private var botChunks: List<String> = emptyList()
+    @Volatile private var pendingApkUrl: String? = null
+    @Volatile private var apkDownloading: Boolean = false
     private var mobileView: Boolean = true
     private var pageLoaded = false
     private var lastBackAt = 0L
@@ -144,8 +158,18 @@ class MainActivity : AppCompatActivity() {
                 null
             )
         }
+        updateBtn = makePillBtn("⬆️ Update") {
+            val url = pendingApkUrl ?: return@makePillBtn
+            if (apkDownloading) return@makePillBtn
+            downloadAndInstallApk(url)
+        }.apply {
+            visibility = View.GONE
+            setTextColor(Color.rgb(104, 240, 140))
+            textSize = 12f
+        }
         bar.addView(viewToggleBtn)
         bar.addView(botToggleBtn)
+        bar.addView(updateBtn)
         val barLp = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -236,6 +260,8 @@ class MainActivity : AppCompatActivity() {
 
         // 2) Refresh latest bot from GitHub `main` in background (hot-reloads automatically if newer!)
         fetchLatestBotAsync(cacheFile)
+        // 2b) Check if a newer Android APK release is available on GitHub Releases
+        checkApkUpdateAsync()
 
         // 3) Launch PokéBonk with explicit ?touch=1 (Mobile) or ?touch=0 (Desktop)
         webView.loadUrl(targetGameUrl())
@@ -327,6 +353,107 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "GitHub live update skipped: ${t.message}")
+            }
+        }
+    }
+
+    private fun checkApkUpdateAsync() {
+        ioPool.execute {
+            try {
+                val conn = (URL(RELEASE_API).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 12_000
+                    readTimeout = 12_000
+                    useCaches = false
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "PokeBonkBot-Android/${BuildConfig.VERSION_NAME}")
+                }
+                val body = try {
+                    if (conn.responseCode !in 200..299) return@execute
+                    conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                } finally {
+                    conn.disconnect()
+                }
+                val rel = JSONObject(body)
+                val assets = rel.optJSONArray("assets") ?: return@execute
+                var dlUrl: String? = null
+                var updatedAt = ""
+                for (i in 0 until assets.length()) {
+                    val a = assets.getJSONObject(i)
+                    if (a.optString("name").endsWith(".apk", ignoreCase = true)) {
+                        dlUrl = a.optString("browser_download_url", "").takeIf { it.isNotBlank() }
+                        updatedAt = a.optString("updated_at", "")
+                        break
+                    }
+                }
+                if (dlUrl == null || updatedAt.isBlank()) return@execute
+                val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val remoteEpoch = (fmt.parse(updatedAt)?.time ?: 0L) / 1000L
+                if (remoteEpoch > BuildConfig.APK_BUILD_EPOCH + 180L) {
+                    pendingApkUrl = dlUrl
+                    runOnUiThread {
+                        updateBtn.visibility = View.VISIBLE
+                        Toast.makeText(this, "⬆️ PokéBonk Bot app update available — tap ⬆️ Update", Toast.LENGTH_LONG).show()
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "APK update check skipped: ${t.message}")
+            }
+        }
+    }
+
+    private fun downloadAndInstallApk(downloadUrl: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(this, "Allow 'Install unknown apps' for PokéBonk Bot, then tap ⬆️ Update again", Toast.LENGTH_LONG).show()
+            runCatching {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            }
+            return
+        }
+        apkDownloading = true
+        updateBtn.text = "⏳…"
+        Toast.makeText(this, "Downloading latest PokéBonk Bot APK…", Toast.LENGTH_SHORT).show()
+        ioPool.execute {
+            try {
+                val dir = File(cacheDir, "updates").apply { mkdirs() }
+                val outFile = File(dir, "PokeBonk-Bot-Android.apk")
+                val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = true
+                    connectTimeout = 20_000
+                    readTimeout = 60_000
+                    useCaches = false
+                    setRequestProperty("User-Agent", "PokeBonkBot-Android/${BuildConfig.VERSION_NAME}")
+                }
+                try {
+                    if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
+                    conn.inputStream.use { inp ->
+                        FileOutputStream(outFile).use { out ->
+                            inp.copyTo(out)
+                        }
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+                val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", outFile)
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(apkUri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runOnUiThread {
+                    apkDownloading = false
+                    updateBtn.text = "⬆️ Update"
+                    startActivity(installIntent)
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "APK download/install failed: ${t.message}")
+                runOnUiThread {
+                    apkDownloading = false
+                    updateBtn.text = "⬆️ Update"
+                    Toast.makeText(this, "Update failed: ${t.message}", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
