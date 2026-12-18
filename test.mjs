@@ -4512,8 +4512,8 @@ test('Permanent goal notification stays pinned at the oldest/top disappear-first
   bot.state.notifyDecision({ cat: 'Pick', title: 'Alert 3', sub: 'c' });
   const listEl = bot.state.notifListEl;
   assert.ok(listEl, '#pb-notifs .pbn-list must exist');
-  const lastNode = listEl.lastChild || listEl.children?.[listEl.children.length - 1];
-  assert.equal(lastNode, gEl, 'Permanent goal notification must stay pinned at lastChild (disappear-first end)');
+  const firstNode = listEl.firstChild || listEl.children?.[0];
+  assert.equal(firstNode, gEl, 'Permanent goal notification must stay pinned at firstChild (anchored top/start slot)');
   assert.equal(bot.state.activeNotifs.length, 2, 'Permanent goal card must not count toward notifMax');
 
   // Disabling toggle removes permanent goal card

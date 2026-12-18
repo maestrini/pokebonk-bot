@@ -856,6 +856,8 @@
     const notifListEl = notifWrap.querySelector('.pbn-list');
     const notifHandle = notifWrap.querySelector('.pbn-handle');
     const activeNotifs = [];
+    let goalNotifEl = null;
+    let goalNotifSig = '';
     let notifEditTimer = 0;
 
     const placeNotifs = () => {
@@ -976,8 +978,11 @@
 
       const entry = { el: card, cat, title, sub, icon: iconSrc, removed: false, timer: 0 };
       card.addEventListener('click', () => { if (!notifDragged) dismissNotif(entry); });
-      // Insert newest at the start of .pbn-list so CSS data-stack (down/up/right/left) flows cleanly in the user's chosen direction
-      if (notifListEl.firstChild && typeof notifListEl.insertBefore === 'function') notifListEl.insertBefore(card, notifListEl.firstChild);
+      // Insert newest right after the permanent goal card (if pinned at firstChild), or at firstChild otherwise
+      const insertRef = (goalNotifEl && (notifListEl.firstChild === goalNotifEl || notifListEl.children?.[0] === goalNotifEl))
+        ? (goalNotifEl.nextSibling || notifListEl.children?.[1] || null)
+        : (notifListEl.firstChild || notifListEl.children?.[0] || null);
+      if (insertRef && typeof notifListEl.insertBefore === 'function') notifListEl.insertBefore(card, insertRef);
       else notifListEl.appendChild(card);
       activeNotifs.push(entry);
       while (activeNotifs.length > maxN) dismissNotif(activeNotifs[0]);
@@ -990,9 +995,7 @@
     state.activeNotifs = activeNotifs;
     state.notifListEl = notifListEl;
 
-    // Permanent live Goals notification card pinned at the oldest / disappear-first end of .pbn-list
-    let goalNotifEl = null;
-    let goalNotifSig = '';
+    // Permanent live Goals notification card pinned at firstChild (anchored at the top/start of .pbn-list)
     const updateGoalNotif = () => {
       if (!notifListEl || !notifWrap?.isConnected) return null;
       if (!cfg.notifGoalPermanent) {
@@ -1009,9 +1012,12 @@
         goalNotifEl.className = 'pbn-item pbn-goal';
         goalNotifEl.id = 'pb-notif-goal';
       }
-      // Keep pinned as the lastChild of .pbn-list (the oldest / disappear-first slot, on top when stacking up)
-      const lastC = notifListEl.lastChild || notifListEl.children?.[notifListEl.children.length - 1];
-      if (lastC !== goalNotifEl) notifListEl.appendChild(goalNotifEl);
+      // Keep pinned as the firstChild of .pbn-list (anchored at the top/start so it never shifts when new alerts arrive)
+      const firstC = notifListEl.firstChild || notifListEl.children?.[0];
+      if (firstC !== goalNotifEl) {
+        if (firstC && typeof notifListEl.insertBefore === 'function') notifListEl.insertBefore(goalNotifEl, firstC);
+        else notifListEl.appendChild(goalNotifEl);
+      }
 
       const inRunG = !!(state.run && performance.now() - (state.lastFrame || 0) < 4000);
       const ppG = inRunG ? state.run?.player?.pos : null;
