@@ -862,7 +862,8 @@
 
     const placeNotifs = () => {
       if (!notifWrap || !notifWrap.isConnected) return;
-      notifWrap.style.display = (cfg.notifEnabled || cfg.notifGoalPermanent || notifWrap.classList.contains('editing')) ? '' : 'none';
+      const goalVisNow = !!(cfg.notifGoalPermanent && state.run && performance.now() - (state.lastFrame || 0) < 4000);
+      notifWrap.style.display = (cfg.notifEnabled || goalVisNow || notifWrap.classList.contains('editing')) ? '' : 'none';
       const stack = ['down', 'up', 'right', 'left'].includes(cfg.notifStack) ? cfg.notifStack : 'down';
       notifWrap.dataset.stack = stack;
       notifWrap.style.left = ''; notifWrap.style.right = ''; notifWrap.style.top = ''; notifWrap.style.bottom = ''; notifWrap.style.transform = '';
@@ -978,11 +979,8 @@
 
       const entry = { el: card, cat, title, sub, icon: iconSrc, removed: false, timer: 0 };
       card.addEventListener('click', () => { if (!notifDragged) dismissNotif(entry); });
-      // Insert newest right after the permanent goal card (if pinned at firstChild), or at firstChild otherwise
-      const insertRef = (goalNotifEl && (notifListEl.firstChild === goalNotifEl || notifListEl.children?.[0] === goalNotifEl))
-        ? (goalNotifEl.nextSibling || notifListEl.children?.[1] || null)
-        : (notifListEl.firstChild || notifListEl.children?.[0] || null);
-      if (insertRef && typeof notifListEl.insertBefore === 'function') notifListEl.insertBefore(card, insertRef);
+      // Insert newest at the start of .pbn-list so CSS data-stack (down/up/right/left) flows cleanly in the user's chosen direction
+      if (notifListEl.firstChild && typeof notifListEl.insertBefore === 'function') notifListEl.insertBefore(card, notifListEl.firstChild);
       else notifListEl.appendChild(card);
       activeNotifs.push(entry);
       while (activeNotifs.length > maxN) dismissNotif(activeNotifs[0]);
@@ -998,7 +996,8 @@
     // Permanent live Goals notification card pinned at firstChild (anchored at the top/start of .pbn-list)
     const updateGoalNotif = () => {
       if (!notifListEl || !notifWrap?.isConnected) return null;
-      if (!cfg.notifGoalPermanent) {
+      const inRunG = !!(state.run && performance.now() - (state.lastFrame || 0) < 4000);
+      if (!cfg.notifGoalPermanent || !inRunG) {
         if (goalNotifEl) {
           try { goalNotifEl.remove(); } catch {}
           goalNotifEl = null;
@@ -1012,25 +1011,21 @@
         goalNotifEl.className = 'pbn-item pbn-goal';
         goalNotifEl.id = 'pb-notif-goal';
       }
-      // Keep pinned as the firstChild of .pbn-list (anchored at the top/start so it never shifts when new alerts arrive)
-      const firstC = notifListEl.firstChild || notifListEl.children?.[0];
-      if (firstC !== goalNotifEl) {
-        if (firstC && typeof notifListEl.insertBefore === 'function') notifListEl.insertBefore(goalNotifEl, firstC);
-        else notifListEl.appendChild(goalNotifEl);
+      // Mount directly inside #pb-notifs right before .pbn-list so when stacking top-down it is ALWAYS the topmost card above all alerts
+      if (goalNotifEl.parentNode !== notifWrap || goalNotifEl.nextSibling !== notifListEl) {
+        if (typeof notifWrap.insertBefore === 'function') notifWrap.insertBefore(goalNotifEl, notifListEl);
+        else notifWrap.appendChild(goalNotifEl);
       }
 
-      const inRunG = !!(state.run && performance.now() - (state.lastFrame || 0) < 4000);
-      const ppG = inRunG ? state.run?.player?.pos : null;
+      const ppG = state.run?.player?.pos || null;
       const fmtD = (pos) => (ppG && pos && Number.isFinite(pos.x) && Number.isFinite(pos.z) ? ` (${Math.round(Math.hypot(pos.x - ppG.x, pos.z - ppG.z))}m)` : '');
-      const g1 = inRunG
-        ? (state.target ? `${cn(state.target)}${fmtD(state.primaryPos)}` : 'Exploring')
-        : (cfg.autoPlan ? `Auto-Run: ${cfg.autoPlan}` : (cfg.leagueTarget?.mon ? `Target: ${cfg.leagueTarget.mon}` : 'Idle (Main Menu)'));
+      const g1 = state.target ? `${cn(state.target)}${fmtD(state.primaryPos)}` : 'Exploring';
       const lines = [];
-      if (inRunG && state.subTarget) lines.push(`<b>2nd</b> ${escN(cn(state.subTarget))}${escN(fmtD(state.subPos))}`);
-      if (inRunG && state.nextTarget && state.nextTarget !== state.subTarget) lines.push(`<b>Next</b> ${escN(cn(state.nextTarget))}${escN(fmtD(state.nextPos))}`);
-      const pinCnt = inRunG && Array.isArray(state.run?.ui?.marks) ? state.run.ui.marks.length : 0;
+      if (state.subTarget) lines.push(`<b>2nd</b> ${escN(cn(state.subTarget))}${escN(fmtD(state.subPos))}`);
+      if (state.nextTarget && state.nextTarget !== state.subTarget) lines.push(`<b>Next</b> ${escN(cn(state.nextTarget))}${escN(fmtD(state.nextPos))}`);
+      const pinCnt = Array.isArray(state.run?.ui?.marks) ? state.run.ui.marks.length : 0;
       if (pinCnt > 1) lines.push(`<b>Pins</b> +${pinCnt - 1} more queued`);
-      if (!lines.length && inRunG) lines.push(cfg.secondaryGoal !== false ? '<b>2nd</b> None' : '<b>Mode</b> Direct');
+      if (!lines.length) lines.push(cfg.secondaryGoal !== false ? '<b>2nd</b> None' : '<b>Mode</b> Direct');
       const sig = `${g1}|${lines.join('|')}`;
       if (sig !== goalNotifSig) {
         goalNotifSig = sig;

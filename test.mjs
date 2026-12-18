@@ -4511,12 +4511,17 @@ test('Permanent goal notification stays pinned at the oldest/top disappear-first
   bot.state.notifyDecision({ cat: 'Pick', title: 'Alert 2', sub: 'b' });
   bot.state.notifyDecision({ cat: 'Pick', title: 'Alert 3', sub: 'c' });
   const listEl = bot.state.notifListEl;
-  assert.ok(listEl, '#pb-notifs .pbn-list must exist');
-  const firstNode = listEl.firstChild || listEl.children?.[0];
-  assert.equal(firstNode, gEl, 'Permanent goal notification must stay pinned at firstChild (anchored top/start slot)');
+  const wrapEl = win.document.getElementById('pb-notifs');
+  assert.ok(listEl && wrapEl, '#pb-notifs and .pbn-list must exist');
+  assert.ok(wrapEl.children.includes(gEl) && !listEl.children.includes(gEl), 'Permanent goal notification must be mounted in #pb-notifs above .pbn-list');
   assert.equal(bot.state.activeNotifs.length, 2, 'Permanent goal card must not count toward notifMax');
 
+  // Outside a run (Main Menu / stale frame), permanent goal card hides automatically even when toggle is ON
+  bot.state.lastFrame = 0;
+  assert.equal(bot.state.updateGoalNotif(), null, 'Permanent goal notification must hide when not in a run');
+
   // Disabling toggle removes permanent goal card
+  bot.state.lastFrame = win.performance.now();
   bot.cfg.notifGoalPermanent = false;
   assert.equal(bot.state.updateGoalNotif(), null, 'Turning off notifGoalPermanent must remove goal notification');
   bot.stop();
