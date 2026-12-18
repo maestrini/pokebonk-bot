@@ -1108,7 +1108,12 @@
       } catch { return ''; }
     };
     const downloadJson = (obj, filename) => {
-      const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+      const json = JSON.stringify(obj, null, 2);
+      if (window.__pbAndroid && typeof window.__pbAndroid.exportJsonFile === 'function') {
+        window.__pbAndroid.exportJsonFile(filename, json);
+        return;
+      }
+      const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

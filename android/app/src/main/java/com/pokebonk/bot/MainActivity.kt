@@ -24,6 +24,7 @@ import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -137,6 +138,43 @@ class MainActivity : AppCompatActivity() {
             if (granted) req.grant(req.resources) else req.deny()
         }
     }
+    private var pendingExportJson: String? = null
+    private var pendingExportName: String = "pokebonk-bot-backup.json"
+    private val exportDocLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val json = pendingExportJson
+        val fname = pendingExportName
+        pendingExportJson = null
+        if (uri != null && json != null) {
+            ioPool.execute {
+                val ok = runCatching {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    } ?: throw IllegalStateException("Could not open output stream")
+                }.isSuccess
+                runOnUiThread {
+                    Toast.makeText(
+                        this,
+                        if (ok) "💾 Saved $fname" else "Export failed",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+    private val fileChooserLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val cb = fileChooserCallback
+        fileChooserCallback = null
+        if (cb != null) {
+            val uris = if (res.resultCode == RESULT_OK) {
+                val data = res.data
+                val single = data?.data
+                if (single != null) arrayOf(single) else null
+            } else null
+            cb.onReceiveValue(uris)
+        }
+    }
     private var mobileView: Boolean = true
     private var pageLoaded = false
     private var lastBackAt = 0L
@@ -172,6 +210,21 @@ class MainActivity : AppCompatActivity() {
                 if (::viewToggleBtn.isInitialized) {
                     viewToggleBtn.visibility = if (inRun) View.GONE else View.VISIBLE
                 }
+            }
+        }
+
+        @JavascriptInterface
+        fun exportJsonFile(filename: String?, jsonContent: String?) {
+            if (jsonContent.isNullOrEmpty()) return
+            val cleanName = filename?.takeIf { it.isNotBlank() } ?: "pokebonk-bot-backup.json"
+            runOnUiThread {
+                pendingExportJson = jsonContent
+                pendingExportName = cleanName
+                runCatching { exportDocLauncher.launch(cleanName) }
+                    .onFailure {
+                        pendingExportJson = null
+                        Toast.makeText(this@MainActivity, "Export dialog failed: ${it.message}", Toast.LENGTH_LONG).show()
+                    }
             }
         }
 
@@ -297,6 +350,28 @@ class MainActivity : AppCompatActivity() {
         webView.addJavascriptInterface(AndroidBotBridge(), "__pbAndroid")
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                fileChooserCallback?.onReceiveValue(null)
+                fileChooserCallback = filePathCallback
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream"))
+                }
+                return try {
+                    fileChooserLauncher.launch(intent)
+                    true
+                } catch (t: Throwable) {
+                    fileChooserCallback?.onReceiveValue(null)
+                    fileChooserCallback = null
+                    false
+                }
+            }
+
             override fun onPermissionRequest(request: PermissionRequest?) {
                 if (request == null) return
                 val wantsCam = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
