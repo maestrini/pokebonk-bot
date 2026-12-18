@@ -1941,7 +1941,15 @@
         if (!Number.isFinite(rx0) || !Number.isFinite(rz0)) return null;
         const hasRoamSig = !!(ro.path != null || ro.flee != null || ro.gauge != null || ro.bolt != null || /beast|bird|roam|wander|runner|chase|flee|legend|eventMon/i.test(keyHint));
         if (keyHint && !hasRoamSig) return null;
-        return { idx: rIdx, x: rx0, z: rz0, vx: ro.vx || ro.vel?.x || 0, vz: ro.vz || ro.vel?.z || 0, d: Math.hypot(rx0 - p.x, rz0 - p.z), isMet: false, label: 'Hunt Roaming Pokémon' };
+        const evx = rIdx >= 0 && Number.isFinite(en.vx?.[rIdx]) ? en.vx[rIdx] : (ro.vx || ro.vel?.x || 0);
+        const evz = rIdx >= 0 && Number.isFinite(en.vz?.[rIdx]) ? en.vz[rIdx] : (ro.vz || ro.vel?.z || 0);
+        return {
+          idx: rIdx, x: rx0, z: rz0, vx: evx, vz: evz,
+          path: Array.isArray(ro.path) ? ro.path : null,
+          pathIdx: Number.isInteger(ro.k) ? ro.k : -1,
+          paused: (ro.pause || 0) > 0.35,
+          d: Math.hypot(rx0 - p.x, rz0 - p.z), isMet: false, label: 'Hunt Roaming Pokémon',
+        };
       };
       const roamObjs = [run.roamer, run.roaming, run.wanderer, run.beast, run.legendary, run.eventMon, run.specialEvent];
       for (const ro of roamObjs) {
@@ -1967,29 +1975,56 @@
     }
     const wantRoamHunt = !!(roamTarget && cfg.huntRoaming !== false && !capturing && bossIdx < 0 && !state.portalEscape && !(isSpeedrun() && cfg.speedrunSkipHunts !== false) && (isInOvertime(run) || isEndless(run) || (run.stageTime || 0) < 572));
     if (wantRoamHunt) {
-      // Predictive lead pursuit: aim ahead along the roamer's travel vector to intercept fast runners
+      // Predictive intercept: cut corners along upcoming path waypoints (when available) or solve velocity lead-pursuit
       const prevR = state.roamTrack;
       let vx = roamTarget.vx || 0, vz = roamTarget.vz || 0;
       const nowR = performance.now();
       if (!vx && !vz && prevR && prevR.idx === roamTarget.idx && nowR - prevR.at > 10 && nowR - prevR.at < 500) {
         const dtR = (nowR - prevR.at) / 1000;
-        vx = (roamTarget.x - prevR.x) / dtR;
-        vz = (roamTarget.z - prevR.z) / dtR;
+        const rawVx = (roamTarget.x - prevR.x) / dtR;
+        const rawVz = (roamTarget.z - prevR.z) / dtR;
+        // Exponential smoothing prevents noisy frame jitter while keeping turns responsive
+        vx = prevR.vx != null ? prevR.vx * 0.45 + rawVx * 0.55 : rawVx;
+        vz = prevR.vz != null ? prevR.vz * 0.45 + rawVz * 0.55 : rawVz;
       }
-      state.roamTrack = { idx: roamTarget.idx, x: roamTarget.x, z: roamTarget.z, at: nowR };
+      state.roamTrack = { idx: roamTarget.idx, x: roamTarget.x, z: roamTarget.z, vx, vz, at: nowR };
+      const pSpd = Math.max(8, run.player?.stats?.moveSpeed || run.player?.speed || 10.5);
       const spdR = Math.hypot(vx, vz);
-      const leadSec = roamTarget.d > 5 ? Math.min(0.55, roamTarget.d / 28) : 0;
-      const leadMag = Math.min(6, spdR * leadSec);
-      const leadX = spdR > 0.5 ? roamTarget.x + (vx / spdR) * leadMag : roamTarget.x;
-      const leadZ = spdR > 0.5 ? roamTarget.z + (vz / spdR) * leadMag : roamTarget.z;
+      let leadX = roamTarget.x, leadZ = roamTarget.z;
+      if (!roamTarget.paused && roamTarget.d > 3.5) {
+        const tInt = Math.min(1.5, roamTarget.d / Math.max(8, pSpd * 1.15));
+        const predDist = Math.min(14, Math.max(spdR, roamTarget.path ? 8.5 : 0) * tInt);
+        if (roamTarget.path && roamTarget.pathIdx >= 0 && roamTarget.pathIdx < roamTarget.path.length && predDist > 0.5) {
+          // Walk forward along the roamer's upcoming trail to cut corners & intercept ahead!
+          let rem = predDist, cx = roamTarget.x, cz = roamTarget.z;
+          for (let pi = roamTarget.pathIdx; pi < roamTarget.path.length && rem > 0; pi++) {
+            const pt = roamTarget.path[pi];
+            if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) break;
+            const dSeg = Math.hypot(pt[0] - cx, pt[1] - cz);
+            if (dSeg <= rem) { cx = pt[0]; cz = pt[1]; rem -= dSeg; }
+            else { cx += (pt[0] - cx) / dSeg * rem; cz += (pt[1] - cz) / dSeg * rem; rem = 0; }
+          }
+          leadX = cx; leadZ = cz;
+        } else if (spdR > 0.5) {
+          leadX = roamTarget.x + (vx / spdR) * predDist;
+          leadZ = roamTarget.z + (vz / spdR) * predDist;
+        }
+        const limR = run.terrain?.walkLim || 0;
+        if (limR > 0) {
+          leadX = Math.max(-limR + 2, Math.min(limR - 2, leadX));
+          leadZ = Math.max(-limR + 2, Math.min(limR - 2, leadZ));
+        }
+      }
       if (state.roamLoggedStage !== run.stage || state.roamLoggedIdx !== roamTarget.idx) {
         state.roamLoggedStage = run.stage;
         state.roamLoggedIdx = roamTarget.idx;
         log(`⚡ ${roamTarget.label} spotted (${Math.round(roamTarget.d)}m) — intercepting!`);
       }
+      // Strictly no deviation / no sidegoal while hunting a roaming Pokémon
+      state.subTarget = ''; state.subPos = null; state.nextTarget = ''; state.nextPos = null;
       info.roamD = roamTarget.d;
       info.roamNear = roamTarget.d <= 14;
-      forced = { x: leadX, z: leadZ, label: roamTarget.label, keep: 3.5, noOrbit: true };
+      forced = { x: leadX, z: leadZ, label: roamTarget.label, keep: 2.2, noOrbit: true, isRoam: true };
     }
     // ---- Native In-Game Minimap Pin / Navigation Marker Detector (zero hardcoding!) ----
     // Detects PokéBonk's native run.ui.marks array (up to 3 highlighted pins placed on the expanded map)
@@ -2514,8 +2549,8 @@
         if (Math.abs(p.z) > edge && !goalNearWallZ) gz -= Math.sign(p.z) * (Math.abs(p.z) - edge) / (lim - edge) * 2;
       }
     }
-    // Dodging: always blend enemy repulsion with target attraction; stronger when low HP, toned down on steadyCircle & full HP
-    let k = lowHp ? 3 : capturing ? 0.4 : best?.steadyCircle && !hurt ? 0.3 : bossIdx >= 0 ? 1.8 : hurt ? 1.8 : best ? 1.2 : 1.6;
+    // Dodging: always blend enemy repulsion with target attraction; stronger when low HP, toned down on steadyCircle, roaming chase & full HP
+    let k = lowHp ? 3 : capturing ? 0.4 : best?.isRoam ? 0.35 : best?.steadyCircle && !hurt ? 0.3 : bossIdx >= 0 ? 1.8 : hurt ? 1.8 : best ? 1.2 : 1.6;
     if (evasiveRelax > 0 && !lowHp && !hurt && !capturing) {
       k *= (bossIdx >= 0 ? (1 - 0.35 * evasiveRelax) : (1 - 0.65 * evasiveRelax));
     }
@@ -2865,9 +2900,10 @@
       const ia = run.interactables, near = ia?.nearest;     // nearest = object currently in E range
       const isManualIa = !!(state.manualGoal?.iaRef && near && state.manualGoal.iaRef === near);
       const busyForced = state.target === 'boss' || state.target === 'shrine' || state.target === 'portal'; // Rushing to summon boss or enter portal
+      const chasingRoam = !!(info.roamD < Infinity && /^Hunt Roaming/i.test(state.target || ''));
       const throwingNow = cfg.getMons && (canCapThrow || canAllyThrow); // Prioritize ball throw over nearby interactables
       const useCd = state.portalEscape && near?.kind === 'portal' ? 350 : 800; // Snappier E presses when escaping via portal
-      if (!throwingNow && near && !isStayInteractable(near) && !WALK_ONLY.has(near.kind) && (isManualIa || (!(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0)) && now - state.lastUse > useCd) {
+      if (!throwingNow && !chasingRoam && near && !isStayInteractable(near) && !WALK_ONLY.has(near.kind) && (isManualIa || (!(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0)) && now - state.lastUse > useCd) {
         state.lastUse = now;
         state.visited.set(near, now);            // Remember to avoid repeating the same object
         if (near.kind === 'bill') state.billVisitedSig = moveSig(run);
