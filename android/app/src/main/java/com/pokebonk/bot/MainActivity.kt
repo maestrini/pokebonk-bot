@@ -135,7 +135,7 @@ class MainActivity : AppCompatActivity() {
                 if (mobileView) "Mobile View enabled" else "Desktop View enabled",
                 Toast.LENGTH_SHORT
             ).show()
-            webView.reload()
+            webView.loadUrl(targetGameUrl())
         }
         val botToggleBtn = makePillBtn("🤖") {
             webView.evaluateJavascript(
@@ -236,9 +236,11 @@ class MainActivity : AppCompatActivity() {
         // 2) Refresh latest bot from GitHub `main` in background (hot-reloads automatically if newer!)
         fetchLatestBotAsync(cacheFile)
 
-        // 3) Launch PokéBonk
-        webView.loadUrl(GAME_URL)
+        // 3) Launch PokéBonk with explicit ?touch=1 (Mobile) or ?touch=0 (Desktop)
+        webView.loadUrl(targetGameUrl())
     }
+
+    private fun targetGameUrl(): String = if (mobileView) "${GAME_URL}?touch=1" else "${GAME_URL}?touch=0"
 
     private fun applyViewMode() {
         webView.settings.apply {
@@ -382,6 +384,7 @@ class MainActivity : AppCompatActivity() {
         // In Desktop View, also spoof matchMedia(pointer:coarse) & maxTouchPoints=0 so PokéBonk switches out of mobile touch layout.
         val desktopSpoof = if (!mobileView) """
                 try {
+                  localStorage.setItem('pokebonk.touch', 'off');
                   Object.defineProperty(navigator, 'maxTouchPoints', { get: function(){ return 0; }, configurable: true });
                   var origMM = window.matchMedia.bind(window);
                   var fakeMql = function(q, m) {
@@ -397,8 +400,18 @@ class MainActivity : AppCompatActivity() {
                     }
                     return origMM(q);
                   };
+                  // Prevent PokéBonk from overwriting the 1280px desktop viewport back to device-width
+                  var origSetAttr = Element.prototype.setAttribute;
+                  Element.prototype.setAttribute = function(k, v) {
+                    if (this.tagName === 'META' && String(this.getAttribute('name') || '').toLowerCase() === 'viewport' && String(k).toLowerCase() === 'content') {
+                      return origSetAttr.call(this, k, 'width=1280, user-scalable=yes');
+                    }
+                    return origSetAttr.call(this, k, v);
+                  };
                 } catch (e) {}
-        """.trimIndent() else ""
+        """.trimIndent() else """
+                try { localStorage.setItem('pokebonk.touch', 'on'); } catch (e) {}
+        """.trimIndent()
         val swDisableScript = """
             <script>
             (function(){
