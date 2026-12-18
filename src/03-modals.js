@@ -1837,8 +1837,9 @@
     const GRADE_ORDER = ['none', 'bronze', 'silver', 'gold', 'champion'];
     let timeAttack = null;
     try {
-      const bodyTxt = String(document.body?.innerText || '');
-      const taIdx = bodyTxt.search(/time\s+attack/i);
+      const sideEl = document.querySelector('.rg-side-body, .rg-side');
+      const bodyTxt = String(sideEl ? (sideEl.innerText || sideEl.textContent || '') : (document.body?.innerText || ''));
+      const taIdx = bodyTxt.search(/time\s+attack|contrarreloj|计时赛/i);
       if (taIdx >= 0) {
         const slice = bodyTxt.slice(taIdx, taIdx + 520);
         const diffM = /time\s+attack\s*[·•\-:]?\s*(normal|hard|nightmare)/i.exec(slice);
