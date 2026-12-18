@@ -1025,6 +1025,17 @@
         muteBtn.classList.toggle('on', mutedOn);
         muteBtn.title = mutedOn ? 'Unmute Game Audio' : 'Mute Game Audio';
       }
+      // Sync Android background keep-alive & persistent notification whenever Auto-Run is active
+      try {
+        const bgOn = !!(cfg.autoPlan || (cfg.enabled && cfg.autoRestart));
+        window.__pbBgKeepAlive = bgOn;
+        if (window.__pbAndroid && typeof window.__pbAndroid.setBackgroundState === 'function') {
+          const modeLbl = cfg.autoPlan ? `Auto-Run (${cfg.autoPlan})` : 'Auto-Restart active';
+          const mapLbl = state.actualRunMap || cfg.leagueTarget?.map || '';
+          const statusTxt = `${modeLbl}${mapLbl ? ` · ${mapLbl}` : ''} · Tap to return`;
+          window.__pbAndroid.setBackgroundState(bgOn, statusTxt);
+        }
+      } catch {}
       const mobOn = !!cfg.mobileView;
       try { document.documentElement?.classList?.toggle('pb-mobile', mobOn); } catch {}
     }

@@ -84,6 +84,10 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var botChunks: List<String> = emptyList()
     @Volatile private var pendingApkUrl: String? = null
     @Volatile private var apkDownloading: Boolean = false
+    @Volatile private var bgKeepAliveActive: Boolean = false
+    private var lastBgNotifStatus: String = ""
+    private var notifPermAsked: Boolean = false
+    private val notifPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
     private var pendingCameraWebReq: PermissionRequest? = null
     private val cameraPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val req = pendingCameraWebReq
@@ -105,6 +109,11 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun isMobileView(): Boolean = mobileView
+
+        @JavascriptInterface
+        fun setBackgroundState(active: Boolean, status: String?) {
+            updateKeepAliveService(active, status ?: "")
+        }
 
         @JavascriptInterface
         fun onBotStatus(ok: Boolean, msg: String) {
@@ -325,10 +334,62 @@ class MainActivity : AppCompatActivity() {
         if (hasFocus) hideSystemUI()
     }
 
+    override fun onPause() {
+        super.onPause()
+        // When background Auto-Run is active, keep WebView JS timers and rendering ticking!
+        if (bgKeepAliveActive) {
+            runCatching {
+                webView.onResume()
+                webView.resumeTimers()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        runCatching {
+            webView.onResume()
+            webView.resumeTimers()
+        }
+    }
+
     override fun onDestroy() {
+        stopKeepAliveService()
         ioPool.shutdownNow()
         webView.destroy()
         super.onDestroy()
+    }
+
+    private fun updateKeepAliveService(active: Boolean, status: String) {
+        bgKeepAliveActive = active
+        if (!active) {
+            lastBgNotifStatus = ""
+            stopKeepAliveService()
+            return
+        }
+        val cleanStatus = status.ifBlank { "Auto-Run active · Tap to return" }
+        if (cleanStatus == lastBgNotifStatus) return
+        lastBgNotifStatus = cleanStatus
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !notifPermAsked &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermAsked = true
+            runOnUiThread { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
+        val svcIntent = Intent(this, KeepAliveService::class.java).apply {
+            action = KeepAliveService.ACTION_START
+            putExtra(KeepAliveService.EXTRA_STATUS, cleanStatus)
+        }
+        runCatching { ContextCompat.startForegroundService(this, svcIntent) }
+            .onFailure { Log.w(TAG, "KeepAliveService start failed: ${it.message}") }
+    }
+
+    private fun stopKeepAliveService() {
+        val svcIntent = Intent(this, KeepAliveService::class.java).apply {
+            action = KeepAliveService.ACTION_STOP
+        }
+        runCatching { stopService(svcIntent) }
     }
 
     private fun setBotBundle(src: String) {
@@ -577,6 +638,63 @@ class MainActivity : AppCompatActivity() {
                   navigator.serviceWorker.getRegistrations().then(function(rs){ rs.forEach(function(r){ r.unregister(); }); }).catch(function(){});
                   Object.defineProperty(navigator.serviceWorker, 'register', { value: function(){ return Promise.resolve({}); } });
                 }
+              } catch (e) {}
+              // Background Auto-Run anti-pause + rAF pump (active ONLY when window.__pbBgKeepAlive is true!)
+              try {
+                var hidDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden') || Object.getOwnPropertyDescriptor(document, 'hidden');
+                var visDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState') || Object.getOwnPropertyDescriptor(document, 'visibilityState');
+                var origHidden = hidDesc && hidDesc.get ? function(){ return !!hidDesc.get.call(document); } : function(){ return false; };
+                var origVis = visDesc && visDesc.get ? function(){ return visDesc.get.call(document); } : function(){ return 'visible'; };
+                Object.defineProperty(document, 'hidden', { get: function(){ return window.__pbBgKeepAlive ? false : origHidden(); }, configurable: true });
+                Object.defineProperty(document, 'visibilityState', { get: function(){ return window.__pbBgKeepAlive ? 'visible' : origVis(); }, configurable: true });
+                var origHasFocus = document.hasFocus ? document.hasFocus.bind(document) : function(){ return true; };
+                document.hasFocus = function(){ return window.__pbBgKeepAlive ? true : origHasFocus(); };
+                var blockBgEv = function(ev){ if (window.__pbBgKeepAlive) { ev.stopImmediatePropagation(); } };
+                document.addEventListener('visibilitychange', blockBgEv, true);
+                window.addEventListener('blur', blockBgEv, true);
+                window.addEventListener('pagehide', blockBgEv, true);
+                // Pump requestAnimationFrame via setInterval when Android WebView suspends vsync in background
+                // (including seamless handoff of any in-flight foreground rAF callback queued right before switching apps!)
+                var origRaf = window.requestAnimationFrame.bind(window);
+                var origCaf = window.cancelAnimationFrame.bind(window);
+                var bgRafId = 1000000;
+                var bgRafQueue = new Map();
+                var fgRafQueue = new Map();
+                window.requestAnimationFrame = function(cb) {
+                  if (window.__pbBgKeepAlive && origHidden()) {
+                    var id = ++bgRafId;
+                    bgRafQueue.set(id, cb);
+                    return id;
+                  }
+                  var fgId = origRaf(function(ts) {
+                    fgRafQueue.delete(fgId);
+                    cb(ts);
+                  });
+                  fgRafQueue.set(fgId, cb);
+                  return fgId;
+                };
+                window.cancelAnimationFrame = function(id) {
+                  if (bgRafQueue.delete(id)) return;
+                  fgRafQueue.delete(id);
+                  return origCaf(id);
+                };
+                setInterval(function() {
+                  if (window.__pbBgKeepAlive && origHidden() && fgRafQueue.size) {
+                    var handed = Array.from(fgRafQueue.entries());
+                    fgRafQueue.clear();
+                    for (var h = 0; h < handed.length; h++) {
+                      try { origCaf(handed[h][0]); } catch (e) {}
+                      bgRafQueue.set(++bgRafId, handed[h][1]);
+                    }
+                  }
+                  if (!bgRafQueue.size) return;
+                  var batch = Array.from(bgRafQueue.entries());
+                  bgRafQueue.clear();
+                  var now = performance.now();
+                  for (var i = 0; i < batch.length; i++) {
+                    try { batch[i][1](now); } catch (e) {}
+                  }
+                }, 16);
               } catch (e) {}
               $desktopSpoof
             })();
