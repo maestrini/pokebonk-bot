@@ -244,6 +244,17 @@
                 <span class="lboss-val" id="pbl-rboss-val">6m</span>
               </div>
             </div>
+            <div class="ldiff-bar" title="Auto-Run session limit: Infinite, Max Runs, Max Time (h/m), Target Wins, or Consecutive Loss Guard">
+              <span class="ldiff-lbl">Limit</span>
+              <div class="ldiff-seg" id="pbl-rlimit">
+                <button type="button" class="ldiff-btn" data-l="inf" title="Run indefinitely until stopped">∞</button>
+                <button type="button" class="ldiff-btn" data-l="runs" title="Stop after a specific number of runs">Runs</button>
+                <button type="button" class="ldiff-btn" data-l="time" title="Stop after a chosen duration (hours &amp; minutes)">Time</button>
+                <button type="button" class="ldiff-btn" data-l="wins" title="Stop after reaching a target number of victories">Wins</button>
+                <button type="button" class="ldiff-btn" data-l="losses" title="Safety guard: stop after N consecutive losses">Loss</button>
+              </div>
+            </div>
+            <div class="lmap-pick" id="pbl-rlimit-list"></div>
           </div>
         </div>
         <div id="pbl-tgt"></div>
@@ -283,6 +294,7 @@
     const expandedStacks = new Set();            // Stack signatures whose >5 child challenge cards are expanded
     let mapPickOpen = false;                     // Whether the specific map picker list is currently expanded
     let pickMonOpen = false;                     // Whether the specific Pokémon picker list is currently expanded
+    let limitPickOpen = false;                   // Whether the Auto-Run Limit picker drawer is currently expanded
 
     // Shared Builds subscreen scanner: stays on "My Builds", opens each Pokémon's build popup, scans its plans/items, closes the popup (Esc / Close), and moves to the next Pokémon.
     // When upgradeLocked === true (used pre-run by Complete Build), also clicks affordable Unlock/Buy/Upgrade buttons for locked items in the target plan before harvesting.
@@ -3771,6 +3783,7 @@
       cfg.autoPlan = mode;
       cfg.autoPlanStacked = wantStacked;
       if (wantGrade) cfg.speedrunTargetGrade = wantGrade;
+      state.autoLimitSession = { startedAt: Date.now(), runs: 0, wins: 0, lossStreak: 0 };
       state.autoPlanPinSig = pinSig;
       state.autoPickedStarter = null;
       state.autoPickedPlan = null;
@@ -5803,7 +5816,86 @@
           const bLbl = isMapsTab
             ? (isAutoSrWait ? `Auto ${fmtWaitSec(autoSrWaitSec)}` : fmtWaitSec(activeSrSec))
             : `${waitMin}m`;
-          sumEl.textContent = isMapsTab ? `${dLbl} · ${gLbl} · ${pLbl} · ${bLbl}` : `${dLbl} · ${mLbl} · ${pLbl} · ${bLbl}`;
+          const limInfo = state.checkAutoRunLimit?.() || { mode: 'inf', label: '∞', progress: '' };
+          const limSum = limInfo.mode !== 'inf' ? ` · ${cfg.autoPlan && limInfo.progress ? limInfo.progress : limInfo.label}` : '';
+          sumEl.textContent = (isMapsTab ? `${dLbl} · ${gLbl} · ${pLbl} · ${bLbl}` : `${dLbl} · ${mLbl} · ${pLbl} · ${bLbl}`) + limSum;
+        }
+        // Render Auto-Run Limit segmented bar & picker drawer
+        const curLimMode = cfg.autoLimitMode || 'inf';
+        const limInfoNow = state.checkAutoRunLimit?.() || { mode: curLimMode, label: '∞', progress: '' };
+        el.querySelectorAll('#pbl-rlimit .ldiff-btn').forEach((b) => {
+          const lm = b.dataset.l;
+          const active = lm === curLimMode;
+          b.classList.toggle('on', active);
+          if (lm === 'runs') b.textContent = active ? `${Math.max(1, Math.floor(cfg.autoLimitRuns || 10))}r` : 'Runs';
+          else if (lm === 'time') b.textContent = active ? limInfoNow.label : 'Time';
+          else if (lm === 'wins') b.textContent = active ? `${Math.max(1, Math.floor(cfg.autoLimitWins || 5))}W` : 'Wins';
+          else if (lm === 'losses') b.textContent = active ? `${Math.max(1, Math.floor(cfg.autoLimitLosses || 3))}L` : 'Loss';
+        });
+        const limPickEl = L('pbl-rlimit-list');
+        if (limPickEl) {
+          const showLim = curLimMode !== 'inf' && limitPickOpen;
+          limPickEl.classList.toggle('show', showLim);
+          if (showLim) {
+            const inpCss = 'width:54px;background:#1a2030;color:#eef3ff;border:1px solid #3c4663;border-radius:4px;padding:2px 5px;font-size:11px;text-align:center';
+            if (curLimMode === 'runs' || curLimMode === 'wins' || curLimMode === 'losses') {
+              const cfgKey = curLimMode === 'runs' ? 'autoLimitRuns' : (curLimMode === 'wins' ? 'autoLimitWins' : 'autoLimitLosses');
+              const presets = curLimMode === 'runs' ? [1, 3, 5, 10, 20, 50, 100] : (curLimMode === 'wins' ? [1, 3, 5, 10, 25] : [2, 3, 5, 10]);
+              const maxV = curLimMode === 'losses' ? 50 : 999;
+              const unit = curLimMode === 'runs' ? 'runs' : (curLimMode === 'wins' ? 'wins' : 'losses');
+              const curV = Math.max(1, Math.min(maxV, Math.floor(Number(cfg[cfgKey]) || presets[1])));
+              limPickEl.innerHTML = presets.map((n) => `<button type="button" class="lpill${n === curV ? ' on' : ''}" data-lv="${n}">${n}</button>`).join('') +
+                `<label style="display:inline-flex;align-items:center;gap:4px;margin-left:auto;font-size:10.5px;color:#9eb0d8">` +
+                `<input type="number" id="pbl-lim-num" min="1" max="${maxV}" step="1" value="${curV}" style="${inpCss}"><span>${unit}</span></label>`;
+              limPickEl.querySelectorAll('.lpill').forEach((pb) => {
+                pb.onclick = () => {
+                  cfg[cfgKey] = Math.max(1, Math.min(maxV, parseInt(pb.dataset.lv, 10) || 1));
+                  limitPickOpen = false;
+                  save(); render();
+                  log(`Auto-Run limit: ${cfg[cfgKey]} ${unit}`);
+                };
+              });
+              const numInp = limPickEl.querySelector('#pbl-lim-num');
+              if (numInp) numInp.onchange = () => {
+                const v = Math.max(1, Math.min(maxV, Math.floor(Number(numInp.value) || 1)));
+                cfg[cfgKey] = v;
+                save(); render();
+                log(`Auto-Run limit: ${v} ${unit}`);
+              };
+            } else if (curLimMode === 'time') {
+              const curH = Math.max(0, Math.min(24, Math.floor(Number(cfg.autoLimitHours) || 0)));
+              const curM = Math.max(0, Math.min(59, Math.floor(Number(cfg.autoLimitMins) || 0)));
+              const curTot = curH * 60 + curM;
+              const tPresets = [[0, 15, '15m'], [0, 30, '30m'], [1, 0, '1h'], [2, 0, '2h'], [4, 0, '4h'], [8, 0, '8h']];
+              const hOpts = Array.from({ length: 25 }, (_, i) => `<option value="${i}"${i === curH ? ' selected' : ''}>${i}h</option>`).join('');
+              const mOpts = Array.from({ length: 60 }, (_, i) => `<option value="${i}"${i === curM ? ' selected' : ''}>${String(i).padStart(2, '0')}m</option>`).join('');
+              limPickEl.innerHTML = tPresets.map(([h, m, lbl]) => `<button type="button" class="lpill${h * 60 + m === curTot ? ' on' : ''}" data-lh="${h}" data-lm="${m}">${lbl}</button>`).join('') +
+                `<span style="display:inline-flex;align-items:center;gap:4px;margin-left:auto">` +
+                `<select id="pbl-lim-h" style="${inpCss};width:52px">${hOpts}</select>` +
+                `<select id="pbl-lim-m" style="${inpCss};width:56px">${mOpts}</select></span>`;
+              limPickEl.querySelectorAll('.lpill').forEach((pb) => {
+                pb.onclick = () => {
+                  cfg.autoLimitHours = parseInt(pb.dataset.lh, 10) || 0;
+                  cfg.autoLimitMins = parseInt(pb.dataset.lm, 10) || 0;
+                  limitPickOpen = false;
+                  save(); render();
+                  log(`Auto-Run time limit: ${state.checkAutoRunLimit?.().label || ''}`);
+                };
+              });
+              const hSel = limPickEl.querySelector('#pbl-lim-h');
+              const mSel = limPickEl.querySelector('#pbl-lim-m');
+              const onTimeChange = () => {
+                let h = Math.max(0, Math.min(24, parseInt(hSel?.value, 10) || 0));
+                let m = Math.max(0, Math.min(59, parseInt(mSel?.value, 10) || 0));
+                if (h === 0 && m === 0) m = 1;
+                cfg.autoLimitHours = h; cfg.autoLimitMins = m;
+                save(); render();
+                log(`Auto-Run time limit: ${state.checkAutoRunLimit?.().label || ''}`);
+              };
+              if (hSel) hSel.onchange = onTimeChange;
+              if (mSel) mSel.onchange = onTimeChange;
+            }
+          }
         }
       }
       el.querySelectorAll('#pbl-sr-goal .ldiff-btn').forEach((b) => {
@@ -6118,6 +6210,18 @@
       bossRngEl.oninput = () => applyBossRange(false);
       bossRngEl.onchange = () => applyBossRange(true);
     }
+    el.querySelectorAll('#pbl-rlimit .ldiff-btn').forEach((b) => {
+      b.onclick = () => {
+        const nextLim = b.dataset.l || 'inf';
+        const wasSame = (cfg.autoLimitMode || 'inf') === nextLim;
+        cfg.autoLimitMode = nextLim;
+        limitPickOpen = nextLim === 'inf' ? false : (wasSame ? !limitPickOpen : true);
+        if (nextLim !== 'inf') { mapPickOpen = false; pickMonOpen = false; }
+        save();
+        render();
+        log(`Auto-Run limit mode: ${nextLim === 'inf' ? '∞ (Infinite)' : (state.checkAutoRunLimit?.().label || nextLim)}`);
+      };
+    });
     el.querySelectorAll('#pbl-rmap .ldiff-btn').forEach((b) => {
       b.onclick = () => {
         const nextMode = b.dataset.m;

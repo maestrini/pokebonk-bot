@@ -2102,6 +2102,7 @@
         state.menuStuck.since = 0;
       }
       if (!run && !runLaunching && !hudVisible && wantMenuAuto && !state.scanningAll && !state.restartTimer && now - (state.autoStartAt || 0) > 850) {
+        if (state.enforceAutoRunLimit?.()) return;
         const isVis = (el) => !!el && el.offsetParent !== null && !el.disabled && !el.closest('#pb-bot, #pb-league');
         const clickMenuBack = (why) => {
           const back = [...document.querySelectorAll('button')].find((b) => isVis(b) && (/^(back|menu|main menu|close|exit|volver|menú|cerrar|返回|主菜单|关闭|✕|×)$/i.test((b.innerText || '').trim()) || /\bback\b|\bclose\b/.test(String(b.className || '').toLowerCase())));
@@ -2501,9 +2502,22 @@
       const { ag: again, mb: menuBtn } = pickSummaryButtons(sm);
       const exitBtn = cfg.autoPlan ? (menuBtn || again) : again;
       if (!exitBtn) return;
-      if (cfg.maxRuns > 0 && state.runsDone >= cfg.maxRuns) {
+      const lim = state.checkAutoRunLimit?.();
+      if ((cfg.maxRuns > 0 && state.runsDone >= cfg.maxRuns) || lim?.reached) {
+        const why = lim?.reached ? lim.reason : `Max runs reached (${state.runsDone}/${cfg.maxRuns})`;
+        if (typeof state.stopAutoPlan === 'function') state.stopAutoPlan();
         cfg.autoRestart = false; cfg.autoPlan = null; save();
-        log('Max runs reached, stopping');
+        try { state.notifyDecision?.({ cat: 'Auto-Run', title: '🏁 Auto-Run Complete', sub: why, fallback: '🏁', accent: '#3fd769' }); } catch {}
+        log(`Auto-Run stopped: ${why}`);
+        // Return cleanly to Main Menu if a menu button is present so the user isn't left on the summary screen
+        if (menuBtn) {
+          state.restartTimer = setTimeout(() => {
+            state.restartTimer = null;
+            const smNow = document.querySelector('.sm-modal');
+            const mbNow = smNow ? pickSummaryButtons(smNow).mb : null;
+            if (mbNow) { state.run = null; mbNow.click(); }
+          }, Math.min(2000, Math.max(500, (cfg.restartDelay || 1) * 1000)));
+        }
         return;
       }
       state.runsDone++;
@@ -2625,6 +2639,14 @@
         mode: runObj?.endless ? 'endless' : (cfg.autoPlan === 'speedrun' || cfg.goalMode === 'speedrun' ? 'speedrun' : 'classic'),
         splits: sp,
       });
+    } catch {}
+    // Update Auto-Run session limit counters (runs, wins, consecutive loss streak)
+    try {
+      if (!state.autoLimitSession) state.autoLimitSession = { startedAt: Date.now(), runs: 0, wins: 0, lossStreak: 0 };
+      const ls = state.autoLimitSession;
+      ls.runs = (ls.runs || 0) + 1;
+      if (outcome === 'win') { ls.wins = (ls.wins || 0) + 1; ls.lossStreak = 0; }
+      else ls.lossStreak = (ls.lossStreak || 0) + 1;
     } catch {}
     // Immediately adjust Speedrun Boss summon wait on death/win (covers direct "Play Again" restarts without returning to menu!)
     try {
@@ -2903,4 +2925,51 @@
       state.hookZoneOffers = { run, offers: Array.isArray(offers) ? offers : [], at: performance.now() };
     } catch {}
   }
+
+  // ---- Auto-Run Session Limit Evaluator (inf | runs | time | wins | losses) ----
+  const fmtLimitDur = (mins) => {
+    const m = Math.max(0, Math.floor(mins || 0));
+    const h = Math.floor(m / 60), rem = m % 60;
+    if (h > 0 && rem > 0) return `${h}h${rem}m`;
+    if (h > 0) return `${h}h`;
+    return `${rem}m`;
+  };
+  state.checkAutoRunLimit = (nowMs = Date.now()) => {
+    const mode = cfg.autoLimitMode || 'inf';
+    const s = state.autoLimitSession || { startedAt: nowMs, runs: 0, wins: 0, lossStreak: 0 };
+    if (mode === 'runs') {
+      const lim = Math.max(1, Math.floor(Number(cfg.autoLimitRuns) || 10));
+      const cur = s.runs || 0;
+      return { mode, reached: cur >= lim, label: `${lim}r`, progress: `${cur}/${lim}r`, reason: `Max runs reached (${cur}/${lim})` };
+    }
+    if (mode === 'time') {
+      const h = Math.max(0, Math.min(24, Math.floor(Number(cfg.autoLimitHours) || 0)));
+      const m = Math.max(0, Math.min(59, Math.floor(Number(cfg.autoLimitMins) || 0)));
+      const totalMins = Math.max(1, h * 60 + m);
+      const elapsedMs = Math.max(0, nowMs - (s.startedAt ?? nowMs));
+      const elapsedMins = Math.floor(elapsedMs / 60000);
+      const lbl = fmtLimitDur(totalMins);
+      return { mode, reached: elapsedMs >= totalMins * 60000, label: lbl, progress: `${fmtLimitDur(elapsedMins)}/${lbl}`, reason: `Time limit reached (${lbl})` };
+    }
+    if (mode === 'wins') {
+      const lim = Math.max(1, Math.floor(Number(cfg.autoLimitWins) || 5));
+      const cur = s.wins || 0;
+      return { mode, reached: cur >= lim, label: `${lim}W`, progress: `${cur}/${lim}W`, reason: `Target wins reached (${cur}/${lim})` };
+    }
+    if (mode === 'losses') {
+      const lim = Math.max(1, Math.floor(Number(cfg.autoLimitLosses) || 3));
+      const cur = s.lossStreak || 0;
+      return { mode, reached: cur >= lim, label: `${lim}L`, progress: `${cur}/${lim}L`, reason: `Loss-streak guard triggered (${cur}/${lim} consecutive losses)` };
+    }
+    return { mode: 'inf', reached: false, label: '∞', progress: '', reason: '' };
+  };
+  state.enforceAutoRunLimit = (nowMs = Date.now()) => {
+    const lim = state.checkAutoRunLimit(nowMs);
+    if (!lim.reached) return false;
+    if (typeof state.stopAutoPlan === 'function') state.stopAutoPlan();
+    cfg.autoRestart = false; cfg.autoPlan = null; save();
+    try { state.notifyDecision?.({ cat: 'Auto-Run', title: '🏁 Auto-Run Complete', sub: lim.reason, fallback: '🏁', accent: '#3fd769' }); } catch {}
+    log(`Auto-Run stopped: ${lim.reason}`);
+    return true;
+  };
 

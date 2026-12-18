@@ -3931,4 +3931,55 @@ test('Auto-Build Architect synthesizes STAB, Super-Effective, Reaction & Death-C
   bot.stop();
 });
 
+test('Auto-Run Limit enforces infinite, max runs, time (hours & minutes), target wins, and loss-streak guard', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  // 1) Infinite never triggers
+  bot.cfg.autoLimitMode = 'inf';
+  bot.state.autoLimitSession = { startedAt: 1000, runs: 999, wins: 999, lossStreak: 99 };
+  assert.equal(bot.state.checkAutoRunLimit(999999999).reached, false);
+
+  // 2) Runs limit
+  bot.cfg.autoLimitMode = 'runs';
+  bot.cfg.autoLimitRuns = 3;
+  bot.state.autoLimitSession = { startedAt: 1000, runs: 2, wins: 1, lossStreak: 0 };
+  assert.equal(bot.state.checkAutoRunLimit(2000).reached, false);
+  bot.state.autoLimitSession.runs = 3;
+  const rLim = bot.state.checkAutoRunLimit(2000);
+  assert.equal(rLim.reached, true);
+  assert.equal(rLim.progress, '3/3r');
+
+  // 3) Time limit (1h 30m = 90m)
+  bot.cfg.autoLimitMode = 'time';
+  bot.cfg.autoLimitHours = 1;
+  bot.cfg.autoLimitMins = 30;
+  bot.state.autoLimitSession = { startedAt: 0, runs: 1, wins: 0, lossStreak: 0 };
+  assert.equal(bot.state.checkAutoRunLimit(89 * 60000).reached, false);
+  const tLim = bot.state.checkAutoRunLimit(90 * 60000);
+  assert.equal(tLim.reached, true);
+  assert.equal(tLim.label, '1h30m');
+
+  // 4) Target Wins limit
+  bot.cfg.autoLimitMode = 'wins';
+  bot.cfg.autoLimitWins = 2;
+  bot.state.autoLimitSession = { startedAt: 0, runs: 4, wins: 1, lossStreak: 0 };
+  assert.equal(bot.state.checkAutoRunLimit(1000).reached, false);
+  bot.state.autoLimitSession.wins = 2;
+  assert.equal(bot.state.checkAutoRunLimit(1000).reached, true);
+
+  // 5) Consecutive Loss-Streak Guard + enforceAutoRunLimit stops Auto-Run cleanly
+  bot.cfg.autoLimitMode = 'losses';
+  bot.cfg.autoLimitLosses = 3;
+  bot.cfg.autoPlan = 'league';
+  bot.cfg.autoRestart = true;
+  bot.state.autoLimitSession = { startedAt: 0, runs: 3, wins: 0, lossStreak: 3 };
+  assert.equal(bot.state.enforceAutoRunLimit(1000), true, 'enforceAutoRunLimit must return true when reached');
+  assert.equal(bot.cfg.autoPlan, null, 'enforceAutoRunLimit must stop cfg.autoPlan');
+  assert.equal(bot.cfg.autoRestart, false, 'enforceAutoRunLimit must stop cfg.autoRestart');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
