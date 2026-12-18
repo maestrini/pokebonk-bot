@@ -2,8 +2,10 @@ package com.pokebonk.bot
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import android.util.Log
 import android.view.View
 import android.view.WindowManager
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -22,16 +24,17 @@ import java.util.concurrent.Executors
 
 /**
  * Zero-maintenance Android WebView wrapper for PokéBonk Auto-Bot.
- * - Loads https://pokebonk.com in fullscreen hardware-accelerated WebView (WebGL + Wake Lock + persistent login).
- * - Fetches the latest src/01-core.js..08-bootstrap.js live from GitHub `main` (with local offline cache fallback),
- *   so bot updates apply automatically on next launch without rebuilding or reinstalling the APK.
- * - Uses WebViewClient.shouldInterceptRequest() to patch the same 13 hooks as launcher.mjs directly into
- *   PokéBonk's asset bundles in memory — running 100% of the full desktop bot & 5-tab Planner on Android.
+ * - Loads bundled assets/pokebonk-bot.js (or cached GitHub update) synchronously BEFORE loading pokebonk.com.
+ * - Serves the full 780KB bot via shouldInterceptRequest at https://pokebonk.com/__pb_bot.js (avoids evaluateJavascript IPC limits!).
+ * - Refreshes src/01-core.js..08-bootstrap.js from GitHub `main` in the background and hot-reloads if newer.
+ * - Patches all 13 desktop hooks into https://pokebonk.com/assets/*.js in memory via shouldInterceptRequest().
  */
 class MainActivity : AppCompatActivity() {
 
     companion object {
+        private const val TAG = "PokeBonkBot"
         private const val GAME_URL = "https://pokebonk.com/"
+        private const val BOT_VIRTUAL_PATH = "/__pb_bot.js"
         private const val RAW_BASE = "https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/src/"
         private val SRC_PARTS = listOf(
             "01-core.js",
@@ -43,7 +46,6 @@ class MainActivity : AppCompatActivity() {
             "07-planner-ui.js",
             "08-bootstrap.js"
         )
-        // Mobile viewport touch polish for the desktop bot & planner overlays
         private const val MOBILE_CSS_INJECT = """
             (function(){
               if(document.getElementById('pb-android-css'))return;
@@ -57,7 +59,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private val ioPool = Executors.newCachedThreadPool()
-    @Volatile private var botBundle: String? = null
+    @Volatile private var botBundle: String = ""
+    private var pageLoaded = false
     private var lastBackAt = 0L
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -65,6 +68,10 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUI()
+
+        // 1) Synchronously load cached or APK-bundled bot BEFORE WebView loads pokebonk.com (zero race condition!)
+        val cacheFile = File(filesDir, "pokebonk-bot-cache.js")
+        botBundle = loadInitialBotBundle(cacheFile)
 
         webView = WebView(this)
         setContentView(webView)
@@ -86,33 +93,56 @@ class MainActivity : AppCompatActivity() {
             cacheMode = WebSettings.LOAD_DEFAULT
         }
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-        webView.webChromeClient = WebChromeClient()
-
-        // Load cached bot immediately if present, then refresh latest from GitHub `main` in background
-        val cacheFile = File(filesDir, "pokebonk-bot-cache.js")
-        if (cacheFile.exists()) {
-            botBundle = runCatching { cacheFile.readText(Charsets.UTF_8) }.getOrNull()
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(msg: ConsoleMessage?): Boolean {
+                if (msg != null && msg.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    Log.e(TAG, "JS Error: ${msg.message()} (${msg.sourceId()}:${msg.lineNumber()})")
+                }
+                return super.onConsoleMessage(msg)
+            }
         }
-        fetchLatestBotAsync(cacheFile)
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?
             ): WebResourceResponse? {
-                val url = request?.url?.toString() ?: return null
+                val uri = request?.url ?: return null
                 if (request.method != "GET") return null
-                // Intercept PokéBonk JS asset bundles to inject all 13 desktop hooks cleanly in memory
-                if (!url.startsWith("https://pokebonk.com/assets/") || !url.endsWith(".js")) {
-                    return null
+                val host = uri.host ?: return null
+                val path = uri.path ?: return null
+
+                // Serve assembled bot bundle cleanly as a real same-origin <script> (avoids evaluateJavascript size limits!)
+                if (host.endsWith("pokebonk.com") && path == BOT_VIRTUAL_PATH) {
+                    val code = MOBILE_CSS_INJECT + "\n" + botBundle
+                    val headers = mapOf(
+                        "Access-Control-Allow-Origin" to "*",
+                        "Cache-Control" to "no-store"
+                    )
+                    return WebResourceResponse(
+                        "application/javascript",
+                        "utf-8",
+                        200,
+                        "OK",
+                        headers,
+                        ByteArrayInputStream(code.toByteArray(Charsets.UTF_8))
+                    )
                 }
-                return runCatching { interceptAndPatchJs(url) }.getOrNull()
+
+                // Intercept PokéBonk JS asset bundles to inject all 13 desktop hooks cleanly in memory
+                if (host.endsWith("pokebonk.com") && path.startsWith("/assets/") && path.endsWith(".js")) {
+                    return runCatching { interceptAndPatchJs(uri.toString()) }
+                        .onFailure { Log.w(TAG, "Hook intercept failed for $path: ${it.message}") }
+                        .getOrNull()
+                }
+                return null
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                if (url != null && url.startsWith("https://pokebonk.com")) {
-                    injectBotIntoPage()
+                if (url != null && url.contains("pokebonk.com")) {
+                    pageLoaded = true
+                    injectBotScriptTag(forceReload = false)
                 }
             }
         }
@@ -129,6 +159,10 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        // 2) Refresh latest bot from GitHub `main` in background (hot-reloads automatically if newer!)
+        fetchLatestBotAsync(cacheFile)
+
+        // 3) Launch PokéBonk
         webView.loadUrl(GAME_URL)
     }
 
@@ -141,6 +175,20 @@ class MainActivity : AppCompatActivity() {
         ioPool.shutdownNow()
         webView.destroy()
         super.onDestroy()
+    }
+
+    private fun loadInitialBotBundle(cacheFile: File): String {
+        val bundled = runCatching {
+            assets.open("pokebonk-bot.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrDefault("")
+        val cached = if (cacheFile.exists()) {
+            runCatching { cacheFile.readText(Charsets.UTF_8) }.getOrDefault("")
+        } else ""
+        return when {
+            cached.length > 10_000 -> cached
+            bundled.length > 10_000 -> bundled
+            else -> ""
+        }
     }
 
     private fun hideSystemUI() {
@@ -158,27 +206,51 @@ class MainActivity : AppCompatActivity() {
     private fun fetchLatestBotAsync(cacheFile: File) {
         ioPool.execute {
             try {
-                val sb = StringBuilder(650_000)
+                val sb = StringBuilder(750_000)
                 for (part in SRC_PARTS) {
-                    val text = httpGetText(RAW_BASE + part, 12_000)
+                    val text = httpGetText(RAW_BASE + part, 15_000)
                     if (text.isBlank()) throw IllegalStateException("Empty module: $part")
                     sb.append(text).append('\n')
                 }
                 val assembled = sb.toString()
+                val changed = assembled != botBundle
                 botBundle = assembled
                 runCatching { cacheFile.writeText(assembled, Charsets.UTF_8) }
-                runOnUiThread { injectBotIntoPage() }
-            } catch (_: Throwable) {
-                // Offline or GitHub unreachable -> keep cached bundle if available
-                if (botBundle != null) runOnUiThread { injectBotIntoPage() }
+                if (changed && pageLoaded) {
+                    runOnUiThread { injectBotScriptTag(forceReload = true) }
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "GitHub live update skipped: ${t.message}")
             }
         }
     }
 
-    private fun injectBotIntoPage() {
-        val src = botBundle ?: return
-        val script = MOBILE_CSS_INJECT + "\n" + src
-        webView.evaluateJavascript(script, null)
+    private fun injectBotScriptTag(forceReload: Boolean) {
+        if (botBundle.length < 10_000) return
+        val js = if (forceReload) {
+            """
+            (function(){
+              window.__pbReload=true;
+              var old=document.getElementById('pb-android-loader');if(old)old.remove();
+              var s=document.createElement('script');
+              s.id='pb-android-loader';
+              s.src='https://pokebonk.com$BOT_VIRTUAL_PATH?t='+Date.now();
+              (document.head||document.documentElement).appendChild(s);
+            })();
+            """.trimIndent()
+        } else {
+            """
+            (function(){
+              if(window.__pbBot)return;
+              var old=document.getElementById('pb-android-loader');if(old)old.remove();
+              var s=document.createElement('script');
+              s.id='pb-android-loader';
+              s.src='https://pokebonk.com$BOT_VIRTUAL_PATH?t='+Date.now();
+              (document.head||document.documentElement).appendChild(s);
+            })();
+            """.trimIndent()
+        }
+        webView.evaluateJavascript(js, null)
     }
 
     private fun httpGetText(urlStr: String, timeoutMs: Int = 15_000): String {
@@ -198,10 +270,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Fetches a PokéBonk JS asset bundle and injects the same 13 hooks as launcher.mjs directly in memory.
-     * If the bundle doesn't match any hook, returns null so WebView handles it natively.
-     */
     private fun interceptAndPatchJs(urlStr: String): WebResourceResponse? {
         val orig = httpGetText(urlStr, 15_000)
         var patched = orig
@@ -217,7 +285,6 @@ class MainActivity : AppCompatActivity() {
             changed = true
         }
 
-        // Helper for `fnName(a,b,c){` -> insert immediately after `{`
         fun hookAfterBrace(re: Regex, buildCall: (MatchResult, String) -> String) {
             re.find(patched)?.let { m ->
                 val call = buildCall(m, patched)
@@ -311,7 +378,8 @@ class MainActivity : AppCompatActivity() {
         if (!changed) return null
 
         val headers = mapOf(
-            "Access-Control-Allow-Origin" to "https://pokebonk.com",
+            "Access-Control-Allow-Origin" to "*",
+            "Access-Control-Allow-Methods" to "GET, OPTIONS",
             "Cache-Control" to "no-store"
         )
         return WebResourceResponse(

@@ -29,11 +29,12 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      - name: Fetch latest PokéBonk app icon
+      - name: Fetch latest PokéBonk app icon & bundle bot fallback
         run: |
-          mkdir -p android/app/src/main/res/mipmap-xxxhdpi
+          mkdir -p android/app/src/main/res/mipmap-xxxhdpi android/app/src/main/assets
           curl -fsSL "https://pokebonk.com/icons/icon-512.png" -o android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
           cp android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
+          node build.mjs --out android/app/src/main/assets/pokebonk-bot.js
 
       - name: Build installable Android APK
         working-directory: android
