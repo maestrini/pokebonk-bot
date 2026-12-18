@@ -4685,4 +4685,50 @@ test('Style section applies Classic, PokéBonk In-Game, Midnight, Bright themes,
   bot.stop();
 });
 
+test('In-run Google-Maps compass, look-in-walking-direction camera tracking, and in-game zoom work cleanly', () => {
+  const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  const run = {
+    mode: 'classic', opts: { ranked: false }, state: 'play', stage: 1, stageCleared: false, stageTime: 60, time: 60,
+    camYaw: 0, camPitch: 0.45, camDist: 9,
+    meta: { profile: { settings: { camDist: 9 } } },
+    terrain: { walkLim: 100 },
+    player: { pos: { x: 0, z: 0 }, vel: { x: 8, y: 0, z: 0 }, hp: 100, maxHp: 100, level: 10, grounded: true, moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], hp: [], maxHp: [] },
+    interactables: { list: [{ kind: 'freechest', x: 30, z: 0, used: false }], chestCost: () => 0 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  const inp = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  // 1) Look in walking direction (+X -> target camYaw = -PI/2)
+  bot.cfg.camFollowWalk = true;
+  bot.frame(run, inp);
+  assert.ok(run.camYaw < -0.02, `camFollowWalk must smoothly rotate camYaw toward walking direction +X (-PI/2), got ${run.camYaw}`);
+
+  // 2) Compass is visible during active run and hidden when not in a run
+  bot.state.updateCompassUi();
+  const compEl = win.document.getElementById('pb-compass');
+  assert.ok(compEl, '#pb-compass must exist');
+  assert.equal(compEl.style.display, 'flex', 'Compass must be visible during an active run');
+
+  // 3) In-game zoom clamps cleanly between 4 and 26 and syncs profile settings
+  assert.equal(bot.state.applyCamZoom(3), true);
+  assert.equal(run.camDist, 12);
+  assert.equal(run.meta.profile.settings.camDist, 12);
+  bot.state.applyCamZoom(100);
+  assert.equal(run.camDist, 26, 'camDist must clamp at max 26');
+  bot.state.applyCamZoom(-100);
+  assert.equal(run.camDist, 4, 'camDist must clamp at min 4');
+
+  // Outside a run -> compass hides automatically
+  bot.state.lastFrame = 0;
+  bot.state.updateCompassUi();
+  assert.equal(compEl.style.display, 'none', 'Compass must hide outside an active run');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

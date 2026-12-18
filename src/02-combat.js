@@ -3427,6 +3427,17 @@
       } else {
         state.smoothDir = [dir[0], dir[1]];
       }
+      // Google-Maps-style "look in walking direction" camera tracking (when compass lock is active & user isn't dragging)
+      if (cfg.camFollowWalk && !state.camDragging && run.state === 'play') {
+        const wxC = velSpdB > 1.2 ? vxB : dir[0];
+        const wzC = velSpdB > 1.2 ? vzB : dir[1];
+        if (Math.hypot(wxC, wzC) > 0.25) {
+          const wantYaw = Math.atan2(-wxC, -wzC);
+          const curYaw = Number.isFinite(run.camYaw) ? run.camYaw : 0;
+          const diffYaw = Math.atan2(Math.sin(wantYaw - curYaw), Math.cos(wantYaw - curYaw));
+          run.camYaw = curYaw + diffYaw * Math.min(1, smoothDt * 4.5);
+        }
+      }
       const yaw = run.camYaw || 0;               // Camera horizontal yaw; movement input is camera-relative
       // In-game basis: forward = (-sin yaw, -cos yaw), right = (cos yaw, -sin yaw)
       const fwd = dir[0] * -Math.sin(yaw) + dir[1] * -Math.cos(yaw);

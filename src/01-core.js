@@ -34,6 +34,7 @@
     exploreMap: false,    // Systematically explore all 25 sectors of the map in every zone before leaving
     exploreAfterClear: false, // Start exploring the remaining map after the active enemies in the zone are cleared
     mapClickGoal: true,   // Clicking/tapping a marker or point on the expanded map or Map Radar overrides Goal #1 until done (all platforms)
+    camFollowWalk: false, // Google-Maps-style camera lock: smoothly rotate camera to look in the current walking direction (toggled via bottom-right compass)
     noExploreSanctuary: true, // Skip map exploration while inside Sanctuary (Stage 4)
     secondaryGoal: true,  // Secondary priority goal: loot/open safe items during fleeing, portal camping, Ult retreat, & on the way to main goals
     secGoalBoss: false,   // Allow safe secondary goals (nearby chests/heals/high-value pickups around your kiting ring) during active Boss fights

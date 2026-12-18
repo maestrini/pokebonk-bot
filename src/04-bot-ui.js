@@ -288,6 +288,7 @@
           ${swRow('exploreMap', 'Explore whole map for all zones')}
           ${swRow('exploreAfterClear', 'Explore after active enemies are cleared')}
           ${swRow('mapClickGoal', 'Map click overrides Goal #1', '', 'Click or tap any marker/location on the expanded map or Map Radar to override Goal #1 until done (works on Desktop, Mobile & Userscript)')}
+          ${swRow('camFollowWalk', 'Camera looks in walking direction', '', 'Google-Maps-style camera lock: smoothly rotates the camera to face your walking direction (also toggleable via the bottom-right compass during a run)')}
           ${swRow('noExploreSanctuary', "Don't explore map in Sanctuary")}
           ${swRow('secondaryGoal', 'Secondary goals (loot/open on the way)')}
           ${swRow('secGoalBoss', 'Secondary goals during Boss fight', '', 'While fighting a Boss, safely scoop nearby high-value pickups, chests, or heals around your kiting ring without walking into the Boss')}
@@ -3299,7 +3300,7 @@
     const handleHudActivation = (ev) => {
       if (!ev || (ev.pointerType === 'mouse' && ev.button > 0)) return;
       const t = ev.target;
-      if (t?.closest?.('#pb-bot, #pb-league, #pb-analytics, #pb-notifs, .bigmap, .bm-modal')) return;
+      if (t?.closest?.('#pb-bot, #pb-league, #pb-analytics, #pb-notifs, #pb-compass, .bigmap, .bm-modal')) return;
 
       // 0) Clicking/tapping a marker or coordinate on PokéBonk's EXPANDED Map (all platforms: Desktop, Mobile & Userscript)
       const inRunNow = !!(state.run && performance.now() - (state.lastFrame || 0) < 3500);
@@ -3356,5 +3357,172 @@
     state.onHudClick = handleHudActivation;
     addEventListener('pointerdown', state.onHudPointerDown, true);
     addEventListener('click', state.onHudClick, true);
+
+    // ==================== In-Run Google-Maps Compass + Click-Drag Camera Tilt/Orbit + In-Game Zoom ====================
+    if (!document.getElementById('pb-compass-style')) {
+      const cSt = document.createElement('style');
+      cSt.id = 'pb-compass-style';
+      cSt.textContent = `
+        #pb-compass{position:fixed;right:14px;bottom:14px;z-index:2147483644;width:46px;height:46px;border-radius:999px;
+          display:none;align-items:center;justify-content:center;cursor:pointer;user-select:none;touch-action:none;
+          background:var(--w97,rgba(18,22,34,.9));color:var(--ink,#eef3ff);
+          border:2px solid var(--line,rgba(255,255,255,.18));
+          box-shadow:var(--shadow-sm,0 6px 18px rgba(0,0,0,.45));transition:transform .12s,border-color .15s,box-shadow .15s}
+        #pb-compass:hover{transform:scale(1.06)}
+        #pb-compass:active{transform:scale(.95)}
+        #pb-compass.follow{border-color:var(--pb-acc-hi,#ffd23a);box-shadow:0 0 0 2px var(--pb-acc-bg,rgba(242,183,5,.3)),0 6px 18px rgba(0,0,0,.45)}
+        #pb-compass .pbc-dial{position:relative;width:32px;height:32px;display:flex;align-items:center;justify-content:center;will-change:transform}
+        #pb-compass .pbc-n{position:absolute;top:-2px;left:50%;transform:translateX(-50%);font:900 8px/1 system-ui,sans-serif;color:#ff5a5f;text-shadow:0 1px 2px rgba(0,0,0,.6)}
+        #pb-compass svg{width:26px;height:26px;display:block}
+        #pb-compass .pbc-dot{position:absolute;right:-2px;bottom:-2px;width:15px;height:15px;border-radius:999px;
+          display:flex;align-items:center;justify-content:center;font-size:9px;
+          background:var(--paper-2,#151a28);border:1.5px solid var(--line,rgba(255,255,255,.25))}
+        #pb-compass.follow .pbc-dot{background:var(--pb-acc,#f2b705);border-color:#fff;color:#1b1200}
+      `;
+      document.documentElement.appendChild(cSt);
+    }
+    let compassEl = document.getElementById('pb-compass');
+    if (!compassEl) {
+      compassEl = document.createElement('button');
+      compassEl.id = 'pb-compass';
+      compassEl.type = 'button';
+      compassEl.innerHTML =
+        `<span class="pbc-dial"><span class="pbc-n">N</span>` +
+          `<svg viewBox="0 0 24 24" aria-hidden="true">` +
+            `<polygon points="12,3 15.2,12 12,10.6 8.8,12" fill="#ff5a5f"/>` +
+            `<polygon points="12,21 15.2,12 12,13.4 8.8,12" fill="#cfd8ea"/>` +
+            `<circle cx="12" cy="12" r="1.8" fill="#ffffff"/>` +
+          `</svg>` +
+        `</span>` +
+        `<span class="pbc-dot" title="Camera mode">🔒</span>`;
+      document.documentElement.appendChild(compassEl);
+    }
+    const compassDial = compassEl.querySelector('.pbc-dial');
+    const compassDot = compassEl.querySelector('.pbc-dot');
+    const updateCompassUi = () => {
+      if (!compassEl || !compassEl.isConnected) return;
+      const inRunC = !!(state.run && state.run.state === 'play' && performance.now() - (state.lastFrame || 0) < 3500);
+      compassEl.style.display = inRunC ? 'flex' : 'none';
+      if (!inRunC) return;
+      const follow = !!cfg.camFollowWalk;
+      compassEl.classList.toggle('follow', follow);
+      compassEl.title = follow
+        ? 'Compass: Following walking direction (click to lock/free camera)'
+        : 'Compass: Free/locked camera (click to follow walking direction)';
+      if (compassDot) compassDot.textContent = follow ? '🧭' : '🔒';
+      const yawNow = Number.isFinite(state.run?.camYaw) ? state.run.camYaw : 0;
+      if (compassDial) compassDial.style.transform = `rotate(${yawNow.toFixed(3)}rad)`;
+    };
+    state.updateCompassUi = updateCompassUi;
+    compassEl.addEventListener('click', (ev) => {
+      try { ev.stopPropagation(); } catch {}
+      cfg.camFollowWalk = !cfg.camFollowWalk;
+      save();
+      sync();
+      updateCompassUi();
+    });
+    every(updateCompassUi, 120);
+
+    // Click-and-drag camera orbit & tilt (camYaw + camPitch) + 2-finger pinch zoom & mouse wheel zoom (camDist)
+    const camPointers = new Map();
+    let camPinchPrev = 0;
+    const isCamSurface = (t) => {
+      if (!t || typeof t !== 'object') return false;
+      if (t.closest?.('#pb-bot, #pb-league, #pb-analytics, #pb-notifs, #pb-compass, .modal, .bigmap, .bm-modal, button, a, input, select, textarea, .minimap')) return false;
+      return true;
+    };
+    const applyCamZoom = (delta) => {
+      const r = state.run;
+      if (!r || r.state !== 'play' || performance.now() - (state.lastFrame || 0) >= 3500) return false;
+      const cur = Number.isFinite(r.camDist) ? r.camDist : 9;
+      const next = Math.max(4, Math.min(26, cur + delta));
+      r.camDist = next;
+      if (r.meta?.profile?.settings) r.meta.profile.settings.camDist = Math.round(next * 10) / 10;
+      return true;
+    };
+    state.applyCamZoom = applyCamZoom;
+
+    const onCamPointerDown = (e) => {
+      if (!e || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      const r = state.run;
+      if (!r || r.state !== 'play' || performance.now() - (state.lastFrame || 0) >= 3500) return;
+      if (document.querySelector?.('.modal, .bigmap, .bm-modal')) return;
+      if (!isCamSurface(e.target)) return;
+      // Don't hijack HUD keybind taps
+      if (resolveHudKeybind(e.target) || resolveHudKeybindAtPoint(e.clientX, e.clientY)) return;
+
+      const pid = e.pointerId ?? 0;
+      camPointers.set(pid, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false });
+      if (camPointers.size === 2) {
+        const [a, b] = [...camPointers.values()];
+        camPinchPrev = Math.hypot(a.x - b.x, a.y - b.y);
+      }
+      if (camPointers.size > 1) return; // Already listening globally for active drag/pinch
+
+      const mv = (ev) => {
+        const id = ev.pointerId ?? 0;
+        const rec = camPointers.get(id);
+        if (!rec) return;
+        if (ev.pointerType === 'mouse' && !(ev.buttons & 1)) { end(ev); return; }
+        const dx = ev.clientX - rec.x;
+        const dy = ev.clientY - rec.y;
+        rec.x = ev.clientX; rec.y = ev.clientY;
+        if (camPointers.size >= 2) {
+          const [p1, p2] = [...camPointers.values()];
+          const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+          if (camPinchPrev > 0 && Math.abs(dist - camPinchPrev) > 2) {
+            applyCamZoom(-(dist - camPinchPrev) * 0.045);
+          }
+          camPinchPrev = dist;
+          state.camDragging = true;
+          return;
+        }
+        if (!rec.moved && Math.hypot(ev.clientX - rec.sx, ev.clientY - rec.sy) < 5) return;
+        rec.moved = true;
+        state.camDragging = true;
+        const runNow = state.run;
+        if (!runNow || runNow.state !== 'play') return;
+        const sens = Number(runNow.meta?.profile?.settings?.sensitivity) || 1;
+        const invY = runNow.meta?.profile?.settings?.invertY ? -1 : 1;
+        runNow.camYaw = (Number.isFinite(runNow.camYaw) ? runNow.camYaw : 0) - dx * 0.0055 * sens;
+        const curPitch = Number.isFinite(runNow.camPitch) ? runNow.camPitch : 0.45;
+        runNow.camPitch = Math.max(-0.25, Math.min(1.25, curPitch + dy * 0.0045 * sens * invY));
+        // Manually rotating camera horizontally unlocks Google-Maps follow mode (just like Google Maps!)
+        if (cfg.camFollowWalk && Math.abs(dx) > 3) {
+          cfg.camFollowWalk = false;
+          save();
+          sync();
+        }
+        updateCompassUi();
+      };
+      const end = (ev) => {
+        if (ev && ev.type !== 'blur') camPointers.delete(ev.pointerId ?? 0);
+        else camPointers.clear();
+        if (camPointers.size < 2) camPinchPrev = 0;
+        if (camPointers.size === 0) {
+          state.camDragging = false;
+          removeEventListener('pointermove', mv, true);
+          removeEventListener('pointerup', end, true);
+          removeEventListener('pointercancel', end, true);
+          removeEventListener('blur', end);
+        }
+      };
+      addEventListener('pointermove', mv, true);
+      addEventListener('pointerup', end, true);
+      addEventListener('pointercancel', end, true);
+      addEventListener('blur', end);
+    };
+    const onCamWheel = (e) => {
+      if (!e || !e.deltaY) return;
+      if (document.querySelector?.('.modal, .bigmap, .bm-modal')) return;
+      if (!isCamSurface(e.target)) return;
+      if (applyCamZoom(Math.sign(e.deltaY) * 1.2)) {
+        try { e.preventDefault(); } catch {}
+      }
+    };
+    state.onCamPointerDown = onCamPointerDown;
+    state.onCamWheel = onCamWheel;
+    addEventListener('pointerdown', state.onCamPointerDown, false);
+    addEventListener('wheel', state.onCamWheel, { passive: false });
   }
 
