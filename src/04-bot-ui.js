@@ -192,8 +192,8 @@
         #pb-bot .bguide .bg-lbl{margin-top:4px;font-size:10px;color:#93a8b8;font-weight:600}
         #pb-bot .bguide .bg-meta{margin-top:3px;font-size:10px;color:#a8c4b8;display:flex;justify-content:space-between;gap:6px}
         #pb-bot .bguide .bg-warn{margin-top:4px;padding:3px 6px;border-radius:4px;background:rgba(220,76,76,.18);border:1px solid rgba(224,96,96,.42);color:#ffc4c4;font-size:10px;font-weight:600}
-        #pb-bot.min{opacity:.5;transition:opacity .15s}
-        #pb-bot.min:hover{opacity:.92}
+        #pb-bot.min.live-off{opacity:.5;transition:opacity .15s}
+        #pb-bot.min.live-off:hover{opacity:.92}
         #pb-bot.min .body{display:none}
         html.pb-mobile #pb-bot{width:min(300px,calc(100vw - 16px));max-height:calc(100dvh - 16px);font-size:13.5px;-webkit-overflow-scrolling:touch}
         html.pb-mobile #pb-bot .hd{padding:10px 10px;gap:6px}
