@@ -372,15 +372,63 @@
         wrappedConnect.__pbWrapped = true;
         AN.prototype.connect = wrappedConnect;
       }
-      // Block ALL new Web Audio source starts while scan-muted!
+      // Track cries/*.ogg fetches started during scan-mute so late-resolving fetches (1-10s after scan ends)
+      // still populate PokéBonk's cry cache silently without bursting all at once after unmute!
+      if (!window.__pbMutedScanBufs) window.__pbMutedScanBufs = new WeakSet();
+      if (typeof window.__pbScanCryFetches !== 'number') window.__pbScanCryFetches = 0;
+      if (typeof window.fetch === 'function' && !window.fetch.__pbCryWrapped) {
+        const origFetch = window.fetch;
+        const wrappedFetch = function (input, init) {
+          const url = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : '');
+          const isScanCry = !!window.__pbScanMuted && /\/cries\/[^/?#]+\.(?:ogg|mp3|wav)/i.test(url);
+          if (!isScanCry) return origFetch.apply(this, arguments);
+          window.__pbScanCryFetches++;
+          const p = origFetch.apply(this, arguments);
+          const done = () => { setTimeout(() => { window.__pbScanCryFetches = Math.max(0, (window.__pbScanCryFetches || 1) - 1); }, 1500); };
+          if (p && typeof p.then === 'function') p.then(done, done);
+          else done();
+          return p;
+        };
+        wrappedFetch.__pbCryWrapped = true;
+        window.fetch = wrappedFetch;
+      }
+      if (typeof AC.prototype.decodeAudioData === 'function' && !AC.prototype.decodeAudioData.__pbWrapped) {
+        const origDecode = AC.prototype.decodeAudioData;
+        const wrappedDecode = function (arrBuf, okCb, errCb) {
+          const tagMuted = !!window.__pbScanMuted || (window.__pbScanCryFetches || 0) > 0;
+          const wrapOk = (buf) => {
+            if (tagMuted && buf && window.__pbMutedScanBufs) {
+              try { window.__pbMutedScanBufs.add(buf); } catch {}
+            }
+            if (typeof okCb === 'function') okCb(buf);
+            return buf;
+          };
+          const res = origDecode.call(this, arrBuf, okCb ? wrapOk : undefined, errCb);
+          if (res && typeof res.then === 'function') {
+            return res.then((buf) => {
+              if (tagMuted && buf && window.__pbMutedScanBufs) {
+                try { window.__pbMutedScanBufs.add(buf); } catch {}
+              }
+              return buf;
+            });
+          }
+          return res;
+        };
+        wrappedDecode.__pbWrapped = true;
+        AC.prototype.decodeAudioData = wrappedDecode;
+      }
+      // Block ALL new Web Audio source starts while scan-muted (plus one-shot suppress late scan-era cry buffers)!
       // Note: AudioBufferSourceNode.prototype.start is an OWN method (3-arg signature), separate from AudioScheduledSourceNode.prototype.start!
-      // Wrapping all source prototypes prevents cries/SFX from queueing on a suspended AudioContext and bursting on resume.
       for (const Ctor of [window.AudioScheduledSourceNode, window.AudioBufferSourceNode, window.OscillatorNode, window.ConstantSourceNode]) {
         if (Ctor && Ctor.prototype && typeof Ctor.prototype.start === 'function' && !Ctor.prototype.start.__pbWrapped) {
           const origStart = Ctor.prototype.start;
           const wrappedStart = function (...a) {
             suspendIfMuted(this.context);
             if (window.__pbScanMuted) return;
+            if (this.buffer && window.__pbMutedScanBufs && window.__pbMutedScanBufs.has(this.buffer)) {
+              window.__pbMutedScanBufs.delete(this.buffer);
+              return;
+            }
             return origStart.apply(this, a);
           };
           wrappedStart.__pbWrapped = true;
