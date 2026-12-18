@@ -540,8 +540,8 @@
         </div></div>
         <div class="sec" data-sec="Style"><h4><span>🎨 Style</span><i>▾</i></h4><div class="sec-b">
           <label class="row" title="Switch UI appearance across Bot, Planner, Analytics & Notifications">Style mode <select id="pb-theme">
-            <option value="classic">Classic Dark (default)</option>
-            <option value="game">PokéBonk In-Game</option>
+            <option value="game">PokéBonk In-Game (default)</option>
+            <option value="classic">Classic Dark</option>
             <option value="midnight">Midnight OLED</option>
             <option value="bright">Bright / Light</option></select></label>
           <div class="row" style="align-items:center;gap:6px"><span>Accent color</span><div id="pb-accents" style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">

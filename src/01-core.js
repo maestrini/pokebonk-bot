@@ -112,9 +112,9 @@
     useNpc: true,         // All other NPCs: shop, Ditto, Hypno, Porygon, fossil, dojo, nest, Bill (simple modal handling)
     shopMultiBuy: true,   // Buy multiple affordable items per Meowth Shop visit (skips blocked curse items)
     shopQualityFloor: true, // Skip low-tier Common/Uncommon Meowth Shop filler early when gold < 600
-    shopBuyAll: false,    // Click Meowth Shop's "Buy all" button when affordable
-    shopRestock: false,   // Click Meowth Shop's "Restock" button to keep spending surplus gold
-    shopMaxRestocks: 5,   // Max Restocks per Meowth Shop visit (0 = unlimited until out of gold)
+    shopBuyAll: true,     // Click Meowth Shop's "Buy all" button when affordable
+    shopRestock: true,    // Click Meowth Shop's "Restock" button to keep spending surplus gold
+    shopMaxRestocks: 3,   // Max Restocks per Meowth Shop visit (0 = unlimited until out of gold)
     slotsMode: 'off',     // Slot machine (Casino Rocket): off | single | x10 | max (all-in)
     bossAt3: true,        // Auto-summon stage boss when remaining time reaches bossAtMin
     bossAtMin: 4,         // Minutes remaining in zone when boss summoning begins (10 = immediately, 4 = default)
@@ -123,7 +123,7 @@
     fuseBeforeLeave: true, // Legacy toggle synced with fuseUrgency !== 'off'
     fuseUrgency: 'linear', // Zone fusion urgency curve: off | linear | late | early | endOnly | always
     billRushMode: 'allMaxed', // Separate urgent-to-Bill trigger: off | allMaxed | fullSlots | anyReady
-    allowMissingNoSoftlock: false, // Allow fusing into MissingNo. at Bill's Machine ONLY when softlocked (max attacks + no valid fusion left)
+    allowMissingNoSoftlock: true, // Allow fusing into MissingNo. at Bill's Machine ONLY when softlocked (max attacks + no valid fusion left)
     dittoMode: 'smart',   // Ditto copy priority: smart | plan | rarity | damage | econ | survival | skip | manual
     dittoHold: true,      // Hold Ditto early until you have a strong/planned item (or >=4 items / pre-exit sweep)
     startMaxRevive: false, // Player starts runs with a Max Revive -> visit Ditto right away to duplicate it
@@ -137,7 +137,7 @@
     buildGuideOpen: true, // Live Build-Guided View inside #pb-bot showing best next moves & fusion combos
     goalHudOpen: true,    // Collapsible Active Challenge Visualization inside #pb-bot
     liveDetailsOpen: true, // Toggleable Live Run Details drawer (button next to Collapse/Expand in #pb-bot header)
-    moveHudOpen: true,     // Toggleable Live Movement Indicators card (🏃 button next to 📊 in #pb-bot header)
+    moveHudOpen: false,    // Toggleable Live Movement Indicators card (🏃 button next to 📊 in #pb-bot header)
     analyticsOpen: false,  // Main-Menu-only bottom-right Run Analytics & Time Attack Split Tracker expanded state
     userMuted: false,      // Manual game audio mute toggle (🔇 / 🔊 button in #pb-bot header; persists across reloads)
     lowBatteryStop: true,  // Android APK: auto-stop background Auto-Run below 15% battery when unplugged
@@ -192,7 +192,7 @@
     runPickMon: '',       // Specific Pokémon name when runPickMode === 'specific'
     runPickCycleIdx: 0,   // Round-robin index for runPickMode === 'cycle'
     runOptsOpen: true,    // Whether the collapsible Run section in Planner is expanded
-    restartDelay: 5,      // Seconds to wait before auto-restarting
+    restartDelay: 3,      // Seconds to wait before auto-restarting
     maxRuns: 0,           // Max auto-runs (0 = unlimited)
     collapsed: false,     // Whether panel is collapsed
     secClosed: {},        // Persisted collapsed state per UI section title
@@ -202,7 +202,7 @@
     leagueDetail: false,  // false = Summary view, true = Full Detail view across all League lists
     leagueDustCombo: true, // Optional: cross-score League & Dust runs for double-dipping synergy
     autoRotateStuck: true, // Optional: auto-rotate Auto-Run to #2 Alt after 3 zero-progress runs
-    autoWanted: false,    // Optional: auto-click "Look for it" (Wanted Pokémon) in League before Catch/Shiny Auto-Runs
+    autoWanted: true,     // Optional: auto-click "Look for it" (Wanted Pokémon) in League before Catch/Shiny Auto-Runs
     inRunCriteriaDraft: true, // Optional: boost in-run card/item drafting for active challenge criteria tags & types
     dustSort: 'value',    // Active sort in Dust tab: value | dust | progress | byMon | muted
     dustStrategy: 'value', // Stardust Auto-Run priority: value | dust | progress | combo
@@ -215,7 +215,7 @@
     pinnedTargets: [],    // User-pinned quick-switch targets [{ kind, key, label }]
     goalQueue: [],        // Multi-goal playlist [{ mode: 'build'|'league'|'stardust', label, goal?, monKey?, planId? }]
     autoPlan: null,       // Autonomous planner loop: null | 'league' | 'stardust' | 'build' (play Classic -> menu -> recompute -> repeat)
-    autoPlanStacked: false, // Prioritize multi-challenge stacked runs (2+ goals in 1 run) during Auto-Run
+    autoPlanStacked: true, // Prioritize multi-challenge stacked runs (2+ goals in 1 run) during Auto-Run
     autoLimitMode: 'inf', // Auto-Run session limit: inf (until challenge/queue/goal done) | runs | time | wins | losses
     autoLimitRuns: 10,    // Max runs when autoLimitMode === 'runs'
     autoLimitHours: 1,    // Max hours when autoLimitMode === 'time'
@@ -232,21 +232,21 @@
     architectArchetype: 'balanced', // Auto-Build Architect goal: speedrun | survival | balanced | reaction | farm
     architectMap: '',     // Optional target map key for type-advantage scoring in Auto-Build Architect
     architectBuild: null, // Active Architect Blueprint object (overrides in-run Build Plan when set for matching Pokémon)
-    autoArchitect: false, // Auto-generate an Architect Blueprint in-run if the current Pokémon has no scanned Build Plan
+    autoArchitect: true,  // Auto-generate an Architect Blueprint in-run if the current Pokémon has no scanned Build Plan
     x: null, y: null,     // Saved panel position after dragging
     leagueX: null, leagueY: null, // Saved position of the separate League Planner dropdown
     notifEnabled: true,   // Show movable decision notifications for picks & choices (not movement goals)
-    notifGoalPermanent: false, // Pin a permanent live Goals card at the oldest/top slot of the notification stack
+    notifGoalPermanent: true, // Pin a permanent live Goals card at the top of the notification stack during runs
     storeDecisions: true, // Store structured decision history for the run & JSON backup exports
     autoExportOnChange: false, // Automatically overwrite backups/pokebonk-bot-latest.json whenever settings, planner cache, or run history change (via launcher.mjs)
     logGoals: false,      // Log planned 1st & 2nd movement goals into the run log (off by default)
     notifDuration: 4,     // Seconds each decision notification stays visible (1..20)
-    notifMax: 5,          // Max simultaneous decision notifications shown (1..12)
+    notifMax: 4,          // Max simultaneous decision notifications shown (1..12)
     notifStack: 'down',   // Stack direction: down | up | right | left
     notifAnchor: 'top-center', // Anchor / orientation: top-left | top-center | top-right | bottom-left | bottom-center | bottom-right
     notifX: null, notifY: null, // Custom dragged position for the movable notification stack (null = use notifAnchor)
-    uiTheme: 'classic',   // UI style theme: classic | game | midnight | bright
-    uiAccent: 'blue',     // UI accent preset: blue | gold | emerald | violet | crimson | cyan | amber | pink
+    uiTheme: 'game',      // UI style theme: classic | game | midnight | bright
+    uiAccent: 'gold',     // UI accent preset: blue | gold | emerald | violet | crimson | cyan | amber | pink
     uiOpacity: 95,        // Panel background opacity % (60..100)
     uiCompact: false,     // Compact spacing & denser layout across Bot & Planner panels
   };
