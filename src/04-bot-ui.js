@@ -356,6 +356,9 @@
           ${swRow('useNpc', 'Shop / Ditto / Dojo / Bill etc.')}
           ${swRow('shopMultiBuy', 'Shop: buy multiple items')}
           ${swRow('shopQualityFloor', 'Shop: skip low-tier filler early')}
+          ${swRow('shopBuyAll', 'Shop: use Buy All button', '', "Click Meowth's Buy All button when affordable to quickly spend surplus gold")}
+          ${swRow('shopRestock', 'Shop: auto-Restock with spare gold', '', "Click Meowth's Restock button after buying while surplus gold remains")}
+          <label class="row" title="Maximum Restocks per Meowth visit (0 = unlimited until out of gold)">Shop max restocks (0 = ∞) <input type="number" id="pb-srestock" min="0" max="50"></label>
           <label class="row">Slot machine <select id="pb-slots">
             <option value="off">Off (save gold)</option><option value="single">Single spin</option>
             <option value="x10">x10 multi-spin</option><option value="max">All-in (Máximo)</option></select></label>
@@ -1004,7 +1007,7 @@
     placeNotifs();
     const num = (id, key, lo, hi, def) => { const e = $(id); e.onchange = () => { const v = Math.floor(+e.value); cfg[key] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; save(); sync(); }; return e; };
     const fleeIn = num('pb-flee', 'fleeHp', 5, 90, 30), plhpIn = num('pb-plhp', 'portalLeaveHp', 5, 95, 40), pleashIn = num('pb-pleash', 'portalCampLeash', 0, 400, 11), otmaxIn = num('pb-otmax', 'overtimeMaxMin', 0, 60, 0), srBillDIn = num('pb-srbilld', 'speedrunBillDist', 8, 120, 28), krIn = num('pb-kr', 'keepReroll', 0, 20, 0),
-      kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), noopIn = num('pb-noop', 'retrySwitchAfter', 1, 50, 10), wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), xpRadIn = num('pb-xprad', 'xpDensityRadius', 8, 35, 18), magXpIn = num('pb-magxp', 'smartMagnetMinXp', 0, 1000, 150), coneIn = num('pb-cone', 'secGoalConeDeg', 25, 120, 65), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2);
+      kbIn = num('pb-kb', 'keepBanish', 0, 20, 1), noopIn = num('pb-noop', 'retrySwitchAfter', 1, 50, 10), srestockIn = num('pb-srestock', 'shopMaxRestocks', 0, 50, 5), wdIn = num('pb-wd', 'watchMin', 1, 30, 2), xpIn = num('pb-xpw', 'xpW', 0, 10, 2), xpRadIn = num('pb-xprad', 'xpDensityRadius', 8, 35, 18), magXpIn = num('pb-magxp', 'smartMagnetMinXp', 0, 1000, 150), coneIn = num('pb-cone', 'secGoalConeDeg', 25, 120, 65), fwIn = num('pb-fw', 'fightW', 0, 10, 3), clrIn = num('pb-clr', 'clearMin', 5, 200, 30), iabIn = num('pb-iab', 'iaBoost', 1, 5, 2);
     const pleashFullBtn = $('pb-pleash-full');
     if (pleashFullBtn) pleashFullBtn.onclick = () => { cfg.portalCampLeash = 400; save(); sync(); };
     fwIn.addEventListener('change', () => { cfg.fightWSet = true; save(); });
@@ -1014,7 +1017,7 @@
       const activePrio = prioList();
       for (const k in chips) chips[k].classList.toggle('y', activePrio.includes(k));
       pref.value = cfg.prefer; planwSel.value = String(cfg.planWeight ?? '1'); ottierSel.value = cfg.overtimeTierMode || 'soft'; zchoiceSel.value = cfg.zoneChoiceMode || 'smart'; delay.value = cfg.restartDelay; max.value = cfg.maxRuns; jump.value = cfg.jumpMode; seals.value = String(cfg.bossSeals ?? 3); adjSel.value = String(cfg.autoAdjustStreak ?? 3); bmin.value = String(cfg.bossAtMin ?? 4); slotsSel.value = cfg.slotsMode || 'off'; fmodeSel.value = cfg.formMode || 'smart'; mstageSel.value = String(cfg.megaMinStage ?? 1); dittoSel.value = cfg.dittoMode || 'smart'; fossilSel.value = cfg.fossilMode || 'smart'; dojoSel.value = cfg.dojoMode || 'smart'; hypnoSel.value = cfg.hypnoMode || 'smart'; psyduckSel.value = cfg.psyduckMode || 'auto'; raffixSel.value = cfg.riftAffixMode || 'smart'; furgSel.value = cfg.fuseUrgency || (cfg.fuseBeforeLeave === false ? 'off' : 'linear'); brushSel.value = cfg.billRushMode ?? 'allMaxed'; rdiffSel.value = cfg.runDifficulty || (cfg.autoDifficulty ? 'highest' : 'current'); rmapSel.value = cfg.runMapMode || 'auto'; rpickSel.value = cfg.runPickMode || 'auto'; ult.value = cfg.ultMin;
-      fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; pleashIn.value = cfg.portalCampLeash ?? 11; otmaxIn.value = cfg.overtimeMaxMin ?? 0; srBillDIn.value = cfg.speedrunBillDist ?? 28; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; noopIn.value = cfg.retrySwitchAfter ?? 10; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; xpRadIn.value = cfg.xpDensityRadius ?? 18; magXpIn.value = cfg.smartMagnetMinXp ?? 150; coneIn.value = cfg.secGoalConeDeg ?? 65; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
+      fleeIn.value = cfg.fleeHp; plhpIn.value = cfg.portalLeaveHp; pleashIn.value = cfg.portalCampLeash ?? 11; otmaxIn.value = cfg.overtimeMaxMin ?? 0; srBillDIn.value = cfg.speedrunBillDist ?? 28; krIn.value = cfg.keepReroll; kbIn.value = cfg.keepBanish; noopIn.value = cfg.retrySwitchAfter ?? 10; srestockIn.value = cfg.shopMaxRestocks ?? 5; wdIn.value = cfg.watchMin; xpIn.value = cfg.xpW; xpRadIn.value = cfg.xpDensityRadius ?? 18; magXpIn.value = cfg.smartMagnetMinXp ?? 150; coneIn.value = cfg.secGoalConeDeg ?? 65; fwIn.value = cfg.fightW; clrIn.value = cfg.clearMin; iabIn.value = cfg.iaBoost;
       if (nTogSw) nTogSw.classList.toggle('y', !!cfg.notifEnabled);
       if (nStoreSw) nStoreSw.classList.toggle('y', cfg.storeDecisions !== false);
       if (logGSw) logGSw.classList.toggle('y', !!cfg.logGoals);

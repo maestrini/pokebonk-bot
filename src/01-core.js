@@ -110,6 +110,9 @@
     useNpc: true,         // All other NPCs: shop, Ditto, Hypno, Porygon, fossil, dojo, nest, Bill (simple modal handling)
     shopMultiBuy: true,   // Buy multiple affordable items per Meowth Shop visit (skips blocked curse items)
     shopQualityFloor: true, // Skip low-tier Common/Uncommon Meowth Shop filler early when gold < 600
+    shopBuyAll: false,    // Click Meowth Shop's "Buy all" button when affordable
+    shopRestock: false,   // Click Meowth Shop's "Restock" button to keep spending surplus gold
+    shopMaxRestocks: 5,   // Max Restocks per Meowth Shop visit (0 = unlimited until out of gold)
     slotsMode: 'off',     // Slot machine (Casino Rocket): off | single | x10 | max (all-in)
     bossAt3: true,        // Auto-summon stage boss when remaining time reaches bossAtMin
     bossAtMin: 4,         // Minutes remaining in zone when boss summoning begins (10 = immediately, 4 = default)

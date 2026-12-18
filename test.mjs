@@ -4232,4 +4232,70 @@ test('Zero-hardcoding Roaming Pokémon Hunter detects, focus-locks, and intercep
   bot.stop();
 });
 
+test('Meowth Shop supports Buy All and auto-Restock with configurable cap & gold floor', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.shopBuyAll = true;
+  bot.cfg.shopRestock = true;
+  bot.cfg.shopMaxRestocks = 2;
+
+  let buyAllClicks = 0, restockClicks = 0;
+  let shelfFilled = true;
+  const run = { state: 'modal', stage: 2, gold: 1000, player: { hp: 100, maxHp: 100, level: 15 } };
+  bot.state.run = run;
+
+  const mkPrice = () => ({ closest: () => card1 });
+  const card1 = {
+    textContent: 'Leftovers ₽200', disabled: false, style: {}, classList: { contains: () => false },
+    querySelector: (s) => (s === '.price' ? { textContent: '₽200' } : null),
+    click() {},
+  };
+  const buyAllBtn = {
+    textContent: 'Buy all ₽350', disabled: false, style: {}, classList: { contains: () => false },
+    querySelector: () => null,
+    click() { buyAllClicks++; run.gold -= 350; shelfFilled = false; },
+  };
+  const restockBtn = {
+    textContent: 'Restock ₽100', disabled: false, style: {}, classList: { contains: () => false },
+    querySelector: () => null,
+    click() { restockClicks++; run.gold -= 100; shelfFilled = true; },
+  };
+  const shopModal = {
+    textContent: 'Meowth Shop',
+    classList: { contains: () => false },
+    querySelector: (sel) => {
+      if (sel === '.price') return { textContent: '₽200' };
+      if (sel.includes('buy-all')) return buyAllBtn;
+      if (sel.includes('restock')) return restockBtn;
+      return null;
+    },
+    querySelectorAll: (sel) => {
+      if (sel === '.price.ok') return shelfFilled ? [mkPrice()] : [];
+      if (sel.includes('button')) return [buyAllBtn, restockBtn];
+      return [];
+    },
+  };
+  win.document.querySelector = (sel) => (sel === '.modal' ? shopModal : null);
+  bot.state.modalEl = shopModal;
+  bot.state.modalSeen = 1000;
+  bot.state.modalOurs = true;
+  bot.state.modalStep = 0;
+  bot.state.interact = { kind: 'shop', at: 1000, acted: false };
+
+  // 1) First pass clicks Buy All
+  bot.state.handleModal(run, 3000);
+  assert.equal(buyAllClicks, 1, 'Must click Buy All when shopBuyAll is ON');
+
+  // 2) Shelf now empty with 650 gold left -> clicks Restock #1
+  bot.state.handleModal(run, 4200);
+  assert.equal(restockClicks, 1, 'Must click Restock #1 when shopRestock is ON and gold remains');
+
+  // 3) Shelf refilled -> clicks Buy All again
+  bot.state.handleModal(run, 5400);
+  assert.equal(buyAllClicks, 2, 'Must click Buy All again after Restock');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

@@ -1207,27 +1207,47 @@
           }
           return;
         }
-        const maxBuys = cfg.shopMultiBuy ? 6 : 1;
-        const buys = ses?.shopBuys || 0;
-        const ready = buys === 0 ? age > 1200 : (now - (ses.lastBuyAt || 0) > 850);
+        const shopTr = ses || (state.shopFallbackSes = (state.shopFallbackSes?.el === m ? state.shopFallbackSes : { el: m }));
+        const restocks = shopTr.shopRestocks || 0;
+        const maxBuys = cfg.shopMultiBuy ? (6 * (restocks + 1)) : (1 + restocks);
+        const buys = shopTr.shopBuys || 0;
+        const ready = (buys === 0 && restocks === 0) ? age > 1200 : (now - (shopTr.lastBuyAt || 0) > 850);
         if (ready) {
           const goldFloor = state.activeGoldTarget > 0 ? state.activeGoldTarget : 0;
           const curGold = Math.floor(state.run?.gold || 0);
           const parseCardPrice = (c) => {
-            const pm = /(\d[\d,]*)/.exec((c.querySelector('.price')?.textContent || ''));
+            const pm = /(\d[\d,]*)/.exec((c.querySelector?.('.price')?.textContent || c.textContent || ''));
             return pm ? +pm[1].replace(/,/g, '') : 0;
           };
           const shopCards = [...m.querySelectorAll('.price.ok')]
             .map((p) => p.closest('button.card, .card'))
             .filter((c) => c && visible(c) && !isCardMaxed(c) && !(goldFloor > 0 && curGold - parseCardPrice(c) < goldFloor));
-          // Smarter Meowth Shop Quality Floor (toggleable via cfg.shopQualityFloor): early/mid stages with tight gold skip Common/Uncommon filler
+
+          // 1) Optional Meowth "Buy all" button (spends surplus gold in 1 click when enabled & affordable)
+          if (cfg.shopBuyAll && shopCards.length >= 1) {
+            const buyAllBtn = m.querySelector('.shop-buy-all, .buy-all')
+              || [...m.querySelectorAll('button, .btn')].find((b) => visible(b) && !b.disabled && !b.classList.contains('locked') && /\bbuy\s*all\b|comprar\s*todo|全部购买|すべて購入/i.test(b.textContent || ''));
+            if (buyAllBtn && visible(buyAllBtn) && !buyAllBtn.disabled && !buyAllBtn.classList.contains('locked')) {
+              const allPrice = parseCardPrice(buyAllBtn);
+              if (allPrice <= curGold && !(goldFloor > 0 && curGold - allPrice < goldFloor)) {
+                shopTr.shopBuys = buys + shopCards.length; shopTr.lastBuyAt = now;
+                state.modalSeen = now;
+                state.notifyDecision?.({ cat: 'Shop', title: 'Buy All', sub: `${shopCards.length} items${allPrice ? ` · ₽${allPrice}` : ''}`, el: buyAllBtn, fallback: '🏪', accent: '#52e074' });
+                buyAllBtn.click();
+                log(`Shop: clicked Buy All (${shopCards.length} items${allPrice ? `, ₽${allPrice}` : ''})`);
+                return;
+              }
+            }
+          }
+
+          // 2) Smarter Meowth Shop Quality Floor (toggleable via cfg.shopQualityFloor): early/mid stages with tight gold skip Common/Uncommon filler
           const stgShop = state.run?.stage || 1;
           const shopMinScore = cfg.shopQualityFloor === false ? -499 : ((stgShop >= 3 || state.run?.stageCleared || curGold >= 600) ? 100 : 300);
           const scored = shopCards.map((c) => ({ c, s: domCardScore(c, cfg.usePlan) })).filter((x) => x.s >= shopMinScore).sort((a, b) => b.s - a.s);
           if (scored.length && buys < maxBuys) {
             const pick = scored[0].c;
             const pickScore = scored[0].s;
-            if (ses) { ses.shopBuys = buys + 1; ses.lastBuyAt = now; }
+            shopTr.shopBuys = buys + 1; shopTr.lastBuyAt = now;
             state.modalSeen = now;               // Reset exit timer while actively buying
             const nm = (pick.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 26);
             const tag = pickScore >= 14000 ? 'Build Plan' : pickScore >= 3000 ? 'Goal Synergy' : 'Best Value';
@@ -1236,8 +1256,27 @@
             log(`Shop: bought #${buys + 1}${nm ? ' ' + nm : ''}${pickScore >= 14000 ? ' [Plan]' : pickScore >= 3000 ? ' [Goal]' : ''}`);
             return;
           }
-          // Nothing else worth buying (or reached buy cap) -> move to close phase
-          if (ses) ses.acted = true;
+
+          // 3) Optional Meowth "Restock" button: refresh shop shelf while surplus gold remains
+          const maxRestocks = Math.max(0, Math.floor(Number(cfg.shopMaxRestocks ?? 5)));
+          if (cfg.shopRestock && (maxRestocks === 0 || restocks < maxRestocks)) {
+            const restockBtn = m.querySelector('.shop-restock, .restock')
+              || [...m.querySelectorAll('button, .btn')].find((b) => visible(b) && !b.disabled && !b.classList.contains('locked') && /\brestock\b|reponer|refresh\s*shop|补货|刷新/i.test(b.textContent || ''));
+            if (restockBtn && visible(restockBtn) && !restockBtn.disabled && !restockBtn.classList.contains('locked')) {
+              const rPrice = parseCardPrice(restockBtn);
+              if (curGold > rPrice && !(goldFloor > 0 && curGold - rPrice < goldFloor)) {
+                shopTr.shopRestocks = restocks + 1; shopTr.lastBuyAt = now;
+                state.modalSeen = now;
+                state.notifyDecision?.({ cat: 'Shop', title: `Restock #${restocks + 1}`, sub: rPrice ? `₽${rPrice}` : 'Refreshed shelf', el: restockBtn, fallback: '🔄', accent: '#79c0ff' });
+                restockBtn.click();
+                log(`Shop: clicked Restock #${restocks + 1}${rPrice ? ` (₽${rPrice})` : ''}`);
+                return;
+              }
+            }
+          }
+
+          // Nothing else worth buying or restocking -> move to close phase
+          shopTr.acted = true;
           state.modalStep = 1;
           state.modalSeen = now - 4000;          // Close in ~1s
           return;
