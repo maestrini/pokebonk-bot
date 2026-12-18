@@ -4342,8 +4342,28 @@ test('Clicking map / markers overrides Goal #1 until target is completed, then r
   bot.frame(run, inp);
   assert.equal(bot.state.manualGoal, null, 'Waypoint must auto-clear on arrival (<3.5m)');
 
-  // 4) Toggling mapClickGoal OFF disables setting manual goals
+  // 4) Native in-game minimap pin (run.mapPin or o.pinned) automatically overrides Goal #1 and clears when unpinned/used!
+  const shopObj = { kind: 'shop', x: -40, z: -20, used: false, pinned: true };
+  run.interactables.list.push(shopObj);
+  bot.frame(run, inp);
+  assert.match(bot.state.target, /📍.*Shop|📍.*Meowth/i, `Native pinned interactable must override Goal #1 (got "${bot.state.target}")`);
+  shopObj.used = true;
+  shopObj.pinned = false;
+  bot.frame(run, inp);
+  assert.equal(bot.state.manualGoal, null, 'Used/unpinned native marker must auto-clear manualGoal');
+
+  run.mapPin = { x: 35, z: 45, label: 'Nav Pin', active: true };
+  bot.frame(run, inp);
+  assert.match(bot.state.target, /📍.*Nav Pin/i, `Native run.mapPin must override Goal #1 (got "${bot.state.target}")`);
+  run.mapPin = null;
+  bot.frame(run, inp);
+  assert.equal(bot.state.manualGoal, null, 'Clearing native run.mapPin must immediately resume natural goal');
+
+  // 5) Toggling mapClickGoal OFF disables setting manual goals & native pin overrides
   bot.cfg.mapClickGoal = false;
+  run.mapPin = { x: 35, z: 45, label: 'Nav Pin', active: true };
+  bot.frame(run, inp);
+  assert.doesNotMatch(bot.state.target, /📍/, 'mapClickGoal=false must ignore native pins');
   assert.equal(bot.state.setManualGoalFromWorld(10, 10, 10), null, 'mapClickGoal=false must block manual goal overrides');
   bot.stop();
 });

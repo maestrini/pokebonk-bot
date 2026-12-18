@@ -1957,9 +1957,91 @@
       info.roamNear = roamTarget.d <= 14;
       forced = { x: leadX, z: leadZ, label: roamTarget.label, keep: 3.5, noOrbit: true };
     }
-    // ---- Manual Map / Marker Goal Override (set by clicking Map Radar or expanded in-game Map/Markers) ----
+    // ---- Native In-Game Minimap Pin / Navigation Marker Detector (zero hardcoding!) ----
+    // Detects highlighted/pinned minimap markers from PokéBonk's live run state (interactable flags or pin/waypoint/nav objects)
+    const detectNativeMapPin = () => {
+      if (cfg.mapClickGoal === false) return null;
+      const list = ia?.list || [];
+      // 1) Check if any unused interactable itself is marked pinned / tracked / highlighted / selected
+      for (const o of list) {
+        if (!o || o.used || !Number.isFinite(o.x) || !Number.isFinite(o.z)) continue;
+        if (o.pinned || o.tracked || o.highlighted || o.marked || o.navTarget || o.isPinned || o.isTracked) {
+          return { x: o.x, z: o.z, label: cn(o.kind || o.name || 'Pin'), iaRef: o, enemyIdx: -1, isNativePin: true };
+        }
+      }
+      // 2) Check common native pin/waypoint containers on run, run.ui, run.minimap, run.map, run.nav
+      const limChk = Math.max(120, (run.terrain?.walkLim || 120) * 1.6);
+      const extractPin = (val) => {
+        if (!val || typeof val !== 'object') return null;
+        if (val.active === false || val.enabled === false || val.visible === false || val.used === true || val.done === true) return null;
+        // Direct reference to an interactable in list
+        if (val.ia && !val.ia.used && Number.isFinite(val.ia.x) && Number.isFinite(val.ia.z)) {
+          return { x: val.ia.x, z: val.ia.z, label: cn(val.ia.kind || val.label || 'Pin'), iaRef: val.ia, enemyIdx: -1, isNativePin: true };
+        }
+        if (val.target && typeof val.target === 'object' && !val.target.used && Number.isFinite(val.target.x) && Number.isFinite(val.target.z)) {
+          const isIa = list.includes(val.target);
+          return { x: val.target.x, z: val.target.z, label: cn(val.target.kind || val.label || val.name || 'Pin'), iaRef: isIa ? val.target : null, enemyIdx: -1, isNativePin: true };
+        }
+        const px0 = Number.isFinite(val.pos?.x) ? val.pos.x : val.x;
+        const pz0 = Number.isFinite(val.pos?.z) ? val.pos.z : val.z;
+        if (!Number.isFinite(px0) || !Number.isFinite(pz0)) return null;
+        if (Math.abs(px0) > limChk || Math.abs(pz0) > limChk) return null;
+        // Snap pin coordinates to nearest unused interactable within 8m if present
+        let snapIa = null, snapD = 8;
+        for (const o of list) {
+          if (!o || o.used) continue;
+          const d = Math.hypot(o.x - px0, o.z - pz0);
+          if (d < snapD) { snapD = d; snapIa = o; }
+        }
+        if (snapIa) return { x: snapIa.x, z: snapIa.z, label: cn(snapIa.kind || val.label || 'Pin'), iaRef: snapIa, enemyIdx: -1, isNativePin: true };
+        return { x: px0, z: pz0, label: String(val.label || val.name || val.kind || `Pin (${Math.round(px0)}, ${Math.round(pz0)})`).slice(0, 28), iaRef: null, enemyIdx: -1, isNativePin: true };
+      };
+      const pinKeys = ['pin', 'mapPin', 'minimapPin', 'waypoint', 'navTarget', 'navPin', 'tracked', 'trackTarget', 'selectedMarker', 'highlightedMarker', 'markerPin', 'guideTarget', 'compassTarget'];
+      const roots = [run, run.minimap, run.map, run.ui, run.nav];
+      for (const rt of roots) {
+        if (!rt || typeof rt !== 'object') continue;
+        for (const k of pinKeys) {
+          if (rt[k]) {
+            const pRes = extractPin(rt[k]);
+            if (pRes) return pRes;
+          }
+        }
+      }
+      // 3) Lightweight dynamic key scan on run (throttled every 400ms) for any future/obfuscated pin/waypoint/marker property
+      const nowPin = performance.now();
+      if (!state.pinScanAt || nowPin - state.pinScanAt > 400) {
+        state.pinScanAt = nowPin;
+        state.pinScanKey = '';
+        for (const k of Object.keys(run)) {
+          if (/^__|lockTarget|player|enemies|pickups|interactables|terrain|boss|capture|ally|rifts|ult|forms|meta|opts|stats/i.test(k)) continue;
+          if (/pin|waypoint|nav|track|marker|beacon|highlight|compass/i.test(k)) {
+            const pRes = extractPin(run[k]);
+            if (pRes) { state.pinScanKey = k; return pRes; }
+          }
+        }
+      } else if (state.pinScanKey && run[state.pinScanKey]) {
+        const pRes = extractPin(run[state.pinScanKey]);
+        if (pRes) return pRes;
+      }
+      return null;
+    };
+
+    // ---- Manual Map / Marker Goal Override (set by native in-game minimap pin, Map Radar click, or expanded map click) ----
     let activeManualGoal = null;
-    if (state.manualGoal) {
+    const nativePin = detectNativeMapPin();
+    if (nativePin) {
+      // Ignore native pin if we already arrived at a pure coordinate pin (< 3.5m)
+      if (nativePin.iaRef || Math.hypot(nativePin.x - p.x, nativePin.z - p.z) > 3.5) {
+        activeManualGoal = nativePin;
+        state.manualGoal = { ...nativePin, stage: run.stage || 1, setAt: performance.now() };
+      } else if (state.manualGoal?.isNativePin) {
+        state.manualGoal = null;
+      }
+    } else if (state.manualGoal?.isNativePin) {
+      // Native in-game pin was cleared/completed by PokéBonk -> immediately resume natural goal!
+      state.manualGoal = null;
+    }
+    if (!activeManualGoal && state.manualGoal) {
       const mg = state.manualGoal;
       const curStg = run.stage || 1;
       if (mg.stage != null && mg.stage !== curStg) {
