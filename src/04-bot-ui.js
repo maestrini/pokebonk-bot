@@ -2981,6 +2981,11 @@
       if (cfg.mapClickGoal !== false && inRunNow && ev.type === 'pointerdown') {
         const markerEl = t?.closest?.('.map-marker, .mm-pin, .map-pin, .marker, .pin, .mm-dot, .map-legend-item, [data-marker], [data-x][data-z]');
         if (markerEl && !markerEl.closest?.('#pb-bot, #pb-league, #pb-analytics, #pb-notifs')) {
+          // Ignore semitransparent / finished / disabled map markers (e.g. completed NPCs like Rhydon)
+          const mCls = `${markerEl.className || ''}`.toLowerCase();
+          const mOp = (() => { try { const cs = getComputedStyle?.(markerEl)?.opacity; return parseFloat(cs || markerEl.style?.opacity || '1'); } catch { return parseFloat(markerEl.style?.opacity || '1'); } })();
+          const isDimDone = /\b(?:done|used|dim|dimmed|faded|disabled|locked|spent|completed|cleared|inactive)\b/.test(mCls) || (Number.isFinite(mOp) && mOp < 0.85);
+          if (isDimDone) return;
           const dxA = Number(markerEl.dataset?.x), dzA = Number(markerEl.dataset?.z);
           let setOk = null;
           if (Number.isFinite(dxA) && Number.isFinite(dzA)) setOk = state.setManualGoalFromWorld?.(dxA, dzA, 18);

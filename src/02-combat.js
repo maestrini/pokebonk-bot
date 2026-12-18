@@ -351,8 +351,17 @@
   }
   state.shouldVisitDitto = shouldVisitDitto;
 
+  // Detect finished / unavailable / semitransparent map objects (e.g. completed NPCs/shrines that fade on the map)
+  function isInteractableDone(o) {
+    if (!o) return true;
+    if (o.kind === 'portal') return false;
+    if (o.used || o.done || o.completed || o.finished || o.spent || o.claimed || o.disabled || o.exhausted || o.inactive || o.locked || o.cleared || o.dimmed || o.faded) return true;
+    if (o.usesLeft === 0 || o.charges === 0 || o.remaining === 0) return true;
+    if ((typeof o.alpha === 'number' && o.alpha < 0.85) || (typeof o.opacity === 'number' && o.opacity < 0.85)) return true;
+    return false;
+  }
   function objectWeight(run, o) {                // Weight for map interactables (0 = ignore)
-    if (!o || (o.used && o.kind !== 'portal')) return 0;      // Skip already-used objects (except portals)
+    if (!o || isInteractableDone(o)) return 0;   // Skip already-used, finished, or semitransparent objects (except portals)
     const seen = state.visited.get(o);                        // Cooldown for interacted objects: NPCs once per stage; Bill dynamic retry cd; portals 1.5s (0.5s when escaping); others 4s
     const billCd = o.kind === 'bill' ? (getFusionPlan(run).billCdMs || 10000) : 0;
     if (seen && performance.now() - seen < (o.kind === 'bill' ? billCd : NPC_KINDS.has(o.kind) ? Infinity : o.kind === 'portal' ? (state.portalEscape ? 500 : 1500) : 4000)) return 0; // Chests retry after 4s (1.7s open cooldown); portals retry fast when escaping (requires 2 presses if unopened Great Balls are nearby)
@@ -1962,9 +1971,9 @@
     const detectNativeMapPin = () => {
       if (cfg.mapClickGoal === false) return null;
       const list = ia?.list || [];
-      // 1) Check if any unused interactable itself is marked pinned / tracked / highlighted / selected
+      // 1) Check if any unused, non-dimmed interactable itself is marked pinned / tracked / highlighted / selected
       for (const o of list) {
-        if (!o || o.used || !Number.isFinite(o.x) || !Number.isFinite(o.z)) continue;
+        if (!o || isInteractableDone(o) || !Number.isFinite(o.x) || !Number.isFinite(o.z)) continue;
         if (o.pinned || o.tracked || o.highlighted || o.marked || o.navTarget || o.isPinned || o.isTracked) {
           return { x: o.x, z: o.z, label: cn(o.kind || o.name || 'Pin'), iaRef: o, enemyIdx: -1, isNativePin: true };
         }
@@ -1973,12 +1982,13 @@
       const limChk = Math.max(120, (run.terrain?.walkLim || 120) * 1.6);
       const extractPin = (val) => {
         if (!val || typeof val !== 'object') return null;
-        if (val.active === false || val.enabled === false || val.visible === false || val.used === true || val.done === true) return null;
+        if (val.active === false || val.enabled === false || val.visible === false || val.used === true || val.done === true || val.disabled === true || val.dimmed === true) return null;
+        if ((typeof val.alpha === 'number' && val.alpha < 0.85) || (typeof val.opacity === 'number' && val.opacity < 0.85)) return null;
         // Direct reference to an interactable in list
-        if (val.ia && !val.ia.used && Number.isFinite(val.ia.x) && Number.isFinite(val.ia.z)) {
+        if (val.ia && !isInteractableDone(val.ia) && Number.isFinite(val.ia.x) && Number.isFinite(val.ia.z)) {
           return { x: val.ia.x, z: val.ia.z, label: cn(val.ia.kind || val.label || 'Pin'), iaRef: val.ia, enemyIdx: -1, isNativePin: true };
         }
-        if (val.target && typeof val.target === 'object' && !val.target.used && Number.isFinite(val.target.x) && Number.isFinite(val.target.z)) {
+        if (val.target && typeof val.target === 'object' && !isInteractableDone(val.target) && Number.isFinite(val.target.x) && Number.isFinite(val.target.z)) {
           const isIa = list.includes(val.target);
           return { x: val.target.x, z: val.target.z, label: cn(val.target.kind || val.label || val.name || 'Pin'), iaRef: isIa ? val.target : null, enemyIdx: -1, isNativePin: true };
         }
@@ -1986,12 +1996,15 @@
         const pz0 = Number.isFinite(val.pos?.z) ? val.pos.z : val.z;
         if (!Number.isFinite(px0) || !Number.isFinite(pz0)) return null;
         if (Math.abs(px0) > limChk || Math.abs(pz0) > limChk) return null;
-        // Snap pin coordinates to nearest unused interactable within 8m if present
+        // Snap pin coordinates to nearest interactable within 8m (skipping finished/semitransparent ones!)
         let snapIa = null, snapD = 8;
         for (const o of list) {
-          if (!o || o.used) continue;
+          if (!o || !Number.isFinite(o.x) || !Number.isFinite(o.z)) continue;
           const d = Math.hypot(o.x - px0, o.z - pz0);
-          if (d < snapD) { snapD = d; snapIa = o; }
+          if (d < snapD) {
+            if (isInteractableDone(o)) return null; // Pin points to a finished/semitransparent object -> ignore!
+            snapD = d; snapIa = o;
+          }
         }
         if (snapIa) return { x: snapIa.x, z: snapIa.z, label: cn(snapIa.kind || val.label || 'Pin'), iaRef: snapIa, enemyIdx: -1, isNativePin: true };
         return { x: px0, z: pz0, label: String(val.label || val.name || val.kind || `Pin (${Math.round(px0)}, ${Math.round(pz0)})`).slice(0, 28), iaRef: null, enemyIdx: -1, isNativePin: true };
@@ -2048,7 +2061,7 @@
         state.manualGoal = null;
       } else if (mg.iaRef) {
         const list = ia?.list || [];
-        const stillThere = !mg.iaRef.used && (!list.length || list.includes(mg.iaRef));
+        const stillThere = !isInteractableDone(mg.iaRef) && (!list.length || list.includes(mg.iaRef));
         if (!stillThere) {
           log(`📍 Manual goal complete: ${mg.label}`);
           state.manualGoal = null;
@@ -3307,7 +3320,7 @@
     const stage = run.stage || 1;
     let bestIa = null, bestIaD = snapRadius;
     for (const o of (run.interactables?.list || [])) {
-      if (!o || o.used || !Number.isFinite(o.x) || !Number.isFinite(o.z)) continue;
+      if (!o || isInteractableDone(o) || !Number.isFinite(o.x) || !Number.isFinite(o.z)) continue;
       const d = Math.hypot(o.x - wx, o.z - wz);
       if (d < bestIaD) { bestIaD = d; bestIa = o; }
     }
@@ -3374,7 +3387,7 @@
     for (const [re, ks] of kindAliases) { if (re.test(h)) { wantKinds = ks; break; } }
     let bestIa = null, bestD = Infinity;
     for (const o of (run.interactables?.list || [])) {
-      if (!o || o.used) continue;
+      if (!o || isInteractableDone(o)) continue;
       const k = String(o.kind || '').toLowerCase();
       const hit = wantKinds ? wantKinds.some((w) => k.includes(w)) : (k && h.includes(k));
       if (!hit) continue;

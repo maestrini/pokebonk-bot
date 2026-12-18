@@ -4359,6 +4359,12 @@ test('Clicking map / markers overrides Goal #1 until target is completed, then r
   bot.frame(run, inp);
   assert.equal(bot.state.manualGoal, null, 'Clearing native run.mapPin must immediately resume natural goal');
 
+  // 4b) Semitransparent / finished map objects (alpha < 0.85 or done/usesLeft=0) must be ignored even if pinned!
+  const fadedNpc = { kind: 'npc_event', x: 22, z: -18, used: false, alpha: 0.4, pinned: true };
+  run.interactables.list.push(fadedNpc);
+  bot.frame(run, inp);
+  assert.equal(bot.state.manualGoal, null, 'Semitransparent (alpha < 0.85) finished object must be ignored');
+
   // 5) Toggling mapClickGoal OFF disables setting manual goals & native pin overrides
   bot.cfg.mapClickGoal = false;
   run.mapPin = { x: 35, z: 45, label: 'Nav Pin', active: true };
