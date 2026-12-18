@@ -17,7 +17,7 @@
         #pb-bot{position:fixed;top:12px;right:12px;z-index:2147483647;width:260px;max-height:calc(100vh - 24px);overflow:auto;
           background:rgba(18,20,28,.92);color:#e8eaf2;font:12.5px/1.45 system-ui,"Segoe UI",sans-serif;border-radius:10px;
           box-shadow:0 6px 24px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.08);user-select:none}
-        #pb-bot .hd{display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:move;background:rgba(255,255,255,.04);border-radius:10px 10px 0 0}
+        #pb-bot .hd{display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:move;touch-action:none;background:rgba(255,255,255,.04);border-radius:10px 10px 0 0}
         #pb-bot .hd b{flex:1;font-size:13px}
         #pb-bot .hd button{background:none;border:0;color:#aab;font-size:15px;cursor:pointer;padding:0 4px}
         #pb-bot .hd button.live-btn{font-size:12px;padding:1px 5px;border-radius:5px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:#9aa1b8}
@@ -192,6 +192,8 @@
         #pb-bot .bguide .bg-lbl{margin-top:4px;font-size:10px;color:#93a8b8;font-weight:600}
         #pb-bot .bguide .bg-meta{margin-top:3px;font-size:10px;color:#a8c4b8;display:flex;justify-content:space-between;gap:6px}
         #pb-bot .bguide .bg-warn{margin-top:4px;padding:3px 6px;border-radius:4px;background:rgba(220,76,76,.18);border:1px solid rgba(224,96,96,.42);color:#ffc4c4;font-size:10px;font-weight:600}
+        #pb-bot.min{opacity:.5;transition:opacity .15s}
+        #pb-bot.min:hover{opacity:.92}
         #pb-bot.min .body{display:none}
         html.pb-mobile #pb-bot{width:min(300px,calc(100vw - 16px));max-height:calc(100dvh - 16px);font-size:13.5px;-webkit-overflow-scrolling:touch}
         html.pb-mobile #pb-bot .hd{padding:10px 10px;gap:6px}
@@ -776,7 +778,7 @@
       notifStyle.id = 'pb-notifs-style';
       notifStyle.textContent = `
         #pb-notifs{position:fixed;z-index:2147483646;display:flex;gap:6px;pointer-events:none;user-select:none;max-width:calc(100vw - 24px);box-sizing:border-box;padding:0;border-radius:10px;transition:border-color .15s,background .15s}
-        #pb-notifs.editing{pointer-events:auto;cursor:move;padding:6px;background:rgba(20,28,44,.72);border:1.5px dashed rgba(114,166,255,.78);box-shadow:0 8px 26px rgba(0,0,0,.45)}
+        #pb-notifs.editing{pointer-events:auto;cursor:move;touch-action:none;padding:6px;background:rgba(20,28,44,.72);border:1.5px dashed rgba(114,166,255,.78);box-shadow:0 8px 26px rgba(0,0,0,.45)}
         #pb-notifs .pbn-handle{display:none;align-items:center;justify-content:space-between;gap:8px;padding:2px 6px;border-radius:6px;background:rgba(47,129,247,.25);color:#dceaff;font:700 10.5px/1.3 system-ui,"Segoe UI",sans-serif;letter-spacing:.2px;cursor:move;pointer-events:auto;white-space:nowrap}
         #pb-notifs.editing .pbn-handle{display:flex}
         #pb-notifs .pbn-list{display:flex;gap:6px;pointer-events:none}
@@ -848,7 +850,7 @@
     // Make the entire #pb-notifs overlay draggable as a whole (from either the edit handle or any notification card)
     let notifDragged = false;
     notifWrap.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       if (e.target.closest?.('.pbn-handle') && e.target.textContent?.includes('Done')) {
         notifWrap.classList.remove('editing');
         if (notifEditTimer) { clearTimeout(notifEditTimer); notifEditTimer = 0; }
@@ -858,7 +860,7 @@
       const ox = e.clientX - r.left, oy = e.clientY - r.top;
       notifDragged = false;
       const mv = (ev) => {
-        if (!(ev.buttons & 1)) { end(); return; }
+        if (ev.pointerType === 'mouse' && !(ev.buttons & 1)) { end(); return; }
         if (Math.hypot(ev.clientX - ox - r.left, ev.clientY - oy - r.top) > 4) notifDragged = true;
         if (!notifDragged) return;
         cfg.notifX = Math.max(8, Math.min((typeof innerWidth === 'number' ? innerWidth : 1280) - 120, Math.round(ev.clientX - ox)));
@@ -1165,26 +1167,27 @@
     addEventListener('resize', place);           // Reposition on window resize
     // Use pointer capture on header so dragging reliably ends on release, cancel, blur, or lost capture.
     hd.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || e.target.tagName === 'BUTTON') return;  // Left-click only; ignore collapse button
+      if ((e.pointerType === 'mouse' && e.button !== 0) || e.target.closest?.('button')) return; // Left-click/touch only; ignore header buttons
       const r = el.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top; // Cursor offset within panel
-      try { hd.setPointerCapture(e.pointerId); } catch {}           // Keep receiving move/up even outside window
+      const pid = e.pointerId;
+      try { hd.setPointerCapture(pid); } catch {}
       let done = false;
-      const end = () => {                                           // Finish drag: remove listeners and save position
-        if (done) return; done = true;
-        hd.removeEventListener('pointermove', mv); hd.removeEventListener('pointerup', end);
-        hd.removeEventListener('pointercancel', end); hd.removeEventListener('lostpointercapture', end);
-        removeEventListener('blur', end);
-        try { hd.releasePointerCapture(e.pointerId); } catch {}
+      const end = (ev) => {                                         // Finish drag: remove listeners and save position
+        if (done || (ev && ev.pointerId != null && ev.pointerId !== pid)) return;
+        done = true;
+        removeEventListener('pointermove', mv); removeEventListener('pointerup', end);
+        removeEventListener('pointercancel', end); removeEventListener('blur', end);
+        try { hd.releasePointerCapture(pid); } catch {}
         save();
       };
       const mv = (ev) => {
-        if (!(ev.buttons & 1)) return end();                        // Safety check: left button already released -> stop
+        if (ev.pointerId != null && ev.pointerId !== pid) return;
+        if (ev.pointerType === 'mouse' && !(ev.buttons & 1)) return end();
         cfg.x = Math.max(0, Math.min(innerWidth - 60, ev.clientX - ox)); cfg.y = Math.max(0, Math.min(innerHeight - 30, ev.clientY - oy)); place();
       };
-      hd.addEventListener('pointermove', mv); hd.addEventListener('pointerup', end);
-      hd.addEventListener('pointercancel', end); hd.addEventListener('lostpointercapture', end);
-      addEventListener('blur', end);                                // Stop dragging on window blur
-      e.preventDefault();                                           // Prevent text selection while dragging
+      addEventListener('pointermove', mv); addEventListener('pointerup', end);
+      addEventListener('pointercancel', end); addEventListener('blur', end);
+      e.preventDefault();                                           // Prevent text selection / page scroll while dragging
     });
 
     // Prevent clicks/keys inside the panel from reaching the game

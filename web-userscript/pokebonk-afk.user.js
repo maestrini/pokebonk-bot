@@ -2566,6 +2566,8 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       'font:12px/1.55 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;color:#e8e8f0;',
       'background:rgba(16,16,26,.93);border:1px solid rgba(255,255,255,.16);',
       'border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.5);user-select:none;max-width:calc(100vw - 16px)}',
+      '#pbafk-panel.pb-collapsed{opacity:.5;transition:opacity .15s}',
+      '#pbafk-panel.pb-collapsed:hover{opacity:.92}',
       '#pbafk-panel *{box-sizing:border-box;margin:0}',
       '.pb-head{display:flex;align-items:center;gap:7px;padding:8px 10px;cursor:move;touch-action:none;font-weight:700;font-size:12.5px}',
       '#pbafk-fab{position:fixed;bottom:calc(14px + env(safe-area-inset-bottom,0px));right:14px;z-index:2147483647;display:none;align-items:center;gap:4px;padding:4px;border-radius:999px;background:rgba(16,18,28,.92);border:1px solid rgba(110,168,255,.35);box-shadow:0 4px 16px rgba(0,0,0,.55);font:700 12px/1 system-ui,sans-serif;user-select:none;touch-action:none}',
@@ -2723,13 +2725,14 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       var body = panelEl.querySelector('.pb-body');
       var collapsed = body.style.display === 'none';
       body.style.display = collapsed ? '' : 'none';
+      panelEl.classList.toggle('pb-collapsed', !collapsed);
       settings.collapsed = !collapsed; save();
       minBtn.textContent = collapsed ? '—' : '+';
     });
     head.appendChild(dotEl); head.appendChild(title); head.appendChild(moveBtn); head.appendChild(minBtn);
 
     var body = document.createElement('div'); body.className = 'pb-body';
-    if (settings.collapsed) { body.style.display = 'none'; minBtn.textContent = '+'; }
+    if (settings.collapsed) { body.style.display = 'none'; panelEl.classList.add('pb-collapsed'); minBtn.textContent = '+'; }
 
     toggleBtn = document.createElement('button'); toggleBtn.className = 'pb-toggle';
     toggleBtn.addEventListener('click', toggleAutomation);

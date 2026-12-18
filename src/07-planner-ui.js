@@ -9,10 +9,12 @@
           box-shadow:0 8px 28px rgba(0,0,0,.55);border:1px solid rgba(110,168,255,.26);user-select:none;box-sizing:border-box}
         #pb-league *{box-sizing:border-box}
         #pb-league button{width:auto;min-width:0;max-width:none;height:auto;margin:0;line-height:1.25;white-space:nowrap;font-family:inherit;display:inline-flex;align-items:center;justify-content:center}
-        #pb-league .lhd{display:flex;align-items:center;gap:6px;padding:8px 10px;cursor:move;background:rgba(66,120,255,.15);border-bottom:1px solid rgba(255,255,255,.07)}
+        #pb-league .lhd{display:flex;align-items:center;gap:6px;padding:8px 10px;cursor:move;touch-action:none;background:rgba(66,120,255,.15);border-bottom:1px solid rgba(255,255,255,.07)}
         #pb-league .lhd b{flex:1;font-size:12.5px;color:#dce8ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         #pb-league .lhd .lbadge{flex:0 0 auto;font-size:10.5px;padding:1px 6px;border-radius:10px;background:rgba(47,158,90,.28);color:#b9f6cd;border:1px solid rgba(47,158,90,.45);white-space:nowrap}
         #pb-league .lhd button{flex:0 0 auto;background:none;border:0;color:#c9d6f5;font-size:13px;cursor:pointer;padding:0 4px}
+        #pb-league.closed{opacity:.5;transition:opacity .15s}
+        #pb-league.closed:hover{opacity:.92}
         #pb-league.closed .lbody{display:none}
         #pb-league .lbody{padding:8px 10px;display:flex;flex-direction:column;gap:7px;overflow-y:auto;overflow-x:hidden;max-height:calc(100vh - 76px)}
         #pb-league #pbl-tgt:empty,#pb-league #pbl-note:empty{display:none}
@@ -6062,29 +6064,30 @@
     // Header dragging (independent of #pb-bot)
     const lhd = el.querySelector('.lhd');
     lhd.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || e.target.tagName === 'BUTTON') return;
+      if ((e.pointerType === 'mouse' && e.button !== 0) || e.target.closest?.('button')) return;
       const r = el.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top;
+      const pid = e.pointerId;
       let moved = false, done = false;
-      try { lhd.setPointerCapture(e.pointerId); } catch {}
-      const end = () => {
-        if (done) return; done = true;
-        lhd.removeEventListener('pointermove', mv); lhd.removeEventListener('pointerup', end);
-        lhd.removeEventListener('pointercancel', end); lhd.removeEventListener('lostpointercapture', end);
-        removeEventListener('blur', end);
-        try { lhd.releasePointerCapture(e.pointerId); } catch {}
+      try { lhd.setPointerCapture(pid); } catch {}
+      const end = (ev) => {
+        if (done || (ev && ev.pointerId != null && ev.pointerId !== pid)) return;
+        done = true;
+        removeEventListener('pointermove', mv); removeEventListener('pointerup', end);
+        removeEventListener('pointercancel', end); removeEventListener('blur', end);
+        try { lhd.releasePointerCapture(pid); } catch {}
         if (!moved) { cfg.leagueOpen = !cfg.leagueOpen; render(); }
         save();
       };
       const mv = (ev) => {
-        if (!(ev.buttons & 1)) return end();
+        if (ev.pointerId != null && ev.pointerId !== pid) return;
+        if (ev.pointerType === 'mouse' && !(ev.buttons & 1)) return end();
         if (Math.hypot(ev.clientX - ox - r.left, ev.clientY - oy - r.top) > 4) moved = true;
         cfg.leagueX = Math.max(0, Math.min(innerWidth - 80, ev.clientX - ox));
         cfg.leagueY = Math.max(0, Math.min(innerHeight - 40, ev.clientY - oy));
         placeLeague();
       };
-      lhd.addEventListener('pointermove', mv); lhd.addEventListener('pointerup', end);
-      lhd.addEventListener('pointercancel', end); lhd.addEventListener('lostpointercapture', end);
-      addEventListener('blur', end);
+      addEventListener('pointermove', mv); addEventListener('pointerup', end);
+      addEventListener('pointercancel', end); addEventListener('blur', end);
       e.preventDefault();
     });
     for (const ev of ['mousedown', 'mouseup', 'click', 'keydown', 'pointerdown', 'wheel']) el.addEventListener(ev, (e) => e.stopPropagation());
