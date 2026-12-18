@@ -1,6 +1,8 @@
 # PokéBonk Auto-Bot & Autonomous Progression Planner
 
-An offline/solo AFK farming bot **and** dynamic, menu-only progression planner for **PokéBonk Desktop**.
+> 📱 **Playing on Android or iOS?** See the **[Android & iOS Setup Guide (1-Tap Full-Bot APK & Mobile Userscript)](MOBILE.md)**.
+
+An offline/solo AFK farming bot **and** dynamic, menu-only progression planner for **PokéBonk Desktop & Mobile**.
 
 In addition to in-run combat, movement, looting, catching, Rift automation, Casino betting, and card selection, this fork adds a full **5-tab Progression Planner (`🏆 Planner`)** that dynamically scans your live game screens — **The League**, **Maps & Time Attack Grades**, **Achievements & Daily/Weekly Tasks (Stardust)**, **Builds**, and **Lab (Upgrades + Items)** — with zero hardcoded Pokémon, unlock rules, or build lists, and can autonomously plan and launch Classic runs toward your active goal.
 
