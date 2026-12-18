@@ -1029,11 +1029,15 @@
       try {
         const bgOn = !!(cfg.autoPlan || (cfg.enabled && cfg.autoRestart));
         window.__pbBgKeepAlive = bgOn;
-        if (window.__pbAndroid && typeof window.__pbAndroid.setBackgroundState === 'function') {
+        if (window.__pbAndroid) {
           const modeLbl = cfg.autoPlan ? `Auto-Run (${cfg.autoPlan})` : 'Auto-Restart active';
           const mapLbl = state.actualRunMap || cfg.leagueTarget?.map || '';
           const statusTxt = `${modeLbl}${mapLbl ? ` · ${mapLbl}` : ''} · Tap to return`;
-          window.__pbAndroid.setBackgroundState(bgOn, statusTxt);
+          if (typeof window.__pbAndroid.setBackgroundStateWithMute === 'function') {
+            window.__pbAndroid.setBackgroundStateWithMute(bgOn, statusTxt, !!cfg.userMuted);
+          } else if (typeof window.__pbAndroid.setBackgroundState === 'function') {
+            window.__pbAndroid.setBackgroundState(bgOn, statusTxt);
+          }
         }
       } catch {}
       const mobOn = !!cfg.mobileView;

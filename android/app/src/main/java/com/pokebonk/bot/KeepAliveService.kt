@@ -20,24 +20,60 @@ class KeepAliveService : Service() {
         const val NOTIF_ID = 4201
         const val ACTION_START = "com.pokebonk.bot.action.START_BG"
         const val ACTION_STOP = "com.pokebonk.bot.action.STOP_BG"
+        const val ACTION_TOGGLE_MUTE = "com.pokebonk.bot.action.TOGGLE_MUTE"
+        const val ACTION_STOP_AUTORUN = "com.pokebonk.bot.action.STOP_AUTORUN"
+        const val ACTION_CLOSE_APP = "com.pokebonk.bot.action.CLOSE_APP"
         const val EXTRA_STATUS = "status"
+        const val EXTRA_MUTED = "muted"
+
+        @Volatile
+        var onControlAction: ((String) -> Unit)? = null
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var lastStatus: String = "Auto-Run active · Tap to return"
+    private var lastMuted: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            releaseWakeLock()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                releaseWakeLock()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_TOGGLE_MUTE -> {
+                lastMuted = !lastMuted
+                onControlAction?.invoke(ACTION_TOGGLE_MUTE)
+                ensureChannel()
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(NOTIF_ID, buildNotification(lastStatus, lastMuted))
+                return START_STICKY
+            }
+            ACTION_STOP_AUTORUN -> {
+                onControlAction?.invoke(ACTION_STOP_AUTORUN)
+                releaseWakeLock()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_CLOSE_APP -> {
+                onControlAction?.invoke(ACTION_CLOSE_APP)
+                releaseWakeLock()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
-        val status = intent?.getStringExtra(EXTRA_STATUS)?.takeIf { it.isNotBlank() }
-            ?: "Auto-Run active in background · Tap to return"
+        lastStatus = intent?.getStringExtra(EXTRA_STATUS)?.takeIf { it.isNotBlank() }
+            ?: "Auto-Run active · Tap to return"
+        if (intent?.hasExtra(EXTRA_MUTED) == true) {
+            lastMuted = intent.getBooleanExtra(EXTRA_MUTED, false)
+        }
         ensureChannel()
-        val notif = buildNotification(status)
+        val notif = buildNotification(lastStatus, lastMuted)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
@@ -69,7 +105,14 @@ class KeepAliveService : Service() {
         }
     }
 
-    private fun buildNotification(status: String): Notification {
+    private fun serviceActionIntent(action: String, reqCode: Int): PendingIntent {
+        val i = Intent(this, KeepAliveService::class.java).apply { this.action = action }
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        return PendingIntent.getService(this, reqCode, i, piFlags)
+    }
+
+    private fun buildNotification(status: String, muted: Boolean): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             action = Intent.ACTION_MAIN
             addCategory(Intent.CATEGORY_LAUNCHER)
@@ -79,6 +122,7 @@ class KeepAliveService : Service() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
         val pendingOpen = PendingIntent.getActivity(this, 0, openIntent, piFlags)
 
+        val muteLabel = if (muted) "🔊 Unmute" else "🔇 Mute"
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("PokéBonk Bot · Auto-Run")
@@ -88,6 +132,9 @@ class KeepAliveService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(pendingOpen)
+            .addAction(0, muteLabel, serviceActionIntent(ACTION_TOGGLE_MUTE, 101))
+            .addAction(0, "⏹ Stop", serviceActionIntent(ACTION_STOP_AUTORUN, 102))
+            .addAction(0, "✖ Close", serviceActionIntent(ACTION_CLOSE_APP, 103))
             .build()
     }
 

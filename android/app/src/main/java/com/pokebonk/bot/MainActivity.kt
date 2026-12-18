@@ -86,6 +86,7 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var apkDownloading: Boolean = false
     @Volatile private var bgKeepAliveActive: Boolean = false
     private var lastBgNotifStatus: String = ""
+    private var lastBgNotifMuted: Boolean = false
     private var notifPermAsked: Boolean = false
     private val notifPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
     private var pendingCameraWebReq: PermissionRequest? = null
@@ -112,7 +113,12 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun setBackgroundState(active: Boolean, status: String?) {
-            updateKeepAliveService(active, status ?: "")
+            updateKeepAliveService(active, status ?: "", lastBgNotifMuted)
+        }
+
+        @JavascriptInterface
+        fun setBackgroundStateWithMute(active: Boolean, status: String?, muted: Boolean) {
+            updateKeepAliveService(active, status ?: "", muted)
         }
 
         @JavascriptInterface
@@ -308,6 +314,31 @@ class MainActivity : AppCompatActivity() {
         fetchLatestBotAsync(cacheFile)
         // 2b) Check if a newer Android APK release is available on GitHub Releases
         checkApkUpdateAsync()
+        // 2c) Wire persistent notification action buttons (Mute/Unmute, Stop Auto-Run, Close App)
+        KeepAliveService.onControlAction = { action ->
+            runOnUiThread {
+                when (action) {
+                    KeepAliveService.ACTION_TOGGLE_MUTE -> {
+                        webView.evaluateJavascript(
+                            "(function(){var b=window.__pbBot;if(b&&b.state&&b.state.setUserMute){b.state.setUserMute(!b.cfg.userMuted);if(b.state.syncBotUI)b.state.syncBotUI();}})();",
+                            null
+                        )
+                    }
+                    KeepAliveService.ACTION_STOP_AUTORUN -> {
+                        bgKeepAliveActive = false
+                        lastBgNotifStatus = ""
+                        webView.evaluateJavascript(
+                            "(function(){var b=window.__pbBot;if(b&&b.cfg){try{var btn=document.getElementById('pb-stop-ap');if(btn&&btn.style.display!=='none'){btn.click();return;}}catch(e){}b.cfg.autoPlan=null;b.cfg.autoRestart=false;if(b.state&&b.state.syncBotUI)b.state.syncBotUI();}})();",
+                            null
+                        )
+                    }
+                    KeepAliveService.ACTION_CLOSE_APP -> {
+                        bgKeepAliveActive = false
+                        finishAffinity()
+                    }
+                }
+            }
+        }
 
         // 3) Launch PokéBonk with explicit ?touch=1 (Mobile) or ?touch=0 (Desktop)
         webView.loadUrl(targetGameUrl())
@@ -363,13 +394,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        KeepAliveService.onControlAction = null
         stopKeepAliveService()
         ioPool.shutdownNow()
         webView.destroy()
         super.onDestroy()
     }
 
-    private fun updateKeepAliveService(active: Boolean, status: String) {
+    private fun updateKeepAliveService(active: Boolean, status: String, muted: Boolean) {
         bgKeepAliveActive = active
         if (!active) {
             lastBgNotifStatus = ""
@@ -377,8 +409,9 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val cleanStatus = status.ifBlank { "Auto-Run active · Tap to return" }
-        if (cleanStatus == lastBgNotifStatus) return
+        if (cleanStatus == lastBgNotifStatus && muted == lastBgNotifMuted) return
         lastBgNotifStatus = cleanStatus
+        lastBgNotifMuted = muted
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !notifPermAsked &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -389,6 +422,7 @@ class MainActivity : AppCompatActivity() {
         val svcIntent = Intent(this, KeepAliveService::class.java).apply {
             action = KeepAliveService.ACTION_START
             putExtra(KeepAliveService.EXTRA_STATUS, cleanStatus)
+            putExtra(KeepAliveService.EXTRA_MUTED, muted)
         }
         runCatching { ContextCompat.startForegroundService(this, svcIntent) }
             .onFailure { Log.w(TAG, "KeepAliveService start failed: ${it.message}") }
