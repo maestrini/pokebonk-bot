@@ -1,0 +1,57 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build installable Android APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk PokeBonk-Bot-Android.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PokeBonk-Bot-Android-APK
+          path: PokeBonk-Bot-Android.apk
+
+      - name: Publish rolling android-latest GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          name: PokéBonk Bot Android APK (Auto-Updating)
+          body: |
+            Installable Android APK wrapper for **PokéBonk Auto-Bot**.
+
+            - Runs **100% of the full desktop bot (`src/` + 5-tab Planner + all 13 hooks)** on Android via `WebView` + `shouldInterceptRequest`.
+            - Automatically fetches the latest `src/` modules from `main` on launch (with offline cache fallback) — **install once, never rebuild or reinstall when the bot updates!**
+          files: PokeBonk-Bot-Android.apk
+          prerelease: false
+          make_latest: true

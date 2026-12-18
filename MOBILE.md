@@ -1,18 +1,30 @@
 # 📱 PokéBonk Auto-Bot on Android & iOS
 
-Run the PokéBonk AFK & Speedrun Bot directly on your phone or tablet with **1-tap auto-updates**, a **draggable floating thumb pill**, **1-tap mobile presets**, and **Screen Wake Lock**.
+Run the PokéBonk Bot directly on your phone or tablet with **zero maintenance** and **automatic updates from GitHub `main`**.
 
 ---
 
-## ⚡ 1-Tap Direct Install Link (Auto-Updates!)
+## 🤖 Android — Option 1: 1-Tap Full-Bot APK *(Easiest · Full Desktop Bot + Planner!)*
 
-Tap this link from a userscript-enabled mobile browser to install (and automatically receive every future update from `main`):
+The native Android WebView wrapper (`android/`) runs **100% of the full desktop bot** (`src/01-core.js`..`src/08-bootstrap.js` + 5-tab `🏆 Planner` + Quake `1.70×` B-hop + Visual Movement Trainer + all 13 hooks via `shouldInterceptRequest`) and **auto-updates from `main` every time you open the app** — install once, never reinstall!
+
+1. Download the auto-built APK from GitHub Releases:
+   👉 **[Download PokeBonk-Bot-Android.apk](https://github.com/maestrini/pokebonk-bot/releases/download/android-latest/PokeBonk-Bot-Android.apk)**
+   *(Automatically built by `.github/workflows/android-apk.yml` on push — zero Android Studio required.)*
+2. Tap the downloaded `.apk` to install (allow "Install unknown apps" once if prompted).
+3. Open **PokéBonk Bot** — it launches `pokebonk.com` fullscreen with Wake Lock, persistent login, and the full bot automatically loaded!
+
+---
+
+## ⚡ Userscript 1-Tap Direct Install Link (Android Browser / iOS Safari)
+
+Tap this link from a userscript-enabled mobile browser to install the lightweight userscript (auto-updates via `@updateURL` / `@downloadURL`):
 
 👉 **[Install PokéBonk AFK Userscript (v2.15.0)](https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js)**
 
 ---
 
-## 🤖 Android Setup (Recommended — 30 seconds)
+## 🤖 Android — Option 2: Browser Userscript (30 seconds)
 
 1. Install **Firefox** (from Play Store) or **Lemur Browser**.
 2. In Firefox: tap **⋮ → Extensions → Tampermonkey** (or **Violentmonkey**) → **Add**.
