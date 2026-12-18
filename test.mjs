@@ -4731,4 +4731,50 @@ test('In-run Google-Maps compass, look-in-walking-direction camera tracking, and
   bot.stop();
 });
 
+test('Relic/card modal (.rl-wrap) switches away from unresponsive card #1 after N tries and confirms selected cards', () => {
+  const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.retrySwitchAfter = 3;
+
+  const mkRl = (name, cls) => {
+    const o = {
+      textContent: name, className: cls, disabled: false, style: {},
+      getAttribute: () => null,
+      querySelector: () => null,
+      clicks: 0,
+      click() { this.clicks++; },
+    };
+    o.classList = { contains: (c) => o.className.split(/\s+/).includes(c) };
+    return o;
+  };
+  const cardA = mkRl('Stubborn Relic A', 'rl-card r3');
+  const cardB = mkRl('Working Relic B', 'rl-card r2');
+  let confirmClicks = 0;
+  const confirmBtn = { textContent: 'Take', className: 'btn green', disabled: false, click() { confirmClicks++; } };
+  const rlWrap = {
+    offsetParent: {},
+    querySelector: (sel) => (sel.includes('btn.green') ? confirmBtn : null),
+    querySelectorAll: (sel) => (sel.includes('rl-swap') && !sel.includes(':not(.rl-swap)') ? [] : (sel.includes('rl-card') ? [cardA, cardB] : [])),
+  };
+  win.document.querySelector = (sel) => (sel === '.rl-wrap' ? rlWrap : null);
+  const run = { state: 'modal', stage: 2, player: { hp: 100, maxHp: 100, level: 10 } };
+
+  // Settle + 3 no-op clicks on cardA -> 3rd attempt switches cleanly to cardB!
+  bot.state.handleModal(run, 1000);
+  bot.state.handleModal(run, 2000);
+  bot.state.handleModal(run, 3000);
+  bot.state.handleModal(run, 4000);
+  assert.equal(cardA.clicks, 2, 'Must stop clicking unresponsive cardA after retrySwitchAfter');
+  assert.equal(cardB.clicks, 1, 'Must switch to cardB instead of looping on cardA forever');
+
+  // When a card is already selected (.selected), clicks green confirm button instead of re-clicking the card
+  cardB.className = 'rl-card r2 selected';
+  bot.state.handleModal(run, 5000);
+  assert.equal(confirmClicks, 1, 'Must click confirm button when a relic card is already selected');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

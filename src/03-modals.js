@@ -680,6 +680,66 @@
     if (!run || run.state === 'over' || !checkAllowed(run)[0]) { // Ranked check
       state.modalEl = null; state.modalOurs = false; return;
     }
+
+    // Persistent Repeated-Option Fallback: if selecting the exact same option N times in a row
+    // (cfg.retrySwitchAfter, default 10) produces no real progression — even if the modal closes and reopens
+    // seconds later, re-renders its DOM node, or changes a timer/attempt counter in its body text —
+    // mark that option skipped and immediately switch to the next best option!
+    const pickWithNoOpFallback = (modalEl, options, scoreOrOrder, scopeKey = 'modal', maxRepeatsOverride = 0) => {
+      if (!options?.length) return -1;
+      const ranked = Array.isArray(scoreOrOrder)
+        ? scoreOrOrder.filter((i) => i >= 0 && i < options.length)
+        : options.map((o, i) => ({ i, s: typeof scoreOrOrder === 'function' ? scoreOrOrder(o, i) : -i }))
+            .sort((a, b) => b.s - a.s)
+            .map((x) => x.i);
+      if (!ranked.length) return 0;
+      const cfgLim = Math.max(1, Math.floor(Number(cfg.retrySwitchAfter) || 10));
+      const limit = maxRepeatsOverride > 0 ? Math.min(cfgLim, maxRepeatsOverride) : cfgLim;
+      const normTxt = (s) => String(s || '').replace(/\d+/g, '#').replace(/\s+/g, ' ').trim().toLowerCase();
+      const optKey = (o, idx) => {
+        const t = normTxt(o?.querySelector?.('.bd h3, h3, .rl-name')?.textContent || o?.textContent || o?.name || o?.id || '');
+        return t ? t.slice(0, 48) : `idx_${idx}`;
+      };
+      const headKey = normTxt(modalEl?.querySelector?.('h1, h2, .title')?.textContent || '').slice(0, 60);
+      const optSig = options.map((o, i) => optKey(o, i)).join('|').slice(0, 180);
+      const dialogKey = `${scopeKey}|${headKey}|${optSig}`;
+      const curStage = state.run?.stage ?? 0;
+      const nowT = performance.now();
+      if (!state.noOpHistory || state.noOpHistoryStage !== curStage) {
+        state.noOpHistory = new Map();
+        state.noOpHistoryStage = curStage;
+      }
+      let tr = state.noOpHistory.get(dialogKey);
+      if (!tr || nowT - tr.lastAt > 90000) {
+        tr = { choiceKey: '', count: 0, skipped: new Set(), lastAt: nowT };
+        state.noOpHistory.set(dialogKey, tr);
+      }
+      tr.lastAt = nowT;
+      let chosen = ranked.find((i) => !tr.skipped.has(optKey(options[i], i)));
+      if (chosen == null) {
+        tr.skipped.clear();
+        chosen = ranked[0];
+      }
+      const cKey = optKey(options[chosen], chosen);
+      if (tr.choiceKey === cKey) {
+        tr.count++;
+        if (tr.count >= limit && ranked.length > 1) {
+          tr.skipped.add(cKey);
+          const next = ranked.find((i) => !tr.skipped.has(optKey(options[i], i)));
+          const switched = next != null ? next : ranked[(ranked.indexOf(chosen) + 1) % ranked.length];
+          const nextKey = optKey(options[switched], switched);
+          log(`Option "${cKey}" selected ${limit}x with no change — switching to option #${switched + 1} ("${nextKey}")`);
+          tr.choiceKey = nextKey;
+          tr.count = 1;
+          return switched;
+        }
+      } else {
+        tr.choiceKey = cKey;
+        tr.count = 1;
+      }
+      return chosen;
+    };
+    state.pickWithNoOpFallback = pickWithNoOpFallback;
     // ===== Rift Card Modal (.rc-card / .rc-modal, stage 2 of two-stage rifts) =====
     // Checked before .modal so it works whether nested inside .modal or rendered standalone.
     // Respects cfg.riftAffixMode: 'smart' (Goal & Safe) | 'stars' (Highest Stars) | 'safe' (Safest).
@@ -737,7 +797,7 @@
     }
 
     // ===== Rift Loot / Relic Modal (.rl-wrap) =====
-    // Always picks highest rarity (r4 > r3 > r2 > r1 > r0); when slots are full (.rl-swap), replaces lowest rarity.
+    // Picks highest rarity (r4 > r3 > r2 > r1 > r0) with N-click no-op fallback so unresponsive/locked cards never loop!
     const rlWrap = document.querySelector('.rl-wrap');
     if (rlWrap && rlWrap.offsetParent !== null) {
       if (!cfg.autoItem && !cfg.autoModal) return;
@@ -746,15 +806,17 @@
       const rlIsPlan = (el) => !!(cfg.usePlan && (el.classList.contains('bp-on') || el.querySelector('.bp-badge:not(.fav)') || matchesScannedBuildPlan(el)));
       const rlTier = (el) => {
         const mm = /\br([0-4])\b/.exec(el.className || '');
-        const base = mm ? +mm[1] : -1;
+        const base = mm ? +mm[1] : Math.max(-1, detectOptionRarity(el) - 1);
         const pSc = prioTextScore(el.textContent || '');
         const prioAdj = pSc > 0 ? 0.45 : (pSc < 0 ? -0.35 : 0);
         return base + prioAdj + (rlIsPlan(el) ? planRarityBonus(1, 10, false) : 0);
       };
-      const swaps = [...rlWrap.querySelectorAll('.rl-card.rl-swap')];
+      const isRlCardOk = (c) => !c.disabled && !/\b(?:locked|disabled|used|done|taken|owned)\b/i.test(c.className || '') && c.style?.opacity !== '0.45';
+      const swaps = [...rlWrap.querySelectorAll('.rl-card.rl-swap')].filter(isRlCardOk);
       if (swaps.length) {
-        let worst = swaps[0], wt = rlTier(worst);
-        for (let i = 1; i < swaps.length; i++) { const tt = rlTier(swaps[i]); if (tt < wt) { worst = swaps[i]; wt = tt; } }
+        const wIdx = pickWithNoOpFallback(rlWrap, swaps, (c) => -rlTier(c), 'relic_swap');
+        const worst = swaps[wIdx >= 0 ? wIdx : 0];
+        const wt = rlTier(worst);
         // "Take none": when the best replacement candidate is not strictly worse than the incoming relic, swapping would be a downgrade -> keep what we have
         if (cfg.relicTakeNone !== false) {
           let newTier = (state.relicNewTier != null && now - (state.relicNewAt || 0) < 20000) ? state.relicNewTier : null;
@@ -778,20 +840,29 @@
         log(`Rift relic slots full: replacing lowest (r${wRaw})`);
         return;
       }
-      const rcards = [...rlWrap.querySelectorAll('.rl-cards .rl-card:not(.rl-swap), .rl-card:not(.rl-swap)')];
+      const rcards = [...rlWrap.querySelectorAll('.rl-cards .rl-card:not(.rl-swap), .rl-card:not(.rl-swap)')].filter(isRlCardOk);
+      const takeRelic = rlWrap.querySelector('button.btn.green');
+      // If a card is already selected/active and a green confirm button is ready, confirm it instead of re-clicking the card!
+      const alreadySel = rcards.find((c) => c.classList?.contains?.('on') || c.classList?.contains?.('sel') || c.classList?.contains?.('selected') || c.getAttribute?.('aria-pressed') === 'true');
+      if (alreadySel && takeRelic && !takeRelic.disabled) {
+        state.relicActAt = now;
+        takeRelic.click();
+        log('Rift loot: confirmed selected card');
+        return;
+      }
       if (rcards.length) {
-        let best = rcards[0], bt = rlTier(best);
-        for (let i = 1; i < rcards.length; i++) { const tt = rlTier(rcards[i]); if (tt > bt) { best = rcards[i]; bt = tt; } }
+        const bIdx = pickWithNoOpFallback(rlWrap, rcards, rlTier, 'relic');
+        const best = rcards[bIdx >= 0 ? bIdx : 0];
+        const bt = rlTier(best);
         state.relicActAt = now;
         state.relicNewTier = bt; state.relicNewAt = now;
-        const bRaw = /\br([0-4])\b/.exec(best.className || '')?.[1] ?? '?';
+        const bRaw = /\br([0-4])\b/.exec(best.className || '')?.[1] ?? (detectOptionRarity(best) > 0 ? String(Math.round(detectOptionRarity(best) - 1)) : '?');
         const rNm = (best.querySelector('.rl-name, h3, .name')?.textContent || (best.textContent || '').trim().split(/\n/)[0] || 'Relic').trim().slice(0, 34);
         state.notifyDecision?.({ cat: 'Relic', title: rNm, sub: rlIsPlan(best) ? `Build Plan · r${bRaw}` : `Highest rarity (r${bRaw})`, el: best, fallback: '💎', accent: '#bc8cff' });
         best.click();
         log(`Rift relic: picked ${rlIsPlan(best) ? 'Build Plan ' : ''}r${bRaw}`);
         return;
       }
-      const takeRelic = rlWrap.querySelector('button.btn.green');
       if (takeRelic && !takeRelic.disabled) { state.relicActAt = now; takeRelic.click(); log('Rift loot: confirmed'); }
       return;
     }
@@ -806,66 +877,6 @@
       return false;
     };
     state.isPauseModal = isPauseModal;
-
-    // Persistent Repeated-Option Fallback: if selecting the exact same option N times in a row
-    // (cfg.retrySwitchAfter, default 10) produces no real progression — even if the modal closes and reopens
-    // seconds later, re-renders its DOM node, or changes a timer/attempt counter in its body text —
-    // mark that option skipped and immediately switch to the next best option!
-    const pickWithNoOpFallback = (modalEl, options, scoreOrOrder, scopeKey = 'modal', maxRepeatsOverride = 0) => {
-      if (!options?.length) return -1;
-      const ranked = Array.isArray(scoreOrOrder)
-        ? scoreOrOrder.filter((i) => i >= 0 && i < options.length)
-        : options.map((o, i) => ({ i, s: typeof scoreOrOrder === 'function' ? scoreOrOrder(o, i) : -i }))
-            .sort((a, b) => b.s - a.s)
-            .map((x) => x.i);
-      if (!ranked.length) return 0;
-      const cfgLim = Math.max(1, Math.floor(Number(cfg.retrySwitchAfter) || 10));
-      const limit = maxRepeatsOverride > 0 ? Math.min(cfgLim, maxRepeatsOverride) : cfgLim;
-      const normTxt = (s) => String(s || '').replace(/\d+/g, '#').replace(/\s+/g, ' ').trim().toLowerCase();
-      const optKey = (o, idx) => {
-        const t = normTxt(o?.querySelector?.('.bd h3, h3')?.textContent || o?.textContent || o?.name || o?.id || '');
-        return t ? t.slice(0, 48) : `idx_${idx}`;
-      };
-      const headKey = normTxt(modalEl?.querySelector?.('h1, h2, .title')?.textContent || '').slice(0, 60);
-      const optSig = options.map((o, i) => optKey(o, i)).join('|').slice(0, 180);
-      const dialogKey = `${scopeKey}|${headKey}|${optSig}`;
-      const curStage = state.run?.stage ?? 0;
-      const nowT = performance.now();
-      if (!state.noOpHistory || state.noOpHistoryStage !== curStage) {
-        state.noOpHistory = new Map();
-        state.noOpHistoryStage = curStage;
-      }
-      let tr = state.noOpHistory.get(dialogKey);
-      if (!tr || nowT - tr.lastAt > 90000) {
-        tr = { choiceKey: '', count: 0, skipped: new Set(), lastAt: nowT };
-        state.noOpHistory.set(dialogKey, tr);
-      }
-      tr.lastAt = nowT;
-      let chosen = ranked.find((i) => !tr.skipped.has(optKey(options[i], i)));
-      if (chosen == null) {
-        tr.skipped.clear();
-        chosen = ranked[0];
-      }
-      const cKey = optKey(options[chosen], chosen);
-      if (tr.choiceKey === cKey) {
-        tr.count++;
-        if (tr.count >= limit && ranked.length > 1) {
-          tr.skipped.add(cKey);
-          const next = ranked.find((i) => !tr.skipped.has(optKey(options[i], i)));
-          const switched = next != null ? next : ranked[(ranked.indexOf(chosen) + 1) % ranked.length];
-          const nextKey = optKey(options[switched], switched);
-          log(`Option "${cKey}" selected ${limit}x with no change — switching to option #${switched + 1} ("${nextKey}")`);
-          tr.choiceKey = nextKey;
-          tr.count = 1;
-          return switched;
-        }
-      } else {
-        tr.choiceKey = cKey;
-        tr.count = 1;
-      }
-      return chosen;
-    };
-    state.pickWithNoOpFallback = pickWithNoOpFallback;
 
     if (performance.now() - (state.userPausedAt || 0) < 1600) return; // User just tapped Pause: never interfere while pause menu opens
 
