@@ -1048,7 +1048,11 @@
       const epactSel = $('pb-epact'); if (epactSel) epactSel.value = cfg.endlessPactMode || 'smart';
       const buildAndroidBgStatus = (runObj, isInRun) => {
         const isEndl = !!(runObj?.endless || cfg.runGameMode === 'endless');
-        const modeLbl = isEndl ? '♾️ Survival' : (cfg.autoPlan ? (cfg.autoPlan === 'speedrun' ? '⚡ Speedrun' : `Auto-Run (${cfg.autoPlan})`) : 'Auto-Restart');
+        const modeLbl = isEndl
+          ? '♾️ Survival'
+          : (cfg.autoPlan
+            ? (cfg.autoPlan === 'speedrun' ? '⚡ Speedrun' : `Auto-Run (${cfg.autoPlan})`)
+            : (cfg.enabled && cfg.autoRestart ? 'Auto-Restart' : '▶ In Run'));
         const mapLbl = state.actualRunMap || cfg.leagueTarget?.map || '';
         const runsPart = state.runsDone > 0 ? ` · ${state.runsDone} run${state.runsDone === 1 ? '' : 's'}` : '';
         if (isInRun && runObj?.player) {
@@ -1063,16 +1067,17 @@
         }
         return `${modeLbl}${mapLbl ? ` · ${mapLbl}` : ''} · Lobby${runsPart}`;
       };
-      // Sync Android background keep-alive, low-battery guard & persistent notification whenever Auto-Run is active
+      // Sync Android background keep-alive, low-battery guard & persistent notification whenever ANY run or Auto-Run is active
       try {
-        const bgOn = !!(cfg.autoPlan || (cfg.enabled && cfg.autoRestart));
+        const rNow = state.run;
+        const inRunNow = !!(rNow && rNow.state !== 'over' && !rNow.__pbDisposed);
+        const bgOn = !!(inRunNow || cfg.autoPlan || (cfg.enabled && cfg.autoRestart));
         window.__pbBgKeepAlive = bgOn;
+        state.lastAndroidBgActive = bgOn;
         if (window.__pbAndroid) {
           if (typeof window.__pbAndroid.setLowBatteryStop === 'function') {
             window.__pbAndroid.setLowBatteryStop(cfg.lowBatteryStop !== false);
           }
-          const rNow = state.run;
-          const inRunNow = !!(rNow && rNow.state !== 'over' && !rNow.__pbDisposed);
           const statusTxt = buildAndroidBgStatus(rNow, inRunNow);
           if (typeof window.__pbAndroid.setBackgroundStateWithMute === 'function') {
             window.__pbAndroid.setBackgroundStateWithMute(bgOn, statusTxt, !!cfg.userMuted);
@@ -1863,17 +1868,29 @@
           try { window.__pbAndroid?.checkUpdatesIfDue?.(); } catch {}
         }
       }
-      // Push live run progress to the Android persistent notification every ~8s while Auto-Run is active
-      const bgActiveNow = !!(cfg.autoPlan || (cfg.enabled && cfg.autoRestart));
-      if (bgActiveNow && window.__pbAndroid && performance.now() - (state.lastBgNotifPushAt || 0) >= 8000) {
+      // Keep ANY active run OR Auto-Run alive in background + push live progress to the Android lock-screen notification
+      const bgActiveNow = !!(inRun || cfg.autoPlan || (cfg.enabled && cfg.autoRestart));
+      const bgChanged = state.lastAndroidBgActive !== bgActiveNow;
+      if (bgChanged) {
+        state.lastAndroidBgActive = bgActiveNow;
+        window.__pbBgKeepAlive = bgActiveNow;
+      }
+      if (window.__pbAndroid && (bgChanged || (bgActiveNow && performance.now() - (state.lastBgNotifPushAt || 0) >= 8000))) {
         state.lastBgNotifPushAt = performance.now();
         try {
-          const modeLbl = cfg.autoPlan ? (cfg.autoPlan === 'speedrun' ? '⚡ Speedrun' : `Auto-Run (${cfg.autoPlan})`) : 'Auto-Restart';
+          const isEndl = !!(run?.endless || cfg.runGameMode === 'endless');
+          const modeLbl = isEndl
+            ? '♾️ Survival'
+            : (cfg.autoPlan
+              ? (cfg.autoPlan === 'speedrun' ? '⚡ Speedrun' : `Auto-Run (${cfg.autoPlan})`)
+              : (cfg.enabled && cfg.autoRestart ? 'Auto-Restart' : '▶ In Run'));
           const mapLbl = state.actualRunMap || cfg.leagueTarget?.map || '';
           const runsPart = state.runsDone > 0 ? ` · ${state.runsDone} run${state.runsDone === 1 ? '' : 's'}` : '';
           let statusTxt;
           if (inRun && run?.player) {
-            const stg = run.sanctuary ? 'Sanct' : `S${run.stage || 1}`;
+            const stg = run.endless
+              ? (run.endless.apocalypse ? 'Apoc' : run.endless.night ? 'Catac' : `M${run.endless.beaten || 0}`)
+              : (run.sanctuary ? 'Sanct' : `S${run.stage || 1}`);
             const lv = run.player.level || 1;
             const hpPct = run.player.maxHp ? Math.round((run.player.hp / run.player.maxHp) * 100) : 100;
             const tSec = Math.max(0, Math.floor(run.time || 0));
@@ -1883,9 +1900,9 @@
             statusTxt = `${modeLbl}${mapLbl ? ` · ${mapLbl}` : ''} · Lobby${runsPart}`;
           }
           if (typeof window.__pbAndroid.setBackgroundStateWithMute === 'function') {
-            window.__pbAndroid.setBackgroundStateWithMute(true, statusTxt, !!cfg.userMuted);
+            window.__pbAndroid.setBackgroundStateWithMute(bgActiveNow, statusTxt, !!cfg.userMuted);
           } else if (typeof window.__pbAndroid.setBackgroundState === 'function') {
-            window.__pbAndroid.setBackgroundState(true, statusTxt);
+            window.__pbAndroid.setBackgroundState(bgActiveNow, statusTxt);
           }
         } catch {}
       }
