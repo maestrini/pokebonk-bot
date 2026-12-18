@@ -16,6 +16,7 @@
     document.getElementById('pb-analytics')?.remove();
     document.getElementById('pb-notifs')?.remove();
     document.getElementById('pb-notifs-style')?.remove();
+    document.getElementById('pb-theme-style')?.remove();
     document.getElementById('pb-hud-click-style')?.remove();
     if (window.__pbBot?.stop === stop) window.__pbBot = null;
   }

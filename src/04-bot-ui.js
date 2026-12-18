@@ -538,6 +538,25 @@
           </div>
           ${swRow('lowBatteryStop', 'Stop Auto-Run below 15% battery (Android)', '', 'Automatically stops background Auto-Run and releases the WakeLock when Android battery drops below 15% while unplugged')}
         </div></div>
+        <div class="sec" data-sec="Style"><h4><span>🎨 Style</span><i>▾</i></h4><div class="sec-b">
+          <label class="row" title="Switch UI appearance across Bot, Planner, Analytics & Notifications">Style mode <select id="pb-theme">
+            <option value="classic">Classic Dark (default)</option>
+            <option value="game">PokéBonk In-Game</option>
+            <option value="midnight">Midnight OLED</option>
+            <option value="bright">Bright / Light</option></select></label>
+          <div class="row" style="align-items:center;gap:6px"><span>Accent color</span><div id="pb-accents" style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
+            <button type="button" class="pb-swch" data-acc="blue" title="Classic Blue" style="background:#2f81f7"></button>
+            <button type="button" class="pb-swch" data-acc="gold" title="PokéBonk Gold" style="background:#f2b705"></button>
+            <button type="button" class="pb-swch" data-acc="emerald" title="Emerald Green" style="background:#2ea043"></button>
+            <button type="button" class="pb-swch" data-acc="violet" title="Psychic Violet" style="background:#a371f7"></button>
+            <button type="button" class="pb-swch" data-acc="crimson" title="Poké Ball Red" style="background:#f85149"></button>
+            <button type="button" class="pb-swch" data-acc="cyan" title="Ice Cyan" style="background:#38bdf8"></button>
+            <button type="button" class="pb-swch" data-acc="amber" title="Fire Amber" style="background:#f0883e"></button>
+            <button type="button" class="pb-swch" data-acc="pink" title="Fairy Pink" style="background:#ec6cb9"></button>
+          </div></div>
+          <label class="row" title="Panel background opacity (60% – 100%)">Panel opacity (%) <input type="number" id="pb-uop" min="60" max="100"></label>
+          ${swRow('uiCompact', 'Compact density', '', 'Tighter spacing and slightly more compact rows across Bot & Planner panels')}
+        </div></div>
         <div class="sec" style="color:#8f96b0;font-size:11px">F1 Planner · F2 Bot · F3 Live · F4 Notifs · WASD/Arrows override anytime · Auto-pauses in Ranked/Co-op/Duel</div>
       </div>`;
     document.documentElement.appendChild(el);
@@ -1093,6 +1112,139 @@
     if (pleashFullBtn) pleashFullBtn.onclick = () => { cfg.portalCampLeash = 400; save(); sync(); };
     fwIn.addEventListener('change', () => { cfg.fightWSet = true; save(); });
     xpIn.addEventListener('change', () => { cfg.xpWSet = true; save(); });   // Mark user-customized weights; numeric inputs auto-clamp
+
+    // ==================== Global UI Style / Theme Engine (Bot, Planner, Analytics & Notifications) ====================
+    const themeSel = $('pb-theme'), uopIn = $('pb-uop'), accWrap = $('pb-accents');
+    const ACCENT_PALETTE = {
+      blue:    { main: '#2f81f7', hi: '#5aa9ff', bg: 'rgba(47,129,247,.22)', bd: 'rgba(90,169,255,.55)' },
+      gold:    { main: '#f2b705', hi: '#ffd23a', bg: 'rgba(242,183,5,.22)',  bd: 'rgba(255,210,58,.6)' },
+      emerald: { main: '#2ea043', hi: '#52e074', bg: 'rgba(46,160,67,.22)',  bd: 'rgba(82,224,116,.55)' },
+      violet:  { main: '#a371f7', hi: '#c297ff', bg: 'rgba(163,113,247,.22)', bd: 'rgba(194,151,255,.58)' },
+      crimson: { main: '#f85149', hi: '#ff7b72', bg: 'rgba(248,81,73,.22)',  bd: 'rgba(255,123,114,.58)' },
+      cyan:    { main: '#38bdf8', hi: '#7dd3fc', bg: 'rgba(56,189,248,.22)', bd: 'rgba(125,211,252,.58)' },
+      amber:   { main: '#f0883e', hi: '#ffa657', bg: 'rgba(240,136,62,.22)', bd: 'rgba(255,166,87,.58)' },
+      pink:    { main: '#ec6cb9', hi: '#ff9bce', bg: 'rgba(236,108,185,.22)', bd: 'rgba(255,155,206,.58)' },
+    };
+    const applyUiTheme = () => {
+      const theme = ['classic', 'game', 'midnight', 'bright'].includes(cfg.uiTheme) ? cfg.uiTheme : 'classic';
+      const accKey = ACCENT_PALETTE[cfg.uiAccent] ? cfg.uiAccent : (theme === 'game' ? 'gold' : 'blue');
+      const acc = ACCENT_PALETTE[accKey];
+      const opPct = Math.max(60, Math.min(100, Math.round(+cfg.uiOpacity || 95)));
+      const a = (opPct / 100).toFixed(2);
+      const aSoft = (Math.max(0.5, (opPct - 6) / 100)).toFixed(2);
+      const compact = !!cfg.uiCompact;
+      try {
+        document.documentElement.dataset.pbTheme = theme;
+        document.documentElement.dataset.pbAccent = accKey;
+        document.documentElement.dataset.pbCompact = compact ? '1' : '0';
+      } catch {}
+      let st = document.getElementById('pb-theme-style');
+      if (!st) {
+        st = document.createElement('style');
+        st.id = 'pb-theme-style';
+        document.documentElement.appendChild(st);
+      }
+      const swatchCss = `
+        #pb-bot .pb-swch{width:16px;height:16px;border-radius:999px;border:2px solid rgba(255,255,255,.22);padding:0;cursor:pointer;transition:transform .12s,border-color .12s,box-shadow .12s}
+        #pb-bot .pb-swch:hover{transform:scale(1.12)}
+        #pb-bot .pb-swch.on{border-color:#fff;box-shadow:0 0 0 2px ${acc.main};transform:scale(1.12)}
+      `;
+      const accentCss = `
+        :root{--pb-acc:${acc.main};--pb-acc-hi:${acc.hi};--pb-acc-bg:${acc.bg};--pb-acc-bd:${acc.bd}}
+        #pb-bot .sw.y,#pb-league .sw.y{background:${acc.main}!important}
+        #pb-bot .chip.y,#pb-bot .pbtn.on,#pb-bot .live-tog.on,#pb-bot .move-tog.on,
+        #pb-league .ltab.on,#pb-league .ldiff-btn.on,#pb-league .lmode-btn.on,#pb-league .llim-btn.on,#pb-league .pbtn.on{
+          background:${acc.bg}!important;border-color:${acc.bd}!important;color:${theme === 'bright' ? '#121826' : '#fff'}!important
+        }
+        #pb-notifs .pbn-goal{border-left-color:${acc.hi}!important}
+        #pb-notifs .pbn-goal .pbn-cat{background:${acc.bg}!important;color:${theme === 'bright' ? acc.main : acc.hi}!important}
+        #pb-notifs .pbn-goal-line b{color:${theme === 'bright' ? acc.main : acc.hi}!important}
+      `;
+      let themeCss = '';
+      if (theme === 'classic') {
+        themeCss = `
+          #pb-bot,#pb-league,#pb-analytics{background:rgba(17,19,28,${a})!important}
+          #pb-notifs .pbn-item{background:rgba(16,19,30,${aSoft})!important}
+        `;
+      } else if (theme === 'game') {
+        themeCss = `
+          #pb-bot,#pb-league,#pb-analytics,#pb-notifs .pbn-item{
+            font-family:Fredoka,Nunito,"Arial Rounded MT Bold",system-ui,sans-serif!important;
+            background:rgba(29,18,54,${a})!important;color:#fff8e7!important;
+            border:2px solid #594092!important;border-radius:14px!important;
+            box-shadow:0 8px 26px rgba(10,4,26,.68),inset 0 1px 0 rgba(255,235,170,.16)!important
+          }
+          #pb-bot .hd,#pb-league .hd,#pb-analytics .pba-hd{
+            background:linear-gradient(180deg,rgba(56,37,102,.96),rgba(38,24,72,.96))!important;
+            border-bottom:2px solid #594092!important;color:#ffe680!important
+          }
+          #pb-bot .sec,#pb-league .sec{border-color:rgba(255,210,58,.16)!important}
+          #pb-bot .sec h4,#pb-league .sec h4{color:#ffd23a!important;letter-spacing:.2px}
+          #pb-bot input,#pb-bot select,#pb-bot .pbtn,#pb-bot .chip,#pb-bot .log,#pb-bot .stats,
+          #pb-league input,#pb-league select,#pb-league .pbtn,#pb-league .ltab,#pb-league .ldiff-btn,#pb-league .lmode-btn,#pb-league .llim-btn,
+          #pb-analytics .pba-k,#pb-analytics .pba-sp{
+            background:rgba(20,12,40,.9)!important;color:#fff8e7!important;
+            border-color:#5b4394!important;border-radius:10px!important
+          }
+          #pb-notifs .pbn-item{border-left:4px solid ${acc.hi}!important}
+          #pb-notifs .pbn-sub{color:#d3c6ee!important}
+        `;
+      } else if (theme === 'midnight') {
+        themeCss = `
+          #pb-bot,#pb-league,#pb-analytics,#pb-notifs .pbn-item{
+            background:rgba(5,7,12,${a})!important;color:#eef3ff!important;
+            border-color:#1c2334!important;box-shadow:0 8px 28px rgba(0,0,0,.82)!important
+          }
+          #pb-bot .hd,#pb-league .hd,#pb-analytics .pba-hd{background:rgba(9,12,20,.98)!important;border-bottom-color:#1c2334!important}
+          #pb-bot input,#pb-bot select,#pb-bot .pbtn,#pb-bot .chip,#pb-bot .log,#pb-bot .stats,
+          #pb-league input,#pb-league select,#pb-league .pbtn,#pb-league .ltab,#pb-league .ldiff-btn,#pb-league .lmode-btn,#pb-league .llim-btn,
+          #pb-analytics .pba-k,#pb-analytics .pba-sp{
+            background:#0c1019!important;color:#e6eeff!important;border-color:#20293d!important
+          }
+        `;
+      } else if (theme === 'bright') {
+        themeCss = `
+          #pb-bot,#pb-league,#pb-analytics,#pb-notifs .pbn-item{
+            background:rgba(245,248,254,${a})!important;color:#141b2d!important;
+            border-color:#c6d1e6!important;box-shadow:0 8px 24px rgba(15,23,42,.18)!important
+          }
+          #pb-bot .hd,#pb-league .hd,#pb-analytics .pba-hd{
+            background:rgba(232,239,252,.98)!important;color:#101727!important;border-bottom-color:#c6d1e6!important
+          }
+          #pb-bot .hd b,#pb-bot .sec h4,#pb-league .hd b,#pb-league .sec h4,#pb-notifs .pbn-ttl{color:#101727!important}
+          #pb-bot .sec,#pb-league .sec{border-color:#d8e1f0!important}
+          #pb-bot .row,#pb-league .row,#pb-bot span,#pb-league span{color:#182136}
+          #pb-bot input,#pb-bot select,#pb-bot .pbtn,#pb-bot .chip,#pb-bot .log,#pb-bot .stats,
+          #pb-league input,#pb-league select,#pb-league .pbtn,#pb-league .ltab,#pb-league .ldiff-btn,#pb-league .lmode-btn,#pb-league .llim-btn,
+          #pb-analytics .pba-k,#pb-analytics .pba-sp{
+            background:#ffffff!important;color:#141b2d!important;border-color:#c4d0e4!important
+          }
+          #pb-bot .sw,#pb-league .sw{background:#bcc7dc!important}
+          #pb-bot .pb-swch{border-color:rgba(16,23,39,.25)}
+          #pb-bot .pb-swch.on{border-color:#101727}
+          #pb-notifs .pbn-sub,#pb-notifs .pbn-goal-line{color:#41506b!important}
+          #pb-notifs .pbn-ico{background:rgba(20,27,45,.07)!important;border-color:rgba(20,27,45,.12)!important}
+          #pb-notifs .pbn-cat{background:rgba(20,27,45,.08)!important;color:#273652!important}
+        `;
+      }
+      const compactCss = compact ? `
+        #pb-bot,#pb-league{font-size:11px!important}
+        #pb-bot .sec,#pb-league .sec{padding:4px 7px!important}
+        #pb-bot .row,#pb-league .row{padding:2px 0!important;min-height:20px!important}
+        #pb-notifs .pbn-item{padding:4px 7px!important;width:224px!important}
+      ` : '';
+      st.textContent = swatchCss + accentCss + themeCss + compactCss;
+      if (themeSel) themeSel.value = theme;
+      if (uopIn) uopIn.value = opPct;
+      if (accWrap) accWrap.querySelectorAll('.pb-swch').forEach((b) => b.classList.toggle('on', b.dataset.acc === accKey));
+    };
+    state.applyUiTheme = applyUiTheme;
+    if (themeSel) themeSel.onchange = () => { cfg.uiTheme = themeSel.value; save(); applyUiTheme(); };
+    if (uopIn) uopIn.onchange = () => { const v = Math.round(+uopIn.value); cfg.uiOpacity = Number.isFinite(v) ? Math.max(60, Math.min(100, v)) : 95; save(); applyUiTheme(); };
+    if (accWrap) accWrap.querySelectorAll('.pb-swch').forEach((b) => {
+      b.onclick = () => { cfg.uiAccent = b.dataset.acc; save(); applyUiTheme(); };
+    });
+
     function sync() {                            // Sync settings to panel controls
       for (const k in sws) sws[k].classList.toggle('y', !!cfg[k]);
       const activePrio = prioList();
@@ -1109,6 +1261,7 @@
       if (nAncSel) nAncSel.value = cfg.notifAnchor || 'top-center';
       updateGoalNotif();
       placeNotifs();
+      applyUiTheme();
       el.classList.toggle('min', cfg.collapsed);
       $('pb-min').textContent = cfg.collapsed ? '+' : '–';
       const liveOn = cfg.liveDetailsOpen !== false;

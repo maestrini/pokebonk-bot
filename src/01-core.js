@@ -245,6 +245,10 @@
     notifStack: 'down',   // Stack direction: down | up | right | left
     notifAnchor: 'top-center', // Anchor / orientation: top-left | top-center | top-right | bottom-left | bottom-center | bottom-right
     notifX: null, notifY: null, // Custom dragged position for the movable notification stack (null = use notifAnchor)
+    uiTheme: 'classic',   // UI style theme: classic | game | midnight | bright
+    uiAccent: 'blue',     // UI accent preset: blue | gold | emerald | violet | crimson | cyan | amber | pink
+    uiOpacity: 95,        // Panel background opacity % (60..100)
+    uiCompact: false,     // Compact spacing & denser layout across Bot & Planner panels
   };
   let cfg = { ...defaults };                     // Active config initialized from defaults
   try {

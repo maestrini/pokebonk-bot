@@ -159,6 +159,7 @@ test('bootstraps cleanly, enforces startup safety, and pauses in Ranked/Co-op/Du
 
 test('tracks map exploration, dodges boss AoE telegraphs, and picks corridor secondary goals', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -205,6 +206,7 @@ test('tracks map exploration, dodges boss AoE telegraphs, and picks corridor sec
 
 test('Gold Reserve holds paid Poké Balls for unvisited Meowth Shop & Smart Magnet holds early Magnets', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -240,6 +242,7 @@ test('Gold Reserve holds paid Poké Balls for unvisited Meowth Shop & Smart Magn
 
 test('Fusion urgency & Rush Bill at max work independently', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -274,6 +277,7 @@ test('Fusion urgency & Rush Bill at max work independently', () => {
 
 test('Portal stays Goal #1 when open and Portal Camp keeps a softened tight leash', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -340,6 +344,7 @@ test('Portal stays Goal #1 when open and Portal Camp keeps a softened tight leas
 
 test('Closed-loop Run Tempo, Challenge Gold Floor, and Multi-Hop Pre-Exit Route Chaining work together', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -404,6 +409,7 @@ test('Closed-loop Run Tempo, Challenge Gold Floor, and Multi-Hop Pre-Exit Route 
 
 test('Altar travel picks corridor secondary goal & Portal Camp keeps Ult retreat as tethered secondary', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -449,6 +455,7 @@ test('Altar travel picks corridor secondary goal & Portal Camp keeps Ult retreat
 
 test('Generalized corridors work for distant NPCs (Meowth Shop) and distant Priority Hunts (Shiny)', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -580,6 +587,7 @@ test('Scanned builds preserve exact item lists while background progress updates
 
 test('Fail & Win diagnosis adjusts Difficulty/Boss Seals strictly after N consecutive same results', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -639,6 +647,7 @@ test('Fail & Win diagnosis adjusts Difficulty/Boss Seals strictly after N consec
 
 test('Movable decision notifications extract game icons, enforce max count, stack direction & anchor', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -751,6 +760,7 @@ test('Complete Build & Planner tuning preserve Stay at Portal, Difficulty, Boss 
 
 test('In-run quality upgrades: stage-aware drafting, slot protection, adaptive orbit, boss burst alignment, and XP cluster vacuuming', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -888,6 +898,7 @@ test('In-run quality upgrades: stage-aware drafting, slot protection, adaptive o
 
 test('Menu Watchdog recovers stalled menu states, full run log stays complete, and JSON export includes logs & stored decisions', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -968,6 +979,7 @@ test('Menu Watchdog recovers stalled menu states, full run log stays complete, a
 
 test('Smart Hypno skips useless detours, frees Build Plan slots, breaks MissingNo. softlocks, and protects planned/fused/fav moves', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -1046,6 +1058,7 @@ test('Smart Hypno skips useless detours, frees Build Plan slots, breaks MissingN
 
 test('Smart Ditto holds early when inventory is weak, triggers for Build Plan / rich inventory / Pre-Exit Sweep, and supports skip', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -1118,6 +1131,7 @@ test('Smart Ditto holds early when inventory is weak, triggers for Build Plan / 
 
 test('Wall kiting / edge avoidance never blocks explicit goals located near the map boundary', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -1153,6 +1167,7 @@ test('Wall kiting / edge avoidance never blocks explicit goals located near the 
 
 test('Collect boss drops before Portal Camp sweeps nearby boss drops first when enabled, and camps immediately when disabled', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -1204,6 +1219,7 @@ test('Collect boss drops before Portal Camp sweeps nearby boss drops first when 
 
 test('Coins, XP orbs, bombs, repels, and healthy heals can never become Goal #1 (strictly Goal #2)', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -1282,6 +1298,7 @@ test('Coins, XP orbs, bombs, repels, and healthy heals can never become Goal #1 
 
 test('Build Plan vs rarity weight (cfg.planWeight) enforces exact rarity-tier gaps across selections', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -1332,6 +1349,7 @@ test('Build Plan vs rarity weight (cfg.planWeight) enforces exact rarity-tier ga
 
 test('Sanctuary starts Overtime before Portal Camping when enterOvertime and stayAtPortal are both enabled', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -1556,6 +1574,7 @@ test('Capture-requiring challenges and runs always queue Look-for Wanted selecti
 
 test('Low-HP fleeing and healing preserve active Wild Catch / Shiny / Boss encounters as Goal #2', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -1692,6 +1711,7 @@ test('Stacked challenges appear in Progression Timeline and Stacked Auto-Run pri
 
 test('Dojo simply presses the primary Select (E) button on the pre-picked challenge, never Later', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -1728,6 +1748,7 @@ test('Dojo simply presses the primary Select (E) button on the pre-picked challe
 
 test('Portal camp: Sanctuary boss loot -> Overtime -> camp, circle on any map, Ult/Mega camp spam, no runtime errors', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -1843,6 +1864,7 @@ test('Portal camp: Sanctuary boss loot -> Overtime -> camp, circle on any map, U
 
 test('Rift relic swap presses "Take none" when replacing would be a downgrade', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -1895,6 +1917,7 @@ test('Rift relic swap presses "Take none" when replacing would be a downgrade', 
 
 test('Notifications use the real rarity color (Legendary = gold, not the category color)', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -1911,6 +1934,7 @@ test('Notifications use the real rarity color (Legendary = gold, not the categor
 
 test('Priority stats apply to Porygon stat upgrades and all upgrade modals (penalizing negative priority trade-offs)', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -1960,6 +1984,7 @@ test('Priority stats apply to Porygon stat upgrades and all upgrade modals (pena
 
 test('League DOM harvester reads multiple sibling challenges per Pokémon and tracks per-challenge progress', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -2020,6 +2045,7 @@ test('League DOM harvester reads multiple sibling challenges per Pokémon and tr
 
 test('Region-aware map selection switches Gen 1 Kanto / Gen 2 Johto / Gen 3 Hoenn tabs and preserves maps across regions', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -2119,6 +2145,7 @@ test('inspect-state.mjs read-only inspector summarizes exported JSON safely and 
 
 test('League analyzer heals k-suffixed progress, enforces regional counts/prereqs/modes, and matches Wet/Sleep/Dodge/Class kits', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -2173,6 +2200,7 @@ test('League analyzer heals k-suffixed progress, enforces regional counts/prereq
 
 test('League analyzer parses unlocked kit moves/passives, handles Electrocuted reactions, and demotes stale eligible on unmet prereqs', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -2273,6 +2301,7 @@ test('In-run card drafting biases toward active challenge Wet/Sleep/Dodge/Electr
 
 test('Anti-zigzag smoothMove sweeps forward through dense coins/XP at full unit speed and snaps instantly for hazards', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -2394,6 +2423,7 @@ test('Map, Generation, and Region parsing (Gen 1/2/3, atop Tin Tower, Ilex Fores
 
 test('Johto & Hoenn map mechanics: stand-to-charge pillars, Sootopolis Red/Blue Orbs (E), and wandering Legendary Beasts / Meteorites', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -2514,6 +2544,7 @@ test('Choose Map horizontal strip detects GEN 1 Kanto / GEN 2 Johto pills, skips
 
 test('Upgraded projectile & beam evasion picks the open side away from walls and sidesteps linear boss beams', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -2551,6 +2582,7 @@ test('Upgraded projectile & beam evasion picks the open side away from walls and
 
 test('Speedrun (Time Attack) mode rushes Boss & Portal immediately, skips slow NPCs/altars/camping, drafts DPS+Speed, and tracks map grades/regions', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -2617,6 +2649,7 @@ test('Speedrun (Time Attack) mode rushes Boss & Portal immediately, skips slow N
 
 test('Future-proof unknown map object discovery targets new interactables, skips unresponsive ones, and respects tryUnknown toggle', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -2661,6 +2694,7 @@ test('Future-proof unknown map object discovery targets new interactables, skips
 
 test('Hot-reload preserves active Auto-Run, map exploration progress, stage memory, and logs', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot1 = win.__pbBot;
@@ -2693,6 +2727,7 @@ test('Hot-reload preserves active Auto-Run, map exploration progress, stage memo
 
 test('Goal system revamp: Fight enemies never hijacks real map objectives and Clear mob never hijacks Shiny hunts', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -2737,6 +2772,7 @@ test('Goal system revamp: Fight enemies never hijacks real map objectives and Cl
 
 test('Overtime play never touches portal until ready to leave, and Speedrun never enters Overtime', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -2780,6 +2816,7 @@ test('Overtime play never touches portal until ready to leave, and Speedrun neve
 
 test('6-Tier Goal Stack & 3-Hop Objective Micro-Routing chain nearby map objectives and classify tiers', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -2829,6 +2866,7 @@ test('6-Tier Goal Stack & 3-Hop Objective Micro-Routing chain nearby map objecti
 
 test('Full-HP hazard ignore, HP-scaled evasion, and relaxed evasive maneuvers snap back immediately when hit', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -2877,6 +2915,7 @@ test('Full-HP hazard ignore, HP-scaled evasion, and relaxed evasive maneuvers sn
 
 test('Forward-cone 2nd goals never turn around, Coins/XP stay lowest priority, and XP Density-Field steers through dense clusters', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -2939,6 +2978,7 @@ test('Forward-cone 2nd goals never turn around, Coins/XP stay lowest priority, a
 
 test('Psyduck NPC targeting and modal choices (Auto: Calm down at full HP / Heal when hurt; Skip ignores)', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -2996,6 +3036,7 @@ test('Psyduck NPC targeting and modal choices (Auto: Calm down at full HP / Heal
 
 test('Boss & Rift Ult spam toggle fires Ult immediately in Boss and Rift fights regardless of crowd minimum', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3046,6 +3087,7 @@ test('Boss & Rift Ult spam toggle fires Ult immediately in Boss and Rift fights 
 
 test('Portal Camp max leash extends to full map and scales with full-HP duration (snapping back on hit)', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3092,6 +3134,7 @@ test('Portal Camp max leash extends to full map and scales with full-HP duration
 
 test('"Leave Overtime?" modal always picks Option #1 (Collect and finish), never Keep playing', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3125,6 +3168,7 @@ test('"Leave Overtime?" modal always picks Option #1 (Collect and finish), never
 
 test('Auto-Speedrun calculates distinct Boss summon waits for Normal/Hard/Nightmare and bumps wait immediately on death', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3205,6 +3249,7 @@ test('Auto-Speedrun advances to next difficulty immediately on Victory before me
 
 test('Random Pokémon 4-step map encounter presses 1 -> 2 -> 3 -> 4 in sequence without closing early', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3239,6 +3284,7 @@ test('Random Pokémon 4-step map encounter presses 1 -> 2 -> 3 -> 4 in sequence 
 
 test('Speedrun uses Bill when nearby & ready, skips far Bill, and respects speedrunUseBillNear toggle', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3291,6 +3337,7 @@ test('Speedrun uses Bill when nearby & ready, skips far Bill, and respects speed
 
 test('Between-zones selection prioritizes Shiny zones, adapts to Speedrun vs Farm, and supports Manual mode', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3346,6 +3393,7 @@ test('Between-zones selection prioritizes Shiny zones, adapts to Speedrun vs Far
 
 test('"The shrine portal" modal always picks Option #1 (Classic path / Shrine), never Straight to Overtime', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3385,6 +3433,7 @@ test('update.mjs compiles cleanly and exits 0 with --no-update', () => {
 
 test('Shrine boss fight uses circular wall awareness (pushes inward on diagonal wall & blocks outward dash)', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3413,6 +3462,7 @@ test('Shrine boss fight uses circular wall awareness (pushes inward on diagonal 
 
 test('Air Balloon multi-jump and Flying/Charizard Space-hold gliding activate mid-air and release to land on close targets', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3451,6 +3501,7 @@ test('Air Balloon multi-jump and Flying/Charizard Space-hold gliding activate mi
 
 test('Bonk movement tech v2 uses PokéBonk Quake air-strafe (+70% speed), frame-1 B-hop, ice slide tap, and suppresses glide braking', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3497,6 +3548,7 @@ test('Bonk movement tech v2 uses PokéBonk Quake air-strafe (+70% speed), frame-
 
 test('Engine optimizations: focusLock, smartTerrain (lava/arenaR), smartClimb, itemSlideTech (Mach Bike / Dive-Slam), and megaAggro', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3549,6 +3601,7 @@ test('Engine optimizations: focusLock, smartTerrain (lava/arenaR), smartClimb, i
 
 test('Auto-Orbs (KeyB), Held Level-Up release (KeyL), Exact Swarm Collapse exit, and Boss Arena Gimmicks', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3652,6 +3705,7 @@ test('Direct CDP modal hooks (sanctuaryPath, seals, cashOvertime, leaveSanctuary
 
 test('Shrine Boss shape evasion handles Calm Bubbles, rotating sweeps, flame cones, shockwave jumps, and wall-safe giant circles', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3766,6 +3820,7 @@ test('QR Sync encoder produces valid ISO QR matrices and round-trips diffed sett
 
 test('Emergency low-HP burn fires Ult/Mega below 25% HP and reactionDraft boosts missing elemental pair', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3841,6 +3896,7 @@ test('Endless/Survival mode widens kiting during Apocalypse and pactData scores/
 
 test('Main-Menu Run Analytics & Split Tracker computes win rate, death forensics, and map PBs', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3863,6 +3919,7 @@ test('Main-Menu Run Analytics & Split Tracker computes win rate, death forensics
 
 test('Auto-Build Architect synthesizes STAB, Super-Effective, Reaction & Death-Counter Blueprints and activates in-run', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -3933,6 +3990,7 @@ test('Auto-Build Architect synthesizes STAB, Super-Effective, Reaction & Death-C
 
 test('Auto-Run Limit enforces infinite, max runs, time (hours & minutes), target wins, and loss-streak guard', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -4108,6 +4166,7 @@ test('Viewport Bounds Clamping keeps every dropdown fully inside screen bounds a
 
 test('Pause menu protection never closes pause modal and no-op option fallback switches after N unchanged clicks', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -4155,6 +4214,7 @@ test('Pause menu protection never closes pause modal and no-op option fallback s
 
 test('Portal Camp circling ignores stray XP orbs, enforces leash return, and oneMegaPerZone caps Mega to 1 per zone', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -4204,6 +4264,7 @@ test('Portal Camp circling ignores stray XP orbs, enforces leash return, and one
 
 test('Zero-hardcoding Roaming Pokémon Hunter detects, focus-locks, and intercepts roaming runners with lead pursuit', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -4276,6 +4337,7 @@ test('Zero-hardcoding Roaming Pokémon Hunter detects, focus-locks, and intercep
 
 test('Meowth Shop supports Buy All and auto-Restock with configurable cap & gold floor', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -4342,6 +4404,7 @@ test('Meowth Shop supports Buy All and auto-Restock with configurable cap & gold
 
 test('Clicking map / markers overrides Goal #1 until target is completed, then resumes natural goal', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -4436,6 +4499,7 @@ test('Clicking map / markers overrides Goal #1 until target is completed, then r
 
 test('Generic future-proof rarity detector compares options in unknown multi-option dialogues cleanly', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -4483,6 +4547,7 @@ test('Generic future-proof rarity detector compares options in unknown multi-opt
 
 test('Permanent goal notification stays pinned at the oldest/top disappear-first slot and displays all active goals', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -4529,6 +4594,7 @@ test('Permanent goal notification stays pinned at the oldest/top disappear-first
 
 test('Max Rhydon toggle stays on Rhydon until all 3 roars are maxed, then releases cleanly', () => {
   const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
   const ctx = createContext(win);
   new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
   const bot = win.__pbBot;
@@ -4581,6 +4647,39 @@ test('Max Rhydon toggle stays on Rhydon until all 3 roars are maxed, then releas
   tNow += 450;
   bot.frame(run, inp);
   assert.doesNotMatch(bot.state.target, /Rhydon/i, 'Must move on to next objective after Rhydon is maxed');
+  bot.stop();
+});
+
+test('Style section applies Classic, PokéBonk In-Game, Midnight, Bright themes, accents, opacity & compact mode', () => {
+  const { win } = createMockBrowser();
+  win.document.documentElement.dataset = {};
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  // 1) PokéBonk In-Game style + Gold accent + Compact mode
+  bot.cfg.uiTheme = 'game';
+  bot.cfg.uiAccent = 'gold';
+  bot.cfg.uiOpacity = 85;
+  bot.cfg.uiCompact = true;
+  bot.state.applyUiTheme();
+  const st = win.document.getElementById('pb-theme-style');
+  assert.ok(st, '#pb-theme-style must be injected');
+  assert.equal(win.document.documentElement.dataset.pbTheme, 'game');
+  assert.equal(win.document.documentElement.dataset.pbAccent, 'gold');
+  assert.equal(win.document.documentElement.dataset.pbCompact, '1');
+  assert.match(st.textContent, /Fredoka/i, 'Game theme must apply PokéBonk native rounded font stack');
+  assert.match(st.textContent, /#f2b705/i, 'Gold accent must be applied');
+  assert.match(st.textContent, /0\.85/, 'Panel opacity must be applied');
+
+  // 2) Bright / Light mode + Violet accent
+  bot.cfg.uiTheme = 'bright';
+  bot.cfg.uiAccent = 'violet';
+  bot.cfg.uiCompact = false;
+  bot.state.applyUiTheme();
+  assert.equal(win.document.documentElement.dataset.pbTheme, 'bright');
+  assert.match(st.textContent, /rgba\(245,248,254/i, 'Bright theme must apply light panel surface');
+  assert.match(st.textContent, /#a371f7/i, 'Violet accent must be applied');
   bot.stop();
 });
 
