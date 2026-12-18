@@ -517,21 +517,83 @@
     return false;
   }
 
-  // DOM-based card score helper (used for Shop, Sanctuary, Fossil, Dojo, and hook fallbacks): uniform 100pt rarity tiers + cfg.planWeight
-  function domCardScore(el, usePlan) {
-    let s = 0;
-    const rarTxt = (el.querySelector('.top .rar')?.textContent || el.querySelector('.top')?.textContent || '').toLowerCase();
-    if (/mythic|mítico|神话|神話/i.test(rarTxt)) s = 600;
-    else if (/legendary|legendario|传说|傳說/i.test(rarTxt)) s = 500;
-    else if (/epic|épico|史诗|史詩/i.test(rarTxt)) s = 400;
-    else if (/special|especial|特殊|活动限定/i.test(rarTxt)) s = 350;
-    else if (/rare|raro|稀有/i.test(rarTxt)) s = 300;
-    else if (/uncommon|poco común|insólito|少见|少見|非凡/i.test(rarTxt)) s = 200;
-    else if (/common|común|普通/i.test(rarTxt)) s = 100;
-    else {
-      const mRC = (el.style.getPropertyValue('--rc') || '').match(/--r(\d)/);
-      if (mRC) s = (+mRC[1] + 1) * 100;
+  // Generic future-proof rarity detector for ANY option/card/button in any dialogue (returns 0..6: 0=none, 1=Common..6=Mythic)
+  function detectOptionRarity(el) {
+    if (!el || typeof el !== 'object') return 0;
+    const parseRarText = (raw) => {
+      if (!raw) return 0;
+      // Strip "Rare Candy" / "Caramelo Raro" so item names don't falsely trigger Rare tier
+      const s = String(raw).replace(/\brare\s+cand(?:y|ies)\b|\bcaramelo\s+raro\b/gi, '').toLowerCase();
+      if (/\b(?:mythic|mythical|m[ií]tico|m[ií]tica)\b|神话|神話/i.test(s)) return 6;
+      if (/\b(?:legendary|legendario|legendaria)\b|传说|傳說/i.test(s)) return 5;
+      if (/\b(?:epic|[eé]pico|[eé]pica)\b|史诗|史詩/i.test(s)) return 4;
+      if (/\b(?:special|especial)\b|特殊|活动限定/i.test(s)) return 3.5;
+      if (/\b(?:rare|raro|rara)\b|稀有/i.test(s)) return 3;
+      if (/\b(?:uncommon|poco\s+com[uú]n|ins[oó]lito|ins[oó]lita)\b|少见|少見|非凡/i.test(s)) return 2;
+      if (/\b(?:common|com[uú]n)\b|普通/i.test(s)) return 1;
+      return 0;
+    };
+    // 1) Explicit rarity sub-element (.top .rar, .rar, .rarity, .tier, .badge, .tag, .top)
+    const rarEl = el.querySelector?.('.top .rar, .rar, .rarity, [class*="rarity" i], .top');
+    const rSub = parseRarText(rarEl?.textContent || '');
+    if (rSub > 0) return rSub;
+
+    // 2) Explicit data-* rarity attributes (data-rarity, data-tier, data-r)
+    const ds = el.dataset || {};
+    const dRar = ds.rarity ?? ds.r ?? ds.tier ?? el.getAttribute?.('data-rarity') ?? el.getAttribute?.('data-tier');
+    if (dRar != null && String(dRar).trim() !== '') {
+      const rDsTxt = parseRarText(dRar);
+      if (rDsTxt > 0) return rDsTxt;
+      const nDs = Number(dRar);
+      if (Number.isFinite(nDs) && nDs >= 0 && nDs <= 6) return Math.min(6, nDs === 0 ? 1 : (ds.rarity != null || ds.r != null ? nDs + 1 : nDs));
     }
+
+    // 3) CSS custom property (--rc: var(--r3), --rarity) or class name (.r0..r5, .rarity-epic, .legendary)
+    const rcVar = (el.style?.getPropertyValue?.('--rc') || el.style?.getPropertyValue?.('--rarity') || '') + ' ' + (el.className || '');
+    const mRC = rcVar.match(/--r(\d)\b/) || rcVar.match(/\b(?:r|rar|rarity)[-_]?([0-5])\b/i);
+    if (mRC) return Math.min(6, +mRC[1] + 1);
+    const rCls = parseRarText(el.className || '');
+    if (rCls > 0) return rCls;
+
+    // 4) Full option text fallback (covers future plain-button dialogues like "Epic: +25% Speed" vs "Common: +5% Speed")
+    const fullTxt = el.textContent || '';
+    const rFull = parseRarText(fullTxt);
+    if (rFull > 0) return rFull;
+
+    // 5) Accent / border color heuristic (hex or rgb() from inline --rc/--c/borderColor)
+    const colStr = `${el.style?.getPropertyValue?.('--rc') || ''} ${el.style?.getPropertyValue?.('--c') || ''} ${el.style?.borderColor || ''}`.trim();
+    if (colStr) {
+      let r = -1, g = -1, b = -1;
+      const hm = colStr.match(/#([0-9a-f]{6}|[0-9a-f]{3})\b/i);
+      if (hm) {
+        const hx = hm[1].length === 3 ? hm[1].replace(/(.)/g, '$1$1') : hm[1];
+        r = parseInt(hx.slice(0, 2), 16); g = parseInt(hx.slice(2, 4), 16); b = parseInt(hx.slice(4, 6), 16);
+      } else {
+        const rm = colStr.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+        if (rm) { r = +rm[1]; g = +rm[2]; b = +rm[3]; }
+      }
+      if (r >= 0) {
+        const maxC = Math.max(r, g, b), minC = Math.min(r, g, b), sat = maxC - minC;
+        if (sat >= 55 && maxC >= 130) {
+          if (r >= 210 && g >= 145 && b <= 115) return 5;       // Gold / amber -> Legendary
+          if (r >= 205 && b >= 95 && g <= 110) return 5.5;      // Crimson / magenta-red -> Mythic
+          if (r >= 135 && b >= 180 && g <= 165) return 4;       // Purple / violet -> Epic
+          if (b >= 180 && r <= 130) return 3;                   // Blue / cyan -> Rare
+          if (g >= 170 && r <= 140 && b <= 150) return 2;       // Green -> Uncommon
+        }
+      }
+    }
+
+    // 6) Star count fallback (★ / ⭐) when no named/color rarity is present
+    const stars = (fullTxt.match(/[★⭐]/g) || []).length;
+    if (stars >= 1 && stars <= 6) return stars;
+    return 0;
+  }
+  state.detectOptionRarity = detectOptionRarity;
+
+  // DOM-based card score helper (used for Shop, Sanctuary, Fossil, Dojo, generic dialogues, and hook fallbacks): uniform 100pt rarity tiers + cfg.planWeight
+  function domCardScore(el, usePlan) {
+    let s = Math.round(detectOptionRarity(el) * 100);
     const txt = el.textContent || '';
     s += prioTextScore(txt);
     s += goalBonus([], txt, null, state.run);
@@ -1366,9 +1428,12 @@
       const isPsyduck = (ours && ses?.kind === 'psyduck') || /psyduck|psykokwak|enton|可达鸭|可達鴨|コダック|headache|jaqueca/i.test(headText);
       const isDojoLike = (ours && ['dojo', 'porygon', 'nest'].includes(ses?.kind)) || /dojo|porygon|nest|pact|pacto|道馆|多边兽/i.test(headText);
       const isShrineFallback = isShrineOrOtHead || /shrine\s*portal|sanctuary\s*portal|leave\s*overtime|straight\s*to\s*overtime|classic\s*path|choose\s*how\s*you\s*want\s*to\s*finish/i.test(headText);
+      const GENERIC_EXIT_BTN_RE = /^(?:leave|walk\s*away|done|close|cancel|later|back|skip|no|nope|not\s*now|salir|cerrar|volver|m[aá]s\s*tarde|cancelar|离开|关闭|取消|以后再说)$/i;
+      const genericOpts = [...m.querySelectorAll('.path, .card:not(.offer), button.opt, .opt, .choice, .option, .pg-opt, .pg-card, [role="option"], [data-rarity], button:not(.ghost):not(.close)')]
+        .filter((c) => visible(c) && !c.disabled && !isCardMaxed(c) && !c.classList.contains('locked') && !/₽/.test(c.textContent || '') && !GENERIC_EXIT_BTN_RE.test((c.textContent || '').trim()));
       const cards = cardsRaw.length ? cardsRaw : ((isDojoLike || isPsyduck || isShrineFallback)
         ? [...m.querySelectorAll('.path, .card:not(.offer), button.opt, .opt, .pg-opt, .pg-card, button:not(.ghost):not(.close)')].filter((c) => visible(c) && !isCardMaxed(c) && !c.classList.contains('locked'))
-        : []);
+        : (genericOpts.length >= 2 ? genericOpts : []));
       // ---- Dojo: the game already pre-selects the right challenge -> just press its primary "Select" (E) button; "Later" skips ----
       const isDojo = !!m.querySelector('.dj-acts') || (ours && ses?.kind === 'dojo')
         || (/dojo|道馆|dôjô/i.test(headText) && !/porygon|nest|pact|多边兽/i.test(headText));
@@ -1741,11 +1806,13 @@
         : pickWithNoOpFallback(m, cards, (c) => domCardScore(c, cfg.usePlan), 'generic');
       const card = isSanctuaryChoice ? sanctCards[pickedIdx] : cards[pickedIdx];
       if (card) {
-        const nm = (card.querySelector('.bd h3, h3')?.textContent || '').trim().slice(0, 26);
+        const nm = (card.querySelector('.bd h3, h3, b, strong')?.textContent || card.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 26);
+        const detRar = detectOptionRarity(card);
+        const rarLbl = detRar >= 6 ? 'Mythic' : detRar >= 5 ? 'Legendary' : detRar >= 4 ? 'Epic' : detRar >= 3.5 ? 'Special' : detRar >= 3 ? 'Rare' : detRar >= 2 ? 'Uncommon' : detRar >= 1 ? 'Common' : '';
         state.notifyDecision?.({
           cat: isSanctuaryChoice ? 'Sanctuary' : 'Choice',
           title: isSanctuaryChoice ? sanctPickLabel : (nm || 'Best Option'),
-          sub: isSanctuaryChoice ? `Option #${sanctPick + 1}` : 'Modal pick',
+          sub: isSanctuaryChoice ? `Option #${sanctPick + 1}` : (rarLbl ? `${rarLbl} · Modal pick` : 'Modal pick'),
           el: card,
           fallback: isSanctuaryChoice ? '🏛' : '✨',
           accent: '#79c0ff',

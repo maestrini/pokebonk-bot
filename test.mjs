@@ -4413,4 +4413,51 @@ test('Clicking map / markers overrides Goal #1 until target is completed, then r
   bot.stop();
 });
 
+test('Generic future-proof rarity detector compares options in unknown multi-option dialogues cleanly', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  const mkOpt = ({ text = '', cls = 'opt', dataset = {}, borderColor = '', rc = '' }) => ({
+    textContent: text, className: cls, dataset, disabled: false, offsetParent: {},
+    style: { borderColor, opacity: '', getPropertyValue: (k) => (k === '--rc' ? rc : '') },
+    classList: { contains: (c) => cls.split(/\s+/).includes(c) },
+    getAttribute: (k) => (k === 'data-rarity' ? dataset.rarity ?? null : null),
+    querySelector: () => null,
+    clicked: 0,
+    click() { this.clicked++; },
+  });
+
+  // 1) Unit checks on detectOptionRarity across text, data-rarity, color, stars, and Rare Candy guard
+  assert.equal(bot.state.detectOptionRarity(mkOpt({ text: 'Common Blessing' })), 1);
+  assert.equal(bot.state.detectOptionRarity(mkOpt({ text: 'Epic Relic' })), 4);
+  assert.equal(bot.state.detectOptionRarity(mkOpt({ text: 'Legendary Boon' })), 5);
+  assert.equal(bot.state.detectOptionRarity(mkOpt({ text: 'Mythic Gift' })), 6);
+  assert.equal(bot.state.detectOptionRarity(mkOpt({ text: 'Mystery Box', dataset: { rarity: '3' } })), 4);
+  assert.equal(bot.state.detectOptionRarity(mkOpt({ text: 'Golden Aura', borderColor: '#ffd23a' })), 5);
+  assert.equal(bot.state.detectOptionRarity(mkOpt({ text: 'Star Boon ★★★★' })), 4);
+  assert.equal(bot.state.detectOptionRarity(mkOpt({ text: 'Rare Candy +1 Level' })), 0, 'Rare Candy item name must not falsely score as Rare');
+
+  // 2) Unknown future dialogue with plain .opt buttons -> picks Legendary over Common & ignores Leave button!
+  const optCommon = mkOpt({ text: 'Common: +5% Move Speed' });
+  const optLegend = mkOpt({ text: 'Legendary: +25% Move Speed', borderColor: '#ffd23a' });
+  const optRare = mkOpt({ text: 'Rare: +12% Move Speed' });
+  const optLeave = mkOpt({ text: 'Leave', cls: 'btn ghost' });
+  const futureModal = {
+    textContent: 'Mysterious Shrine Choose your reward',
+    classList: { contains: () => false },
+    querySelector: (sel) => (/h1, h2/.test(sel) ? { textContent: 'Mysterious Shrine' } : null),
+    querySelectorAll: (sel) => (sel.includes('button.opt') ? [optCommon, optLegend, optRare, optLeave] : []),
+  };
+  win.document.querySelector = (sel) => (sel === '.modal' ? futureModal : null);
+  const run = { state: 'modal', stage: 2, gold: 100, player: { hp: 100, maxHp: 100, level: 12, moves: [] } };
+  bot.state.handleModal(run, 1000);
+  bot.state.handleModal(run, 4000);
+  assert.equal(optLegend.clicked, 1, 'Unknown multi-option dialogue must pick the highest-rarity (Legendary) option');
+  assert.equal(optCommon.clicked, 0, 'Must not pick Common option over Legendary');
+  assert.equal(optLeave.clicked, 0, 'Must not click Leave exit button');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
