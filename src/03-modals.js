@@ -1686,7 +1686,11 @@
 
   // Harvest visible region tabs & unlocked map cards on the Map Select screen (shared by runMapSelectStep & Scan All Screens)
   function harvestVisibleMapsDOM(isVisFn, fallbackRegionKey = '') {
-    const isVis = isVisFn || ((el) => !!el && el.offsetParent !== null && !el.disabled);
+    const isVis = isVisFn || ((el) => {
+      if (!el || el.isConnected === false || el.disabled || el.closest?.('#pb-bot, #pb-league')) return false;
+      if (el.offsetParent !== null) return true;
+      try { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden'; } catch { return false; }
+    });
     const normMapId = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     // Guard: never harvest League Pokémon cards/buttons ("Filters", "Random", "Mew", "Moltres", ...) as maps!
     if (typeof findLeagueCardsDOM === 'function' && findLeagueCardsDOM().length >= 6) return null;
@@ -1700,7 +1704,7 @@
     const isElLocked = (el) => {
       if (!el) return true;
       if (el.disabled || el.getAttribute?.('aria-disabled') === 'true') return true;
-      if (/\block/i.test(String(el.className || '')) || el.dataset?.locked === 'true') return true;
+      if (/\block|\bsoon\b|\bmystery\b/i.test(String(el.className || '')) || el.dataset?.locked === 'true') return true;
       if ((el.innerText || el.textContent || '').includes('🔒')) return true;
       const lk = el.querySelector?.('.lock, .locked, [class*="lock" i]');
       if (lk && (/\block/i.test(String(lk.className || '')) || (lk.innerText || lk.textContent || '').includes('🔒'))) return true;
@@ -1754,7 +1758,11 @@
     const seenRegKeys = new Set();
     const regionTabs = [];
     const allRegionTabs = [];
-    const isVisRegion = (el) => !!el && el.offsetParent !== null; // Include disabled/locked region pills (e.g. GEN 3 Hoenn 🔒) so locked regions are recorded too!
+    const isVisRegion = (el) => {
+      if (!el || el.isConnected === false) return false;
+      if (el.offsetParent !== null) return true;
+      try { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden'; } catch { return false; }
+    }; // Include disabled/locked & position:fixed mobile region pills!
     const nativeRealms = [...document.querySelectorAll('.rg-realm')].filter((el) => isVisRegion(el) && !el.closest?.('#pb-bot, #pb-league'));
     for (const el of nativeRealms) {
       const lockedReg = isElLocked(el);

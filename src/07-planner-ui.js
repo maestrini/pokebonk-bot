@@ -1351,7 +1351,11 @@
     };
 
     // Shared menu navigation helpers used by Scan All Screens and every individual manual Auto-Scan button
-    const isVisMenuBtn = (b) => !!b && b.offsetParent !== null && !b.disabled && !b.closest('#pb-bot, #pb-league');
+    const isVisMenuBtn = (b) => {
+      if (!b || b.disabled || b.closest?.('#pb-bot, #pb-league')) return false;
+      if (b.offsetParent !== null) return true;
+      try { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(b).display !== 'none' && getComputedStyle(b).visibility !== 'hidden'; } catch { return false; }
+    };
     const isOnMainMenu = () => !!document.querySelector('button.mm-item.play')?.offsetParent;
     const findMenuNavBtn = (re) => [...document.querySelectorAll('button, [role="button"]')].find((b) => isVisMenuBtn(b) && re.test((b.innerText || '').replace(/\n/g, ' ').trim()));
     const findMenuBackBtn = () => [...document.querySelectorAll('button, [role="button"]')].find((b) => {
@@ -2001,15 +2005,9 @@
       if (state.harvestVisibleMaps?.()) { harvestAllRegionTabs(); return; }
       // 2) Already on The League screen
       if (findLeagueCardsDOM().length >= 3) { fromLeagueToMaps(); return; }
-      // 3) Navigate from Main Menu -> The League -> Choose Map
+      // 3) Navigate from Main Menu -> Play -> Classic -> Choose Map (works reliably on both Desktop & Mobile!)
       navigateToMainMenu(alive, () => {
         if (!alive()) return;
-        const leagueBtn = findMenuNavBtn(/the\s*league|\bleague\b|\bliga\b|联盟/i);
-        if (leagueBtn) {
-          try { leagueBtn.click(); } catch {}
-          setTimeout(fromLeagueToMaps, 550);
-          return;
-        }
         const playBtn = document.querySelector('button.mm-item.play') || findMenuNavBtn(/^(?:play|jugar|开始|start)$/i);
         if (playBtn && isVisBtn(playBtn)) {
           try { playBtn.click(); } catch {}
@@ -2017,8 +2015,14 @@
             if (!alive()) return;
             const cls = [...document.querySelectorAll('.mh-pill, button')].find((b) => isVisBtn(b) && /classic|cl[aá]sico|经典/i.test(b.innerText || '') && !/ranked|co-?op|duel/i.test(b.innerText || ''));
             if (cls) { try { cls.click(); } catch {} }
-            setTimeout(fromLeagueToMaps, 550);
-          }, 450);
+            setTimeout(fromLeagueToMaps, 650);
+          }, 550);
+          return;
+        }
+        const leagueBtn = findMenuNavBtn(/the\s*league|\bleague\b|\bliga\b|联盟/i);
+        if (leagueBtn) {
+          try { leagueBtn.click(); } catch {}
+          setTimeout(fromLeagueToMaps, 650);
           return;
         }
         finishMaps('Map scan: open Choose Map or Main Menu and retry');
