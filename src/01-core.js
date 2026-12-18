@@ -208,7 +208,7 @@
     goalQueue: [],        // Multi-goal playlist [{ mode: 'build'|'league'|'stardust', label, goal?, monKey?, planId? }]
     autoPlan: null,       // Autonomous planner loop: null | 'league' | 'stardust' | 'build' (play Classic -> menu -> recompute -> repeat)
     autoPlanStacked: false, // Prioritize multi-challenge stacked runs (2+ goals in 1 run) during Auto-Run
-    autoLimitMode: 'inf', // Auto-Run session limit: inf | runs | time | wins | losses
+    autoLimitMode: 'inf', // Auto-Run session limit: inf (until challenge/queue/goal done) | runs | time | wins | losses
     autoLimitRuns: 10,    // Max runs when autoLimitMode === 'runs'
     autoLimitHours: 1,    // Max hours when autoLimitMode === 'time'
     autoLimitMins: 0,     // Max minutes when autoLimitMode === 'time'

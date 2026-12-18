@@ -244,10 +244,10 @@
                 <span class="lboss-val" id="pbl-rboss-val">6m</span>
               </div>
             </div>
-            <div class="ldiff-bar" title="Auto-Run session limit: Infinite, Max Runs, Max Time (h/m), Target Wins, or Consecutive Loss Guard">
+            <div class="ldiff-bar" title="Auto-Run session limit: ∞ (until challenge/queue done), Max Runs, Max Time (h/m), Target Wins, or Consecutive Loss Guard">
               <span class="ldiff-lbl">Limit</span>
               <div class="ldiff-seg" id="pbl-rlimit">
-                <button type="button" class="ldiff-btn" data-l="inf" title="Run indefinitely until stopped">∞</button>
+                <button type="button" class="ldiff-btn" data-l="inf" title="Run until the active challenge, queue, or Auto-Run goal is done">∞</button>
                 <button type="button" class="ldiff-btn" data-l="runs" title="Stop after a specific number of runs">Runs</button>
                 <button type="button" class="ldiff-btn" data-l="time" title="Stop after a chosen duration (hours &amp; minutes)">Time</button>
                 <button type="button" class="ldiff-btn" data-l="wins" title="Stop after reaching a target number of victories">Wins</button>
@@ -5817,7 +5817,7 @@
             ? (isAutoSrWait ? `Auto ${fmtWaitSec(autoSrWaitSec)}` : fmtWaitSec(activeSrSec))
             : `${waitMin}m`;
           const limInfo = state.checkAutoRunLimit?.() || { mode: 'inf', label: '∞', progress: '' };
-          const limSum = limInfo.mode !== 'inf' ? ` · ${cfg.autoPlan && limInfo.progress ? limInfo.progress : limInfo.label}` : '';
+          const limSum = limInfo.mode !== 'inf' ? ` · ${cfg.autoPlan && limInfo.progress ? limInfo.progress : limInfo.label}` : ' · ∞';
           sumEl.textContent = (isMapsTab ? `${dLbl} · ${gLbl} · ${pLbl} · ${bLbl}` : `${dLbl} · ${mLbl} · ${pLbl} · ${bLbl}`) + limSum;
         }
         // Render Auto-Run Limit segmented bar & picker drawer
@@ -6219,7 +6219,7 @@
         if (nextLim !== 'inf') { mapPickOpen = false; pickMonOpen = false; }
         save();
         render();
-        log(`Auto-Run limit mode: ${nextLim === 'inf' ? '∞ (Infinite)' : (state.checkAutoRunLimit?.().label || nextLim)}`);
+        log(`Auto-Run limit: ${nextLim === 'inf' ? '∞ (until challenge/queue done)' : (state.checkAutoRunLimit?.().label || nextLim)}`);
       };
     });
     el.querySelectorAll('#pbl-rmap .ldiff-btn').forEach((b) => {
