@@ -107,6 +107,7 @@
     openPaid: true,       // Paid Poké Balls (when gold is sufficient; lower priority than free)
     useMisc: true,        // Other safe interactables: Magnemite, berries, rocks, Snorlax, altars, challenge altars
     risky: true,          // Risky interactables: cursed altar/ball, Rhydon (higher difficulty for rewards)
+    maxRhydon: false,     // When interacting with Rhydon, keep activating until all 3 roars are maxed (unless boss is already awake)
     usePurpleAltars: false, // Purple (Epic) / Golden / Gengar altars (high difficulty, high reward)
     useNpc: true,         // All other NPCs: shop, Ditto, Hypno, Porygon, fossil, dojo, nest, Bill (simple modal handling)
     shopMultiBuy: true,   // Buy multiple affordable items per Meowth Shop visit (skips blocked curse items)

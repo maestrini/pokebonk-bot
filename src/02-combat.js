@@ -365,9 +365,10 @@
   }
   function objectWeight(run, o) {                // Weight for map interactables (0 = ignore)
     if (!o || isInteractableDone(o, run)) return 0;   // Skip already-used, finished, or semitransparent objects (except portals)
-    const seen = state.visited.get(o);                        // Cooldown for interacted objects: NPCs once per stage; Bill dynamic retry cd; portals 1.5s (0.5s when escaping); others 4s
+    const seen = state.visited.get(o);                        // Cooldown for interacted objects: NPCs once per stage; Bill dynamic retry cd; portals 1.5s (0.5s when escaping); maxRhydon 350ms; others 4s
     const billCd = o.kind === 'bill' ? (getFusionPlan(run).billCdMs || 10000) : 0;
-    if (seen && performance.now() - seen < (o.kind === 'bill' ? billCd : NPC_KINDS.has(o.kind) ? Infinity : o.kind === 'portal' ? (state.portalEscape ? 500 : 1500) : 4000)) return 0; // Chests retry after 4s (1.7s open cooldown); portals retry fast when escaping (requires 2 presses if unopened Great Balls are nearby)
+    const maxRhyNow = !!(o.kind === 'rhydon' && cfg.maxRhydon && !run.bossSpawned && (run.roars || 0) < 3 && (state.rhydonMaxFail || 0) < 5);
+    if (seen && performance.now() - seen < (o.kind === 'bill' ? billCd : NPC_KINDS.has(o.kind) ? Infinity : o.kind === 'portal' ? (state.portalEscape ? 500 : 1500) : maxRhyNow ? 350 : 4000)) return 0; // Chests retry after 4s (1.7s open cooldown); portals retry fast when escaping (requires 2 presses if unopened Great Balls are nearby)
     const ia = run.interactables, gold = run.gold || 0, hp = run.player.hp / run.player.maxHp;
     const struggling = !!(cfg.adaptiveTempo && state.runTempo?.tier === 'struggling');
     const goldFloor = state.activeGoldTarget > 0 ? state.activeGoldTarget : 0;
@@ -2215,6 +2216,15 @@
         noOrbit: activeManualGoal.enemyIdx >= 0 ? false : true,
         isManual: true,
       };
+    } else if (cfg.maxRhydon && state.rhydonMaxRef && !capturing && !wantRoamHunt && !lowHp) {
+      const rRef = state.rhydonMaxRef;
+      const rAlive = !!(rRef && !isInteractableDone(rRef, run) && !run.bossSpawned && (run.roars || 0) < 3 && (state.rhydonMaxFail || 0) < 5 && (!ia?.list?.length || ia.list.includes(rRef)) && Math.hypot(rRef.x - p.x, rRef.z - p.z) <= 14);
+      if (rAlive) {
+        forced = { x: rRef.x, z: rRef.z, label: `Rhydon (${run.roars || 0}/3)`, stay: true, noOrbit: true };
+      } else {
+        state.rhydonMaxRef = null;
+        state.rhydonMaxFail = 0;
+      }
     }
     if (capturing) {                             // Catching Pokémon: overrides all other targets with zero deviation & predictive intercept
       const predictCatchPos = (idx, maxLead = 12) => {
@@ -2939,16 +2949,28 @@
       const busyForced = state.target === 'boss' || state.target === 'shrine' || state.target === 'portal'; // Rushing to summon boss or enter portal
       const chasingPriority = !!(info.roamD < Infinity && /^Hunt Roaming/i.test(state.target || '')) || /^Catch /i.test(state.target || '');
       const throwingNow = cfg.getMons && (canCapThrow || canAllyThrow); // Prioritize ball throw over nearby interactables
-      const useCd = state.portalEscape && near?.kind === 'portal' ? 350 : 800; // Snappier E presses when escaping via portal
-      if (!throwingNow && !chasingPriority && near && !isStayInteractable(near) && !WALK_ONLY.has(near.kind) && (isManualIa || (!(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0)) && now - state.lastUse > useCd) {
+      const maxingRhydonNear = !!(near?.kind === 'rhydon' && cfg.maxRhydon && !run.bossSpawned && (run.roars || 0) < 3 && (state.rhydonMaxFail || 0) < 5);
+      const useCd = (state.portalEscape && near?.kind === 'portal') ? 350 : maxingRhydonNear ? 400 : 800; // Snappier E presses when escaping via portal or maxing Rhydon
+      if (!throwingNow && !chasingPriority && near && !isStayInteractable(near) && !WALK_ONLY.has(near.kind) && (isManualIa || maxingRhydonNear || (!(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0)) && now - state.lastUse > useCd) {
         state.lastUse = now;
         state.visited.set(near, now);            // Remember to avoid repeating the same object
         if (near.kind === 'bill') state.billVisitedSig = moveSig(run);
         state.session = { kind: near.kind, start: now, acted: false, isUnknown: isUnknownInteractable(near) }; // Track who opened the modal and whether we acted
         if (near.kind === 'boss' || near.kind === 'shrine') state.escapeFrom = { x: near.x, z: near.z, until: now + 4000 }; // Retreat after summoning boss
+        const roarsBefore = run.roars || 0;
         let okUse = false;
         if (typeof ia.interact === 'function') { try { ia.interact(near); okUse = true; } catch {} }
         if (!okUse) tapKey(input, 'e', 'KeyE', 69);
+        if (near.kind === 'rhydon' && cfg.maxRhydon && !run.bossSpawned) {
+          if ((run.roars || 0) >= 3 || near.used) {
+            state.rhydonMaxRef = null;
+            state.rhydonMaxFail = 0;
+          } else {
+            state.rhydonMaxRef = near;
+            state.rhydonMaxFail = (run.roars || 0) > roarsBefore ? 0 : ((state.rhydonMaxFail || 0) + 1);
+            if (state.rhydonMaxFail >= 5) state.rhydonMaxRef = null;
+          }
+        }
         log('Interact: ' + cn(near.kind));
         // Anti-softlock for future-proof unknown objects: ban for 2 min after 3 unresponsive E attempts
         if (isUnknownInteractable(near)) {

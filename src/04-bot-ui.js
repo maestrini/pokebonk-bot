@@ -351,6 +351,7 @@
           ${swRow('goldReserve', 'Reserve gold for Shop / Caged Mons')}
           ${swRow('useMisc', 'Magnemite / Berries / Rocks / Altars')}
           ${swRow('risky', 'Cursed Altar / Ball / Rhydon (risky)')}
+          ${swRow('maxRhydon', 'Max Rhydon on interact (all 3 roars)', '', 'When interacting with Rhydon, stay and keep activating it until all 3 roars are maxed (unless boss is already awake)')}
           ${swRow('usePurpleAltars', 'Purple / Golden / Gengar altars')}
         </div></div>
         <div class="sec" data-sec="NPCs & Shop"><h4><span>🏪 NPCs &amp; Shop</span><i>▾</i></h4><div class="sec-b">

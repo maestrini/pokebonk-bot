@@ -4522,4 +4522,61 @@ test('Permanent goal notification stays pinned at the oldest/top disappear-first
   bot.stop();
 });
 
+test('Max Rhydon toggle stays on Rhydon until all 3 roars are maxed, then releases cleanly', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+  bot.cfg.risky = true;
+  bot.cfg.maxRhydon = true;
+
+  let tNow = 10000;
+  win.performance.now = () => tNow;
+  const rhydonObj = { kind: 'rhydon', x: 1, z: 0, used: false };
+  const chestObj = { kind: 'freechest', x: 8, z: 0, used: false };
+  const run = {
+    mode: 'classic', opts: { ranked: false }, state: 'play', stage: 1, stageCleared: false, stageTime: 60, time: 60, camYaw: 0,
+    bossSpawned: false, roars: 0,
+    terrain: { walkLim: 100 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 10, moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], hp: [], maxHp: [] },
+    interactables: {
+      list: [rhydonObj, chestObj],
+      nearest: rhydonObj,
+      chestCost: () => 0,
+      interact(o) {
+        if (o === rhydonObj && run.roars < 3) {
+          run.roars++;
+          if (run.roars >= 3) rhydonObj.used = true;
+        }
+      },
+    },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  const inp = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+
+  // Roar #1
+  bot.frame(run, inp);
+  assert.equal(run.roars, 1, 'First interact must trigger roar #1');
+  assert.equal(bot.state.rhydonMaxRef, rhydonObj, 'Must lock onto Rhydon to finish maxing roars');
+
+  // Roar #2 (after 450ms -> still stays on Rhydon, does not leave for chest!)
+  tNow += 450;
+  bot.frame(run, inp);
+  assert.equal(run.roars, 2, 'Second interact must trigger roar #2');
+  assert.match(bot.state.target, /Rhydon/i, `Must stay on Rhydon while maxing (got "${bot.state.target}")`);
+
+  // Roar #3 -> maxes out and releases!
+  tNow += 450;
+  bot.frame(run, inp);
+  assert.equal(run.roars, 3, 'Third interact must trigger roar #3 (maxed)');
+  assert.equal(bot.state.rhydonMaxRef, null, 'Must release rhydonMaxRef once all 3 roars are maxed');
+
+  // Next frame moves on to chest
+  tNow += 450;
+  bot.frame(run, inp);
+  assert.doesNotMatch(bot.state.target, /Rhydon/i, 'Must move on to next objective after Rhydon is maxed');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
