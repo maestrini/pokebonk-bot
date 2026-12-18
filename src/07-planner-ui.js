@@ -3088,19 +3088,20 @@
       state.mapRegions = { ...cache.meta.mapRegions, ...(state.mapRegions || {}) };
     }
 
-    const placeLeague = () => {
+    const placeLeague = (commitCfg = false) => {
       let availH = Math.max(120, (typeof innerHeight === 'number' ? innerHeight : 720) - 24);
       if (typeof state.clampPanelToViewport === 'function') {
         const cl = (cfg.leagueX != null && cfg.leagueY != null)
           ? state.clampPanelToViewport(el, { x: cfg.leagueX, y: cfg.leagueY, fallbackW: 340, fallbackH: 48, pad: 8 })
           : state.clampPanelToViewport(el, { pad: 8 });
-        if (cl.x != null) { cfg.leagueX = cl.x; cfg.leagueY = cl.y; }
+        if (commitCfg && cl.x != null) { cfg.leagueX = cl.x; cfg.leagueY = cl.y; }
         availH = cl.y != null ? Math.max(120, cl.vh - cl.y - 8) : cl.maxH;
       } else {
         if (cfg.leagueX != null && cfg.leagueY != null) {
-          cfg.leagueX = Math.max(8, Math.min(innerWidth - 348, cfg.leagueX));
-          cfg.leagueY = Math.max(8, Math.min(innerHeight - 60, cfg.leagueY));
-          el.style.left = cfg.leagueX + 'px'; el.style.top = cfg.leagueY + 'px';
+          const lx = Math.max(8, Math.min(innerWidth - 348, cfg.leagueX));
+          const ly = Math.max(8, Math.min(innerHeight - 60, cfg.leagueY));
+          if (commitCfg) { cfg.leagueX = lx; cfg.leagueY = ly; }
+          el.style.left = lx + 'px'; el.style.top = ly + 'px';
         }
         const top = el.getBoundingClientRect().top;
         availH = Math.max(120, innerHeight - top - 8);
@@ -6337,8 +6338,8 @@
         removeEventListener('pointermove', mv); removeEventListener('pointerup', end);
         removeEventListener('pointercancel', end); removeEventListener('blur', end);
         try { lhd.releasePointerCapture(pid); } catch {}
-        if (!moved) { cfg.leagueOpen = !cfg.leagueOpen; render(); try { requestAnimationFrame(placeLeague); } catch { placeLeague(); } }
-        else placeLeague();
+        if (!moved) { cfg.leagueOpen = !cfg.leagueOpen; render(); try { requestAnimationFrame(() => placeLeague(false)); } catch { placeLeague(false); } }
+        else placeLeague(true);
         save();
       };
       const mv = (ev) => {
@@ -6347,7 +6348,7 @@
         if (Math.hypot(ev.clientX - ox - r.left, ev.clientY - oy - r.top) > 4) moved = true;
         cfg.leagueX = ev.clientX - ox;
         cfg.leagueY = ev.clientY - oy;
-        placeLeague();
+        placeLeague(true);
       };
       addEventListener('pointermove', mv); addEventListener('pointerup', end);
       addEventListener('pointercancel', end); addEventListener('blur', end);

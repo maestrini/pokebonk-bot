@@ -218,9 +218,6 @@ class MainActivity : AppCompatActivity() {
                 if (::viewToggleBtn.isInitialized) {
                     viewToggleBtn.visibility = if (inRun) View.GONE else View.VISIBLE
                 }
-                if (!inRun && !mobileView) {
-                    reapplyDesktopScaleNow()
-                }
             }
         }
 
@@ -472,10 +469,6 @@ class MainActivity : AppCompatActivity() {
                 if (url != null && url.contains("pokebonk.com")) {
                     pageLoaded = true
                     triggerBotInjection(forceReload = false)
-                    if (!mobileView) {
-                        reapplyDesktopScaleNow()
-                        webView.postDelayed({ if (!mobileView) reapplyDesktopScaleNow() }, 500L)
-                    }
                 }
             }
         }
@@ -530,15 +523,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun targetGameUrl(): String = if (mobileView) "${GAME_URL}?touch=1" else "${GAME_URL}?touch=0"
-
-    private fun reapplyDesktopScaleNow() {
-        if (mobileView || !::webView.isInitialized) return
-        val w = desktopViewportWidth.coerceIn(MIN_DESKTOP_WIDTH, MAX_DESKTOP_WIDTH)
-        webView.evaluateJavascript(
-            "(function(){if(window.__pbSetDesktopWidth)window.__pbSetDesktopWidth($w);})();",
-            null
-        )
-    }
 
     private fun applyViewMode() {
         webView.settings.apply {
@@ -882,30 +866,49 @@ class MainActivity : AppCompatActivity() {
                     }
                     return origMM(q);
                   };
-                  // Prevent PokéBonk from overwriting the desktop viewport back to device-width (and block double-tap zoom)
+                  // Completely lock meta[name="viewport"] from byte 0 so PokéBonk can NEVER switch scale during loading
+                  // (intercepts setAttribute, HTMLMetaElement.prototype.content setter, and newly appended viewport metas).
                   var origSetAttr = Element.prototype.setAttribute;
+                  var metaDesc = Object.getOwnPropertyDescriptor(HTMLMetaElement.prototype, 'content');
+                  var desiredVp = function() { return 'width=' + (window.__pbDesktopVpWidth || $vpWidth) + ', user-scalable=no'; };
+                  var isVpMeta = function(el) { return el && el.tagName === 'META' && String(el.getAttribute('name') || '').toLowerCase() === 'viewport'; };
                   Element.prototype.setAttribute = function(k, v) {
-                    if (this.tagName === 'META' && String(this.getAttribute('name') || '').toLowerCase() === 'viewport' && String(k).toLowerCase() === 'content') {
-                      var tw = window.__pbDesktopVpWidth || $vpWidth;
-                      return origSetAttr.call(this, k, 'width=' + tw + ', user-scalable=no');
+                    if (isVpMeta(this) && String(k).toLowerCase() === 'content') {
+                      return origSetAttr.call(this, k, desiredVp());
                     }
                     return origSetAttr.call(this, k, v);
                   };
+                  if (metaDesc && metaDesc.set) {
+                    Object.defineProperty(HTMLMetaElement.prototype, 'content', {
+                      get: metaDesc.get,
+                      set: function(v) { return metaDesc.set.call(this, isVpMeta(this) ? desiredVp() : v); },
+                      configurable: true
+                    });
+                  }
+                  var wrapInsert = function(proto, fnName) {
+                    var orig = proto && proto[fnName];
+                    if (!orig) return;
+                    proto[fnName] = function(node) {
+                      if (isVpMeta(node)) { origSetAttr.call(node, 'content', desiredVp()); }
+                      return orig.apply(this, arguments);
+                    };
+                  };
+                  wrapInsert(Node.prototype, 'appendChild');
+                  wrapInsert(Node.prototype, 'insertBefore');
                   window.__pbSetDesktopWidth = function(w) {
                     var nw = Math.max($MIN_DESKTOP_WIDTH, Math.min($MAX_DESKTOP_WIDTH, Math.round(Number(w) || $DEFAULT_DESKTOP_WIDTH)));
                     window.__pbDesktopVpWidth = nw;
-                    var vp = document.querySelector('meta[name="viewport"]');
-                    if (!vp) {
-                      vp = document.createElement('meta');
+                    var vps = document.querySelectorAll('meta[name="viewport"]');
+                    if (!vps.length) {
+                      var vp = document.createElement('meta');
                       vp.setAttribute('name', 'viewport');
                       (document.head || document.documentElement).appendChild(vp);
+                      vps = [vp];
                     }
-                    origSetAttr.call(vp, 'content', 'width=' + nw + ', user-scalable=no');
+                    for (var i = 0; i < vps.length; i++) origSetAttr.call(vps[i], 'content', desiredVp());
                     try { window.dispatchEvent(new Event('resize')); } catch (e) {}
                   };
                   document.documentElement.style.touchAction = 'manipulation';
-                  window.addEventListener('DOMContentLoaded', function(){ window.__pbSetDesktopWidth(window.__pbDesktopVpWidth || $vpWidth); });
-                  window.addEventListener('load', function(){ window.__pbSetDesktopWidth(window.__pbDesktopVpWidth || $vpWidth); });
                 } catch (e) {}
         """.trimIndent() else """
                 try { localStorage.setItem('pokebonk.touch', 'on'); } catch (e) {}

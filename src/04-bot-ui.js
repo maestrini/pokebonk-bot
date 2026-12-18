@@ -851,9 +851,8 @@
       notifWrap.dataset.stack = stack;
       notifWrap.style.left = ''; notifWrap.style.right = ''; notifWrap.style.top = ''; notifWrap.style.bottom = ''; notifWrap.style.transform = '';
       if (cfg.notifX != null && cfg.notifY != null) {
-        const cl = state.clampPanelToViewport?.(notifWrap, { x: cfg.notifX, y: cfg.notifY, fallbackW: 240, fallbackH: 52, pad: 8 });
-        if (cl && cl.x != null) {
-          cfg.notifX = cl.x; cfg.notifY = cl.y;
+        if (typeof state.clampPanelToViewport === 'function') {
+          state.clampPanelToViewport(notifWrap, { x: cfg.notifX, y: cfg.notifY, fallbackW: 240, fallbackH: 52, pad: 8 });
         } else {
           const x = Math.max(8, Math.min((typeof innerWidth === 'number' ? innerWidth : 1280) - 240, cfg.notifX));
           const y = Math.max(8, Math.min((typeof innerHeight === 'number' ? innerHeight : 720) - 52, cfg.notifY));
@@ -1597,12 +1596,13 @@
     };
     state.clampPanelToViewport = clampPanelToViewport;
 
-    // Dragging: drag the header to reposition the panel; position is persisted and clamped inside viewport
+    // Dragging: drag the header to reposition the panel; position is persisted and visually clamped inside viewport
+    // without mutating saved cfg.x/cfg.y on transient resizes.
     const hd = el.querySelector('.hd');
-    const place = () => {
+    const place = (commitCfg = false) => {
       if (cfg.x != null || cfg.y != null) {
         const cl = clampPanelToViewport(el, { x: cfg.x ?? 8, y: cfg.y ?? 8, fallbackW: 260, fallbackH: 48, pad: 8 });
-        cfg.x = cl.x; cfg.y = cl.y;
+        if (commitCfg) { cfg.x = cl.x; cfg.y = cl.y; }
       } else {
         clampPanelToViewport(el, { pad: 8 });
       }
@@ -1614,14 +1614,14 @@
     };
     state.clampAllPanels = place;
     place();
-    state.onResize = place;
-    addEventListener('resize', place);           // Reposition all panels on window resize or desktop scale change
+    state.onResize = () => place(false);
+    addEventListener('resize', state.onResize);           // Reposition all panels on window resize or desktop scale change
     if (typeof visualViewport !== 'undefined' && visualViewport?.addEventListener) {
-      visualViewport.addEventListener('resize', place);
+      visualViewport.addEventListener('resize', state.onResize);
     }
     // Re-clamp smoothly whenever #pb-bot expands/collapses or toggles Live Run Details
     el.addEventListener('click', () => {
-      try { requestAnimationFrame(place); } catch { setTimeout(place, 0); }
+      try { requestAnimationFrame(() => place(false)); } catch { setTimeout(() => place(false), 0); }
     });
     // Use pointer capture on header so dragging reliably ends on release, cancel, blur, or lost capture.
     hd.addEventListener('pointerdown', (e) => {
@@ -1636,13 +1636,13 @@
         removeEventListener('pointermove', mv); removeEventListener('pointerup', end);
         removeEventListener('pointercancel', end); removeEventListener('blur', end);
         try { hd.releasePointerCapture(pid); } catch {}
-        place();
+        place(true);
         save();
       };
       const mv = (ev) => {
         if (ev.pointerId != null && ev.pointerId !== pid) return;
         if (ev.pointerType === 'mouse' && !(ev.buttons & 1)) return end();
-        cfg.x = ev.clientX - ox; cfg.y = ev.clientY - oy; place();
+        cfg.x = ev.clientX - ox; cfg.y = ev.clientY - oy; place(true);
       };
       addEventListener('pointermove', mv); addEventListener('pointerup', end);
       addEventListener('pointercancel', end); addEventListener('blur', end);
@@ -2683,13 +2683,6 @@
         }
       }
       const showAn = !inRun && isMainMenuVisible();
-      if (showAn && !state.__wasOnMainMenu) {
-        if (typeof window.__pbSetDesktopWidth === 'function' && window.__pbDesktopVpWidth) {
-          try { window.__pbSetDesktopWidth(window.__pbDesktopVpWidth); } catch {}
-        }
-        try { state.clampAllPanels?.(); } catch {}
-      }
-      state.__wasOnMainMenu = showAn;
       anEl.style.display = showAn ? 'block' : 'none';
       if (showAn && analyticsDirty) { analyticsDirty = false; renderAnalytics(); }
     }, 300);
