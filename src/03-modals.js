@@ -1716,8 +1716,8 @@
       return normMapId(txt);
     };
 
-    // 1) Find map cards/pills: first try classic .rg-card/.map-card/.biome-card, then fallback to the new horizontal Choose-Map strip!
-    let maps = [...document.querySelectorAll('.rg-card, .map-card, .biome-card, [class*="region"] [class*="card"]')].filter((m) => isVis(m) && !isElLocked(m));
+    // 1) Find map cards/pills: query PokéBonk's native .rg-item buttons directly (works identically on Desktop & Mobile!), then fallback to legacy cards / strip heuristic
+    let maps = [...document.querySelectorAll('.rg-item, .rg-card, .map-card, .biome-card, [class*="region"] [class*="card"]')].filter((m) => isVis(m) && !isElLocked(m));
     if (!maps.length) {
       const onMapScreen = !!(document.querySelector('.rg-tier') || [...document.querySelectorAll('h1, h2, h3, div, span')].some((n) => isVis(n) && /^choose\s+map$|^elegir\s+mapa$|^选择地图$/i.test((n.innerText || n.textContent || '').trim())));
       if (onMapScreen) {
@@ -1749,13 +1749,24 @@
     }
     if (!maps.length) return null;
 
-    // 2) Detect Region selector pills at the very top ("GEN 1 Kanto", "GEN 2 Johto", "GEN 3 Hoenn 🔒", ...)
+    // 2) Detect Region selector pills: query PokéBonk's native button.rg-realm tabs directly first (works identically on Desktop & Mobile!)
     const mapTopY = Math.min(...maps.map((m) => { try { return m.getBoundingClientRect().top; } catch { return 9999; } }));
     const seenRegKeys = new Set();
     const regionTabs = [];
     const allRegionTabs = [];
-    const tabCands = [...document.querySelectorAll('button, [role="tab"], [role="button"], .rg-gen, .rg-tab, .gen-tab, .region-tab, [class*="gen" i], [class*="region" i], a, div')];
     const isVisRegion = (el) => !!el && el.offsetParent !== null; // Include disabled/locked region pills (e.g. GEN 3 Hoenn 🔒) so locked regions are recorded too!
+    const nativeRealms = [...document.querySelectorAll('.rg-realm')].filter((el) => isVisRegion(el) && !el.closest?.('#pb-bot, #pb-league'));
+    for (const el of nativeRealms) {
+      const lockedReg = isElLocked(el);
+      const txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+      const rk = canonRegionKey(txt);
+      if (!rk || seenRegKeys.has(rk)) continue;
+      seenRegKeys.add(rk);
+      const entry = { el, key: rk, label: txt, active: !lockedReg && isElActive(el), locked: lockedReg };
+      allRegionTabs.push(entry);
+      if (!lockedReg) regionTabs.push(entry);
+    }
+    const tabCands = nativeRealms.length ? [] : [...document.querySelectorAll('button, [role="tab"], [role="button"], .rg-gen, .rg-tab, .gen-tab, .region-tab, [class*="gen" i], [class*="region" i], a, div')];
     for (const rawEl of tabCands) {
       if (!isVisRegion(rawEl) || rawEl.closest?.('#pb-bot, #pb-league, .rg-card, .map-card, .biome-card')) continue;
       if (maps.includes(rawEl) || rawEl.classList?.contains('rg-tier') || rawEl.classList?.contains('mh-pill')) continue;
