@@ -372,17 +372,20 @@
         wrappedConnect.__pbWrapped = true;
         AN.prototype.connect = wrappedConnect;
       }
-      // Block new one-shot sound/oscillator starts immediately while scan-muted (works even if AudioContext was created hours before bot injection!)
-      const ASN = window.AudioScheduledSourceNode;
-      if (ASN && ASN.prototype && typeof ASN.prototype.start === 'function' && !ASN.prototype.start.__pbWrapped) {
-        const origStart = ASN.prototype.start;
-        const wrappedStart = function (...a) {
-          suspendIfMuted(this.context);
-          if (window.__pbScanMuted) return;
-          return origStart.apply(this, a);
-        };
-        wrappedStart.__pbWrapped = true;
-        ASN.prototype.start = wrappedStart;
+      // Block ALL new Web Audio source starts while scan-muted!
+      // Note: AudioBufferSourceNode.prototype.start is an OWN method (3-arg signature), separate from AudioScheduledSourceNode.prototype.start!
+      // Wrapping all source prototypes prevents cries/SFX from queueing on a suspended AudioContext and bursting on resume.
+      for (const Ctor of [window.AudioScheduledSourceNode, window.AudioBufferSourceNode, window.OscillatorNode, window.ConstantSourceNode]) {
+        if (Ctor && Ctor.prototype && typeof Ctor.prototype.start === 'function' && !Ctor.prototype.start.__pbWrapped) {
+          const origStart = Ctor.prototype.start;
+          const wrappedStart = function (...a) {
+            suspendIfMuted(this.context);
+            if (window.__pbScanMuted) return;
+            return origStart.apply(this, a);
+          };
+          wrappedStart.__pbWrapped = true;
+          Ctor.prototype.start = wrappedStart;
+        }
       }
       // Also drop unmounted HTMLAudioElement / <audio> .play() calls while scan-muted so cries never queue up
       const HME = window.HTMLMediaElement;
