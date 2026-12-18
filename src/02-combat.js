@@ -2325,7 +2325,9 @@
         state.autoPivotedIds = new Set();
         state.runStarterSpecies = String(run.player?.starter || run.player?.baseSpecies || run.player?.species || run.player?.name || run.player?.id || '');
         state.lastGuideSpecies = '';
+        state.lastArchHarvestTs = 0;
         try { state.syncActiveBuildItems?.(state.runStarterSpecies, true); } catch {}
+        try { state.harvestRunIntoArchitectPool?.(run); } catch {}
         state.altar = null;
         state.learnedArenaR = 0;
         state.learnedArenaStage = -1;

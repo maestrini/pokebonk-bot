@@ -214,6 +214,11 @@
     targetBuild: '',      // Legacy/fallback Build Plan key
     targetBuildMon: '',   // Selected Pokémon key for Complete Build mode ('' = Auto: active/Auto-Run Pokémon)
     targetBuildPlan: '',  // Selected Plan key within that Pokémon ('' = Use Pokémon's in-game Selected Plan)
+    architectOpen: true,  // Expand Auto-Build Architect inside Planner Builds tab
+    architectArchetype: 'balanced', // Auto-Build Architect goal: speedrun | survival | balanced | reaction | farm
+    architectMap: '',     // Optional target map key for type-advantage scoring in Auto-Build Architect
+    architectBuild: null, // Active Architect Blueprint object (overrides in-run Build Plan when set for matching Pokémon)
+    autoArchitect: false, // Auto-generate an Architect Blueprint in-run if the current Pokémon has no scanned Build Plan
     x: null, y: null,     // Saved panel position after dragging
     leagueX: null, leagueY: null, // Saved position of the separate League Planner dropdown
     notifEnabled: true,   // Show movable decision notifications for picks & choices (not movement goals)

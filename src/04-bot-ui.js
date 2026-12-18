@@ -2346,7 +2346,9 @@
               : '';
             const open = cfg.buildGuideOpen !== false;
             bGuide.className = 'bguide' + (open ? '' : ' closed');
-            const ttl = `🧭 ${escB(bld.partner || sp)} · ${escB(bld.name)}`;
+            const ttl = bld.isArchitect
+              ? `🏗️ ${escB(bld.partner || sp)} · ${escB(bld.name)}${bld.score ? ` (${bld.score})` : ''}`
+              : `🧭 ${escB(bld.partner || sp)} · ${escB(bld.name)}`;
             const nextGuideHtml = `<div class="bg-hd" id="pb-bg-tog"><span>${ttl}</span><i>${open ? '▾' : '▸'}</i></div>`
               + `<div class="bg-body"><div class="${actCls}">${escB(actMsg)}</div>${urgBar}${metaHtml}${missingNoWarn}`
               + (eqPills ? `<div class="bg-lbl">Equipped Moves (${fp.moves.length}/${fp.slots}):</div><div class="bg-row">${eqPills}</div>` : '')

@@ -2393,3 +2393,516 @@
     log(`League tuned: ${target.name} (${cfg.goalMode})`);
   }
 
+  // ---- Auto-Build Architect (Dynamic, Zero-Hardcoding Build Optimizer) ----
+  const ARCHITECT_ARCHETYPES = [
+    { id: 'balanced', label: '⚖️ All-Rounder', desc: 'Balanced STAB DPS, elemental reactions, sustain & Lv 8 fusions' },
+    { id: 'speedrun', label: '⚡ Speedrun', desc: 'Max DPS, attack/move speed, crit & fast boss-burst fusions' },
+    { id: 'survival', label: '♾️ Survival', desc: 'HP/Defense/Lifesteal sustain, AoE control & Apocalypse scaling' },
+    { id: 'reaction', label: '🔥 Reactions', desc: 'Maximizes cross-elemental reaction pairs & status procs' },
+    { id: 'farm',     label: '💎 Farm',     desc: 'Gold, XP, Luck & wide AoE wave-clear efficiency' },
+  ];
+
+  // Universal Pokémon type super-effective table (attacker -> defender types it hits for 2x)
+  const ARCH_TYPE_SE = {
+    fire: ['grass', 'ice', 'bug', 'steel'],
+    water: ['fire', 'ground', 'rock'],
+    grass: ['water', 'ground', 'rock'],
+    electric: ['water', 'flying'],
+    ice: ['grass', 'ground', 'flying', 'dragon'],
+    fighting: ['normal', 'ice', 'rock', 'dark', 'steel'],
+    poison: ['grass', 'fairy'],
+    ground: ['fire', 'electric', 'poison', 'rock', 'steel'],
+    flying: ['grass', 'fighting', 'bug'],
+    psychic: ['fighting', 'poison'],
+    bug: ['grass', 'psychic', 'dark'],
+    rock: ['fire', 'ice', 'flying', 'bug'],
+    ghost: ['psychic', 'ghost'],
+    dragon: ['dragon'],
+    dark: ['psychic', 'ghost'],
+    steel: ['ice', 'rock', 'fairy'],
+    fairy: ['fighting', 'dragon', 'dark'],
+  };
+
+  // Elemental reaction pairs (same universal synergy model as reactionDraft)
+  const ARCH_REACTION_PAIRS = [
+    ['water', 'electric', 'Electrocuted'],
+    ['water', 'ice', 'Frozen'],
+    ['fire', 'grass', 'Wildfire'],
+    ['fire', 'poison', 'Toxic Burn'],
+    ['fire', 'ice', 'Melt'],
+    ['electric', 'steel', 'Overload'],
+    ['ground', 'water', 'Mudslide'],
+  ];
+
+  // Infer lightweight dynamic tags from any move/item's live metadata or name (zero hardcoded catalog!)
+  function inferArchTags(name, kind, meta = null) {
+    const txt = `${name || ''} ${meta?.desc || ''} ${meta?.stat || ''} ${meta?.arch || ''} ${(meta?.tags || []).join(' ')}`.toLowerCase();
+    const tags = new Set();
+    if (meta?.type) tags.add(String(meta.type).toLowerCase());
+    for (const tp of ELEM_TYPES) {
+      if (new RegExp(`\\b${tp}\\b`, 'i').test(txt)) tags.add(tp);
+    }
+    if (/fire|flame|ember|burn|heat|magma|lava|pyro|inferno|flare|sun|solar/i.test(txt)) tags.add('fire');
+    if (/water|aqua|hydro|surf|wave|bubble|rain|tide|brine|scald|whirl|splash/i.test(txt)) tags.add('water');
+    if (/grass|leaf|vine|seed|petal|thorn|spore|bloom|solar|wood|razor leaf|giga drain/i.test(txt)) tags.add('grass');
+    if (/electr|thunder|volt|spark|shock|bolt|zap|charge|magnet|plasma/i.test(txt)) tags.add('electric');
+    if (/ice|frost|blizzard|freeze|snow|hail|glacier|avalanche|icicle|chill/i.test(txt)) tags.add('ice');
+    if (/poison|toxic|venom|sludge|acid|smog|venoshock/i.test(txt)) tags.add('poison');
+    if (/ground|quake|earth|sand|mud|dig|fissure|bulldoze|tremor/i.test(txt)) tags.add('ground');
+    if (/psychic|psy|mind|confusion|zen|future|cosmic|dream|hypno|tele/i.test(txt)) tags.add('psychic');
+    if (/ghost|shadow|hex|curse|phantom|spirit|nightmare|ominous/i.test(txt)) tags.add('ghost');
+    if (/dragon|draco|outrage|twister|wyrm/i.test(txt)) tags.add('dragon');
+    if (/dark|crunch|bite|foul|night|snarl|sucker|pursuit|throat/i.test(txt)) tags.add('dark');
+    if (/steel|iron|metal|flash cannon|bullet|meteor|gear|gyro/i.test(txt)) tags.add('steel');
+    if (/fairy|moon|dazzl|play rough|charm|gleam|misty|disarm/i.test(txt)) tags.add('fairy');
+    if (/fight|punch|kick|chop|aura|close combat|focus|brick|drain punch|karate/i.test(txt)) tags.add('fighting');
+    if (/fly|wing|gust|air|hurricane|brave bird|aerial|sky|tailwind|feather/i.test(txt)) tags.add('flying');
+    if (/rock|stone|boulder|slide|tomb|edge|meteor|stealth/i.test(txt)) tags.add('rock');
+    if (/bug|x-scissor|signal|swarm|sting|leech life|megahorn|web|pollen/i.test(txt)) tags.add('bug');
+
+    // Role / stat tags
+    if (/drain|leech|heal|recover|regen|lifesteal|vamp|berry|leftover|shell bell|potion|roost|wish|absorb|giga|sustain|hp\b|health|vital/i.test(txt)) tags.add('sustain');
+    if (/def|armor|shield|vest|barrier|guard|protect|iron|fortif|evas|dodge|tank|resist|eviolite|rocky helmet|focus sash/i.test(txt)) tags.add('defense');
+    if (/speed|swift|quick|agil|scarf|boot|wing|haste|tempo|cooldown|cdr|rapid|acceler|tailwind|extreme|mach/i.test(txt)) tags.add('speed');
+    if (/crit|scope|razor|lens|sniper|slash|edge|claw|luck|focus energy|super luck|dire/i.test(txt)) tags.add('crit');
+    if (/gold|coin|amulet|pay day|meowth|greed|wealth|nugget|rich|money|dollar/i.test(txt)) tags.add('gold');
+    if (/xp|exp|level|candy|egg|lucky|learn|wisdom|growth|train|tutor/i.test(txt)) tags.add('xp');
+    if (/aoe|wave|storm|quake|blizzard|surf|hurricane|eruption|discharge|nova|ring|area|radius|splash|pulse|aura|explosion|swarm|spin|whirl/i.test(txt)) tags.add('aoe');
+    if (/beam|blast|cannon|bolt|hyper|mega|giga|overheat|draco|hydro|solar|meteor|frenzy|band|specs|life orb|muscle|wise|power|attack|damage|atk|spa|protein|calcium/i.test(txt)) tags.add('dps');
+    if (/phys|claw|fang|punch|kick|slash|bite|crunch|tackle|slam|edge|horn|band|muscle|protein|attack\b|atk\b/i.test(txt) || meta?.category === 'physical') tags.add('physical');
+    if (/spec|beam|pulse|wave|blast|ball|psychic|thunder|ice|flamethrower|surf|specs|wise|calcium|sp\.?\s*atk|spa\b/i.test(txt) || meta?.category === 'special') tags.add('special');
+    if (meta?.forFusion || kind === 'fusion') tags.add('fusion');
+    return [...tags];
+  }
+
+  // Passively harvest moves, items, vitamins & fusions from a live run into cache.architectPool
+  function harvestRunIntoArchitectPool(run, extraOffers = null) {
+    try {
+      const cache = state.plannerCache;
+      if (!cache) return 0;
+      if (!cache.architectPool || typeof cache.architectPool !== 'object') cache.architectPool = {};
+      const pool = cache.architectPool;
+      let added = 0;
+      const upsert = (rawName, kind, meta = {}) => {
+        const name = cleanBuildItemName(rawName || '');
+        const key = normId(name);
+        if (!key || key.length < 2) return;
+        const prev = pool[key];
+        const nextType = meta.type ? String(meta.type).toLowerCase() : (prev?.type || '');
+        const nextCat = meta.category || prev?.category || '';
+        const nextForFusion = !!(meta.forFusion || prev?.forFusion);
+        const nextParents = Array.isArray(meta.parents) && meta.parents.length ? meta.parents.map((p) => cleanBuildItemName(p)).filter(Boolean) : (prev?.parents || []);
+        const nextDesc = meta.desc || prev?.desc || '';
+        const nextStat = meta.stat || prev?.stat || '';
+        if (!prev || prev.type !== nextType || prev.category !== nextCat || prev.forFusion !== nextForFusion || nextParents.length > (prev.parents?.length || 0)) {
+          // Cap pool size at 320 entries to keep storage tiny
+          if (!prev && Object.keys(pool).length >= 320) return;
+          pool[key] = {
+            key, name: prev?.name || name, kind: prev?.kind || kind || 'item',
+            type: nextType, category: nextCat, forFusion: nextForFusion,
+            parents: nextParents, desc: nextDesc.slice(0, 120), stat: nextStat,
+            owned: true,
+          };
+          added++;
+        }
+      };
+      const pl = run?.player;
+      if (pl) {
+        for (const m of (pl.moves || [])) {
+          const d = m?.def || m;
+          if (!d) continue;
+          const isFus = !!(d.fusion || m.link || m.parents?.length || d.arch === 'fusion');
+          const cat = (d.dmgType || d.category || (d.phys ? 'physical' : d.spec ? 'special' : '') || '').toLowerCase();
+          upsert(d.name || d.id, isFus ? 'fusion' : 'move', {
+            type: d.type || d.elem || '',
+            category: cat.includes('phys') ? 'physical' : cat.includes('spec') ? 'special' : '',
+            parents: Array.isArray(m.parents) ? m.parents.map((p) => p?.name || p?.id || p) : [],
+            desc: d.desc || d.description || '',
+          });
+        }
+        for (const it of (pl.items || pl.relics || [])) {
+          const d = it?.def || it;
+          if (!d) continue;
+          upsert(d.name || d.id, 'item', {
+            stat: d.stat || d.kind || '',
+            desc: d.desc || d.description || '',
+          });
+        }
+      }
+      if (Array.isArray(extraOffers)) {
+        for (const o of extraOffers) {
+          if (!o) continue;
+          if (o.kind === 'newMove' && (o.move || o.def || o.name)) {
+            const d = o.move || o.def || o;
+            upsert(d.name || o.name || d.id, 'move', { type: d.type || '', desc: d.desc || o.desc || '' });
+          } else if ((o.kind === 'item' || o.kind === 'relic' || o.kind === 'vitamin' || o.kind === 'stat') && (o.name || o.item?.name)) {
+            const d = o.item || o;
+            const knd = (o.kind === 'vitamin' || o.kind === 'stat') ? 'vitamin' : 'item';
+            upsert(d.name || o.name, knd, { stat: o.stat || d.stat || '', desc: d.desc || o.desc || '' });
+          }
+        }
+      }
+      if (added > 0 && typeof state.savePlannerCache === 'function') state.savePlannerCache();
+      return added;
+    } catch { return 0; }
+  }
+  state.harvestRunIntoArchitectPool = harvestRunIntoArchitectPool;
+
+  // Assemble the dynamic owned catalog from cache.architectPool + cache.builds + cache.mons + cache.lab
+  function buildArchitectPool(cache) {
+    const map = new Map();
+    const put = (key, entry) => {
+      if (!key || key.length < 2) return;
+      const ex = map.get(key);
+      if (!ex) {
+        map.set(key, {
+          key, name: entry.name || titleCase(key), kind: entry.kind || 'item',
+          type: entry.type || '', category: entry.category || '',
+          forFusion: !!entry.forFusion, parents: entry.parents || [],
+          desc: entry.desc || '', stat: entry.stat || '',
+          owned: entry.owned !== false, useCount: entry.useCount || 0,
+          monKeys: new Set(entry.monKeys || []),
+        });
+      } else {
+        if (!ex.type && entry.type) ex.type = entry.type;
+        if (!ex.category && entry.category) ex.category = entry.category;
+        if (entry.forFusion) ex.forFusion = true;
+        if (entry.parents?.length && !ex.parents.length) ex.parents = entry.parents;
+        if (!ex.desc && entry.desc) ex.desc = entry.desc;
+        if (!ex.stat && entry.stat) ex.stat = entry.stat;
+        if (entry.owned) ex.owned = true;
+        ex.useCount += (entry.useCount || 0);
+        if (entry.monKeys) for (const mk of entry.monKeys) ex.monKeys.add(mk);
+      }
+    };
+
+    // 1) Passively harvested live-run catalog
+    for (const [k, v] of Object.entries(cache?.architectPool || {})) {
+      if (v && v.name) put(k, { ...v, owned: true });
+    }
+    // 2) Scanned Build Plans (moves, fusions, items, vitamins, forFusion markers)
+    for (const b of Object.values(cache?.builds || {})) {
+      if (!b || !Array.isArray(b.items)) continue;
+      const pk = b.partnerKey || normId(b.partner || '');
+      for (const it of dedupeBuildItems(b.items)) {
+        const k = it.key || normId(it.name || '');
+        if (!k) continue;
+        put(k, {
+          name: it.name, kind: it.kind || 'item', forFusion: !!it.forFusion,
+          owned: it.owned !== false, useCount: 1, monKeys: pk ? [pk] : [],
+        });
+      }
+    }
+    // 3) Unlocked Pokémon kits (kitMoves / kitPassives)
+    for (const m of Object.values(cache?.mons || {})) {
+      if (!m || !m.unlocked) continue;
+      const mk = normId(m.id || m.name);
+      const mTypes = Array.isArray(m.types) ? m.types : [];
+      for (const km of (m.kitMoves || [])) {
+        const nm = cleanBuildItemName(typeof km === 'string' ? km : km?.name || '');
+        const k = normId(nm);
+        if (k) put(k, { name: nm, kind: 'move', type: mTypes[0] || '', owned: true, monKeys: mk ? [mk] : [] });
+      }
+      for (const kp of (m.kitPassives || [])) {
+        const nm = cleanBuildItemName(typeof kp === 'string' ? kp : kp?.name || '');
+        const k = normId(nm);
+        if (k) put(k, { name: nm, kind: 'item', owned: true, monKeys: mk ? [mk] : [] });
+      }
+    }
+    // 4) Purchased / unlocked Lab upgrades
+    for (const l of Object.values(cache?.lab || {})) {
+      if (!l || !(l.maxed || (l.level || 0) > 0)) continue;
+      const nm = cleanBuildItemName(l.name || l.id || '');
+      const k = normId(nm);
+      if (!k) continue;
+      const isVit = /protein|calcium|iron|zinc|carbos|hp\s*up|vitamin|stat/i.test(nm);
+      put(k, { name: nm, kind: isVit ? 'vitamin' : 'item', desc: l.desc || '', owned: true });
+    }
+    return [...map.values()].map((e) => ({ ...e, tags: inferArchTags(e.name, e.kind, e) }));
+  }
+
+  // Synthesize an optimal Blueprint for a Pokémon + Archetype + optional Map using live data & Run Analytics
+  function generateArchitectBlueprint(opts = {}) {
+    const cache = opts.cache || state.plannerCache || {};
+    const archetype = ARCHITECT_ARCHETYPES.some((a) => a.id === opts.archetype) ? opts.archetype : (cfg.architectArchetype || 'balanced');
+    const archMeta = ARCHITECT_ARCHETYPES.find((a) => a.id === archetype) || ARCHITECT_ARCHETYPES[0];
+    const analytics = typeof state.getAnalyticsSummary === 'function' ? state.getAnalyticsSummary() : null;
+    const topCause = analytics?.topCause || analytics?.topDeath?.cause || '';
+    const topDeathLabel = analytics?.topDeath?.label || (topCause ? titleCase(topCause.replace(/_/g, ' ')) : '');
+
+    // Resolve target Pokémon (explicit key -> active run -> targetBuildMon -> highest win-rate unlocked mon -> first unlocked mon)
+    const allMons = Object.values(cache.mons || {}).filter((m) => m && m.name && !/^mystery/i.test(m.id || ''));
+    const unlockedMons = allMons.filter((m) => m.unlocked);
+    let monObj = null;
+    const reqMonKey = normId(opts.monKey || cfg.targetBuildMon || '');
+    if (reqMonKey) monObj = allMons.find((m) => normId(m.id || m.name) === reqMonKey) || null;
+    if (!monObj && state.runStarterSpecies) {
+      const rk = normId(state.runStarterSpecies);
+      monObj = allMons.find((m) => normId(m.id || m.name) === rk) || null;
+    }
+    if (!monObj && unlockedMons.length) {
+      // Pick the unlocked Pokémon with the best win rate or most scanned build synergy
+      const winBySp = new Map();
+      for (const r of (state.analytics?.runs || [])) {
+        const sk = normId(r.species || '');
+        if (!sk) continue;
+        const e = winBySp.get(sk) || { w: 0, t: 0 };
+        e.t++; if (r.won) e.w++;
+        winBySp.set(sk, e);
+      }
+      monObj = [...unlockedMons].sort((a, b) => {
+        const ka = normId(a.id || a.name), kb = normId(b.id || b.name);
+        const wa = winBySp.get(ka), wb = winBySp.get(kb);
+        const ra = wa ? (wa.w / wa.t) + wa.t * 0.02 : 0;
+        const rb = wb ? (wb.w / wb.t) + wb.t * 0.02 : 0;
+        return (rb - ra) || ((b.types?.length || 0) - (a.types?.length || 0)) || a.name.localeCompare(b.name);
+      })[0];
+    }
+
+    const monName = monObj?.name || opts.monName || state.runStarterSpecies || 'Active Pokémon';
+    const monKey = normId(monObj?.id || monName);
+    const monTypes = (monObj?.types || []).map((t) => String(t).toLowerCase());
+    const monIcon = monObj?.icon || Object.values(cache.builds || {}).find((b) => (b.partnerKey || normId(b.partner)) === monKey && b.partnerIcon)?.partnerIcon || '';
+
+    // Resolve optional target map & its elemental types
+    const mapKey = normId(opts.mapKey ?? cfg.architectMap ?? '');
+    const mapObj = mapKey ? Object.values(cache.maps || {}).find((m) => normId(m.id || m.name) === mapKey) : null;
+    const mapTypes = (mapObj?.types || []).map((t) => String(t).toLowerCase());
+
+    // Build dynamic candidate pool (owned items/moves prioritized, unowned lightly penalized so Blueprint is immediately runnable)
+    const pool = buildArchitectPool(cache);
+    const movesPool = pool.filter((e) => e.kind === 'move');
+    const fusionsPool = pool.filter((e) => e.kind === 'fusion');
+    const itemsPool = pool.filter((e) => e.kind === 'item');
+    const vitsPool = pool.filter((e) => e.kind === 'vitamin');
+
+    // Determine dominant physical/special lean from Pokémon's own moves/builds
+    let physVotes = 0, specVotes = 0;
+    for (const e of movesPool) {
+      if (e.monKeys.has(monKey)) {
+        if (e.tags.includes('physical')) physVotes++;
+        if (e.tags.includes('special')) specVotes++;
+      }
+    }
+    const prefCat = physVotes > specVotes ? 'physical' : (specVotes > physVotes ? 'special' : '');
+
+    // Death Forensics counter flags
+    const needDefense = !!topCause && ['boss_death', 'boss_oneshot', 'sanctuary_wipe', 'endless_apocalypse'].includes(topCause);
+    const needEarlyAoe = !!topCause && ['stage1_early', 'early_death', 'swarmed'].includes(topCause);
+
+    // Score helper for Moves
+    const scoreMove = (e, pickedTypes) => {
+      let s = e.owned ? 40 : 12;
+      const eTypes = ELEM_TYPES.filter((t) => e.tags.includes(t));
+      const isNative = e.monKeys.has(monKey);
+      if (isNative) s += 28; // Native kit or previously planned on this Pokémon
+      // STAB match
+      if (eTypes.some((t) => monTypes.includes(t))) s += 26;
+      // Super-Effective vs Target Map
+      let seHits = 0;
+      if (mapTypes.length) {
+        for (const et of eTypes) {
+          const seList = ARCH_TYPE_SE[et] || [];
+          for (const mt of mapTypes) if (seList.includes(mt)) seHits++;
+        }
+        s += seHits * 22;
+      }
+      // Elemental Reaction completion with Pokémon types or already-picked move types
+      const refTypes = new Set([...monTypes, ...pickedTypes]);
+      let reactName = '';
+      for (const [t1, t2, rNm] of ARCH_REACTION_PAIRS) {
+        if ((eTypes.includes(t1) && refTypes.has(t2)) || (eTypes.includes(t2) && refTypes.has(t1))) {
+          reactName = rNm;
+          s += archetype === 'reaction' ? 42 : 20;
+          break;
+        }
+      }
+      // Physical / Special coherence
+      if (prefCat && e.tags.includes(prefCat)) s += 10;
+      // Fusion ingredient bonus
+      if (e.forFusion) s += archetype === 'speedrun' ? 24 : 18;
+      // Archetype-specific role bonuses
+      if (archetype === 'speedrun') {
+        if (e.tags.includes('dps')) s += 20;
+        if (e.tags.includes('speed') || e.tags.includes('crit')) s += 16;
+        if (e.tags.includes('aoe')) s += 10;
+      } else if (archetype === 'survival') {
+        if (e.tags.includes('sustain') || e.tags.includes('defense')) s += 26;
+        if (e.tags.includes('aoe')) s += 20;
+      } else if (archetype === 'farm') {
+        if (e.tags.includes('aoe')) s += 24;
+        if (e.tags.includes('gold') || e.tags.includes('xp')) s += 24;
+        if (e.tags.includes('speed')) s += 14;
+      } else if (archetype === 'reaction') {
+        if (e.tags.includes('aoe')) s += 14;
+      } else { // balanced
+        if (e.tags.includes('dps')) s += 14;
+        if (e.tags.includes('aoe')) s += 12;
+        if (e.tags.includes('sustain')) s += 10;
+      }
+      // Death forensics patching
+      if (needDefense && (e.tags.includes('sustain') || e.tags.includes('defense'))) s += 16;
+      if (needEarlyAoe && e.tags.includes('aoe')) s += 18;
+      // Popularity across scanned builds
+      s += Math.min(12, (e.useCount || 0) * 3);
+      return { score: Math.round(s), seHits, reactName, eTypes };
+    };
+
+    // Greedily pick top 5 moves so reaction pairs compound dynamically!
+    const chosenMoves = [];
+    const pickedMoveKeys = new Set();
+    const pickedTypes = new Set();
+    const reactionsFound = new Set();
+    let totalSeHits = 0;
+    for (let slot = 0; slot < 5 && chosenMoves.length < movesPool.length; slot++) {
+      let best = null;
+      for (const e of movesPool) {
+        if (pickedMoveKeys.has(e.key)) continue;
+        const r = scoreMove(e, pickedTypes);
+        if (!best || r.score > best.score) best = { entry: e, ...r };
+      }
+      if (!best) break;
+      pickedMoveKeys.add(best.entry.key);
+      best.eTypes.forEach((t) => pickedTypes.add(t));
+      if (best.reactName) reactionsFound.add(best.reactName);
+      totalSeHits += best.seHits;
+      chosenMoves.push({
+        key: best.entry.key, name: best.entry.name, kind: 'move',
+        forFusion: !!best.entry.forFusion, owned: best.entry.owned,
+        score: best.score, tags: best.entry.tags.slice(0, 4),
+        reactName: best.reactName,
+      });
+    }
+
+    // Pick top 2 Fusions (preferring those whose parents/monKeys match chosen moves or this Pokémon)
+    const chosenFusions = [...fusionsPool]
+      .map((e) => {
+        let s = e.owned ? 35 : 10;
+        if (e.monKeys.has(monKey)) s += 30;
+        const parentHits = (e.parents || []).filter((p) => pickedMoveKeys.has(normId(p))).length;
+        s += parentHits * 35;
+        if (e.tags.some((t) => monTypes.includes(t))) s += 16;
+        if (archetype === 'speedrun' && e.tags.includes('dps')) s += 16;
+        if (archetype === 'survival' && (e.tags.includes('sustain') || e.tags.includes('aoe'))) s += 16;
+        return { entry: e, score: Math.round(s), parentHits };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 2)
+      .map((x) => ({
+        key: x.entry.key, name: x.entry.name, kind: 'fusion',
+        forFusion: false, owned: x.entry.owned, score: x.score, tags: x.entry.tags.slice(0, 4),
+      }));
+
+    // Score helper for Items & Vitamins
+    const scoreGear = (e) => {
+      let s = e.owned ? 38 : 10;
+      if (e.monKeys.has(monKey)) s += 20;
+      if (prefCat && e.tags.includes(prefCat)) s += 14;
+      if (archetype === 'speedrun') {
+        if (e.tags.includes('dps')) s += 24;
+        if (e.tags.includes('speed') || e.tags.includes('crit')) s += 24;
+      } else if (archetype === 'survival') {
+        if (e.tags.includes('sustain') || e.tags.includes('defense')) s += 32;
+        if (e.tags.includes('xp')) s += 12;
+      } else if (archetype === 'farm') {
+        if (e.tags.includes('gold') || e.tags.includes('xp')) s += 34;
+        if (e.tags.includes('speed') || e.tags.includes('crit')) s += 14;
+      } else if (archetype === 'reaction') {
+        if (e.tags.includes('speed') || e.tags.includes('dps') || e.tags.includes('aoe')) s += 20;
+      } else {
+        if (e.tags.includes('dps')) s += 18;
+        if (e.tags.includes('sustain') || e.tags.includes('defense')) s += 16;
+        if (e.tags.includes('speed') || e.tags.includes('crit')) s += 14;
+      }
+      if (needDefense && (e.tags.includes('sustain') || e.tags.includes('defense'))) s += 24;
+      s += Math.min(12, (e.useCount || 0) * 3);
+      return Math.round(s);
+    };
+
+    const chosenItems = [...itemsPool]
+      .map((e) => ({ entry: e, score: scoreGear(e) }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 5)
+      .map((x) => ({
+        key: x.entry.key, name: x.entry.name, kind: 'item',
+        forFusion: false, owned: x.entry.owned, score: x.score, tags: x.entry.tags.slice(0, 3),
+      }));
+
+    const chosenVitamins = [...vitsPool]
+      .map((e) => ({ entry: e, score: scoreGear(e) }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3)
+      .map((x) => ({
+        key: x.entry.key, name: x.entry.name, kind: 'vitamin',
+        forFusion: false, owned: x.entry.owned, score: x.score, tags: x.entry.tags.slice(0, 3),
+      }));
+
+    const allItems = dedupeBuildItems([...chosenMoves, ...chosenFusions, ...chosenItems, ...chosenVitamins]);
+    const ownedCount = allItems.filter((x) => x.owned !== false).length;
+
+    // Compute Synergy Score (0..100) + human-readable Architect Breakdown badges
+    const reasons = [];
+    let synScore = 45;
+    if (chosenMoves.some((m) => m.tags.some((t) => monTypes.includes(t)))) { synScore += 12; reasons.push('STAB ✓'); }
+    if (reactionsFound.size) { synScore += Math.min(18, reactionsFound.size * 10); reasons.push(`Reaction: ${[...reactionsFound].slice(0, 2).join(' + ')}`); }
+    if (totalSeHits > 0 && mapObj) { synScore += Math.min(15, totalSeHits * 6); reasons.push(`2× vs ${mapObj.name}`); }
+    if (chosenMoves.some((m) => m.forFusion) || chosenFusions.length) { synScore += 10; reasons.push('Fusion-Ready'); }
+    if (needDefense) { synScore += 6; reasons.push(`Counter: ${topDeathLabel || 'Boss Burst'}`); }
+    else if (needEarlyAoe) { synScore += 6; reasons.push('Early AoE Patch'); }
+    if (allItems.length > 0 && ownedCount === allItems.length) { synScore += 6; reasons.push('100% Owned'); }
+    if (!allItems.length) synScore = 0;
+    else synScore = Math.max(20, Math.min(100, synScore));
+
+    // Recommended bot tuning for this archetype
+    const recommendedTuning = archetype === 'speedrun'
+      ? { prioStats: ['damage', 'attackSpeed', 'moveSpeed', 'crit'], fuseUrgency: 'early', goalMode: 'auto', reactionDraft: true, emergencyBurn: true }
+      : archetype === 'survival'
+        ? { prioStats: ['survival', 'damage', 'xpGain'], fuseUrgency: 'linear', goalMode: 'heal', reactionDraft: true, emergencyBurn: true }
+        : archetype === 'farm'
+          ? { prioStats: ['gold', 'luck', 'xpGain'], fuseUrgency: 'linear', goalMode: 'gold', reactionDraft: true, emergencyBurn: true }
+          : archetype === 'reaction'
+            ? { prioStats: ['damage', 'attackSpeed', 'crit'], fuseUrgency: 'linear', goalMode: 'auto', reactionDraft: true, emergencyBurn: true }
+            : { prioStats: ['damage', 'attackSpeed', 'survival'], fuseUrgency: 'linear', goalMode: 'auto', reactionDraft: true, emergencyBurn: true };
+    if (needDefense && !recommendedTuning.prioStats.includes('survival')) recommendedTuning.prioStats.push('survival');
+
+    return {
+      id: `arch_${monKey || 'auto'}_${archetype}`,
+      isArchitect: true,
+      partner: monName,
+      partnerKey: monKey,
+      partnerIcon: monIcon,
+      name: `Architect · ${archMeta.label.replace(/^[^\w]+/, '').trim()}`,
+      archetype,
+      archetypeLabel: archMeta.label,
+      mapKey: mapObj ? normId(mapObj.id || mapObj.name) : '',
+      mapName: mapObj?.name || '',
+      score: synScore,
+      poolSize: pool.length,
+      moves: chosenMoves,
+      fusions: chosenFusions,
+      gear: chosenItems,
+      vitamins: chosenVitamins,
+      items: allItems,
+      reasons,
+      recommendedTuning,
+      createdAt: Date.now(),
+    };
+  }
+  state.generateArchitectBlueprint = generateArchitectBlueprint;
+
+  function applyArchitectTuning(bp, syncBot = null) {
+    if (!bp?.recommendedTuning) return;
+    const t = bp.recommendedTuning;
+    if (Array.isArray(t.prioStats) && t.prioStats.length) cfg.prioStats = [...t.prioStats];
+    if (t.fuseUrgency) cfg.fuseUrgency = t.fuseUrgency;
+    if (t.goalMode) cfg.goalMode = t.goalMode;
+    if (t.reactionDraft != null) cfg.reactionDraft = !!t.reactionDraft;
+    if (t.emergencyBurn != null) cfg.emergencyBurn = !!t.emergencyBurn;
+    cfg.usePlan = true;
+    save();
+    if (typeof syncBot === 'function') syncBot();
+    log(`Architect tuned bot for ${bp.partner} (${bp.archetypeLabel}): prio=${(cfg.prioStats || []).join(',')}, fuse=${cfg.fuseUrgency}`);
+  }
+  state.applyArchitectTuning = applyArchitectTuning;
+
+

@@ -408,6 +408,7 @@
       if (!seenOffers.has(run)) seenOffers.set(run, new Map());
       const seen = seenOffers.get(run);
       offers.forEach((o) => o.key && seen.set(o.key, (seen.get(o.key) || 0) + 1)); // Count occurrences per card
+      try { state.harvestRunIntoArchitectPool?.(run, offers); } catch {}
 
       // Wait 250ms so the game finishes rendering .cards .card.offer (allows inspecting .bp-on / .fh-line.planned fusion markers)
       setTimeout(() => {

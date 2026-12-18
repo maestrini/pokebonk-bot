@@ -3861,4 +3861,74 @@ test('Main-Menu Run Analytics & Split Tracker computes win rate, death forensics
   bot.stop();
 });
 
+test('Auto-Build Architect synthesizes STAB, Super-Effective, Reaction & Death-Counter Blueprints and activates in-run', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  // Record a boss death so Architect adds Death Forensics defense counter
+  bot.state.recordAnalyticsRun({ outcome: 'loss', cause: 'boss_death', stage: 2, sec: 240, kills: 400, map: 'Viridian Forest', diff: 'hard' });
+
+  // Populate dynamic cache (zero hardcoding — purely scanned/harvested data)
+  const mockCache = {
+    mons: {
+      pikachu: { id: 'pikachu', name: 'Pikachu', types: ['electric'], unlocked: true, kitMoves: ['Thunderbolt'] },
+    },
+    maps: {
+      cerulean: { id: 'cerulean', name: 'Cerulean Cape', types: ['water', 'flying'] },
+    },
+    builds: {
+      b1: {
+        id: 'b1', partner: 'Pikachu', partnerKey: 'pikachu', name: 'Starter', selected: true,
+        items: [
+          { key: 'thunderbolt', name: 'Thunderbolt', kind: 'move', forFusion: true, owned: true },
+          { key: 'surf', name: 'Surf', kind: 'move', forFusion: true, owned: true },
+          { key: 'tackle', name: 'Tackle', kind: 'move', forFusion: false, owned: true },
+          { key: 'stormsurge', name: 'Storm Surge', kind: 'fusion', owned: true },
+          { key: 'leftovers', name: 'Leftovers', kind: 'item', owned: true },
+          { key: 'choiceband', name: 'Choice Band', kind: 'item', owned: true },
+          { key: 'amuletcoin', name: 'Amulet Coin', kind: 'item', owned: true },
+        ],
+      },
+    },
+    lab: {},
+    architectPool: {},
+  };
+
+  // 1) Reaction / Map-advantage Blueprint for Pikachu on Cerulean Cape (Water/Flying)
+  const bp = bot.state.generateArchitectBlueprint({ cache: mockCache, monKey: 'pikachu', archetype: 'reaction', mapKey: 'cerulean' });
+  assert.ok(bp.isArchitect, 'Blueprint must be flagged as isArchitect');
+  assert.ok(bp.score >= 70, `High-synergy Blueprint should score >= 70 (got ${bp.score})`);
+  assert.ok(bp.moves.some((m) => m.key === 'thunderbolt'), 'Must pick STAB + 2x SE Thunderbolt');
+  assert.ok(bp.moves.some((m) => m.key === 'surf'), 'Must pick Surf to complete Water+Electric Electrocuted reaction');
+  assert.ok(bp.reasons.some((r) => /Electrocuted/i.test(r)), `Must report Electrocuted reaction (${bp.reasons.join(', ')})`);
+  assert.ok(bp.reasons.some((r) => /2× vs Cerulean Cape/i.test(r)), 'Must report 2x Super-Effective vs target map');
+  assert.ok(bp.reasons.some((r) => /Counter:/i.test(r)), 'Must report Death Forensics counter');
+
+  // 2) Passive in-run harvesting learns new moves/items into cache.architectPool
+  bot.state.plannerCache = mockCache;
+  const added = bot.state.harvestRunIntoArchitectPool({
+    player: {
+      moves: [{ def: { id: 'volttackle', name: 'Volt Tackle', type: 'electric', category: 'physical' } }],
+      items: [{ def: { id: 'shellbell', name: 'Shell Bell', desc: 'Heal on hit' } }],
+    },
+  });
+  assert.equal(added, 2, 'Passive harvester should learn 2 new entries from live run');
+  assert.ok(mockCache.architectPool.volttackle && mockCache.architectPool.shellbell, 'Harvested entries must be in architectPool');
+
+  // 3) Activating Blueprint wires it directly into activeBuildObj & activeBuildMoveNames
+  bot.cfg.architectBuild = bp;
+  bot.state.syncActiveBuildItems('Pikachu');
+  assert.equal(bot.state.activeBuildObj?.id, bp.id, 'Activated Blueprint must become state.activeBuildObj');
+  assert.ok(bot.state.activeBuildMoveNames.has('thunderbolt') && bot.state.activeBuildMoveNames.has('surf'), 'Blueprint moves must populate activeBuildMoveNames');
+
+  // 4) Auto-Tune applies archetype settings cleanly
+  bot.state.applyArchitectTuning(bp);
+  assert.equal(bot.cfg.usePlan, true);
+  assert.equal(bot.cfg.reactionDraft, true);
+  assert.ok(bot.cfg.prioStats.includes('survival'), 'Boss-death forensics should include survival in prioStats');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);

@@ -254,6 +254,8 @@
     const L = (id) => el.querySelector('#' + id);
 
     let cache = loadLeagueCache();
+    state.plannerCache = cache;
+    state.savePlannerCache = () => saveLeagueCache(cache);
     harvestSaveAndBundle(cache);
     harvestAchSaveAndBundle(cache);
     resolveMysteryMonsFromDex(cache);
@@ -3198,13 +3200,29 @@
         return !!bpk && candKeys.has(bpk);
       };
       let bld = null;
-      if (cfg.targetBuildPlan && cache.builds?.[cfg.targetBuildPlan] && matchesMon(cache.builds[cfg.targetBuildPlan])) {
+      // Priority 1: Active Auto-Build Architect Blueprint if it matches this Pokémon
+      if (cfg.architectBuild && matchesMon(cfg.architectBuild)) {
+        bld = cfg.architectBuild;
+      }
+      // Priority 2: User-selected scanned Build Plan for this Pokémon
+      if (!bld && cfg.targetBuildPlan && cache.builds?.[cfg.targetBuildPlan] && matchesMon(cache.builds[cfg.targetBuildPlan])) {
         bld = cache.builds[cfg.targetBuildPlan];
       }
+      // Priority 3: In-game Selected or first scanned Build Plan for this Pokémon
       if (!bld && candKeys.size) {
         bld = allB.find((b) => matchesMon(b) && b.selected)
           || allB.find((b) => matchesMon(b))
           || null;
+      }
+      // Priority 4: Auto-Architect fallback when enabled and no scanned plan exists for this Pokémon
+      if (!bld && cfg.autoArchitect && candKeys.size && typeof state.generateArchitectBlueprint === 'function') {
+        const firstK = [...candKeys][0];
+        const autoBp = state.generateArchitectBlueprint({
+          cache, monKey: firstK, monName: partnerHint || state.runStarterSpecies || '',
+          archetype: cfg.speedrunMode ? 'speedrun' : (cfg.endlessMode ? 'survival' : (cfg.architectArchetype || 'balanced')),
+          mapKey: state.run?.mapId || cfg.architectMap || '',
+        });
+        if (autoBp && autoBp.items?.length) bld = autoBp;
       }
       const itemSet = new Set();
       const moveSet = new Set();
@@ -5372,6 +5390,126 @@
             `<div class="lsub">Click <b>Scan All Screens</b> above, or click <b>Scan All Builds</b> to load every Pokémon's plans, moves, vitamins, fusions, items, and relics.</div>`;
           wrap.appendChild(empty);
         }
+
+        // 5) 🏗️ Auto-Build Architect (Dynamic, Zero-Hardcoding Build Optimizer)
+        const archBp = generateArchitectBlueprint({
+          cache,
+          monKey: cfg.targetBuildMon || resolvedBuild.monKey || '',
+          monName: resolvedBuild.monName || '',
+          archetype: cfg.architectArchetype || 'balanced',
+          mapKey: cfg.architectMap || '',
+        });
+        const archArmed = !!(cfg.architectBuild && cfg.architectBuild.id === archBp.id);
+        const archOpen = cfg.architectOpen !== false;
+        const archCard = document.createElement('div');
+        archCard.className = 'bsheet';
+        archCard.style.borderColor = archArmed ? 'rgba(63,215,105,.55)' : 'rgba(192,132,252,.42)';
+        archCard.style.background = archArmed ? 'rgba(47,158,90,.09)' : 'rgba(155,114,242,.08)';
+        const scoreCls = archBp.score >= 80 ? 'ok' : (archBp.score >= 55 ? 'dust' : 'warn');
+        const archHd = document.createElement('div');
+        archHd.className = 'bsheet-hd';
+        archHd.style.cursor = 'pointer';
+        archHd.innerHTML = `${archBp.partnerIcon ? `<img class="bsheet-ico" src="${escHtml(archBp.partnerIcon)}" alt="">` : ''}` +
+          `<div class="bsheet-ttl"><b>🏗️ Auto-Build Architect · ${escHtml(archBp.partner)}</b>` +
+          `<span>${escHtml(archBp.archetypeLabel)}${archBp.mapName ? ` · 🗺 ${escHtml(archBp.mapName)}` : ''} · Pool ${archBp.poolSize}</span></div>` +
+          `${archArmed ? '<span class="ltag ok">ACTIVE ✓</span>' : ''}` +
+          `<span class="ltag ${scoreCls}">${archBp.score}/100</span>` +
+          `<span style="font-size:11px;color:#9eb0d8;padding:0 2px">${archOpen ? '▾' : '▸'}</span>`;
+        archHd.onclick = () => { cfg.architectOpen = !archOpen; save(); render(); };
+        archCard.appendChild(archHd);
+
+        if (archOpen) {
+          // Archetype pills
+          const archPills = document.createElement('div'); archPills.className = 'lpills';
+          for (const a of ARCHITECT_ARCHETYPES) {
+            const ab = document.createElement('button'); ab.type = 'button';
+            ab.className = 'lpill' + ((cfg.architectArchetype || 'balanced') === a.id ? ' on' : '');
+            ab.textContent = a.label; ab.title = a.desc;
+            ab.onclick = () => { cfg.architectArchetype = a.id; save(); render(); };
+            archPills.appendChild(ab);
+          }
+          archCard.appendChild(archPills);
+
+          // Optional Target Map selector for 2× Super-Effective scoring
+          const mapEntries = Object.values(cache.maps || {}).filter((m) => m && m.name).sort((a, b) => a.name.localeCompare(b.name));
+          if (mapEntries.length) {
+            const mRow = document.createElement('div'); mRow.className = 'lrow';
+            mRow.innerHTML = `<span>Target Map (2× Type)</span><select id="pbl-arch-map"><option value="">Any Map</option>` +
+              mapEntries.map((m) => {
+                const mk = normId(m.id || m.name);
+                const tStr = m.types?.length ? ` (${m.types.slice(0, 3).join('/')})` : '';
+                return `<option value="${escHtml(mk)}">${escHtml(m.name)}${escHtml(tStr)}</option>`;
+              }).join('') + `</select>`;
+            const mSel = mRow.querySelector('#pbl-arch-map');
+            mSel.value = cfg.architectMap || '';
+            mSel.onchange = () => { cfg.architectMap = mSel.value; save(); render(); };
+            archCard.appendChild(mRow);
+          }
+
+          // Synergy Reasons & Breakdown
+          if (archBp.reasons.length) {
+            const rTags = document.createElement('div'); rTags.className = 'ltags';
+            rTags.innerHTML = archBp.reasons.map((r) => `<span class="ltag dust">${escHtml(r)}</span>`).join('');
+            archCard.appendChild(rTags);
+          }
+
+          // Blueprint preview grid
+          if (archBp.items.length) {
+            const addSec = (title, list, icon) => {
+              if (!list.length) return;
+              const sEl = document.createElement('div'); sEl.className = 'bsec';
+              sEl.innerHTML = `<span>${icon} ${escHtml(title)} (${list.length})</span>`;
+              archCard.appendChild(sEl);
+              const gr = document.createElement('div'); gr.className = 'bgrid';
+              for (const it of list) {
+                const tl = document.createElement('div');
+                tl.className = 'btile ' + (it.owned !== false ? 'ok' : 'warn');
+                const subTag = it.forFusion ? '★Fuse' : (it.reactName ? '⚡' : (it.owned !== false ? '✓' : 'Lock'));
+                tl.innerHTML = `<span class="bnm" title="${escHtml(it.name)}">${escHtml(it.name)}</span><span class="bst">${escHtml(subTag)}</span>`;
+                gr.appendChild(tl);
+              }
+              archCard.appendChild(gr);
+            };
+            addSec('Recommended Moves', archBp.moves, '⚔️');
+            addSec('Target Fusions', archBp.fusions, '🧬');
+            addSec('Gear & Vitamins', [...archBp.gear, ...archBp.vitamins], '🎒');
+          } else {
+            const noPool = document.createElement('div'); noPool.className = 'lsub';
+            noPool.textContent = 'Play 1 run or click "Scan All Builds" / "Scan Lab" so the Architect learns your unlocked moves & items.';
+            archCard.appendChild(noPool);
+          }
+
+          // Action buttons: Activate Blueprint, Auto-Tune Bot, Auto-Fallback toggle
+          const aBar = document.createElement('div'); aBar.className = 'lbar';
+          aBar.innerHTML = `<button type="button" class="lbtn sm ${archArmed ? 'stop' : 'pri'}" id="pbl-arch-act" ${archBp.items.length ? '' : 'disabled'}>${archArmed ? '✖ Clear Blueprint' : '✨ Activate Blueprint'}</button>` +
+            `<button type="button" class="lbtn sm act" id="pbl-arch-tune" title="Align Priority Stats, Fusion Urgency & Reaction Draft with this archetype">🎯 Auto-Tune</button>` +
+            `<button type="button" class="lbtn sm ${cfg.autoArchitect ? 'pri' : ''}" id="pbl-arch-auto" title="Auto-generate an Architect Blueprint in-run whenever the active Pokémon has no scanned Build Plan">🤖 Auto: ${cfg.autoArchitect ? 'ON' : 'OFF'}</button>`;
+          aBar.querySelector('#pbl-arch-act').onclick = () => {
+            if (archArmed) {
+              cfg.architectBuild = null;
+              log('Architect Blueprint cleared — reverted to scanned/in-game Build Plan');
+            } else {
+              cfg.architectBuild = archBp;
+              cfg.usePlan = true;
+              log(`Architect Blueprint activated: ${archBp.partner} · ${archBp.archetypeLabel} (${archBp.items.length} picks, Score ${archBp.score})`);
+            }
+            save();
+            try { syncActiveBuildItems(archBp.partner); } catch {}
+            render();
+          };
+          aBar.querySelector('#pbl-arch-tune').onclick = () => {
+            applyArchitectTuning(archBp, syncBot);
+            render();
+          };
+          aBar.querySelector('#pbl-arch-auto').onclick = () => {
+            cfg.autoArchitect = !cfg.autoArchitect;
+            save();
+            render();
+          };
+          archCard.appendChild(aBar);
+        }
+        wrap.appendChild(archCard);
+
         pane.appendChild(wrap);
 
       // ==================== TAB 4: 🧪 LAB (Lab Auto-Upgrader + Scanned Upgrades Inventory + Goal & Run Audit) ====================
