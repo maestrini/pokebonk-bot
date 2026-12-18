@@ -4258,6 +4258,19 @@ test('Zero-hardcoding Roaming Pokémon Hunter detects, focus-locks, and intercep
   run.iris.beast.done = true;
   bot.frame(run, inp);
   assert.doesNotMatch(bot.state.target, /Hunt Roaming/i, 'Must stop hunting valley beast once done=true');
+
+  // 4) Wild/Shiny capture ('roaming' state) also uses predictive intercept, zero sidegoals, and suppresses mid-chase interact!
+  bot.cfg.getMons = true;
+  run.enemies.vx = [0, 0];
+  run.enemies.vz = [0, 14];
+  run.enemies.flags = [0, 0];
+  run.capture = { state: 'roaming', index: 1 };
+  interactCalls = 0;
+  bot.frame(run, inp);
+  assert.match(bot.state.target, /Catch Pokémon: weaken/i, `Capture roaming must force weaken target (got "${bot.state.target}")`);
+  assert.equal(bot.state.subTarget, '', 'Capture chase must allow zero sidegoal/deviation');
+  assert.ok(bot.state.primaryPos.z > 2, `Capture chase must lead ahead along fleeing target velocity (got z=${bot.state.primaryPos.z})`);
+  assert.equal(interactCalls, 0, 'Must not stop to interact with nearby chests/NPCs during capture chase');
   bot.stop();
 });
 

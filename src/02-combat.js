@@ -2216,11 +2216,48 @@
         isManual: true,
       };
     }
-    if (capturing) {                             // Catching Pokémon: overrides all other targets
-      if (capIdx >= 0) forced = { x: en.x[capIdx], z: en.z[capIdx], label: 'Catch Pokémon: throw Poké Ball', keep: 0 };
-      else if (amigoPos) forced = { x: amigoPos.x, z: amigoPos.z, label: 'Catch Alpha: throw Friend Ball', keep: 0 };
-      else if (capFight >= 0) forced = { x: en.x[capFight], z: en.z[capFight], label: 'Catch Pokémon: weaken', keep: 2.5, noOrbit: true };
-      else forced = { x: en.x[alphaIdx], z: en.z[alphaIdx], label: 'Catch Alpha: defeat for Friend Ball', keep: 6 };
+    if (capturing) {                             // Catching Pokémon: overrides all other targets with zero deviation & predictive intercept
+      const predictCatchPos = (idx, maxLead = 12) => {
+        const cx = en.x[idx], cz = en.z[idx];
+        const dc = Math.hypot(cx - p.x, cz - p.z);
+        if (!(dc > 3.5)) return { x: cx, z: cz };
+        let vx = Number.isFinite(en.vx?.[idx]) ? en.vx[idx] : 0;
+        let vz = Number.isFinite(en.vz?.[idx]) ? en.vz[idx] : 0;
+        const nowC = performance.now();
+        const prevC = state.capTrack;
+        if (!vx && !vz && prevC && prevC.idx === idx && nowC - prevC.at > 10 && nowC - prevC.at < 500) {
+          const dtC = (nowC - prevC.at) / 1000;
+          const rawVx = (cx - prevC.x) / dtC, rawVz = (cz - prevC.z) / dtC;
+          vx = prevC.vx != null ? prevC.vx * 0.45 + rawVx * 0.55 : rawVx;
+          vz = prevC.vz != null ? prevC.vz * 0.45 + rawVz * 0.55 : rawVz;
+        }
+        state.capTrack = { idx, x: cx, z: cz, vx, vz, at: nowC };
+        const spdC = Math.hypot(vx, vz);
+        if (spdC <= 0.5) return { x: cx, z: cz };
+        const pSpdC = Math.max(8, run.player?.stats?.moveSpeed || run.player?.speed || 10.5);
+        const leadC = Math.min(maxLead, spdC * Math.min(1.2, dc / Math.max(8, pSpdC * 1.15)));
+        let lx = cx + (vx / spdC) * leadC, lz = cz + (vz / spdC) * leadC;
+        const limC = run.terrain?.walkLim || 0;
+        if (limC > 0) {
+          lx = Math.max(-limC + 2, Math.min(limC - 2, lx));
+          lz = Math.max(-limC + 2, Math.min(limC - 2, lz));
+        }
+        return { x: lx, z: lz };
+      };
+      // Strictly zero sidegoal / deviation while catching
+      state.subTarget = ''; state.subPos = null; state.nextTarget = ''; state.nextPos = null;
+      if (capIdx >= 0) {
+        const pt = predictCatchPos(capIdx, 6);
+        forced = { x: pt.x, z: pt.z, label: 'Catch Pokémon: throw Poké Ball', keep: 0, noOrbit: true };
+      } else if (amigoPos) {
+        forced = { x: amigoPos.x, z: amigoPos.z, label: 'Catch Alpha: throw Friend Ball', keep: 0, noOrbit: true };
+      } else if (capFight >= 0) {
+        const pt = predictCatchPos(capFight, 12);
+        forced = { x: pt.x, z: pt.z, label: 'Catch Pokémon: weaken', keep: 2.2, noOrbit: true };
+      } else {
+        const pt = predictCatchPos(alphaIdx, 8);
+        forced = { x: pt.x, z: pt.z, label: 'Catch Alpha: defeat for Friend Ball', keep: 6 };
+      }
     }
     const lockIdx = capturing
       ? (capFight >= 0 ? capFight : alphaIdx >= 0 ? alphaIdx : -1)
@@ -2900,10 +2937,10 @@
       const ia = run.interactables, near = ia?.nearest;     // nearest = object currently in E range
       const isManualIa = !!(state.manualGoal?.iaRef && near && state.manualGoal.iaRef === near);
       const busyForced = state.target === 'boss' || state.target === 'shrine' || state.target === 'portal'; // Rushing to summon boss or enter portal
-      const chasingRoam = !!(info.roamD < Infinity && /^Hunt Roaming/i.test(state.target || ''));
+      const chasingPriority = !!(info.roamD < Infinity && /^Hunt Roaming/i.test(state.target || '')) || /^Catch /i.test(state.target || '');
       const throwingNow = cfg.getMons && (canCapThrow || canAllyThrow); // Prioritize ball throw over nearby interactables
       const useCd = state.portalEscape && near?.kind === 'portal' ? 350 : 800; // Snappier E presses when escaping via portal
-      if (!throwingNow && !chasingRoam && near && !isStayInteractable(near) && !WALK_ONLY.has(near.kind) && (isManualIa || (!(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0)) && now - state.lastUse > useCd) {
+      if (!throwingNow && !chasingPriority && near && !isStayInteractable(near) && !WALK_ONLY.has(near.kind) && (isManualIa || (!(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0)) && now - state.lastUse > useCd) {
         state.lastUse = now;
         state.visited.set(near, now);            // Remember to avoid repeating the same object
         if (near.kind === 'bill') state.billVisitedSig = moveSig(run);
