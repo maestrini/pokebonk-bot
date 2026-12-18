@@ -4022,7 +4022,24 @@ test('Clickable Desktop HUD resolves keybound elements (kbd, [Key], semantic HUD
   const bInfo = bot.state.resolveHudKeybind(orbBox);
   assert.equal(bInfo?.code, 'KeyB', 'Must resolve .hud-orb to KeyB');
 
-  // 4) Non-HUD element when not in a run returns null
+  // 4) Coordinate-based hit-testing works even when pointer-events:none makes ev.target = <canvas>
+  const kbdX = {
+    tagName: 'KBD', textContent: 'X', dataset: {}, style: {},
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 400, right: 424, top: 600, bottom: 624, width: 24, height: 24 }),
+    parentElement: {
+      tagName: 'DIV', closest: () => null,
+      getBoundingClientRect: () => ({ left: 380, right: 440, top: 580, bottom: 640, width: 60, height: 60 }),
+      querySelectorAll: () => [{}],
+    },
+  };
+  win.document.querySelectorAll = (sel) => (sel.includes('kbd') ? [kbdX] : []);
+  const ptInfo = bot.state.resolveHudKeybindAtPoint(410, 610);
+  assert.equal(ptInfo?.code, 'KeyX', 'Coordinate hit-test must resolve <kbd>X</kbd> under pointer-events:none');
+  assert.equal(bot.state.triggerHudKey(ptInfo), true);
+  assert.ok(bot.state.queuedHudKeys.includes('KeyX'), 'Must queue KeyX for next game frame injection');
+
+  // 5) Non-HUD element when not in a run returns null
   bot.state.run = null;
   const menuDiv = mkNode({ text: 'R', inHud: false });
   assert.equal(bot.state.resolveHudKeybind(menuDiv), null, 'Must not hijack menu elements outside a run');

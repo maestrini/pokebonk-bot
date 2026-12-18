@@ -2688,19 +2688,17 @@
     }, 300);
 
     // ---- Clickable Keybound HUD Elements (Desktop Mode / Mouse / Touch) ----
-    // Lets players click/tap any keybound HUD widget (Ult [R], Mega [F], Orbs [B], Held Level [L],
-    // Interact/Catch [E], Move Focus [C]/[X], [1]-[9], [Space], [Esc], [Tab], etc.) to trigger its keybind.
+    // Lets players click/tap ANY keybound HUD widget (Ult [R], Mega [F], Rift [C]/[X], Orbs [B], Held Level [L],
+    // Interact/Catch [E], [1]-[9], [Space], [Esc], [Tab], etc.) even when PokéBonk sets pointer-events:none on the HUD.
     if (!document.getElementById('pb-hud-click-style')) {
       const hSt = document.createElement('style');
       hSt.id = 'pb-hud-click-style';
       hSt.textContent = `
         html,body,#pb-bot,#pb-league,#pb-analytics,#pb-notifs{touch-action:manipulation}
-        .hud kbd,.hud .key,.hud .hotkey,.hud .keycap,.hud .key-badge,.hud .key-hint,.hud .bind,
-        #hud kbd,#hud .key,#hud .hotkey,#hud .keycap,#hud .key-badge,#hud .key-hint,#hud .bind,
-        .hud [data-key],.hud [data-code],.hud .hud-ult,.hud .hud-mega,.hud .hud-form,.hud .hud-orb,
-        .hud .hud-orbs,.hud .hud-lvl,.hud .hud-level,.hud .hud-ball,.hud .hud-interact,.hud .hud-skill,
-        .hud .hud-slot,.hud .ult-box,.hud .mega-box,.hud .orb-box,.hud .held-lvl {
-          pointer-events: auto !important;
+        body :not(#pb-bot):not(#pb-league):not(#pb-analytics):not(#pb-notifs) kbd,
+        .hud .key,.hud .hotkey,.hud .keycap,.hud .key-badge,.hud .key-hint,.hud .bind,
+        #hud .key,#hud .hotkey,#hud .keycap,#hud .key-badge,#hud .key-hint,#hud .bind,
+        .fm-ring,.inc-fk,[data-key],[data-code] {
           cursor: pointer !important;
         }
       `;
@@ -2715,7 +2713,7 @@
       ESCAPE: { key: 'Escape', code: 'Escape', keyCode: 27 },
       ENTER: { key: 'Enter', code: 'Enter', keyCode: 13 },
     };
-    const parseHudKeyToken = (raw) => {
+    const parseHudKeyToken = (raw, allowAnyLetter = false) => {
       const s = String(raw || '').trim().replace(/^[\[\(\<\{\s]+|[\]\)\>\}\s]+$/g, '').toUpperCase();
       if (!s) return null;
       if (KEY_MAP[s]) return KEY_MAP[s];
@@ -2727,69 +2725,68 @@
         const d = s.slice(5);
         return { key: d, code: `Digit${d}`, keyCode: 48 + Number(d) };
       }
-      if (/^[RFEBLCXQGMP]$/.test(s)) {
+      if (allowAnyLetter ? /^[A-Z]$/.test(s) : /^[RFEBLCXQGMPVTIK]$/.test(s)) {
         return { key: s.toLowerCase(), code: `Key${s}`, keyCode: s.charCodeAt(0) };
       }
-      if (/^[1-9]$/.test(s)) {
+      if (/^[0-9]$/.test(s)) {
         return { key: s, code: `Digit${s}`, keyCode: 48 + Number(s) };
       }
       return null;
     };
+    const KEYCAP_SEL = 'kbd, .key, .hotkey, .keycap, .key-badge, .key-hint, .bind, .kbd, .shortcut, .hk, [data-key], [data-code], [data-hotkey]';
     const resolveHudKeybind = (target) => {
       try {
         if (!target || typeof target !== 'object') return null;
         if (target.closest?.('#pb-bot, #pb-league, #pb-analytics, #pb-notifs')) return null;
         const tag = String(target.tagName || '').toUpperCase();
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return null;
-        const inHud = !!target.closest?.('.hud, #hud, .hud-top, .hud-bot, .hud-bottom, .hud-left, .hud-right, .hud-skills, .hud-bar, .action-bar, .pz-end');
+        const inHud = !!target.closest?.('.hud, #hud, .hud-top, .hud-bot, .hud-bottom, .hud-left, .hud-right, .hud-skills, .hud-bar, .action-bar, .pz-end, .fm-ring, .inc-fk');
         const inRunNow = !!(state.run && performance.now() - (state.lastFrame || 0) < 2500);
         if (!inHud && !inRunNow) return null;
 
         let cur = target;
         for (let depth = 0; depth < 5 && cur && cur !== document.body && cur !== document.documentElement; depth++, cur = cur.parentElement) {
-          // 1) Explicit data-key / data-code / data-hotkey / data-bind attributes
           const attrVal = cur.dataset?.code || cur.dataset?.key || cur.dataset?.hotkey || cur.dataset?.bind || cur.getAttribute?.('data-key') || cur.getAttribute?.('data-code');
           if (attrVal) {
-            const p = parseHudKeyToken(attrVal);
+            const p = parseHudKeyToken(attrVal, true);
             if (p) return { ...p, el: cur };
           }
-          // 2) Self or descendant keycap badge element
-          const isKeycap = cur.matches?.('kbd, .key, .hotkey, .keycap, .key-badge, .key-hint, .bind, .kbd, .shortcut, .hk');
+          const isKeycap = cur.matches?.(KEYCAP_SEL);
           if (isKeycap) {
-            const p = parseHudKeyToken(cur.textContent || '');
+            const p = parseHudKeyToken(cur.textContent || '', true);
             if (p) return { ...p, el: cur };
           }
-          const badge = cur.querySelector?.('kbd, .key, .hotkey, .keycap, .key-badge, .key-hint, .bind, .kbd, .shortcut, .hk');
+          const badge = cur.querySelector?.(KEYCAP_SEL);
           if (badge) {
             const rect = cur.getBoundingClientRect?.();
             const compact = !rect || (rect.width <= 260 && rect.height <= 180);
             if (compact) {
-              const p = parseHudKeyToken(badge.textContent || '');
+              const p = parseHudKeyToken(badge.textContent || '', true);
               if (p) return { ...p, el: cur };
             }
           }
-          // 3) Compact HUD element: check semantic HUD classes first (so counts like "3" on .hud-orb map to KeyB, not Digit3!)
-          if (inHud) {
+          if (inHud || inRunNow) {
             const rect = cur.getBoundingClientRect?.();
             const compact = !rect || (rect.width <= 240 && rect.height <= 160);
             if (compact) {
               const cls = `${cur.id || ''} ${typeof cur.className === 'string' ? cur.className : ''}`.toLowerCase();
-              if (/\b(?:hud-?ult|ult-?box|ult-?btn|ultimate)\b/.test(cls)) return { ...parseHudKeyToken('R'), el: cur };
-              if (/\b(?:hud-?(?:mega|form)|mega-?box|form-?box)\b/.test(cls)) return { ...parseHudKeyToken('F'), el: cur };
-              if (/\b(?:hud-?orbs?|orb-?box)\b/.test(cls)) return { ...parseHudKeyToken('B'), el: cur };
-              if (/\b(?:hud-?(?:lvl|level)|held-?(?:lvl|level))\b/.test(cls)) return { ...parseHudKeyToken('L'), el: cur };
-              if (/\b(?:hud-?(?:ball|interact|catch))\b/.test(cls)) return { ...parseHudKeyToken('E'), el: cur };
+              if (/\b(?:hud-?ult|ult-?box|ult-?btn|ultimate)\b/.test(cls)) return { ...parseHudKeyToken('R', true), el: cur };
+              if (/\b(?:hud-?(?:mega|form)|mega-?box|form-?box|fm-ring)\b/.test(cls)) return { ...parseHudKeyToken('F', true), el: cur };
+              if (/\b(?:hud-?orbs?|orb-?box)\b/.test(cls)) return { ...parseHudKeyToken('B', true), el: cur };
+              if (/\b(?:hud-?(?:lvl|level)|held-?(?:lvl|level))\b/.test(cls)) return { ...parseHudKeyToken('L', true), el: cur };
+              if (/\b(?:hud-?(?:ball|interact|catch))\b/.test(cls)) return { ...parseHudKeyToken('E', true), el: cur };
+              if (/\binc-fk\b/.test(cls)) return { ...parseHudKeyToken('X', true), el: cur };
               const txt = String(cur.innerText || cur.textContent || '').trim();
               if (txt.length <= 28) {
                 const bracketM = /\[([A-Za-z0-9]+)\]/.exec(txt);
                 if (bracketM) {
-                  const bp = parseHudKeyToken(bracketM[1]);
+                  const bp = parseHudKeyToken(bracketM[1], true);
                   if (bp) return { ...bp, el: cur };
                 }
                 const lines = txt.split(/\s*\n\s*|\s+/).filter(Boolean);
-                const firstTok = parseHudKeyToken(lines[0]);
-                const isBareDigit = /^[1-9]$/.test(lines[0] || '');
-                if (firstTok && !isBareDigit && (lines.length === 1 || /ult|mega|form|orb|lvl|level|catch|ball|use|interact|focus|dash|jump|pause|menu|map|stat|skill/i.test(txt))) {
+                const firstTok = parseHudKeyToken(lines[0], false);
+                const isBareDigit = /^[0-9]$/.test(lines[0] || '');
+                if (firstTok && !isBareDigit && (lines.length === 1 || /ult|mega|form|orb|lvl|level|catch|ball|use|interact|focus|dash|jump|pause|menu|map|stat|skill|rift|incense/i.test(txt))) {
                   return { ...firstTok, el: cur };
                 }
               }
@@ -2801,53 +2798,117 @@
     };
     state.resolveHudKeybind = resolveHudKeybind;
 
+    // Coordinate-based hit-tester: works even when PokéBonk puts pointer-events:none on the entire HUD overlay!
+    const resolveHudKeybindAtPoint = (x, y) => {
+      try {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+        const inRunNow = !!(state.run && performance.now() - (state.lastFrame || 0) < 2500);
+        const hudVisible = !!document.querySelector?.('.hud, #hud, .hud-top, .minimap, .fm-ring, .bossbar, kbd');
+        if (!inRunNow && !hudVisible) return null;
+        const pad = 10;
+        const hits = (r, p = pad) => r && r.width > 0 && r.height > 0 && x >= r.left - p && x <= r.right + p && y >= r.top - p && y <= r.bottom + p;
+
+        // 1) Scan all visible keycap badges (<kbd>, .key, .hotkey, etc.) and their compact parent HUD boxes
+        const caps = document.querySelectorAll?.(KEYCAP_SEL) || [];
+        let best = null;
+        for (const cap of caps) {
+          if (!cap || cap.closest?.('#pb-bot, #pb-league, #pb-analytics, #pb-notifs, .modal')) continue;
+          const attrV = cap.dataset?.code || cap.dataset?.key || cap.dataset?.hotkey || cap.getAttribute?.('data-key') || cap.getAttribute?.('data-code');
+          const parsed = parseHudKeyToken(attrV || cap.textContent || '', true);
+          if (!parsed) continue;
+          const cr = cap.getBoundingClientRect?.();
+          if (!cr || cr.width <= 0 || cr.height <= 0) continue;
+          // Prefer clicking either the badge itself OR its immediate compact HUD container (e.g. Ult icon + <kbd>R</kbd>)
+          let box = cap, boxR = cr;
+          const par = cap.parentElement;
+          if (par && par !== document.body && !par.closest?.('#pb-bot, #pb-league, #pb-analytics, #pb-notifs, .modal')) {
+            const pr = par.getBoundingClientRect?.();
+            if (pr && pr.width > 0 && pr.height > 0 && pr.width <= 180 && pr.height <= 140) {
+              // Ensure parent doesn't contain multiple different keycaps (so we pick the exact button!)
+              const sibCaps = par.querySelectorAll?.(KEYCAP_SEL)?.length || 0;
+              if (sibCaps <= 1) { box = par; boxR = pr; }
+            }
+          }
+          if (hits(cr, 12) || hits(boxR, 6)) {
+            const area = boxR.width * boxR.height;
+            if (!best || area < best.area) best = { ...parsed, el: box, area };
+          }
+        }
+        if (best) return best;
+
+        // 2) Fallback: check known semantic HUD rings/boxes without <kbd> (e.g. .fm-ring Mega button)
+        const semMap = [
+          ['.fm-ring, .hud-mega, .hud-form, .mega-box', 'F'],
+          ['.hud-ult, .ult-box, .ult-btn', 'R'],
+          ['.hud-orb, .hud-orbs, .orb-box', 'B'],
+          ['.hud-lvl, .hud-level, .held-lvl', 'L'],
+        ];
+        for (const [sel, k] of semMap) {
+          const nodes = document.querySelectorAll?.(sel) || [];
+          for (const nd of nodes) {
+            if (!nd || nd.closest?.('#pb-bot, #pb-league, #pb-analytics, #pb-notifs, .modal')) continue;
+            const nr = nd.getBoundingClientRect?.();
+            if (hits(nr, 8)) return { ...parseHudKeyToken(k, true), el: nd };
+          }
+        }
+        return null;
+      } catch { return null; }
+    };
+    state.resolveHudKeybindAtPoint = resolveHudKeybindAtPoint;
+
     const triggerHudKey = (info) => {
       if (!info?.code) return false;
       const nowT = performance.now();
-      if (state.__lastHudKeyCode === info.code && nowT - (state.__lastHudKeyAt || 0) < 120) return false;
+      if (state.__lastHudKeyCode === info.code && nowT - (state.__lastHudKeyAt || 0) < 140) return false;
       state.__lastHudKeyCode = info.code;
       state.__lastHudKeyAt = nowT;
-      // 1) Inject directly into PokéBonk's live frame input object (instant response!)
-      const inp = state.lastInput;
-      if (inp) {
-        try { inp.pressed?.add?.(info.code); } catch {}
-        try { inp.keys?.add?.(info.code); } catch {}
-        setTimeout(() => { try { inp.keys?.delete?.(info.code); } catch {} }, 90);
-      }
-      // 2) Dispatch synthetic keyboard events for DOM-level hotkeys (Esc, Tab, L, B, 1-9, E, etc.)
+      // 1) Queue into next game frame's input.pressed/keys (guaranteed delivery inside frame())
+      if (!Array.isArray(state.queuedHudKeys)) state.queuedHudKeys = [];
+      state.queuedHudKeys.push(info.code);
+      // 2) Immediately inject into lastInput + dispatch full synthetic keydown/keyup via tapKey
+      tapKey(state.lastInput, info.key, info.code, info.keyCode);
+      // Also dispatch directly on window in case a HUD listener is attached to window instead of canvas
       try {
-        const kd = new KeyboardEvent('keydown', { key: info.key, code: info.code, keyCode: info.keyCode, which: info.keyCode, bubbles: true, cancelable: true });
-        window.dispatchEvent(kd);
-        setTimeout(() => {
-          try {
-            const ku = new KeyboardEvent('keyup', { key: info.key, code: info.code, keyCode: info.keyCode, which: info.keyCode, bubbles: true, cancelable: true });
-            window.dispatchEvent(ku);
-          } catch {}
-        }, 90);
+        const mk = (type) => {
+          const ev = new KeyboardEvent(type, { key: info.key, code: info.code, bubbles: true, cancelable: true, composed: true });
+          try { Object.defineProperty(ev, 'keyCode', { get: () => info.keyCode }); Object.defineProperty(ev, 'which', { get: () => info.keyCode }); } catch {}
+          return ev;
+        };
+        window.dispatchEvent(mk('keydown'));
+        setTimeout(() => { try { window.dispatchEvent(mk('keyup')); } catch {} }, 85);
       } catch {}
       // 3) Subtle visual tap feedback on the clicked HUD element
       try {
         const elT = info.el;
         if (elT?.style) {
           const prevTf = elT.style.transform || '';
-          elT.style.transform = prevTf ? `${prevTf} scale(0.93)` : 'scale(0.93)';
-          setTimeout(() => { try { elT.style.transform = prevTf; } catch {} }, 95);
+          elT.style.transform = prevTf ? `${prevTf} scale(0.92)` : 'scale(0.92)';
+          setTimeout(() => { try { elT.style.transform = prevTf; } catch {} }, 100);
         }
       } catch {}
       return true;
     };
     state.triggerHudKey = triggerHudKey;
 
-    state.onHudClick = (ev) => {
-      if (!ev || ev.button > 0) return;
-      // Avoid double-triggering native interactive buttons that already handle clicks outside HUD keycaps
+    const handleHudActivation = (ev) => {
+      if (!ev || (ev.pointerType === 'mouse' && ev.button > 0)) return;
       const t = ev.target;
+      if (t?.closest?.('#pb-bot, #pb-league, #pb-analytics, #pb-notifs')) return;
+      // Avoid double-triggering native menu buttons outside a run
       const isNativeBtn = !!t?.closest?.('button, a');
-      const isDirectKeycap = !!t?.closest?.('kbd, .key, .hotkey, .keycap, .key-badge, .key-hint, .bind, .kbd, .shortcut, .hk');
+      const isDirectKeycap = !!t?.closest?.(KEYCAP_SEL);
       if (isNativeBtn && !isDirectKeycap) return;
-      const info = resolveHudKeybind(t);
-      if (info) triggerHudKey(info);
+      const info = resolveHudKeybind(t) || resolveHudKeybindAtPoint(ev.clientX, ev.clientY);
+      if (info) {
+        triggerHudKey(info);
+        if (ev.type === 'pointerdown') {
+          try { ev.stopPropagation(); } catch {}
+        }
+      }
     };
+    state.onHudPointerDown = handleHudActivation;
+    state.onHudClick = handleHudActivation;
+    addEventListener('pointerdown', state.onHudPointerDown, true);
     addEventListener('click', state.onHudClick, true);
   }
 

@@ -7,6 +7,7 @@
       if (typeof visualViewport !== 'undefined' && visualViewport?.removeEventListener) visualViewport.removeEventListener('resize', state.onResize);
       state.onResize = null;
     }
+    if (state.onHudPointerDown) { removeEventListener('pointerdown', state.onHudPointerDown, true); state.onHudPointerDown = null; }
     if (state.onHudClick) { removeEventListener('click', state.onHudClick, true); state.onHudClick = null; }
     if (state.leagueObs) { try { state.leagueObs.disconnect(); } catch {} state.leagueObs = null; }
     if (state.restartTimer) { clearTimeout(state.restartTimer); state.restartTimer = null; }
