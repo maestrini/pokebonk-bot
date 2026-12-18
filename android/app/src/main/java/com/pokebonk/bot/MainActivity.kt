@@ -529,8 +529,9 @@ class MainActivity : AppCompatActivity() {
             userAgentString = if (mobileView) defaultMobileUa else DESKTOP_UA
             useWideViewPort = true
             loadWithOverviewMode = true
-            setSupportZoom(!mobileView)
-            builtInZoomControls = !mobileView
+            // Disable browser pinch/double-tap zoom (Desktop Mode uses dedicated -/+ scale buttons instead)
+            setSupportZoom(false)
+            builtInZoomControls = false
             displayZoomControls = false
         }
     }
@@ -836,7 +837,7 @@ class MainActivity : AppCompatActivity() {
         // In Desktop View, rewrite viewport to configured desktop width (default 1280px) so PokéBonk renders its full desktop layout
         val vpWidth = desktopViewportWidth.coerceIn(MIN_DESKTOP_WIDTH, MAX_DESKTOP_WIDTH)
         if (!mobileView) {
-            val desktopVp = """<meta name="viewport" content="width=$vpWidth, user-scalable=yes">"""
+            val desktopVp = """<meta name="viewport" content="width=$vpWidth, user-scalable=no">"""
             val vpRe = Regex("""<meta[^>]+name\s*=\s*["']viewport["'][^>]*>""", RegexOption.IGNORE_CASE)
             html = if (vpRe.containsMatchIn(html)) {
                 vpRe.replaceFirst(html, desktopVp)
@@ -865,12 +866,12 @@ class MainActivity : AppCompatActivity() {
                     }
                     return origMM(q);
                   };
-                  // Prevent PokéBonk from overwriting the desktop viewport back to device-width
+                  // Prevent PokéBonk from overwriting the desktop viewport back to device-width (and block double-tap zoom)
                   var origSetAttr = Element.prototype.setAttribute;
                   Element.prototype.setAttribute = function(k, v) {
                     if (this.tagName === 'META' && String(this.getAttribute('name') || '').toLowerCase() === 'viewport' && String(k).toLowerCase() === 'content') {
                       var tw = window.__pbDesktopVpWidth || $vpWidth;
-                      return origSetAttr.call(this, k, 'width=' + tw + ', user-scalable=yes');
+                      return origSetAttr.call(this, k, 'width=' + tw + ', user-scalable=no');
                     }
                     return origSetAttr.call(this, k, v);
                   };
@@ -883,9 +884,10 @@ class MainActivity : AppCompatActivity() {
                       vp.setAttribute('name', 'viewport');
                       (document.head || document.documentElement).appendChild(vp);
                     }
-                    origSetAttr.call(vp, 'content', 'width=' + nw + ', user-scalable=yes');
+                    origSetAttr.call(vp, 'content', 'width=' + nw + ', user-scalable=no');
                     try { window.dispatchEvent(new Event('resize')); } catch (e) {}
                   };
+                  document.documentElement.style.touchAction = 'manipulation';
                 } catch (e) {}
         """.trimIndent() else """
                 try { localStorage.setItem('pokebonk.touch', 'on'); } catch (e) {}

@@ -851,10 +851,15 @@
       notifWrap.dataset.stack = stack;
       notifWrap.style.left = ''; notifWrap.style.right = ''; notifWrap.style.top = ''; notifWrap.style.bottom = ''; notifWrap.style.transform = '';
       if (cfg.notifX != null && cfg.notifY != null) {
-        const x = Math.max(8, Math.min((typeof innerWidth === 'number' ? innerWidth : 1280) - 120, cfg.notifX));
-        const y = Math.max(8, Math.min((typeof innerHeight === 'number' ? innerHeight : 720) - 48, cfg.notifY));
-        notifWrap.style.left = x + 'px';
-        notifWrap.style.top = y + 'px';
+        const cl = state.clampPanelToViewport?.(notifWrap, { x: cfg.notifX, y: cfg.notifY, fallbackW: 240, fallbackH: 52, pad: 8 });
+        if (cl && cl.x != null) {
+          cfg.notifX = cl.x; cfg.notifY = cl.y;
+        } else {
+          const x = Math.max(8, Math.min((typeof innerWidth === 'number' ? innerWidth : 1280) - 240, cfg.notifX));
+          const y = Math.max(8, Math.min((typeof innerHeight === 'number' ? innerHeight : 720) - 52, cfg.notifY));
+          notifWrap.style.left = x + 'px';
+          notifWrap.style.top = y + 'px';
+        }
         return;
       }
       const anc = cfg.notifAnchor || 'top-center';
@@ -883,8 +888,8 @@
         if (ev.pointerType === 'mouse' && !(ev.buttons & 1)) { end(); return; }
         if (Math.hypot(ev.clientX - ox - r.left, ev.clientY - oy - r.top) > 4) notifDragged = true;
         if (!notifDragged) return;
-        cfg.notifX = Math.max(8, Math.min((typeof innerWidth === 'number' ? innerWidth : 1280) - 120, Math.round(ev.clientX - ox)));
-        cfg.notifY = Math.max(8, Math.min((typeof innerHeight === 'number' ? innerHeight : 720) - 48, Math.round(ev.clientY - oy)));
+        cfg.notifX = Math.round(ev.clientX - ox);
+        cfg.notifY = Math.round(ev.clientY - oy);
         placeNotifs();
       };
       const end = () => {
@@ -1560,20 +1565,64 @@
     if (qrExpBtn) qrExpBtn.onclick = () => openQrSyncModal('export');
     if (qrImpBtn) qrImpBtn.onclick = () => openQrSyncModal('import');
 
-    // Dragging: drag the header to reposition the panel; position is persisted
+    // Unified Viewport Bounds Clamping System: guarantees every dropdown/panel stays fully inside screen bounds
+    // across drags, expand/collapse transitions, mobile rotation, browser resize, and Desktop Mode +/- scaling.
+    const clampPanelToViewport = (panelEl, opts = {}) => {
+      const vw = Math.max(240, Math.round((typeof visualViewport !== 'undefined' && visualViewport?.width) || (typeof innerWidth === 'number' ? innerWidth : 1280)));
+      const vh = Math.max(200, Math.round((typeof visualViewport !== 'undefined' && visualViewport?.height) || (typeof innerHeight === 'number' ? innerHeight : 720)));
+      const pad = opts.pad ?? 8;
+      const maxW = Math.max(160, vw - pad * 2);
+      const maxH = Math.max(120, vh - pad * 2);
+      if (!panelEl) return { x: opts.x ?? null, y: opts.y ?? null, vw, vh, maxW, maxH };
+      panelEl.style.maxWidth = `${maxW}px`;
+      const r = panelEl.getBoundingClientRect ? panelEl.getBoundingClientRect() : { width: 0, height: 0, top: pad };
+      const rawW = (r.width > 0 ? r.width : (panelEl.offsetWidth || opts.fallbackW || 260));
+      const rawH = (r.height > 0 ? r.height : (panelEl.offsetHeight || opts.fallbackH || 48));
+      const effW = Math.min(rawW, maxW);
+      const effH = Math.min(rawH, maxH);
+      if (opts.x != null || opts.y != null) {
+        const maxX = Math.max(pad, vw - effW - pad);
+        const maxY = Math.max(pad, vh - effH - pad);
+        const x = Math.round(Math.max(pad, Math.min(maxX, opts.x ?? pad)));
+        const y = Math.round(Math.max(pad, Math.min(maxY, opts.y ?? pad)));
+        panelEl.style.left = `${x}px`;
+        panelEl.style.top = `${y}px`;
+        panelEl.style.right = 'auto';
+        panelEl.style.bottom = 'auto';
+        panelEl.style.maxHeight = `${Math.max(120, vh - y - pad)}px`;
+        return { x, y, vw, vh, maxW, maxH };
+      }
+      panelEl.style.maxHeight = `${maxH}px`;
+      return { x: null, y: null, vw, vh, maxW, maxH };
+    };
+    state.clampPanelToViewport = clampPanelToViewport;
+
+    // Dragging: drag the header to reposition the panel; position is persisted and clamped inside viewport
     const hd = el.querySelector('.hd');
     const place = () => {
-      if (cfg.x != null) {                       // Clamp saved position into viewport (e.g. after window resize)
-        cfg.x = Math.max(0, Math.min(innerWidth - 120, cfg.x)); cfg.y = Math.max(0, Math.min(innerHeight - 300, cfg.y));
-        el.style.left = cfg.x + 'px'; el.style.top = cfg.y + 'px'; el.style.right = 'auto';
+      if (cfg.x != null || cfg.y != null) {
+        const cl = clampPanelToViewport(el, { x: cfg.x ?? 8, y: cfg.y ?? 8, fallbackW: 260, fallbackH: 48, pad: 8 });
+        cfg.x = cl.x; cfg.y = cl.y;
+      } else {
+        clampPanelToViewport(el, { pad: 8 });
       }
-      const top = el.getBoundingClientRect().top;  // Scroll inside panel if taller than viewport
-      el.style.maxHeight = Math.max(120, innerHeight - top - 8) + 'px'; el.style.overflowY = 'auto';
+      el.style.overflowY = 'auto';
       placeNotifs();
+      const anNode = document.getElementById('pb-analytics');
+      if (anNode) clampPanelToViewport(anNode, { pad: 8 });
+      try { state.placeLeague?.(); } catch {}
     };
+    state.clampAllPanels = place;
     place();
     state.onResize = place;
-    addEventListener('resize', place);           // Reposition on window resize
+    addEventListener('resize', place);           // Reposition all panels on window resize or desktop scale change
+    if (typeof visualViewport !== 'undefined' && visualViewport?.addEventListener) {
+      visualViewport.addEventListener('resize', place);
+    }
+    // Re-clamp smoothly whenever #pb-bot expands/collapses or toggles Live Run Details
+    el.addEventListener('click', () => {
+      try { requestAnimationFrame(place); } catch { setTimeout(place, 0); }
+    });
     // Use pointer capture on header so dragging reliably ends on release, cancel, blur, or lost capture.
     hd.addEventListener('pointerdown', (e) => {
       if ((e.pointerType === 'mouse' && e.button !== 0) || e.target.closest?.('button')) return; // Left-click/touch only; ignore header buttons
@@ -1587,12 +1636,13 @@
         removeEventListener('pointermove', mv); removeEventListener('pointerup', end);
         removeEventListener('pointercancel', end); removeEventListener('blur', end);
         try { hd.releasePointerCapture(pid); } catch {}
+        place();
         save();
       };
       const mv = (ev) => {
         if (ev.pointerId != null && ev.pointerId !== pid) return;
         if (ev.pointerType === 'mouse' && !(ev.buttons & 1)) return end();
-        cfg.x = Math.max(0, Math.min(innerWidth - 60, ev.clientX - ox)); cfg.y = Math.max(0, Math.min(innerHeight - 30, ev.clientY - oy)); place();
+        cfg.x = ev.clientX - ox; cfg.y = ev.clientY - oy; place();
       };
       addEventListener('pointermove', mv); addEventListener('pointerup', end);
       addEventListener('pointercancel', end); addEventListener('blur', end);
@@ -2644,6 +2694,7 @@
       const hSt = document.createElement('style');
       hSt.id = 'pb-hud-click-style';
       hSt.textContent = `
+        html,body,#pb-bot,#pb-league,#pb-analytics,#pb-notifs{touch-action:manipulation}
         .hud kbd,.hud .key,.hud .hotkey,.hud .keycap,.hud .key-badge,.hud .key-hint,.hud .bind,
         #hud kbd,#hud .key,#hud .hotkey,#hud .keycap,#hud .key-badge,#hud .key-hint,#hud .bind,
         .hud [data-key],.hud [data-code],.hud .hud-ult,.hud .hud-mega,.hud .hud-form,.hud .hud-orb,

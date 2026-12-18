@@ -3089,14 +3089,27 @@
     }
 
     const placeLeague = () => {
-      if (cfg.leagueX != null && cfg.leagueY != null) {
-        cfg.leagueX = Math.max(0, Math.min(innerWidth - 100, cfg.leagueX));
-        cfg.leagueY = Math.max(0, Math.min(innerHeight - 60, cfg.leagueY));
-        el.style.left = cfg.leagueX + 'px'; el.style.top = cfg.leagueY + 'px';
+      let availH = Math.max(120, (typeof innerHeight === 'number' ? innerHeight : 720) - 24);
+      if (typeof state.clampPanelToViewport === 'function') {
+        const cl = (cfg.leagueX != null && cfg.leagueY != null)
+          ? state.clampPanelToViewport(el, { x: cfg.leagueX, y: cfg.leagueY, fallbackW: 340, fallbackH: 48, pad: 8 })
+          : state.clampPanelToViewport(el, { pad: 8 });
+        if (cl.x != null) { cfg.leagueX = cl.x; cfg.leagueY = cl.y; }
+        availH = cl.y != null ? Math.max(120, cl.vh - cl.y - 8) : cl.maxH;
+      } else {
+        if (cfg.leagueX != null && cfg.leagueY != null) {
+          cfg.leagueX = Math.max(8, Math.min(innerWidth - 348, cfg.leagueX));
+          cfg.leagueY = Math.max(8, Math.min(innerHeight - 60, cfg.leagueY));
+          el.style.left = cfg.leagueX + 'px'; el.style.top = cfg.leagueY + 'px';
+        }
+        const top = el.getBoundingClientRect().top;
+        availH = Math.max(120, innerHeight - top - 8);
+        el.style.maxHeight = availH + 'px';
       }
-      const top = el.getBoundingClientRect().top;
-      el.style.maxHeight = Math.max(120, innerHeight - top - 8) + 'px';
+      const lbody = el.querySelector('.lbody');
+      if (lbody) lbody.style.maxHeight = Math.max(90, availH - 48) + 'px';
     };
+    state.placeLeague = placeLeague;
     const matchesQ = (...parts) => !query || parts.join(' ').toLowerCase().includes(query);
     const progBar = (m) => {
       if (!(m?.max > 0)) return '';
@@ -6324,15 +6337,16 @@
         removeEventListener('pointermove', mv); removeEventListener('pointerup', end);
         removeEventListener('pointercancel', end); removeEventListener('blur', end);
         try { lhd.releasePointerCapture(pid); } catch {}
-        if (!moved) { cfg.leagueOpen = !cfg.leagueOpen; render(); }
+        if (!moved) { cfg.leagueOpen = !cfg.leagueOpen; render(); try { requestAnimationFrame(placeLeague); } catch { placeLeague(); } }
+        else placeLeague();
         save();
       };
       const mv = (ev) => {
         if (ev.pointerId != null && ev.pointerId !== pid) return;
         if (ev.pointerType === 'mouse' && !(ev.buttons & 1)) return end();
         if (Math.hypot(ev.clientX - ox - r.left, ev.clientY - oy - r.top) > 4) moved = true;
-        cfg.leagueX = Math.max(0, Math.min(innerWidth - 80, ev.clientX - ox));
-        cfg.leagueY = Math.max(0, Math.min(innerHeight - 40, ev.clientY - oy));
+        cfg.leagueX = ev.clientX - ox;
+        cfg.leagueY = ev.clientY - oy;
         placeLeague();
       };
       addEventListener('pointermove', mv); addEventListener('pointerup', end);

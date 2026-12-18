@@ -4029,4 +4029,34 @@ test('Clickable Desktop HUD resolves keybound elements (kbd, [Key], semantic HUD
   bot.stop();
 });
 
+test('Viewport Bounds Clamping keeps every dropdown fully inside screen bounds across drags & resizes', () => {
+  const { win } = createMockBrowser();
+  win.innerWidth = 800;
+  win.innerHeight = 600;
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  const mockPanel = {
+    style: {},
+    offsetWidth: 340,
+    offsetHeight: 420,
+    getBoundingClientRect: () => ({ width: 340, height: 420, top: 0, left: 0 }),
+  };
+
+  // 1) Dragged past right & bottom edges -> clamped so entire 340x420 panel stays inside 800x600 with 8px margin
+  const cl1 = bot.state.clampPanelToViewport(mockPanel, { x: 750, y: 550, pad: 8 });
+  assert.equal(cl1.x, 800 - 340 - 8, 'Right edge must stay fully inside screen bounds');
+  assert.equal(cl1.y, 600 - 420 - 8, 'Bottom edge must stay fully inside screen bounds');
+  assert.equal(mockPanel.style.left, `${cl1.x}px`);
+  assert.equal(mockPanel.style.top, `${cl1.y}px`);
+  assert.equal(mockPanel.style.maxWidth, `${800 - 16}px`);
+
+  // 2) Dragged negative off top-left -> clamped to pad (8, 8)
+  const cl2 = bot.state.clampPanelToViewport(mockPanel, { x: -90, y: -40, pad: 8 });
+  assert.equal(cl2.x, 8);
+  assert.equal(cl2.y, 8);
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
