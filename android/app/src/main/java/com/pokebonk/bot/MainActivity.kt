@@ -241,7 +241,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyViewMode() {
-        webView.settings.userAgentString = if (mobileView) defaultMobileUa else DESKTOP_UA
+        webView.settings.apply {
+            userAgentString = if (mobileView) defaultMobileUa else DESKTOP_UA
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            setSupportZoom(!mobileView)
+            builtInZoomControls = !mobileView
+            displayZoomControls = false
+        }
     }
 
     private fun makePillBtn(label: String, onClick: () -> Unit): TextView {
@@ -360,8 +367,36 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun interceptMainHtml(urlStr: String): WebResourceResponse {
-        val html = httpGetText(urlStr, 15_000)
-        // Unregister any cached Service Worker and prevent future SW registration so WebViewClient.shouldInterceptRequest ALWAYS patches /assets/*.js!
+        var html = httpGetText(urlStr, 15_000)
+        // In Desktop View, rewrite viewport to a real 1280px desktop width so PokéBonk renders its full desktop layout
+        if (!mobileView) {
+            val desktopVp = """<meta name="viewport" content="width=1280, user-scalable=yes">"""
+            val vpRe = Regex("""<meta[^>]+name\s*=\s*["']viewport["'][^>]*>""", RegexOption.IGNORE_CASE)
+            html = if (vpRe.containsMatchIn(html)) {
+                vpRe.replaceFirst(html, desktopVp)
+            } else {
+                html.replaceFirst(Regex("<head>", RegexOption.IGNORE_CASE), "<head>\n$desktopVp")
+            }
+        }
+        // Unregister any cached Service Worker and prevent future SW registration so WebViewClient.shouldInterceptRequest ALWAYS patches PokéBonk JS assets!
+        // In Desktop View, also spoof matchMedia(pointer:coarse) & maxTouchPoints=0 so PokéBonk switches out of mobile touch layout.
+        val desktopSpoof = if (!mobileView) """
+                try {
+                  Object.defineProperty(navigator, 'maxTouchPoints', { get: function(){ return 0; }, configurable: true });
+                  var origMM = window.matchMedia.bind(window);
+                  window.matchMedia = function(q) {
+                    var res = origMM(q);
+                    var ql = String(q || '').toLowerCase();
+                    if (ql.indexOf('pointer: coarse') >= 0 || ql.indexOf('pointer:coarse') >= 0 || ql.indexOf('hover: none') >= 0 || ql.indexOf('hover:none') >= 0) {
+                      return Object.assign(Object.create(res), { matches: false, media: q, addListener: function(){}, removeListener: function(){}, addEventListener: function(){}, removeEventListener: function(){} });
+                    }
+                    if (ql.indexOf('pointer: fine') >= 0 || ql.indexOf('pointer:fine') >= 0 || ql.indexOf('hover: hover') >= 0 || ql.indexOf('hover:hover') >= 0) {
+                      return Object.assign(Object.create(res), { matches: true, media: q, addListener: function(){}, removeListener: function(){}, addEventListener: function(){}, removeEventListener: function(){} });
+                    }
+                    return res;
+                  };
+                } catch (e) {}
+        """.trimIndent() else ""
         val swDisableScript = """
             <script>
             (function(){
@@ -371,6 +406,7 @@ class MainActivity : AppCompatActivity() {
                   Object.defineProperty(navigator.serviceWorker, 'register', { value: function(){ return Promise.resolve({}); } });
                 }
               } catch (e) {}
+              $desktopSpoof
             })();
             </script>
         """.trimIndent()
