@@ -108,6 +108,28 @@ class MainActivity : AppCompatActivity() {
     private var lastBgNotifStatus: String = ""
     private var lastBgNotifMuted: Boolean = false
     private var lowBatTriggered: Boolean = false
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    if (bgKeepAliveActive && ::webView.isInitialized) {
+                        runCatching {
+                            webView.onResume()
+                            webView.resumeTimers()
+                            webView.evaluateJavascript("window.__pbScreenOrBg=true;", null)
+                        }
+                    }
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    if (activityInForeground && ::webView.isInitialized) {
+                        runCatching {
+                            webView.evaluateJavascript("window.__pbScreenOrBg=false;", null)
+                        }
+                    }
+                }
+            }
+        }
+    }
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent == null) return
@@ -500,8 +522,15 @@ class MainActivity : AppCompatActivity() {
         fetchLatestBotAsync(botCacheFile)
         // 2b) Check if a newer Android APK release is available on GitHub Releases (reveals button only, never auto-clicks)
         checkApkUpdateAsync()
-        // 2c) Register low-battery safety monitor (<15% unplugged auto-stops background Auto-Run)
+        // 2c) Register low-battery safety monitor (<15% unplugged auto-stops background Auto-Run) + screen lock receiver
         runCatching { registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }
+        runCatching {
+            val sf = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            registerReceiver(screenReceiver, sf)
+        }
         // 2d) Wire persistent notification action buttons (Mute/Unmute, Stop Auto-Run, Close App)
         KeepAliveService.onControlAction = { action ->
             runOnUiThread {
@@ -566,11 +595,12 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         activityInForeground = false
         super.onPause()
-        // When background Auto-Run is active, keep WebView JS timers and rendering ticking (even when muted)!
+        // When background Auto-Run is active, keep WebView JS timers and rendering ticking (even when muted or screen-locked)!
         if (bgKeepAliveActive) {
             runCatching {
                 webView.onResume()
                 webView.resumeTimers()
+                webView.evaluateJavascript("window.__pbScreenOrBg=true;", null)
             }
         }
     }
@@ -582,12 +612,14 @@ class MainActivity : AppCompatActivity() {
             runCatching {
                 webView.onResume()
                 webView.resumeTimers()
+                webView.evaluateJavascript("window.__pbScreenOrBg=true;", null)
             }
             webView.postDelayed({
                 if (bgKeepAliveActive) {
                     runCatching {
                         webView.onResume()
                         webView.resumeTimers()
+                        webView.evaluateJavascript("window.__pbScreenOrBg=true;", null)
                     }
                 }
             }, 150L)
@@ -600,11 +632,13 @@ class MainActivity : AppCompatActivity() {
         runCatching {
             webView.onResume()
             webView.resumeTimers()
+            webView.evaluateJavascript("window.__pbScreenOrBg=false;", null)
         }
     }
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(batteryReceiver) }
+        runCatching { unregisterReceiver(screenReceiver) }
         KeepAliveService.onControlAction = null
         stopKeepAliveService()
         ioPool.shutdownNow()
@@ -977,20 +1011,25 @@ class MainActivity : AppCompatActivity() {
                 document.addEventListener('visibilitychange', blockBgEv, true);
                 window.addEventListener('blur', blockBgEv, true);
                 window.addEventListener('pagehide', blockBgEv, true);
-                // Pump requestAnimationFrame via setInterval when Android WebView suspends vsync in background
-                // (including seamless handoff of any in-flight foreground rAF callback queued right before switching apps!)
+                // Pump requestAnimationFrame via setInterval whenever Android suspends hardware vsync
+                // (backgrounded OR screen-locked/off, even when View.VISIBLE is spoofed and origHidden() is false!).
                 var origRaf = window.requestAnimationFrame.bind(window);
                 var origCaf = window.cancelAnimationFrame.bind(window);
                 var bgRafId = 1000000;
                 var bgRafQueue = new Map();
                 var fgRafQueue = new Map();
+                var lastNativeRafAt = performance.now();
+                var needsBgPump = function() {
+                  return !!window.__pbBgKeepAlive && (origHidden() || !!window.__pbScreenOrBg || (performance.now() - lastNativeRafAt > 250));
+                };
                 window.requestAnimationFrame = function(cb) {
-                  if (window.__pbBgKeepAlive && origHidden()) {
+                  if (needsBgPump()) {
                     var id = ++bgRafId;
                     bgRafQueue.set(id, cb);
                     return id;
                   }
                   var fgId = origRaf(function(ts) {
+                    lastNativeRafAt = performance.now();
                     fgRafQueue.delete(fgId);
                     cb(ts);
                   });
@@ -1003,7 +1042,7 @@ class MainActivity : AppCompatActivity() {
                   return origCaf(id);
                 };
                 setInterval(function() {
-                  if (window.__pbBgKeepAlive && origHidden() && fgRafQueue.size) {
+                  if (needsBgPump() && fgRafQueue.size) {
                     var handed = Array.from(fgRafQueue.entries());
                     fgRafQueue.clear();
                     for (var h = 0; h < handed.length; h++) {
