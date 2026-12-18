@@ -4,9 +4,9 @@ Run the PokéBonk Bot directly on your phone or tablet with **zero maintenance**
 
 ---
 
-## 🤖 Android — Option 1: 1-Tap Full-Bot APK _(Easiest · Full Desktop Bot + Planner!)_
+## 🤖 Android — Option 1: 1-Tap Full-Bot APK _(Easiest · Full Desktop Bot + Planner + Background Auto-Run!)_
 
-The native Android WebView wrapper (`android/`) runs **100% of the full desktop bot** (`src/01-core.js`..`src/08-bootstrap.js` + 5-tab `🏆 Planner` + Quake `1.70×` B-hop + Visual Movement Trainer + all 13 hooks via `shouldInterceptRequest`) and **auto-updates from `main` every time you open the app** — install once, never reinstall!
+The native Android WebView wrapper (`android/`) runs **100% of the full desktop bot** (`src/01-core.js`..`src/08-bootstrap.js` + 5-tab `🏆 Planner` + `🏗️ Auto-Build Architect` + `📊 Analytics & Splits` + Quake `1.70×` B-hop + Visual Movement Trainer + all **14 hooks** via `shouldInterceptRequest`), silently auto-updates bot scripts from `main` on launch & lobby return, and includes a persistent-signed in-app **`⬆️ Update`** APK self-updater!
 
 1. Download the auto-built APK from GitHub Releases:
    👉 **[Download PokeBonk-Bot-Android.apk](https://github.com/maestrini/pokebonk-bot/releases/download/android-latest/PokeBonk-Bot-Android.apk)**
@@ -14,13 +14,19 @@ The native Android WebView wrapper (`android/`) runs **100% of the full desktop 
 2. Tap the downloaded `.apk` to install (allow "Install unknown apps" once if prompted).
 3. Open **PokéBonk Bot** — it launches `pokebonk.com` fullscreen with Wake Lock, persistent login, and the full bot automatically loaded!
 
+### Android APK Highlights
+- **True Background Auto-Run + Live Notification**: When Auto-Run is active, a Foreground Service + `PARTIAL_WAKE_LOCK` + background frame pump keeps the game running cleanly with the screen off or app minimized (while pausing normally when Auto-Run is OFF). The persistent notification displays live run stats (`Mode · Map · Stage/Lv · Time · HP · Runs`) with **`🔇 Mute`/`🔊 Unmute`**, **`⏹ Stop`**, and **`✖ Close`** buttons — tapping the notification returns straight to your live run without reloading.
+- **Low-Battery Guard**: Automatically stops Auto-Run and releases the Wake Lock if unplugged battery drops below **15%** (toggleable).
+- **Desktop Mode (`🖥️`) + `−` / `+` Scaling + Clickable Keybound HUD**: Switch between Mobile (`📱`) and Desktop (`🖥️`) view from the bottom-left pill (lobby-only). In Desktop Mode, use the **`−`** and **`+`** buttons in the same pill to scale the viewport live without reloading, and tap any keybound HUD element (`[R]` Ult, `[F]` Mega, `[B]` Orbs, `[L]` Held Level-Up, `[E]` Interact/Catch, etc.) directly.
+- **QR Sync & Native JSON Backup**: Share settings between PC and phone via QR code + live camera scanner (`📷 QR Sync`), or use native Android file Export/Import for full JSON backups.
+
 ---
 
 ## ⚡ Userscript 1-Tap Direct Install Link (Android Browser / iOS Safari)
 
-Tap this link from any userscript-enabled browser (Desktop Chrome/Firefox, Android Firefox/Lemur, or iOS Safari) to run the **Full Bot + Planner with all 13 engine hooks** via ES-module `importmap` patching — auto-updates live from `src/` on GitHub `main`, with automatic fallback to the no-hook AFK helper if a browser blocks module interception:
+Tap this link from any userscript-enabled browser (Desktop Chrome/Firefox, Android Firefox/Lemur, or iOS Safari) to run the **Full Bot + Planner with all 14 engine hooks** via ES-module `importmap` patching — auto-updates live from `src/` on GitHub `main` (plus an update banner when a newer userscript version is released), with automatic fallback to the no-hook AFK helper if a browser blocks module interception:
 
-👉 **[Install PokéBonk Full Bot Userscript (v3.0.5)](https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js)**
+👉 **[Install PokéBonk Full Bot Userscript (v3.0.6)](https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js)**
 
 > **Chrome / Edge (Tampermonkey 5+):** Make sure **Allow User Scripts** (and/or **Developer Mode**) is enabled in `chrome://extensions` → Tampermonkey → Details, otherwise Chrome blocks userscripts from running on `pokebonk.com`.
 
