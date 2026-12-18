@@ -1182,11 +1182,13 @@
       const prevSub = state.lastSubPos;
       // Strict 2-tier separation: Tier A (interactables + high-value pickups) ALWAYS beats Tier B (coins & XP)
       let secMain = null, secMainScore = Infinity;
+      const needHealSec = !!(onlyHeal || lowHp || state.wantHeal || hurt || (cfg.goalMode === 'heal' && hp < 0.96));
       let secAmb = null, secAmbScore = Infinity;
       const evalCand = (x, z, w, label) => {
         if (!(w > 0)) return;
-        const isCoinXp = label === 'coin' || label === 'xp';
-        const isAmbient = SECONDARY_ONLY_PICKUPS.has(label);
+        const isHealthyHeal = label === 'heal' && !needHealSec;
+        const isCoinXp = label === 'coin' || label === 'xp' || isHealthyHeal;
+        const isAmbient = SECONDARY_ONLY_PICKUPS.has(label) || isHealthyHeal;
         const d = Math.hypot(x - p.x, z - p.z);
         if (d < (isCoinXp ? 1.2 : 0.8) || d > maxDist) return;
         const cr = crowd(x, z);
@@ -1252,7 +1254,8 @@
           if (!pkSec.alive[i]) continue;
           const kind = PICKUP_KINDS[pkSec.kind[i]];
           if (onlyHeal && kind !== 'heal') continue;
-          if (useField && (kind === 'coin' || kind === 'xp')) continue; // Handled below by smooth Density-Field steering ONLY if Tier A is empty
+          if (useField && (kind === 'coin' || kind === 'xp' || (kind === 'heal' && !needHealSec))) continue; // Handled below by smooth Density-Field steering ONLY if Tier A is empty
+          if (kind === 'heal' && !needHealSec && hp >= 0.99) continue; // Ignore useless heal orbs at full HP
           const magMinSec = Number.isFinite(+cfg.smartMagnetMinXp) ? Math.max(0, Math.round(+cfg.smartMagnetMinXp)) : 150;
           if (kind === 'magnet' && cfg.smartMagnet && !run.stageCleared && (run.stageTime || 0) < 510 && !(magMinSec > 0 && xpOnGround >= magMinSec)) continue;
           let w = PICKUP_W[kind] ?? 2;
@@ -1277,8 +1280,9 @@
         for (let i = 0; i < pkSec.n; i++) {
           if (!pkSec.alive[i]) continue;
           const kind = PICKUP_KINDS[pkSec.kind[i]];
-          if (kind !== 'coin' && kind !== 'xp') continue;
-          const baseW = kind === 'coin' ? coinBaseW : xpBaseW;
+          const isFieldHeal = kind === 'heal' && !needHealSec && hp < 0.99;
+          if (kind !== 'coin' && kind !== 'xp' && !isFieldHeal) continue;
+          const baseW = kind === 'coin' ? coinBaseW : kind === 'xp' ? xpBaseW : (hp < 0.8 ? 1.6 : 0.5);
           if (!(baseW > 0)) continue;
           const ox = pkSec.x[i] - p.x, oz = pkSec.z[i] - p.z;
           const d = Math.hypot(ox, oz);
