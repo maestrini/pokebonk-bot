@@ -746,8 +746,9 @@
     state.isPauseModal = isPauseModal;
 
     // Repeated-No-Change Option Fallback: if clicking the same option N times (cfg.retrySwitchAfter, default 10)
-    // produces no DOM/state change, mark it skipped and automatically switch to the next best option.
-    const pickWithNoOpFallback = (modalEl, options, scoreOrOrder, scopeKey = 'modal') => {
+    // produces no DOM/state change (even if the game re-renders a fresh .modal DOM node!), mark it skipped
+    // and automatically switch to the next best option.
+    const pickWithNoOpFallback = (modalEl, options, scoreOrOrder, scopeKey = 'modal', maxRepeatsOverride = 0) => {
       if (!options?.length) return -1;
       const ranked = Array.isArray(scoreOrOrder)
         ? scoreOrOrder.filter((i) => i >= 0 && i < options.length)
@@ -755,18 +756,24 @@
             .sort((a, b) => b.s - a.s)
             .map((x) => x.i);
       if (!ranked.length) return 0;
-      const limit = Math.max(1, Math.floor(Number(cfg.retrySwitchAfter) || 10));
+      const cfgLim = Math.max(1, Math.floor(Number(cfg.retrySwitchAfter) || 10));
+      const limit = maxRepeatsOverride > 0 ? Math.min(cfgLim, maxRepeatsOverride) : cfgLim;
+      const headKey = (modalEl?.querySelector?.('h1, h2, .title')?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
       const sig = `${(modalEl?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 220)}|${options.length}|${Math.floor(state.run?.gold || 0)}|${state.run?.player?.level || 0}`;
       let tr = state.noOpTracker;
-      if (!tr || tr.scope !== scopeKey || tr.modalEl !== modalEl) {
-        tr = { scope: scopeKey, modalEl, sig, idx: -1, count: 0, skipped: new Set() };
+      const sameDialog = !!tr && tr.scope === scopeKey && (tr.modalEl === modalEl || (headKey && tr.headKey === headKey) || tr.sig === sig);
+      if (!sameDialog) {
+        tr = { scope: scopeKey, modalEl, headKey, sig, idx: -1, count: 0, skipped: new Set() };
         state.noOpTracker = tr;
-      } else if (tr.sig !== sig) {
-        // State actually changed! Reset streak and skipped options.
-        tr.sig = sig;
-        tr.idx = -1;
-        tr.count = 0;
-        tr.skipped.clear();
+      } else {
+        tr.modalEl = modalEl;
+        if (tr.sig !== sig) {
+          // State actually changed! Reset streak and skipped options.
+          tr.sig = sig;
+          tr.idx = -1;
+          tr.count = 0;
+          tr.skipped.clear();
+        }
       }
       let chosen = ranked.find((i) => !tr.skipped.has(i));
       if (chosen == null) {
@@ -797,8 +804,15 @@
     const m = document.querySelector('.modal');  // All other game modals use .modal
     if (state.modalEl && state.modalEl !== m && state.modalOurs) state.oursGoneAt = now; // Bot-opened modal just closed (e.g. shop refreshes after purchase)
     if (!m || m.classList.contains('sm-modal')) {
-      state.modalEl = m || null; if (!m) { state.modalOurs = false; state.noOpTracker = null; } return;
+      state.modalEl = m || null;
+      if (!m) {
+        state.modalOurs = false;
+        if (!state.modalClosedAt) state.modalClosedAt = now;
+        if (now - state.modalClosedAt > 1800) state.noOpTracker = null; // Keep tracker briefly across instant modal re-renders
+      }
+      return;
     }
+    state.modalClosedAt = 0;
     if (isPauseModal(m)) return;                 // Pause menu: never touch!
     if (m.querySelector('.card.offer')) {
       // Normally handled immediately by levelUp() hook; fallback to DOM picking if hook missed and modal sits >3.5s
@@ -1613,10 +1627,14 @@
         const calmRe = /calm\s*down|calm|soothe|relax|calmar|tranquil|安抚|冷静/i;
         const healRe = /\bheal\b|recover|restore|curar|sanar|治疗|回复|恢复/i;
         const leaveRe = /\bleave\b|walk\s*away|ignore|later|cancel|close|salir|irse|离开|取消/i;
-        let pickEl = null;
-        if (wantAct === 'calm') pickEl = psyOpts.find((c) => calmRe.test(c.textContent || '')) || psyOpts[0];
-        else if (wantAct === 'heal') pickEl = psyOpts.find((c) => healRe.test(c.textContent || '')) || psyOpts[1] || psyOpts[0];
-        else pickEl = psyOpts.find((c) => leaveRe.test(c.textContent || '')) || psyOpts[2] || psyOpts[psyOpts.length - 1];
+        let pickIdx = -1;
+        if (wantAct === 'calm') pickIdx = psyOpts.findIndex((c) => calmRe.test(c.textContent || ''));
+        else if (wantAct === 'heal') pickIdx = psyOpts.findIndex((c) => healRe.test(c.textContent || ''));
+        else pickIdx = psyOpts.findIndex((c) => leaveRe.test(c.textContent || ''));
+        if (pickIdx < 0) pickIdx = wantAct === 'calm' ? 0 : (wantAct === 'heal' ? Math.min(1, psyOpts.length - 1) : psyOpts.length - 1);
+        const psyOrder = [pickIdx, ...psyOpts.map((_, i) => i).filter((i) => i !== pickIdx)];
+        const finalPsyIdx = psyOpts.length ? pickWithNoOpFallback(m, psyOpts, psyOrder, 'calm_enc') : -1;
+        const pickEl = finalPsyIdx >= 0 ? psyOpts[finalPsyIdx] : null;
         if (pickEl) {
           const nm = (pickEl.querySelector('.bd h3, h3')?.textContent || (pickEl.textContent || '').trim().split(/\n/)[0] || wantAct).trim().slice(0, 26);
           const lblMap = { calm: 'Calm down (#1)', heal: 'Heal (#2)', leave: 'Leave (#3)' };
@@ -1705,18 +1723,20 @@
       }
       return;
     }
-    // Still open and bot-opened -> retry next option via no-op fallback if cards exist, or close after 5s
-    if (state.modalStep >= 1 && age > 1200 && now - (state.noOpRetryAt || 0) > 650) {
-      const retryCards = [...m.querySelectorAll('.cards .card, .card')].filter(visible);
+    // Still open after initial click -> retry via no-op fallback across BOTH .card and button/.opt choices (covers calm-down / random encounters!)
+    if (state.modalStep >= 1 && age > 1100 && now - (state.noOpRetryAt || 0) > 550) {
+      const retryCards = [...m.querySelectorAll('.cards .card, .card, button.opt, .opt, .pg-opt, button:not(.close)')]
+        .filter((b) => visible(b) && !b.disabled && !/₽/.test(b.textContent || ''));
       if (retryCards.length > 1) {
         state.noOpRetryAt = now;
         const rIdx = pickWithNoOpFallback(m, retryCards, (c) => domCardScore(c, cfg.usePlan), 'retry');
         if (retryCards[rIdx]) { retryCards[rIdx].click(); return; }
       }
     }
-    if (state.modalStep >= 1 && age > 5000 && ours && age < 25000 && now - (state.exitTry || 0) > 2000) {
+    if (state.modalStep >= 1 && age > (ours ? 5000 : 12000) && age < 35000 && now - (state.exitTry || 0) > 2000) {
       state.modalStep = 2; state.exitTry = now;
       const exit = m.querySelector('.shop-exit') ||                    // Shop / Hypno "Done" button
+        [...m.querySelectorAll('button.btn.ghost, button')].filter((b) => visible(b) && !/₽/.test(b.textContent || '') && /^(?:leave|walk\s*away|done|close|cancel|later|salir|cerrar|离开|取消)$/i.test((b.textContent || '').trim())).pop() ||
         [...m.querySelectorAll('button.btn.ghost')].filter((b) => visible(b) && !/₽/.test(b.textContent)).pop(); // "Leave / Not now"; skip buttons with ₽ (sell for gold)
       if (exit) { exit.click(); log('Closed modal'); }
     }

@@ -4137,6 +4137,13 @@ test('Pause menu protection never closes pause modal and no-op option fallback s
   // When modal text changes, tracker resets back to top option (0)
   modalBox.textContent = 'Choose Upgrade: New Offer X | Option Y | Option Z';
   assert.equal(bot.state.pickWithNoOpFallback(modalBox, opts, scoreFn, 'test'), 0, 'State change must reset fallback back to top option');
+  // Re-rendered calm-down encounter (brand-new DOM object with same text/heading) MUST preserve no-op count and switch!
+  const calmDom1 = { textContent: 'Agitated Pokémon\nCalm down\nSoothe\nLeave', querySelector: () => ({ textContent: 'Agitated Pokémon' }) };
+  const calmDom2 = { textContent: 'Agitated Pokémon\nCalm down\nSoothe\nLeave', querySelector: () => ({ textContent: 'Agitated Pokémon' }) };
+  const calmDom3 = { textContent: 'Agitated Pokémon\nCalm down\nSoothe\nLeave', querySelector: () => ({ textContent: 'Agitated Pokémon' }) };
+  assert.equal(bot.state.pickWithNoOpFallback(calmDom1, opts, [0, 1, 2], 'calm_enc'), 0);
+  assert.equal(bot.state.pickWithNoOpFallback(calmDom2, opts, [0, 1, 2], 'calm_enc'), 0);
+  assert.equal(bot.state.pickWithNoOpFallback(calmDom3, opts, [0, 1, 2], 'calm_enc'), 1, 'Re-rendered calm-down modal must preserve no-op count and switch to option #2');
   bot.stop();
 });
 
