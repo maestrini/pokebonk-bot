@@ -46,7 +46,7 @@
     retrySwitchAfter: 10, // If clicking the same modal option N times in a row changes nothing, switch to the next option
     autoPivotChallenge: true, // Auto-pivot mid-run to next unmet challenge as soon as current focused challenge is met
     adaptiveTempo: true,  // Live Run Tempo: dynamically adapts Boss Seals, Rift affixes, risky altars, kiting & sustain to run strength
-    jumpMode: 'always',   // always = jump continuously | bonk = Megabonk B-hop & Slide-Jump tech | combat = travel/flee/stuck | stuck = only when stuck
+    jumpMode: 'always',   // always = jump continuously | bonk = Megabonk B-hop & Slide-Jump tech | bonk_noglide = Bonk tech without Space-hold gliding | combat = travel/flee/stuck | stuck = only when stuck
     autoUlt: true,        // Auto-cast Ultimate (R): hold until enough enemies are nearby
     bossRiftUltSpam: true, // Spam Ultimate (R) immediately whenever ready during Boss & Rift fights (ignores ultMin)
     autoForm: true,       // Auto-cast Mega Evolution / Forma Máxima (F) when charged

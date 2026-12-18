@@ -3264,7 +3264,8 @@
       //    -> On normal ground, slideT decays to 0.57*A so DON'T spam slide during B-hop; DO tap slide on ice (1.71*A avg) or from standstill!
       //    -> NEVER tap ShiftLeft while airborne (triggers ground-slam dive: vel *= 0.35!)
       //  • Flying/Charizard Space-hold gliding lerps vel back to 1.0*A and caps vel.y = -2 (preventing landBuffer), so skip glide during fast B-hop!
-      const useBonk = cfg.autoJump && (cfg.jumpMode === 'bonk' || cfg.bonkMove === true);
+      const isBonkMode = cfg.jumpMode === 'bonk' || cfg.jumpMode === 'bonk_noglide';
+      const useBonk = cfg.autoJump && (isBonkMode || cfg.bonkMove === true);
       let bonkHandledGround = false;
       let bonkAirStrafeActive = false;
       let bonkPreStrafeDir = null;
@@ -3377,7 +3378,8 @@
             input.pressed.add('Space');                                              // Air Balloon / extra mid-air jump
             state.lastAirJump = now;
           }
-          if (cfg.autoGlide !== false && canGlide && !bonkSuppressGlide && vy <= 0.25 && (airUrgent || ((wantJumpNow || useBonk) && !nearGroundGoal)) && !input.keys.has('Space')) {
+          const allowGlideMode = cfg.autoGlide !== false && cfg.jumpMode !== 'bonk_noglide';
+          if (allowGlideMode && canGlide && !bonkSuppressGlide && vy <= 0.25 && (airUrgent || ((wantJumpNow || useBonk) && !nearGroundGoal)) && !input.keys.has('Space')) {
             input.keys.add('Space'); state.holdSpace = true;                         // Flying / floating Pokémon (e.g. Charizard) or Air Balloon: hold Space to glide!
           }
         }
@@ -3445,7 +3447,7 @@
       else if (landBufOn) moveTip = '🦘 Landing buffer (120ms) → tap Space now!';
       else if (pl.surfing) moveTip = '🌊 Surfing water (+35% speed)';
       else if ((pl.slip || 0) > 0.5) moveTip = '❄️ Ice skating: smooth turns keep +50% speed';
-      else if (cfg.jumpMode === 'bonk' && pl.grounded) moveTip = '⚡ B-hop ready: tap Space on landing';
+      else if (isBonkMode && pl.grounded) moveTip = '⚡ B-hop ready: tap Space on landing';
       else moveTip = pl.grounded ? '🏃 Running' : '🦘 Airborne';
       state.moveHud = {
         spd: Math.round(velSpdB * 10) / 10,
