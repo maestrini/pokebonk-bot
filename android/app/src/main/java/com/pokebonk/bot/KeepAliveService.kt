@@ -17,7 +17,8 @@ import androidx.core.app.NotificationCompat
 class KeepAliveService : Service() {
 
     companion object {
-        const val CHANNEL_ID = "pb_autorun_bg"
+        const val CHANNEL_ID = "pb_autorun_bg_v2"
+        private const val LEGACY_CHANNEL_ID = "pb_autorun_bg"
         const val NOTIF_ID = 4201
         const val ACTION_START = "com.pokebonk.bot.action.START_BG"
         const val ACTION_STOP = "com.pokebonk.bot.action.STOP_BG"
@@ -93,14 +94,19 @@ class KeepAliveService : Service() {
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            // Remove legacy low-importance channel so upgraded installs immediately get lock-screen visibility
+            runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_ID) }
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
                 val ch = NotificationChannel(
                     CHANNEL_ID,
                     "PokéBonk Auto-Run",
-                    NotificationManager.IMPORTANCE_LOW
+                    NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "Keeps PokéBonk Auto-Run active in the background"
+                    description = "Keeps PokéBonk Auto-Run active in the background and visible on the lock screen"
+                    setSound(null, null)
+                    enableVibration(false)
                     setShowBadge(false)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
                 nm.createNotificationChannel(ch)
             }
@@ -133,7 +139,8 @@ class KeepAliveService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(pendingOpen)
             .addAction(0, muteLabel, serviceActionIntent(ACTION_TOGGLE_MUTE, 101))
