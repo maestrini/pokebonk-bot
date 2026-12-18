@@ -1602,8 +1602,12 @@
       const fresh = performance.now() - state.lastFrame < 1500;
       const inRun = !!run && run.state !== 'over' && !run.__pbDisposed && (fresh || run.state !== 'play' || !!document.querySelector('.modal, .rc-card, .rl-wrap'));
       if (state.lastAndroidInRun !== inRun) {
+        const wasInRun = state.lastAndroidInRun === true;
         state.lastAndroidInRun = inRun;
         try { window.__pbAndroid?.setInRun?.(inRun); } catch {}
+        if (!inRun && wasInRun) {
+          try { window.__pbAndroid?.checkUpdatesIfDue?.(); } catch {}
+        }
       }
       // Push live run progress to the Android persistent notification every ~8s while Auto-Run is active
       const bgActiveNow = !!(cfg.autoPlan || (cfg.enabled && cfg.autoRestart));

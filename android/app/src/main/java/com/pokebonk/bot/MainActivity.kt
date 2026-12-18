@@ -87,10 +87,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var viewToggleBtn: TextView
     private lateinit var updateBtn: TextView
     private val ioPool = Executors.newCachedThreadPool()
+    private lateinit var botCacheFile: File
     @Volatile private var botBundle: String = ""
     @Volatile private var botChunks: List<String> = emptyList()
     @Volatile private var pendingApkUrl: String? = null
     @Volatile private var apkDownloading: Boolean = false
+    @Volatile private var lastUpdateCheckAt: Long = 0L
     @Volatile private var bgKeepAliveActive: Boolean = false
     @Volatile private var lowBatteryStopEnabled: Boolean = true
     private var lastBgNotifStatus: String = ""
@@ -174,6 +176,19 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun checkUpdatesIfDue() {
+            val now = System.currentTimeMillis()
+            if (now - lastUpdateCheckAt < 15L * 60L * 1000L) return
+            lastUpdateCheckAt = now
+            if (::botCacheFile.isInitialized) {
+                fetchLatestBotAsync(botCacheFile)
+            }
+            if (pendingApkUrl == null) {
+                checkApkUpdateAsync()
+            }
+        }
+
+        @JavascriptInterface
         fun onBotStatus(ok: Boolean, msg: String) {
             Log.i(TAG, "Bot status ok=$ok msg=$msg")
             if (!ok) {
@@ -194,8 +209,8 @@ class MainActivity : AppCompatActivity() {
         mobileView = prefs.getBoolean(KEY_MOBILE_VIEW, true)
 
         // 1) Synchronously load cached or APK-bundled bot BEFORE WebView loads pokebonk.com
-        val cacheFile = File(filesDir, "pokebonk-bot-cache.js")
-        setBotBundle(loadInitialBotBundle(cacheFile))
+        botCacheFile = File(filesDir, "pokebonk-bot-cache.js")
+        setBotBundle(loadInitialBotBundle(botCacheFile))
 
         val root = FrameLayout(this)
         webView = WebView(this)
@@ -354,8 +369,9 @@ class MainActivity : AppCompatActivity() {
         })
 
         // 2) Refresh latest bot from GitHub `main` in background (hot-reloads automatically if newer!)
-        fetchLatestBotAsync(cacheFile)
-        // 2b) Check if a newer Android APK release is available on GitHub Releases
+        lastUpdateCheckAt = System.currentTimeMillis()
+        fetchLatestBotAsync(botCacheFile)
+        // 2b) Check if a newer Android APK release is available on GitHub Releases (reveals button only, never auto-clicks)
         checkApkUpdateAsync()
         // 2c) Register low-battery safety monitor (<15% unplugged auto-stops background Auto-Run)
         runCatching { registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }
