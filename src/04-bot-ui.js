@@ -74,7 +74,7 @@
         #pb-bot .radar-box.full .radar-ebar i{background:#46d369}
         #pb-bot .radar-box.closed .radar-body{display:none}
         #pb-bot .radar-body{display:flex;align-items:center;gap:8px;margin-top:5px}
-        #pb-bot #pb-radar{width:118px;height:118px;border-radius:6px;background:#0d121e;border:1px solid rgba(255,255,255,.12);flex:0 0 auto}
+        #pb-bot #pb-radar{width:118px;height:118px;border-radius:6px;background:#0d121e;border:1px solid rgba(255,255,255,.12);flex:0 0 auto;cursor:crosshair}
         #pb-bot .radar-leg{display:flex;flex-direction:column;gap:2px;font-size:9.5px;color:#9eb0d0;line-height:1.25}
         #pb-bot .radar-leg span{display:flex;align-items:center;gap:4px}
         #pb-bot .radar-leg i{display:inline-block;width:7px;height:7px;border-radius:50%;flex:0 0 auto}
@@ -287,6 +287,7 @@
           ${swRow('iceSkate', 'Ice-skating momentum (+50% speed)', '', 'Smooths turns on ice (slip > 0.5) to maintain full skateT momentum alongside 2.3× ice slides')}
           ${swRow('exploreMap', 'Explore whole map for all zones')}
           ${swRow('exploreAfterClear', 'Explore after active enemies are cleared')}
+          ${swRow('mapClickGoal', 'Map click overrides Goal #1', '', 'Click or tap any marker/location on the expanded map or Map Radar to override Goal #1 until done (works on Desktop, Mobile & Userscript)')}
           ${swRow('noExploreSanctuary', "Don't explore map in Sanctuary")}
           ${swRow('secondaryGoal', 'Secondary goals (loot/open on the way)')}
           ${swRow('secGoalBoss', 'Secondary goals during Boss fight', '', 'While fighting a Boss, safely scoop nearby high-value pickups, chests, or heals around your kiting ring without walking into the Boss')}
@@ -1110,6 +1111,29 @@
     $('pb-min').onclick = () => { cfg.collapsed = !cfg.collapsed; save(); sync(); };
     const radarTog = $('pb-radar-tog');
     if (radarTog) radarTog.onclick = () => { cfg.radarOpen = !(cfg.radarOpen !== false); save(); };
+    // Click on #pb-radar canvas to set a manual Goal #1 override (right-click clears it)
+    const radarCv = $('pb-radar');
+    if (radarCv) {
+      radarCv.title = 'Click anywhere to set a manual Goal #1 override (right-click to clear)';
+      radarCv.addEventListener('click', (ev) => {
+        if (cfg.mapClickGoal === false) return;
+        const rNow = state.run;
+        if (!rNow || !rNow.player?.pos) return;
+        const rect = radarCv.getBoundingClientRect();
+        if (!(rect.width > 0 && rect.height > 0)) return;
+        const pad = 8;
+        const px = ((ev.clientX - rect.left) / rect.width) * radarCv.width;
+        const py = ((ev.clientY - rect.top) / rect.height) * radarCv.height;
+        const limR = Math.max(40, rNow.terrain?.walkLim || 95);
+        const wx = ((px - pad) / Math.max(1, radarCv.width - 2 * pad)) * (2 * limR) - limR;
+        const wz = ((py - pad) / Math.max(1, radarCv.height - 2 * pad)) * (2 * limR) - limR;
+        state.setManualGoalFromWorld?.(wx, wz, 16);
+      });
+      radarCv.addEventListener('contextmenu', (ev) => {
+        ev.preventDefault();
+        state.clearManualGoal?.();
+      });
+    }
     // 1) Menu / Profile JSON backup (Bot settings + Custom Preset + Planner cache + Run History — excludes in-run gameplay logs/goals)
     const buildExportBundle = () => ({
       kind: 'menu-backup',
@@ -2651,6 +2675,14 @@
                 ctx.save(); ctx.strokeStyle = 'rgba(56,189,248,0.8)'; ctx.lineWidth = 1.3;
                 ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(toX(pGoal.x), toY(pGoal.z)); ctx.stroke(); ctx.restore();
               }
+              // Draw active Manual Goal crosshair ring on radar if set
+              if (state.manualGoal && Number.isFinite(state.manualGoal.x) && Number.isFinite(state.manualGoal.z)) {
+                const mx = toX(state.manualGoal.x), my = toY(state.manualGoal.z);
+                ctx.save(); ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.6;
+                ctx.beginPath(); ctx.arc(mx, my, 5.5, 0, Math.PI * 2); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(mx - 8, my); ctx.lineTo(mx + 8, my); ctx.moveTo(mx, my - 8); ctx.lineTo(mx, my + 8); ctx.stroke();
+                ctx.restore();
+              }
               // Player dot on top
               dot(pp.x, pp.z, '#000', 4.2);
               dot(pp.x, pp.z, '#fff', 2.8);
@@ -2943,6 +2975,41 @@
       if (!ev || (ev.pointerType === 'mouse' && ev.button > 0)) return;
       const t = ev.target;
       if (t?.closest?.('#pb-bot, #pb-league, #pb-analytics, #pb-notifs')) return;
+
+      // 0) Clicking/tapping a marker or coordinate on PokéBonk's EXPANDED Map (all platforms: Desktop, Mobile & Userscript)
+      const inRunNow = !!(state.run && performance.now() - (state.lastFrame || 0) < 3500);
+      if (cfg.mapClickGoal !== false && inRunNow && ev.type === 'pointerdown') {
+        const markerEl = t?.closest?.('.map-marker, .mm-pin, .map-pin, .marker, .pin, .mm-dot, .map-legend-item, [data-marker], [data-x][data-z]');
+        if (markerEl && !markerEl.closest?.('#pb-bot, #pb-league, #pb-analytics, #pb-notifs')) {
+          const dxA = Number(markerEl.dataset?.x), dzA = Number(markerEl.dataset?.z);
+          let setOk = null;
+          if (Number.isFinite(dxA) && Number.isFinite(dzA)) setOk = state.setManualGoalFromWorld?.(dxA, dzA, 18);
+          else {
+            const hint = `${markerEl.dataset?.marker || ''} ${markerEl.dataset?.kind || ''} ${markerEl.title || ''} ${markerEl.getAttribute?.('aria-label') || ''} ${markerEl.textContent || ''}`;
+            setOk = state.setManualGoalByHint?.(hint);
+          }
+          if (setOk) {
+            try { ev.stopPropagation(); } catch {}
+            return;
+          }
+        }
+        const bigMapEl = t?.closest?.('.big-map, .full-map, .world-map, .map-modal, .map-overlay, .minimap');
+        if (bigMapEl) {
+          const br = bigMapEl.getBoundingClientRect?.();
+          if (br && br.width > 160 && br.height > 160) {
+            const limR = Math.max(40, state.run?.terrain?.walkLim || 95);
+            const wx = ((ev.clientX - br.left) / br.width) * (2 * limR) - limR;
+            const wz = ((ev.clientY - br.top) / br.height) * (2 * limR) - limR;
+            if (state.setManualGoalFromWorld?.(wx, wz, 20)) {
+              try { ev.stopPropagation(); } catch {}
+              // Close the expanded map cleanly so the bot runs straight to the clicked goal
+              triggerHudKey({ key: 'm', code: 'KeyM', keyCode: 77 });
+              return;
+            }
+          }
+        }
+      }
+
       // Avoid double-triggering native menu buttons outside a run
       const isNativeBtn = !!t?.closest?.('button, a');
       const isDirectKeycap = !!t?.closest?.(KEYCAP_SEL);

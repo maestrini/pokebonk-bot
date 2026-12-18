@@ -1957,13 +1957,60 @@
       info.roamNear = roamTarget.d <= 14;
       forced = { x: leadX, z: leadZ, label: roamTarget.label, keep: 3.5, noOrbit: true };
     }
+    // ---- Manual Map / Marker Goal Override (set by clicking Map Radar or expanded in-game Map/Markers) ----
+    let activeManualGoal = null;
+    if (state.manualGoal) {
+      const mg = state.manualGoal;
+      const curStg = run.stage || 1;
+      if (mg.stage != null && mg.stage !== curStg) {
+        state.manualGoal = null;
+      } else if (mg.iaRef) {
+        const list = ia?.list || [];
+        const stillThere = !mg.iaRef.used && (!list.length || list.includes(mg.iaRef));
+        if (!stillThere) {
+          log(`📍 Manual goal complete: ${mg.label}`);
+          state.manualGoal = null;
+        } else {
+          mg.x = mg.iaRef.x; mg.z = mg.iaRef.z;
+          activeManualGoal = mg;
+        }
+      } else if (mg.enemyIdx >= 0) {
+        if (!en.alive?.[mg.enemyIdx] || en.dying?.[mg.enemyIdx] > 0) {
+          log(`📍 Manual goal defeated: ${mg.label}`);
+          state.manualGoal = null;
+        } else {
+          mg.x = en.x[mg.enemyIdx]; mg.z = en.z[mg.enemyIdx];
+          activeManualGoal = mg;
+        }
+      } else {
+        const md = Math.hypot(mg.x - p.x, mg.z - p.z);
+        if (md <= 3.5) {
+          log(`📍 Arrived at manual waypoint: ${mg.label}`);
+          state.manualGoal = null;
+        } else {
+          activeManualGoal = mg;
+        }
+      }
+    }
+    if (activeManualGoal && !capturing) {
+      forced = {
+        x: activeManualGoal.x,
+        z: activeManualGoal.z,
+        label: `📍 ${activeManualGoal.label}`,
+        keep: activeManualGoal.enemyIdx >= 0 ? 4.5 : 0,
+        noOrbit: activeManualGoal.enemyIdx >= 0 ? false : true,
+        isManual: true,
+      };
+    }
     if (capturing) {                             // Catching Pokémon: overrides all other targets
       if (capIdx >= 0) forced = { x: en.x[capIdx], z: en.z[capIdx], label: 'Catch Pokémon: throw Poké Ball', keep: 0 };
       else if (amigoPos) forced = { x: amigoPos.x, z: amigoPos.z, label: 'Catch Alpha: throw Friend Ball', keep: 0 };
       else if (capFight >= 0) forced = { x: en.x[capFight], z: en.z[capFight], label: 'Catch Pokémon: weaken', keep: 2.5, noOrbit: true };
       else forced = { x: en.x[alphaIdx], z: en.z[alphaIdx], label: 'Catch Alpha: defeat for Friend Ball', keep: 6 };
     }
-    const lockIdx = capturing ? (capFight >= 0 ? capFight : alphaIdx >= 0 ? alphaIdx : -1) : (wantRoamHunt && roamTarget.idx >= 0 ? roamTarget.idx : -1);
+    const lockIdx = capturing
+      ? (capFight >= 0 ? capFight : alphaIdx >= 0 ? alphaIdx : -1)
+      : (activeManualGoal && activeManualGoal.enemyIdx >= 0 ? activeManualGoal.enemyIdx : (wantRoamHunt && roamTarget.idx >= 0 ? roamTarget.idx : -1));
     if (lockIdx >= 0) { run.lockTarget = lockIdx; state.lockSet = true; }           // Lock onto Pokémon being weakened to focus attacks
     else if (state.lockSet) { if (run.lockTarget >= 0) run.lockTarget = -1; state.lockSet = false; } // Release bot lock once done
     if (forced && (state.portalCamp || forced.isPortalPrimary || !(lowHp && danger > 0.15))) {   // Portal stays Goal #1 when present; otherwise yield to survival if low HP and in danger
@@ -1981,7 +2028,7 @@
       }
       // Direct-trajectory goals (Summon Boss, Portal Exit, Rift Entrance, Active Boss Fight, Catching, Emergency Escape)
       // NEVER allow any sidegoal to modify their trajectory — head straight there!
-      const isDirectTrajectoryGoal = !!(forced.isPortalPrimary || /^(?:portal|boss|shrine|Heading to Rift|Fight Boss|Catch |Hunt Roaming|Crack Meteorite)/i.test(forced.label || ''));
+      const isDirectTrajectoryGoal = !!(forced.isManual || forced.isPortalPrimary || /^(?:portal|boss|shrine|Heading to Rift|Fight Boss|Catch |Hunt Roaming|Crack Meteorite|📍)/i.test(forced.label || ''));
       const isTravelForced = !forced.isSecondary && !isDirectTrajectoryGoal && !state.altar && !capturing && bossIdx < 0 && !state.portalEscape && !state.portalCamp
         && (run.stageTime || 0) < 578;
       if (isTravelForced) {
@@ -2379,6 +2426,7 @@
         state.enemiesClearedSince = 0;
         state.campEffLeash = 0;
         state.megaUsedStage = '';
+        state.manualGoal = null;
         state.exploredCells = new Set();
         state.exploredSeen = new Set();
         state.runTempo = { tier: 'steady', score: 0, fleeAt: [] };
@@ -2636,10 +2684,11 @@
 
       // --- Auto Interact (E): interact when standing next to a desired object ---
       const ia = run.interactables, near = ia?.nearest;     // nearest = object currently in E range
+      const isManualIa = !!(state.manualGoal?.iaRef && near && state.manualGoal.iaRef === near);
       const busyForced = state.target === 'boss' || state.target === 'shrine' || state.target === 'portal'; // Rushing to summon boss or enter portal
       const throwingNow = cfg.getMons && (canCapThrow || canAllyThrow); // Prioritize ball throw over nearby interactables
       const useCd = state.portalEscape && near?.kind === 'portal' ? 350 : 800; // Snappier E presses when escaping via portal
-      if (!throwingNow && near && !isStayInteractable(near) && !WALK_ONLY.has(near.kind) && !(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0 && now - state.lastUse > useCd) {
+      if (!throwingNow && near && !isStayInteractable(near) && !WALK_ONLY.has(near.kind) && (isManualIa || (!(busyForced && NPC_KINDS.has(near.kind)) && objectWeight(run, near) > 0)) && now - state.lastUse > useCd) {
         state.lastUse = now;
         state.visited.set(near, now);            // Remember to avoid repeating the same object
         if (near.kind === 'bill') state.billVisitedSig = moveSig(run);
@@ -3161,4 +3210,102 @@
       } catch {}
     }
   }
+
+  // ---- Manual Map / Marker Goal Setters (called by clicking #pb-radar or PokéBonk's expanded map / markers) ----
+  state.clearManualGoal = () => {
+    if (state.manualGoal) {
+      log(`📍 Cleared manual goal: ${state.manualGoal.label}`);
+      state.manualGoal = null;
+    }
+  };
+  state.setManualGoalFromWorld = (wx, wz, snapRadius = 18) => {
+    if (cfg.mapClickGoal === false) return null;
+    const run = state.run;
+    if (!run || !Number.isFinite(wx) || !Number.isFinite(wz)) return null;
+    const stage = run.stage || 1;
+    let bestIa = null, bestIaD = snapRadius;
+    for (const o of (run.interactables?.list || [])) {
+      if (!o || o.used || !Number.isFinite(o.x) || !Number.isFinite(o.z)) continue;
+      const d = Math.hypot(o.x - wx, o.z - wz);
+      if (d < bestIaD) { bestIaD = d; bestIa = o; }
+    }
+    if (bestIa) {
+      const lbl = cn(bestIa.kind || 'Object');
+      state.manualGoal = { x: bestIa.x, z: bestIa.z, label: lbl, stage, iaRef: bestIa, enemyIdx: -1, setAt: performance.now() };
+      state.notifyDecision?.({ cat: 'Map Goal', title: `📍 ${lbl}`, sub: 'Overriding Goal #1 until done', fallback: '📍', accent: '#38bdf8' });
+      log(`📍 Manual goal set: ${lbl} (${Math.round(bestIa.x)}, ${Math.round(bestIa.z)})`);
+      return state.manualGoal;
+    }
+    // Check live priority enemies (Boss / Shiny / Roamer / Alpha / Elite / Treasure) near clicked point
+    const en = run.enemies;
+    let bestEn = -1, bestEnD = snapRadius;
+    if (en && en.n) {
+      for (let i = 0; i < en.n; i++) {
+        if (!en.alive?.[i] || en.dying?.[i] > 0) continue;
+        const f = en.flags?.[i] || 0;
+        const isSpec = !!(f & (1 | 2 | 4 | 128 | 2048 | 4096 | 16384)) || !!en.roaming?.[i] || !!en.fleeing?.[i] || (run.boss?.alive && i === run.boss.bossIndex);
+        if (!isSpec) continue;
+        const d = Math.hypot(en.x[i] - wx, en.z[i] - wz);
+        if (d < bestEnD) { bestEnD = d; bestEn = i; }
+      }
+    }
+    if (bestEn >= 0) {
+      const f = en.flags?.[bestEn] || 0;
+      const lbl = (run.boss?.alive && bestEn === run.boss.bossIndex) ? 'Boss' : (f & 2048) ? 'Shiny Pokémon' : (en.roaming?.[bestEn] || en.fleeing?.[bestEn]) ? 'Roaming Pokémon' : (f & 2) ? 'Alpha Pokémon' : 'Priority Pokémon';
+      state.manualGoal = { x: en.x[bestEn], z: en.z[bestEn], label: lbl, stage, iaRef: null, enemyIdx: bestEn, setAt: performance.now() };
+      state.notifyDecision?.({ cat: 'Map Goal', title: `📍 ${lbl}`, sub: 'Overriding Goal #1 until defeated', fallback: '📍', accent: '#38bdf8' });
+      log(`📍 Manual goal set: ${lbl}`);
+      return state.manualGoal;
+    }
+    const rx = Math.round(wx), rz = Math.round(wz);
+    const lbl = `Waypoint (${rx}, ${rz})`;
+    state.manualGoal = { x: wx, z: wz, label: lbl, stage, iaRef: null, enemyIdx: -1, setAt: performance.now() };
+    state.notifyDecision?.({ cat: 'Map Goal', title: `📍 ${lbl}`, sub: 'Heading there until arrived', fallback: '📍', accent: '#38bdf8' });
+    log(`📍 Manual waypoint set: (${rx}, ${rz})`);
+    return state.manualGoal;
+  };
+  state.setManualGoalByHint = (hintText) => {
+    if (cfg.mapClickGoal === false) return null;
+    const run = state.run;
+    const h = String(hintText || '').toLowerCase().trim();
+    if (!run || !h) return null;
+    const p = run.player?.pos || { x: 0, z: 0 };
+    const stage = run.stage || 1;
+    const kindAliases = [
+      [/bill|fusion|fus/i, ['bill']],
+      [/meowth|shop|store|tienda|商店/i, ['shop', 'meowth']],
+      [/boss|guardian|shrine|jefe|头目/i, ['boss', 'shrine']],
+      [/portal|exit|salida|传送/i, ['portal']],
+      [/ditto|copy|duplic/i, ['ditto']],
+      [/hypno|forget|olvidar/i, ['hypno']],
+      [/psyduck|calm|heal/i, ['psyduck']],
+      [/dojo|challenge|trial/i, ['dojo']],
+      [/porygon|stat/i, ['porygon']],
+      [/fossil|aerodactyl/i, ['fossil']],
+      [/slot|casino|rocket/i, ['slots', 'casino']],
+      [/chest|ball|cofre|宝箱/i, ['chest', 'pokeball', 'greatball']],
+      [/altar|temple|shrine|pillar|orb/i, ['altar', 'purple_altar', 'gold_altar', 'temple', 'pillar']],
+      [/cage|ally|friend|jaula/i, ['cage']],
+      [/rift|tear|grieta/i, ['rift']],
+    ];
+    let wantKinds = null;
+    for (const [re, ks] of kindAliases) { if (re.test(h)) { wantKinds = ks; break; } }
+    let bestIa = null, bestD = Infinity;
+    for (const o of (run.interactables?.list || [])) {
+      if (!o || o.used) continue;
+      const k = String(o.kind || '').toLowerCase();
+      const hit = wantKinds ? wantKinds.some((w) => k.includes(w)) : (k && h.includes(k));
+      if (!hit) continue;
+      const d = Math.hypot(o.x - p.x, o.z - p.z);
+      if (d < bestD) { bestD = d; bestIa = o; }
+    }
+    if (bestIa) {
+      const lbl = cn(bestIa.kind || hintText);
+      state.manualGoal = { x: bestIa.x, z: bestIa.z, label: lbl, stage, iaRef: bestIa, enemyIdx: -1, setAt: performance.now() };
+      state.notifyDecision?.({ cat: 'Map Goal', title: `📍 ${lbl}`, sub: 'Overriding Goal #1 until done', fallback: '📍', accent: '#38bdf8' });
+      log(`📍 Manual marker goal: ${lbl}`);
+      return state.manualGoal;
+    }
+    return null;
+  };
 

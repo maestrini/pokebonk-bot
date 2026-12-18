@@ -4303,4 +4303,49 @@ test('Meowth Shop supports Buy All and auto-Restock with configurable cap & gold
   bot.stop();
 });
 
+test('Clicking map / markers overrides Goal #1 until target is completed, then resumes natural goal', () => {
+  const { win } = createMockBrowser();
+  const ctx = createContext(win);
+  new Script(botSrc, { filename: 'pokebonk-bot.js' }).runInContext(ctx);
+  const bot = win.__pbBot;
+
+  const billObj = { kind: 'bill', x: 50, z: -30, used: false };
+  const chestObj = { kind: 'chest', x: 8, z: 0, used: false };
+  const run = {
+    mode: 'classic', opts: { ranked: false }, state: 'play', stage: 1, stageCleared: false, stageTime: 100, time: 100, camYaw: 0,
+    terrain: { walkLim: 100 },
+    player: { pos: { x: 0, z: 0 }, hp: 100, maxHp: 100, level: 10, moves: [] },
+    enemies: { n: 0, alive: [], x: [], z: [], hp: [], maxHp: [] },
+    interactables: { list: [billObj, chestObj], chestCost: () => 0 },
+    pickups: { n: 0, alive: [], kind: [], x: [], z: [] },
+  };
+  const inp = { keys: new Set(), pressed: new Set(), stickX: 0, stickY: 0 };
+  bot.frame(run, inp);
+
+  // 1) Clicking near Bill on map snaps to Bill and overrides Goal #1 (over the 8m chest!)
+  const mg = bot.state.setManualGoalFromWorld(52, -28, 18);
+  assert.ok(mg && mg.iaRef === billObj, 'Must snap clicked map coordinates to Bill interactable');
+  bot.frame(run, inp);
+  assert.match(bot.state.target, /📍.*Bill/i, `Manual goal must override Goal #1 (got "${bot.state.target}")`);
+
+  // 2) Once Bill is used, manualGoal auto-clears and bot resumes natural Goal #1 (Chest)!
+  billObj.used = true;
+  bot.frame(run, inp);
+  assert.equal(bot.state.manualGoal, null, 'Used interactable must auto-clear manualGoal');
+  assert.doesNotMatch(bot.state.target, /📍/, 'Bot must return to natural goal once manual goal is done');
+
+  // 3) Pure coordinate waypoint overrides Goal #1 and clears upon arrival
+  bot.state.setManualGoalFromWorld(-60, 40, 10);
+  bot.frame(run, inp);
+  assert.match(bot.state.target, /📍 Waypoint/i);
+  run.player.pos = { x: -59, z: 39 };
+  bot.frame(run, inp);
+  assert.equal(bot.state.manualGoal, null, 'Waypoint must auto-clear on arrival (<3.5m)');
+
+  // 4) Toggling mapClickGoal OFF disables setting manual goals
+  bot.cfg.mapClickGoal = false;
+  assert.equal(bot.state.setManualGoalFromWorld(10, 10, 10), null, 'mapClickGoal=false must block manual goal overrides');
+  bot.stop();
+});
+
 console.log(`\nPassed ${passed} smoke test(s).`);
