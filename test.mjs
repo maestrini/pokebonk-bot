@@ -4056,7 +4056,12 @@ test('Clickable Desktop HUD resolves keybound elements (kbd, [Key], semantic HUD
     if (sel.includes('.hud img')) return [tlPortrait];
     return [];
   };
-  assert.equal(bot.state.resolveHudKeybindAtPoint(1150, 100)?.code, 'KeyM', 'Clicking minimap must trigger KeyM');
+  const miniInfo = bot.state.resolveHudKeybindAtPoint(1150, 100);
+  assert.equal(miniInfo?.code, 'KeyM', 'Clicking minimap must trigger KeyM');
+  dispatched.length = 0;
+  assert.equal(bot.state.triggerHudKey(miniInfo), true);
+  assert.equal(bot.state.triggerHudKey(miniInfo), false, 'Rapid duplicate KeyM within debounce must be ignored');
+  assert.equal(dispatched.filter((e) => e.type === 'keydown' && e.code === 'KeyM').length, 1, 'KeyM must fire strictly ONCE (never open + immediately close)');
   const escInfo = bot.state.resolveHudKeybindAtPoint(48, 48);
   assert.equal(escInfo?.code, 'Escape', 'Clicking top-left selected Pokémon HUD must trigger Escape (pause)');
   dispatched.length = 0;

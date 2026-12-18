@@ -2901,17 +2901,19 @@
     const triggerHudKey = (info) => {
       if (!info?.code) return false;
       const nowT = performance.now();
-      const debounceMs = info.code === 'Escape' ? 280 : 160;
+      const isToggleKey = info.code === 'Escape' || info.code === 'KeyM';
+      const debounceMs = isToggleKey ? 280 : 160;
       if (state.__lastHudKeyCode === info.code && nowT - (state.__lastHudKeyAt || 0) < debounceMs) return false;
       state.__lastHudKeyCode = info.code;
       state.__lastHudKeyAt = nowT;
-      if (info.code === 'Escape') {
-        // Escape is a toggle hotkey (Pause/Unpause): guard bot modal/combat clicks for 1.6s and dispatch ONCE on window
-        state.userPausedAt = nowT;
+      if (isToggleKey) {
+        // Toggle hotkeys (Escape = Pause/Unpause, KeyM = Map Open/Close): dispatch ONCE on window
+        // (never double-fire via tapKey + input.pressed + window!)
+        if (info.code === 'Escape') state.userPausedAt = nowT;
         try {
           const mk = (type) => {
-            const ev = new KeyboardEvent(type, { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true, composed: true });
-            try { Object.defineProperty(ev, 'keyCode', { get: () => 27 }); Object.defineProperty(ev, 'which', { get: () => 27 }); } catch {}
+            const ev = new KeyboardEvent(type, { key: info.key, code: info.code, bubbles: true, cancelable: true, composed: true });
+            try { Object.defineProperty(ev, 'keyCode', { get: () => info.keyCode }); Object.defineProperty(ev, 'which', { get: () => info.keyCode }); } catch {}
             return ev;
           };
           window.dispatchEvent(mk('keydown'));
