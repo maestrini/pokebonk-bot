@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokéBonk Full Bot + Background AFK Helper
 // @namespace    pokebonk-afk
-// @version 3.0.0
+// @version 3.0.4
 // @updateURL    https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js
 // @downloadURL  https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js
 // @description  Runs the FULL PokéBonk Auto-Bot + Autonomous Progression Planner (all 13 engine hooks, 3D combat/evasion, Bonk Tech v2, live Radar, League/Map/Dust/Builds/Lab auto-scanner, auto-updating live from GitHub main) directly in the browser via ES-module importmap patching — with automatic fallback to the no-hook AFK helper if module interception is unavailable. Active only on pokebonk.com.
@@ -19,28 +19,49 @@
   'use strict';
 
 /* ============================================================
- * PokéBonk Full-Bot ES-Module Importmap Bootstrapper (v3.0.0)
- * Intercepts PokéBonk's entry module at document-start, patches
- * the 2 Vite chunks containing all 13 hooks (dexmoves + main),
- * maps them via <script type="importmap"> to Blob URLs, and
- * loads the live src/01-core.js..08-bootstrap.js bot from GitHub.
- * Falls back cleanly to PB_AFK_CORE() if unavailable.
+ * PokéBonk Full-Bot ES-Module Importmap Bootstrapper (v3.0.1)
+ * Halts initial parse at document-start, patches the 2 Vite
+ * chunks containing all 13 hooks (dexmoves + main), places
+ * <script type="importmap"> first in <head> (100% HTML spec
+ * compliant in Chrome, Firefox, Edge, Safari), and loads live
+ * src/01-core.js..08-bootstrap.js from GitHub main.
  * Set localStorage['pb.userscript.mode'] = 'lite' to force lite mode.
  * ============================================================ */
 function PB_FULL_BOT_BOOTSTRAP(fallbackToLite) {
-  if (window.__pbFullBootRan) return;
+  if (window.__pbFullBootRan || window.__pbAndroid || window.__pbBot) return;
+  if (document.querySelector && document.querySelector('script[data-pb-importmap]')) return;
   window.__pbFullBootRan = true;
-  if (window.__pbAndroid || window.__pbBot) return;
+  console.log('[PokéBonk Userscript v3.0.3] Booting on', location.href);
+
   try {
     if (localStorage.getItem('pb.userscript.mode') === 'lite') { fallbackToLite(); return; }
+    if (sessionStorage.getItem('pb.userscript.fallbackOnce') === '1') {
+      var prevErr = sessionStorage.getItem('pb.userscript.lastErr') || 'unknown';
+      sessionStorage.removeItem('pb.userscript.fallbackOnce');
+      sessionStorage.removeItem('pb.userscript.lastErr');
+      console.warn('[PokéBonk Full Bot] Fell back to lite mode due to:', prevErr);
+      fallbackToLite();
+      return;
+    }
   } catch (e) {}
+
   var supportsImportMap = typeof HTMLScriptElement !== 'undefined' && (
     typeof HTMLScriptElement.supports !== 'function' || HTMLScriptElement.supports('importmap')
   );
-  if (!supportsImportMap || document.readyState !== 'loading') {
+  if (!supportsImportMap) {
     fallbackToLite();
     return;
   }
+
+  // Suppress PokéBonk's inline data-pb-recovery error handler before window.stop() so it doesn't redirect to ?pb-reload=...
+  try {
+    window.addEventListener('error', function (ev) {
+      try { ev.stopImmediatePropagation(); } catch (e) {}
+    }, true);
+  } catch (e) {}
+
+  // Stop the unpatched document parse BEFORE Chrome/Safari's preload scanner triggers module loading
+  try { window.stop(); } catch (e) {}
 
   // Disable Service Worker so stale cached SWs don't interfere with module loading
   try {
@@ -63,22 +84,19 @@ function PB_FULL_BOT_BOOTSTRAP(fallbackToLite) {
     '05-league-analyzer.js', '06-dust-lab-builds.js', '07-planner-ui.js', '08-bootstrap.js'
   ];
   var CACHE_KEY = 'pb.userscript.botCache.v1';
+  var detectedHooks = {};
 
   function safe(expr) {
     return '(()=>{try{return ' + expr + '}catch(_){return null}})()';
   }
 
   function detectHookMethods(src) {
-    var patch = {};
     var capM = /\.capture\.(\$[\w$]+|throwBall)\(/.exec(src) || /\.hit\(['"]KeyE['"]\)[^;]{0,160}\.capture\.(?!canThrow\b|update\b|reset\b|clear\b|dispose\b)([\w$]+)\(/.exec(src);
     var allyM = /\.allies\.(\$[\w$]+|throwBall)\(/.exec(src) || /\.hit\(['"]KeyE['"]\)[^;]{0,160}\.allies\.(?!canThrow\b|update\b|reset\b|clear\b|dispose\b)([\w$]+)\(/.exec(src);
     var riftM = /\.rifts\.(\$[\w$]+|inspect)\(/.exec(src) || /\.hit\(['"]KeyE['"]\)[^;]{0,160}\.rifts\.(?!nearEntrance\b|use\b|update\b|reset\b|clear\b|dispose\b)([\w$]+)\(/.exec(src);
-    if (capM) patch.capThrow = capM[1];
-    if (allyM) patch.allyThrow = allyM[1];
-    if (riftM) patch.riftInspect = riftM[1];
-    if (Object.keys(patch).length) {
-      window.__pbHooks = Object.assign(window.__pbHooks || {}, patch);
-    }
+    if (capM) detectedHooks.capThrow = capM[1];
+    if (allyM) detectedHooks.allyThrow = allyM[1];
+    if (riftM) detectedHooks.riftInspect = riftM[1];
   }
 
   function patchChunkJs(orig) {
@@ -206,122 +224,81 @@ function PB_FULL_BOT_BOOTSTRAP(fallbackToLite) {
     });
   }
 
-  var intercepted = false;
-  var fallbackTimer = 0;
+  setTimeout(async function () {
+    try {
+      var htmlRes = await fetch(location.href, { credentials: 'same-origin' });
+      if (!htmlRes.ok) throw new Error('html HTTP ' + htmlRes.status);
+      var html = await htmlRes.text();
+      var entryM = /<script[^>]+type=["']module["'][^>]+src=["']([^"']*assets\/main-[^"']+\.js)["'][^>]*>/i.exec(html);
+      if (!entryM) throw new Error('entry module tag not found');
+      var bootUrl = new URL(entryM[1], location.href).href;
+      var bootFile = bootUrl.split('/').pop().split('?')[0];
+      var assetsBase = bootUrl.slice(0, bootUrl.lastIndexOf('/') + 1);
 
-  function bootUnpatchedAndFallback(bootUrl, reason) {
-    console.warn('[PokéBonk Full Bot] Falling back to lite AFK userscript:', reason);
-    if (bootUrl) {
-      var orig = document.createElement('script');
-      orig.type = 'module';
-      orig.crossOrigin = 'anonymous';
-      orig.src = bootUrl;
-      (document.head || document.documentElement).appendChild(orig);
-    }
-    fallbackToLite();
-  }
+      var bootRes = await fetch(bootUrl);
+      if (!bootRes.ok) throw new Error('boot HTTP ' + bootRes.status);
+      var bootCode = await bootRes.text();
+      var mapM = /m\.f=\[([^\]]+)\]/.exec(bootCode);
+      if (!mapM) throw new Error('__vite__mapDeps not found');
+      var jsFiles = [];
+      mapM[1].replace(/"(\.\/[^"]+\.js)"/g, function (_, f) { jsFiles.push(f.slice(2)); });
+      var dexFile = jsFiles.find(function (f) { return /^dexmoves-/i.test(f); });
+      var gameFile = jsFiles.find(function (f) { return /^main-/i.test(f) && f !== bootFile; });
+      if (!dexFile || !gameFile) throw new Error('target chunks not found');
 
-  function handleEntryScript(node) {
-    if (intercepted || !node || node.tagName !== 'SCRIPT') return false;
-    if (node.type !== 'module') return false;
-    var rawSrc = node.getAttribute('src') || '';
-    if (!/assets\/main-[^"'/]+\.js/i.test(rawSrc)) return false;
-    intercepted = true;
-    if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = 0; }
-    var bootUrl = new URL(rawSrc, location.href).href;
-    var bootFile = bootUrl.split('/').pop().split('?')[0];
-    var assetsBase = bootUrl.slice(0, bootUrl.lastIndexOf('/') + 1);
+      var dexUrl = assetsBase + dexFile;
+      var gameUrl = assetsBase + gameFile;
+      var results = await Promise.all([
+        fetch(dexUrl).then(function (r) { if (!r.ok) throw new Error('dex HTTP ' + r.status); return r.text(); }),
+        fetch(gameUrl).then(function (r) { if (!r.ok) throw new Error('game HTTP ' + r.status); return r.text(); }),
+        fetchFullBotSource()
+      ]);
+      var dexPatched = patchChunkJs(results[0]);
+      var gamePatched = patchChunkJs(results[1]);
+      var botSrc = results[2];
+      if (!dexPatched.count || !gamePatched.count) {
+        throw new Error('hook mismatch (dex=' + dexPatched.count + ', game=' + gamePatched.count + ')');
+      }
 
-    // Block original execution cleanly (no error event)
-    try { node.type = 'javascript/blocked'; } catch (e) {}
-    try { node.removeAttribute('src'); } catch (e) {}
-    try { node.remove(); } catch (e) {}
-    try { mo.disconnect(); } catch (e) {}
+      var dexFinal = rewriteRelativeImports(dexPatched.code, dexUrl, assetsBase);
+      var gameFinal = rewriteRelativeImports(gamePatched.code, gameUrl, assetsBase);
+      var dexBlob = URL.createObjectURL(new Blob([dexFinal], { type: 'text/javascript' }));
+      var gameBlob = URL.createObjectURL(new Blob([gameFinal], { type: 'text/javascript' }));
 
-    (async function () {
+      var importsMap = {};
+      importsMap[dexUrl] = dexBlob;
+      importsMap[gameUrl] = gameBlob;
+      var headInject = '\n<script data-pb-importmap="1" type="importmap">' + JSON.stringify({ imports: importsMap }) + '<\/script>' +
+        '\n<script>window.__pbFullBootRan=true;window.__pbHooks=Object.assign(window.__pbHooks||{},' + JSON.stringify(detectedHooks) + ');<\/script>';
+      var safeBotSrc = botSrc.replace(/<\/script/gi, '<\\/script');
+      var bodyInject = '\n<script id="pb-fullbot-boot">try{\n' + safeBotSrc + '\nconsole.log("[PokéBonk Full Bot] Active with ' + (dexPatched.count + gamePatched.count) + ' hooks via ES-module importmap!");\n}catch(e){console.error("[PokéBonk Full Bot] Boot error:",e);}<\/script>\n';
+
+      // Strip inline data-pb-recovery script so it cannot force a ?pb-reload redirect during patched module boot
+      var cleanHtml = html.replace(/<script[^>]*data-pb-recovery[^>]*>[\s\S]*?<\/script>/i, '');
+      // IMPORTANT: use function replacers so $&, $1, $' inside botSrc are NEVER expanded by String.prototype.replace!
+      var patchedHtml = cleanHtml.replace(/<head([^>]*)>/i, function (m) { return m + headInject; });
+      if (/<\/body>/i.test(patchedHtml)) {
+        patchedHtml = patchedHtml.replace(/<\/body>/i, function () { return bodyInject + '</body>'; });
+      } else {
+        patchedHtml += bodyInject;
+      }
+
+      // Mark any earlier data-pb-recovery closure as ready BEFORE document.open() clears its event listener,
+      // otherwise its surviving 45s setTimeout would still draw #boot-retry over the running game!
+      try { window.dispatchEvent(new Event('pokebonk:modules-ready')); } catch (e) {}
+      document.open();
+      document.write(patchedHtml);
+      document.close();
+    } catch (err) {
+      var reason = err && err.message ? err.message : String(err);
+      console.warn('[PokéBonk Full Bot] Falling back to lite AFK userscript:', reason);
       try {
-        var bootRes = await fetch(bootUrl);
-        if (!bootRes.ok) throw new Error('boot HTTP ' + bootRes.status);
-        var bootCode = await bootRes.text();
-        var mapM = /m\.f=\[([^\]]+)\]/.exec(bootCode);
-        if (!mapM) throw new Error('__vite__mapDeps not found');
-        var jsFiles = [];
-        mapM[1].replace(/"(\.\/[^"]+\.js)"/g, function (_, f) { jsFiles.push(f.slice(2)); });
-        var dexFile = jsFiles.find(function (f) { return /^dexmoves-/i.test(f); });
-        var gameFile = jsFiles.find(function (f) { return /^main-/i.test(f) && f !== bootFile; });
-        if (!dexFile || !gameFile) throw new Error('target chunks not found');
-
-        var dexUrl = assetsBase + dexFile;
-        var gameUrl = assetsBase + gameFile;
-        var results = await Promise.all([
-          fetch(dexUrl).then(function (r) { if (!r.ok) throw new Error('dex HTTP ' + r.status); return r.text(); }),
-          fetch(gameUrl).then(function (r) { if (!r.ok) throw new Error('game HTTP ' + r.status); return r.text(); }),
-          fetchFullBotSource()
-        ]);
-        var dexPatched = patchChunkJs(results[0]);
-        var gamePatched = patchChunkJs(results[1]);
-        var botSrc = results[2];
-        if (!dexPatched.count || !gamePatched.count) {
-          throw new Error('hook mismatch (dex=' + dexPatched.count + ', game=' + gamePatched.count + ')');
-        }
-
-        var dexFinal = rewriteRelativeImports(dexPatched.code, dexUrl, assetsBase);
-        var gameFinal = rewriteRelativeImports(gamePatched.code, gameUrl, assetsBase);
-        var dexBlob = URL.createObjectURL(new Blob([dexFinal], { type: 'text/javascript' }));
-        var gameBlob = URL.createObjectURL(new Blob([gameFinal], { type: 'text/javascript' }));
-
-        var im = document.createElement('script');
-        im.type = 'importmap';
-        var importsMap = {};
-        importsMap[dexUrl] = dexBlob;
-        importsMap[gameUrl] = gameBlob;
-        im.textContent = JSON.stringify({ imports: importsMap });
-        (document.head || document.documentElement).appendChild(im);
-
-        // Inject Full Bot + Planner right before booting the patched game
-        var bs = document.createElement('script');
-        bs.textContent = botSrc;
-        (document.head || document.documentElement).appendChild(bs);
-        bs.remove();
-
-        // Boot PokéBonk using the original entry module (which resolves through our importmap!)
-        var entry = document.createElement('script');
-        entry.type = 'module';
-        entry.crossOrigin = 'anonymous';
-        entry.src = bootUrl;
-        (document.head || document.documentElement).appendChild(entry);
-        console.log('[PokéBonk Full Bot] Booted with ' + (dexPatched.count + gamePatched.count) + ' hooks via ES-module importmap!');
-      } catch (err) {
-        bootUnpatchedAndFallback(bootUrl, err && err.message ? err.message : String(err));
-      }
-    })();
-    return true;
-  }
-
-  var mo = new MutationObserver(function (muts) {
-    for (var i = 0; i < muts.length; i++) {
-      var added = muts[i].addedNodes;
-      for (var j = 0; j < added.length; j++) {
-        if (handleEntryScript(added[j])) return;
-      }
+        sessionStorage.setItem('pb.userscript.fallbackOnce', '1');
+        sessionStorage.setItem('pb.userscript.lastErr', reason);
+      } catch (e) {}
+      location.reload();
     }
-  });
-  mo.observe(document.documentElement, { childList: true, subtree: true });
-
-  // Firefox extra guarantee
-  document.addEventListener('beforescriptexecute', function (ev) {
-    if (handleEntryScript(ev.target)) {
-      try { ev.preventDefault(); } catch (e) {}
-    }
-  }, true);
-
-  // If entry script already ran before observer attached, fall back after 4s
-  fallbackTimer = setTimeout(function () {
-    if (!intercepted && !window.__pbBot) {
-      try { mo.disconnect(); } catch (e) {}
-      fallbackToLite();
-    }
-  }, 4000);
+  }, 0);
 }
 
 /* ============================================================
@@ -331,7 +308,7 @@ function PB_FULL_BOT_BOOTSTRAP(fallbackToLite) {
  * ============================================================ */
 function PB_AFK_CORE() {
   'use strict';
-  var PB_AFK_VERSION = "3.0.0"; // Synced with userscript @version / extension manifest (verified by build.js)
+  var PB_AFK_VERSION = "3.0.4"; // Synced with userscript @version / extension manifest (verified by build.js)
   if (window.__pbg_run) return;
   window.__pbg_run = true;
 
