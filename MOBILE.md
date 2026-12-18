@@ -18,9 +18,9 @@ The native Android WebView wrapper (`android/`) runs **100% of the full desktop 
 
 ## ⚡ Userscript 1-Tap Direct Install Link (Android Browser / iOS Safari)
 
-Tap this link from a userscript-enabled mobile browser to install the lightweight userscript (auto-updates via `@updateURL` / `@downloadURL`):
+Tap this link from any userscript-enabled browser (Desktop Chrome/Firefox, Android Firefox/Lemur, or iOS Safari) to run the **Full Bot + Planner with all 13 engine hooks** via ES-module `importmap` patching — auto-updates live from `src/` on GitHub `main`, with automatic fallback to the no-hook AFK helper if a browser blocks module interception:
 
-👉 **[Install PokéBonk AFK Userscript (v2.15.0)](https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js)**
+👉 **[Install PokéBonk Full Bot Userscript (v3.0.0)](https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js)**
 
 ---
 

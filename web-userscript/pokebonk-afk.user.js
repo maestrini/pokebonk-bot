@@ -1,10 +1,10 @@
 // ==UserScript==
-// @name         PokéBonk Background AFK Helper (AFK Auto-Player)
+// @name         PokéBonk Full Bot + Background AFK Helper
 // @namespace    pokebonk-afk
-// @version 2.15.0
+// @version 3.0.0
 // @updateURL    https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js
 // @downloadURL  https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/web-userscript/pokebonk-afk.user.js
-// @description  Prevents auto-pause on tab switch, runs continuously in background, auto WASD circling + main menu auto-start + auto modal handling (Psyduck, 1->2->3->4 encounters, Leave Overtime #1, Between-Zones Shiny-priority choice) + Speedrun (Time Attack, 0 seals) + Boss & Rift Ult spam + future-proof unknown/Unown map object discovery + mobile touch pill & Screen Wake Lock (Android/iOS) + 3-incense Fused Rift + Relic Take-none on downgrade + N-consecutive Win/Loss diagnosis & adaptive Difficulty/Boss Seals + Build Plan vs Rarity gap + Sanctuary Overtime & Tier priority + Boss Burst Alignment; F8 toggle, F9 hide/show panel, F2 collapse/expand. Active only on pokebonk.com.
+// @description  Runs the FULL PokéBonk Auto-Bot + Autonomous Progression Planner (all 13 engine hooks, 3D combat/evasion, Bonk Tech v2, live Radar, League/Map/Dust/Builds/Lab auto-scanner, auto-updating live from GitHub main) directly in the browser via ES-module importmap patching — with automatic fallback to the no-hook AFK helper if module interception is unavailable. Active only on pokebonk.com.
 // @author       ZCode
 // @match        https://pokebonk.com/*
 // @match        https://*.pokebonk.com/*
@@ -17,14 +17,321 @@
 
 (function () {
   'use strict';
+
 /* ============================================================
- * PokéBonk Background AFK Helper · Core Logic
- * Shared between the Tampermonkey userscript and Chrome extension.
- * Must run at document-start (before the game's own scripts).
+ * PokéBonk Full-Bot ES-Module Importmap Bootstrapper (v3.0.0)
+ * Intercepts PokéBonk's entry module at document-start, patches
+ * the 2 Vite chunks containing all 13 hooks (dexmoves + main),
+ * maps them via <script type="importmap"> to Blob URLs, and
+ * loads the live src/01-core.js..08-bootstrap.js bot from GitHub.
+ * Falls back cleanly to PB_AFK_CORE() if unavailable.
+ * Set localStorage['pb.userscript.mode'] = 'lite' to force lite mode.
+ * ============================================================ */
+function PB_FULL_BOT_BOOTSTRAP(fallbackToLite) {
+  if (window.__pbFullBootRan) return;
+  window.__pbFullBootRan = true;
+  if (window.__pbAndroid || window.__pbBot) return;
+  try {
+    if (localStorage.getItem('pb.userscript.mode') === 'lite') { fallbackToLite(); return; }
+  } catch (e) {}
+  var supportsImportMap = typeof HTMLScriptElement !== 'undefined' && (
+    typeof HTMLScriptElement.supports !== 'function' || HTMLScriptElement.supports('importmap')
+  );
+  if (!supportsImportMap || document.readyState !== 'loading') {
+    fallbackToLite();
+    return;
+  }
+
+  // Disable Service Worker so stale cached SWs don't interfere with module loading
+  try {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then(function (rs) {
+        rs.forEach(function (r) { r.unregister(); });
+      }).catch(function () {});
+      try {
+        Object.defineProperty(navigator.serviceWorker, 'register', {
+          value: function () { return Promise.resolve({}); },
+          configurable: true
+        });
+      } catch (e) {}
+    }
+  } catch (e) {}
+
+  var RAW_BASE = 'https://raw.githubusercontent.com/maestrini/pokebonk-bot/main/src/';
+  var SRC_PARTS = [
+    '01-core.js', '02-combat.js', '03-modals.js', '04-bot-ui.js',
+    '05-league-analyzer.js', '06-dust-lab-builds.js', '07-planner-ui.js', '08-bootstrap.js'
+  ];
+  var CACHE_KEY = 'pb.userscript.botCache.v1';
+
+  function safe(expr) {
+    return '(()=>{try{return ' + expr + '}catch(_){return null}})()';
+  }
+
+  function detectHookMethods(src) {
+    var patch = {};
+    var capM = /\.capture\.(\$[\w$]+|throwBall)\(/.exec(src) || /\.hit\(['"]KeyE['"]\)[^;]{0,160}\.capture\.(?!canThrow\b|update\b|reset\b|clear\b|dispose\b)([\w$]+)\(/.exec(src);
+    var allyM = /\.allies\.(\$[\w$]+|throwBall)\(/.exec(src) || /\.hit\(['"]KeyE['"]\)[^;]{0,160}\.allies\.(?!canThrow\b|update\b|reset\b|clear\b|dispose\b)([\w$]+)\(/.exec(src);
+    var riftM = /\.rifts\.(\$[\w$]+|inspect)\(/.exec(src) || /\.hit\(['"]KeyE['"]\)[^;]{0,160}\.rifts\.(?!nearEntrance\b|use\b|update\b|reset\b|clear\b|dispose\b)([\w$]+)\(/.exec(src);
+    if (capM) patch.capThrow = capM[1];
+    if (allyM) patch.allyThrow = allyM[1];
+    if (riftM) patch.riftInspect = riftM[1];
+    if (Object.keys(patch).length) {
+      window.__pbHooks = Object.assign(window.__pbHooks || {}, patch);
+    }
+  }
+
+  function patchChunkJs(orig) {
+    var patched = orig;
+    var count = 0;
+    detectHookMethods(orig);
+
+    // 1) Per-Frame Movement
+    var reFrame = /let [\w$]+=([\w$]+)\.camYaw,[\w$]+=([\w$]+)\.axis\(/;
+    var fm = reFrame.exec(patched);
+    if (fm) {
+      var call = '(window.__pbBot&&window.__pbBot.frame(' + fm[1] + ',' + fm[2] + '));';
+      patched = patched.slice(0, fm.index) + call + patched.slice(fm.index);
+      count++;
+    }
+
+    function hookAfter(re, build) {
+      var m = re.exec(patched);
+      if (!m) return;
+      var c = build(m, patched);
+      var at = m.index + m[0].length;
+      patched = patched.slice(0, at) + c + patched.slice(at);
+      count++;
+    }
+
+    var itemLookupRe = /let [\w$]+=([\w$]+)\([\w$]+\),[\w$]+=[\w$]+\.player\.items\.get\([\w$]+\)\?\?0,[\w$]+=([\w$]+)\.get\(/;
+
+    // 2) Level-Up Choice
+    hookAfter(/showLevelUp\(([\w$]+),([\w$]+),([\w$]+)\)\{/, function (m, src) {
+      var vit = /([\w$]+)\.get\([\w$]+\.vit\)\.stat/.exec(src);
+      var stats = vit ? safe(m[2] + '.map(o=>o.vit!=null?' + vit[1] + '.get(o.vit)?.stat??null:null)') : 'null';
+      return '(window.__pbBot&&window.__pbBot.levelUp(' + m[1] + ',' + m[2] + ',' + stats + ',' + m[3] + '));';
+    });
+    // 3) Item Choice
+    hookAfter(/showItemChoice\(([\w$]+),([\w$]+),[\w$]+\)\{/, function (m, src) {
+      var x = itemLookupRe.exec(src);
+      var info = x ? safe(m[2] + '.map(id=>({rarity:' + x[1] + '(id)?.rarity??0,stats:(' + x[2] + '.get(id)?.mods??[]).map(q=>q.stat)}))') : 'null';
+      return '(window.__pbBot&&window.__pbBot.itemChoice(' + m[1] + ',' + m[2] + ',' + info + '));';
+    });
+    // 4) Blessing Choice
+    hookAfter(/showBlessing\(([\w$]+),[\w$]+,([\w$]+),[\w$]+,[\w$]+\)\{/, function (m) {
+      return '(window.__pbBot&&window.__pbBot.blessing(' + m[1] + ',' + m[2] + '));';
+    });
+    // 5) Sanctuary Path
+    hookAfter(/showSanctuaryPath\(([\w$]+),([\w$]+),([\w$]+)\)\{/, function (m) {
+      return '(window.__pbBot&&window.__pbBot.sanctuaryPath?.(' + m[1] + ',' + m[2] + ',' + m[3] + '));';
+    });
+    // 6) Boss Seals
+    hookAfter(/showSeals\(([\w$]+),([\w$]+),([\w$]+)\)\{/, function (m) {
+      return '(window.__pbBot&&window.__pbBot.seals?.(' + m[1] + ',' + m[2] + ',' + m[3] + '));';
+    });
+    // 7) Cash Overtime
+    hookAfter(/showCashOvertime\(([\w$]+),([\w$]+)\)\{/, function (m) {
+      return '(window.__pbBot&&window.__pbBot.cashOvertime?.(' + m[1] + ',' + m[2] + '));';
+    });
+    // 8) Leave Sanctuary
+    hookAfter(/showLeaveSanctuary\(([\w$]+),([\w$]+)\)\{/, function (m) {
+      return '(window.__pbBot&&window.__pbBot.leaveSanctuary?.(' + m[1] + ',' + m[2] + '));';
+    });
+    // 9) Shiny Ally Swap
+    hookAfter(/showShinySwap\(([\w$]+),([\w$]+),([\w$]+),[\w$]+,([\w$]+)\)\{/, function (m) {
+      return '(window.__pbBot&&window.__pbBot.shinySwap?.(' + m[1] + ',' + m[2] + ',' + m[3] + ',' + m[4] + '));';
+    });
+    // 10) Meowth Shop
+    hookAfter(/showShop\(([\w$]+),([\w$]+)\)\{/, function (m, src) {
+      var x = itemLookupRe.exec(src);
+      var stock = x
+        ? safe('(' + m[1] + '.shop?.stock??[]).map(s=>({key:s.key,price:s.price,sold:!!s.sold,rarity:' + x[1] + '(s.key)?.rarity??0,stats:(' + x[2] + '.get(s.key)?.mods??[]).map(q=>q.stat)}))')
+        : safe('(' + m[1] + '.shop?.stock??[]).map(s=>({key:s.key,price:s.price,sold:!!s.sold,rarity:0,stats:[]}))');
+      return '(window.__pbBot&&window.__pbBot.shopData?.(' + m[1] + ',' + stock + ',' + m[2] + '));';
+    });
+    // 11) Ditto Copy
+    hookAfter(/showDitto\(([\w$]+),([\w$]+)\)\{/, function (m, src) {
+      var x = itemLookupRe.exec(src);
+      var list = x
+        ? safe('[...(' + m[1] + '.player?.items??[])].map(([k,c])=>({key:k,count:c,rarity:' + x[1] + '(k)?.rarity??0,stats:(' + x[2] + '.get(k)?.mods??[]).map(q=>q.stat)}))')
+        : safe('[...(' + m[1] + '.player?.items??[])].map(([k,c])=>({key:k,count:c,rarity:0,stats:[]}))');
+      return '(window.__pbBot&&window.__pbBot.dittoData?.(' + m[1] + ',' + list + ',' + m[2] + '));';
+    });
+    // 12) Hypno Forget
+    hookAfter(/showForget\(([\w$]+),([\w$]+)\)\{/, function (m) {
+      return '(window.__pbBot&&window.__pbBot.forgetData?.(' + m[1] + ',' + m[2] + '));';
+    });
+    // 13) Between-Zones Route Offer
+    var reRoute = /this\.routeOffer\[Number\(([\w$]+)\)\]/;
+    var rm = reRoute.exec(patched);
+    if (rm) {
+      var rCall = '(window.__pbBot&&window.__pbBot.zoneRouteData?.(this.run,this.routeOffer));';
+      patched = patched.slice(0, rm.index) + rCall + patched.slice(rm.index);
+      count++;
+    }
+    return { code: patched, count: count };
+  }
+
+  function rewriteRelativeImports(code, chunkUrl, assetsBase) {
+    return code
+      .replace(/\bimport\.meta\.url\b/g, JSON.stringify(chunkUrl))
+      .replace(/(\bfrom\s*)(["'`])(\.\/[^"'`]+\.js)\2/g, function (_, pre, q, rel) {
+        return pre + q + assetsBase + rel.slice(2) + q;
+      })
+      .replace(/(\bimport\s*\(\s*)(["'`])(\.\/[^"'`]+\.js)\2(\s*\))/g, function (_, pre, q, rel, post) {
+        return pre + q + assetsBase + rel.slice(2) + q + post;
+      })
+      .replace(/(\bimport\s*)(["'`])(\.\/[^"'`]+\.js)\2/g, function (_, pre, q, rel) {
+        return pre + q + assetsBase + rel.slice(2) + q;
+      });
+  }
+
+  function fetchFullBotSource() {
+    var bust = '?v=' + Math.floor(Date.now() / 1000);
+    return Promise.all(SRC_PARTS.map(function (part) {
+      return fetch(RAW_BASE + part + bust, { cache: 'no-store' }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status + ' for ' + part);
+        return r.text();
+      });
+    })).then(function (parts) {
+      var full = parts.join('\n');
+      try { localStorage.setItem(CACHE_KEY, full); } catch (e) {}
+      return full;
+    }).catch(function (err) {
+      var cached = '';
+      try { cached = localStorage.getItem(CACHE_KEY) || ''; } catch (e) {}
+      if (cached.length > 10000) return cached;
+      throw err;
+    });
+  }
+
+  var intercepted = false;
+  var fallbackTimer = 0;
+
+  function bootUnpatchedAndFallback(bootUrl, reason) {
+    console.warn('[PokéBonk Full Bot] Falling back to lite AFK userscript:', reason);
+    if (bootUrl) {
+      var orig = document.createElement('script');
+      orig.type = 'module';
+      orig.crossOrigin = 'anonymous';
+      orig.src = bootUrl;
+      (document.head || document.documentElement).appendChild(orig);
+    }
+    fallbackToLite();
+  }
+
+  function handleEntryScript(node) {
+    if (intercepted || !node || node.tagName !== 'SCRIPT') return false;
+    if (node.type !== 'module') return false;
+    var rawSrc = node.getAttribute('src') || '';
+    if (!/assets\/main-[^"'/]+\.js/i.test(rawSrc)) return false;
+    intercepted = true;
+    if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = 0; }
+    var bootUrl = new URL(rawSrc, location.href).href;
+    var bootFile = bootUrl.split('/').pop().split('?')[0];
+    var assetsBase = bootUrl.slice(0, bootUrl.lastIndexOf('/') + 1);
+
+    // Block original execution cleanly (no error event)
+    try { node.type = 'javascript/blocked'; } catch (e) {}
+    try { node.removeAttribute('src'); } catch (e) {}
+    try { node.remove(); } catch (e) {}
+    try { mo.disconnect(); } catch (e) {}
+
+    (async function () {
+      try {
+        var bootRes = await fetch(bootUrl);
+        if (!bootRes.ok) throw new Error('boot HTTP ' + bootRes.status);
+        var bootCode = await bootRes.text();
+        var mapM = /m\.f=\[([^\]]+)\]/.exec(bootCode);
+        if (!mapM) throw new Error('__vite__mapDeps not found');
+        var jsFiles = [];
+        mapM[1].replace(/"(\.\/[^"]+\.js)"/g, function (_, f) { jsFiles.push(f.slice(2)); });
+        var dexFile = jsFiles.find(function (f) { return /^dexmoves-/i.test(f); });
+        var gameFile = jsFiles.find(function (f) { return /^main-/i.test(f) && f !== bootFile; });
+        if (!dexFile || !gameFile) throw new Error('target chunks not found');
+
+        var dexUrl = assetsBase + dexFile;
+        var gameUrl = assetsBase + gameFile;
+        var results = await Promise.all([
+          fetch(dexUrl).then(function (r) { if (!r.ok) throw new Error('dex HTTP ' + r.status); return r.text(); }),
+          fetch(gameUrl).then(function (r) { if (!r.ok) throw new Error('game HTTP ' + r.status); return r.text(); }),
+          fetchFullBotSource()
+        ]);
+        var dexPatched = patchChunkJs(results[0]);
+        var gamePatched = patchChunkJs(results[1]);
+        var botSrc = results[2];
+        if (!dexPatched.count || !gamePatched.count) {
+          throw new Error('hook mismatch (dex=' + dexPatched.count + ', game=' + gamePatched.count + ')');
+        }
+
+        var dexFinal = rewriteRelativeImports(dexPatched.code, dexUrl, assetsBase);
+        var gameFinal = rewriteRelativeImports(gamePatched.code, gameUrl, assetsBase);
+        var dexBlob = URL.createObjectURL(new Blob([dexFinal], { type: 'text/javascript' }));
+        var gameBlob = URL.createObjectURL(new Blob([gameFinal], { type: 'text/javascript' }));
+
+        var im = document.createElement('script');
+        im.type = 'importmap';
+        var importsMap = {};
+        importsMap[dexUrl] = dexBlob;
+        importsMap[gameUrl] = gameBlob;
+        im.textContent = JSON.stringify({ imports: importsMap });
+        (document.head || document.documentElement).appendChild(im);
+
+        // Inject Full Bot + Planner right before booting the patched game
+        var bs = document.createElement('script');
+        bs.textContent = botSrc;
+        (document.head || document.documentElement).appendChild(bs);
+        bs.remove();
+
+        // Boot PokéBonk using the original entry module (which resolves through our importmap!)
+        var entry = document.createElement('script');
+        entry.type = 'module';
+        entry.crossOrigin = 'anonymous';
+        entry.src = bootUrl;
+        (document.head || document.documentElement).appendChild(entry);
+        console.log('[PokéBonk Full Bot] Booted with ' + (dexPatched.count + gamePatched.count) + ' hooks via ES-module importmap!');
+      } catch (err) {
+        bootUnpatchedAndFallback(bootUrl, err && err.message ? err.message : String(err));
+      }
+    })();
+    return true;
+  }
+
+  var mo = new MutationObserver(function (muts) {
+    for (var i = 0; i < muts.length; i++) {
+      var added = muts[i].addedNodes;
+      for (var j = 0; j < added.length; j++) {
+        if (handleEntryScript(added[j])) return;
+      }
+    }
+  });
+  mo.observe(document.documentElement, { childList: true, subtree: true });
+
+  // Firefox extra guarantee
+  document.addEventListener('beforescriptexecute', function (ev) {
+    if (handleEntryScript(ev.target)) {
+      try { ev.preventDefault(); } catch (e) {}
+    }
+  }, true);
+
+  // If entry script already ran before observer attached, fall back after 4s
+  fallbackTimer = setTimeout(function () {
+    if (!intercepted && !window.__pbBot) {
+      try { mo.disconnect(); } catch (e) {}
+      fallbackToLite();
+    }
+  }, 4000);
+}
+
+/* ============================================================
+ * PokéBonk Background AFK Helper · Lite Fallback Core
+ * Runs automatically if Full-Bot importmap interception is
+ * unavailable or if localStorage['pb.userscript.mode']='lite'.
  * ============================================================ */
 function PB_AFK_CORE() {
   'use strict';
-  var PB_AFK_VERSION = "2.15.0"; // Synced with userscript @version / extension manifest (verified by build.js)
+  var PB_AFK_VERSION = "3.0.0"; // Synced with userscript @version / extension manifest (verified by build.js)
   if (window.__pbg_run) return;
   window.__pbg_run = true;
 
@@ -3041,16 +3348,16 @@ bossItem: (function(){ var it=g.items||[]; for(var q=0;q<it.length;q++){if(it[q]
       probe.textContent = 'window.__pbg_probe=(window.__pbg_probe||0)+1;';
       (document.head || document.documentElement).appendChild(probe);
       probe.remove();
-      if (window.__pbg_probe === 1) { PB_AFK_CORE(); return; } // Already in page main world
+      if (window.__pbg_probe === 1) { PB_FULL_BOT_BOOTSTRAP(PB_AFK_CORE); return; } // Already in page main world
     } catch (e) {}
     try {
       var s = document.createElement('script');
-      s.textContent = '(' + PB_AFK_CORE.toString() + ')();';
+      s.textContent = '(' + PB_FULL_BOT_BOOTSTRAP.toString() + ')(' + PB_AFK_CORE.toString() + ');';
       (document.head || document.documentElement).appendChild(s);
       s.remove();
       return;
     } catch (e) {}
-    try { PB_AFK_CORE(); } catch (e2) {}
+    try { PB_FULL_BOT_BOOTSTRAP(PB_AFK_CORE); } catch (e2) { try { PB_AFK_CORE(); } catch (e3) {} }
     console.warn('[PokéBonk AFK] Could not inject into page main world; functionality may be limited.');
   }
   runInPageWorld();
