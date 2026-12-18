@@ -3985,6 +3985,8 @@ test('Auto-Run Limit enforces infinite, max runs, time (hours & minutes), target
 test('Clickable Desktop HUD resolves keybound elements (kbd, [Key], semantic HUD classes) and triggers input + keydown', () => {
   const { win } = createMockBrowser();
   const dispatched = [];
+  const timers = [];
+  win.setTimeout = (fn) => { timers.push(fn); return timers.length; };
   win.KeyboardEvent = function (type, opts) { return { type, ...opts }; };
   win.dispatchEvent = (ev) => { dispatched.push(ev); return true; };
   const ctx = createContext(win);
@@ -4009,8 +4011,9 @@ test('Clickable Desktop HUD resolves keybound elements (kbd, [Key], semantic HUD
   const rInfo = bot.state.resolveHudKeybind(kbdR);
   assert.equal(rInfo?.code, 'KeyR', 'Must resolve <kbd>R</kbd> to KeyR');
   assert.equal(bot.state.triggerHudKey(rInfo), true);
+  timers.splice(0).forEach((fn) => fn());
   assert.ok(inp.pressed.has('KeyR'), 'Must inject KeyR into live input.pressed');
-  assert.ok(dispatched.some((e) => e.type === 'keydown' && e.code === 'KeyR'), 'Must dispatch keydown KeyR');
+  assert.equal(dispatched.filter((e) => e.type === 'keydown' && e.code === 'KeyR').length, 1, 'Must dispatch exactly one keydown KeyR');
 
   // 2) Compact HUD box with "[F] Mega" text
   const megaBox = mkNode({ text: '[F] Mega' });
@@ -4054,7 +4057,12 @@ test('Clickable Desktop HUD resolves keybound elements (kbd, [Key], semantic HUD
     return [];
   };
   assert.equal(bot.state.resolveHudKeybindAtPoint(1150, 100)?.code, 'KeyM', 'Clicking minimap must trigger KeyM');
-  assert.equal(bot.state.resolveHudKeybindAtPoint(48, 48)?.code, 'Escape', 'Clicking top-left selected Pokémon HUD must trigger Escape (pause)');
+  const escInfo = bot.state.resolveHudKeybindAtPoint(48, 48);
+  assert.equal(escInfo?.code, 'Escape', 'Clicking top-left selected Pokémon HUD must trigger Escape (pause)');
+  dispatched.length = 0;
+  assert.equal(bot.state.triggerHudKey(escInfo), true);
+  assert.equal(bot.state.triggerHudKey(escInfo), false, 'Rapid duplicate Escape within debounce must be ignored');
+  assert.equal(dispatched.filter((e) => e.type === 'keydown' && e.code === 'Escape').length, 1, 'Escape must fire strictly ONCE (never pause + unpause)');
 
   // 6) Non-HUD element when not in a run returns null
   bot.state.run = null;

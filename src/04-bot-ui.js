@@ -2878,24 +2878,28 @@
     const triggerHudKey = (info) => {
       if (!info?.code) return false;
       const nowT = performance.now();
-      if (state.__lastHudKeyCode === info.code && nowT - (state.__lastHudKeyAt || 0) < 140) return false;
+      const debounceMs = info.code === 'Escape' ? 280 : 160;
+      if (state.__lastHudKeyCode === info.code && nowT - (state.__lastHudKeyAt || 0) < debounceMs) return false;
       state.__lastHudKeyCode = info.code;
       state.__lastHudKeyAt = nowT;
-      // 1) Queue into next game frame's input.pressed/keys (guaranteed delivery inside frame())
-      if (!Array.isArray(state.queuedHudKeys)) state.queuedHudKeys = [];
-      state.queuedHudKeys.push(info.code);
-      // 2) Immediately inject into lastInput + dispatch full synthetic keydown/keyup via tapKey
-      tapKey(state.lastInput, info.key, info.code, info.keyCode);
-      // Also dispatch directly on window in case a HUD listener is attached to window instead of canvas
-      try {
-        const mk = (type) => {
-          const ev = new KeyboardEvent(type, { key: info.key, code: info.code, bubbles: true, cancelable: true, composed: true });
-          try { Object.defineProperty(ev, 'keyCode', { get: () => info.keyCode }); Object.defineProperty(ev, 'which', { get: () => info.keyCode }); } catch {}
-          return ev;
-        };
-        window.dispatchEvent(mk('keydown'));
-        setTimeout(() => { try { window.dispatchEvent(mk('keyup')); } catch {} }, 85);
-      } catch {}
+      if (info.code === 'Escape') {
+        // Escape is a toggle hotkey (Pause/Unpause): dispatch ONCE on window (never double-fire via tapKey + window + input.pressed!)
+        try {
+          const mk = (type) => {
+            const ev = new KeyboardEvent(type, { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true, composed: true });
+            try { Object.defineProperty(ev, 'keyCode', { get: () => 27 }); Object.defineProperty(ev, 'which', { get: () => 27 }); } catch {}
+            return ev;
+          };
+          window.dispatchEvent(mk('keydown'));
+          setTimeout(() => { try { window.dispatchEvent(mk('keyup')); } catch {} }, 85);
+        } catch {}
+      } else {
+        // 1) Queue into next game frame's input.pressed/keys (guaranteed delivery inside frame())
+        if (!Array.isArray(state.queuedHudKeys)) state.queuedHudKeys = [];
+        state.queuedHudKeys.push(info.code);
+        // 2) Dispatch a SINGLE bubbling keydown/keyup via tapKey (bubbles from #game/canvas up to window — no duplicate window dispatch!)
+        tapKey(state.lastInput, info.key, info.code, info.keyCode);
+      }
       // 3) Subtle visual tap feedback on the clicked HUD element
       try {
         const elT = info.el;
