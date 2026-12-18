@@ -384,16 +384,18 @@ class MainActivity : AppCompatActivity() {
                 try {
                   Object.defineProperty(navigator, 'maxTouchPoints', { get: function(){ return 0; }, configurable: true });
                   var origMM = window.matchMedia.bind(window);
+                  var fakeMql = function(q, m) {
+                    return { matches: m, media: String(q || ''), onchange: null, addListener: function(){}, removeListener: function(){}, addEventListener: function(){}, removeEventListener: function(){}, dispatchEvent: function(){ return false; } };
+                  };
                   window.matchMedia = function(q) {
-                    var res = origMM(q);
                     var ql = String(q || '').toLowerCase();
                     if (ql.indexOf('pointer: coarse') >= 0 || ql.indexOf('pointer:coarse') >= 0 || ql.indexOf('hover: none') >= 0 || ql.indexOf('hover:none') >= 0) {
-                      return Object.assign(Object.create(res), { matches: false, media: q, addListener: function(){}, removeListener: function(){}, addEventListener: function(){}, removeEventListener: function(){} });
+                      return fakeMql(q, false);
                     }
                     if (ql.indexOf('pointer: fine') >= 0 || ql.indexOf('pointer:fine') >= 0 || ql.indexOf('hover: hover') >= 0 || ql.indexOf('hover:hover') >= 0) {
-                      return Object.assign(Object.create(res), { matches: true, media: q, addListener: function(){}, removeListener: function(){}, addEventListener: function(){}, removeEventListener: function(){} });
+                      return fakeMql(q, true);
                     }
-                    return res;
+                    return origMM(q);
                   };
                 } catch (e) {}
         """.trimIndent() else ""
