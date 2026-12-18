@@ -379,7 +379,9 @@
     let out = [];
     const consider = (el) => {
       if (seen.has(el) || el.closest('#pb-bot, #pb-league')) return false;
-      if (!el.offsetParent) return false;
+      if (el.offsetParent === null) {
+        try { const st = getComputedStyle(el); if (st.display === 'none' || st.visibility === 'hidden') return false; } catch { return false; }
+      }
       if (el.closest('[class*="detail"], [class*="info"], [class*="side"], [class*="req"], [class*="chal"], [class*="filter"], [class*="sort"], header, nav')) return false;
       const cls = String(el.className || '').toLowerCase();
       if (/\btab\b|\bnav\b|\bfilter\b|\bsort\b|\bclose\b|\bback\b/.test(cls)) return false;

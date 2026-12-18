@@ -1356,7 +1356,7 @@
       if (b.offsetParent !== null) return true;
       try { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(b).display !== 'none' && getComputedStyle(b).visibility !== 'hidden'; } catch { return false; }
     };
-    const isOnMainMenu = () => !!document.querySelector('button.mm-item.play')?.offsetParent;
+    const isOnMainMenu = () => isVisMenuBtn(document.querySelector('button.mm-item.play'));
     const findMenuNavBtn = (re) => [...document.querySelectorAll('button, [role="button"]')].find((b) => isVisMenuBtn(b) && re.test((b.innerText || '').replace(/\n/g, ' ').trim()));
     const findMenuBackBtn = () => [...document.querySelectorAll('button, [role="button"]')].find((b) => {
       if (!isVisMenuBtn(b)) return false;
@@ -1465,6 +1465,181 @@
       };
       if (isOnMainMenu()) openFromMain();
       else navigateToMainMenu(alive, openFromMain);
+    };
+
+    // Shared Choose Map navigator + harvester used by BOTH Scan All Screens and Scan Maps (Desktop & Mobile).
+    // Handles browse-only League (no .ls-go) by returning to Main Menu -> Play -> Classic -> Choose Starter -> Choose Map with polling.
+    const findChooseStarterBtn = () => [...document.querySelectorAll('button.ls-go, button')].find((b) =>
+      isVisMenuBtn(b) && !b.disabled && !b.closest('#pb-bot, #pb-league')
+      && (b.classList.contains('ls-go') || /i\s+choose|choose\s+you|elegir|te\s+elijo|就决定是你|选择伙伴/i.test((b.innerText || '').trim()))
+    );
+    const hasClassicStarterSelect = () => !!(findChooseStarterBtn() || [...document.querySelectorAll('button.ls-go')].some((b) => {
+      if (!b || b.closest('#pb-bot, #pb-league')) return false;
+      try { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(b).display !== 'none'; } catch { return false; }
+    }));
+    const openChooseMapScreen = (alive, onReady, onFail) => {
+      if (!alive()) return;
+      const waitForMaps = (tries = 16) => {
+        if (!alive()) return;
+        if (state.harvestVisibleMaps?.()) { onReady(); return; }
+        if (tries <= 0) { onFail('Choose Map screen did not open'); return; }
+        setTimeout(() => waitForMaps(tries - 1), 240);
+      };
+      const clickStarterAndGo = () => {
+        if (!alive()) return;
+        if (state.harvestVisibleMaps?.()) { onReady(); return; }
+        const goBtn = findChooseStarterBtn();
+        if (goBtn) {
+          try { goBtn.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); } catch {}
+          try { goBtn.click(); } catch {}
+          setTimeout(() => waitForMaps(16), 300);
+          return;
+        }
+        const cards = findLeagueCardsDOM();
+        const unl = cards.find((c) => !isLeagueCardElLocked(c) && !isLeagueCardElEligible(c, false)) || cards.find((c) => !isLeagueCardElLocked(c));
+        if (unl) {
+          try { unl.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); } catch {}
+          try { unl.click(); } catch {}
+          setTimeout(() => {
+            if (!alive()) return;
+            const gb = findChooseStarterBtn();
+            if (gb) {
+              try { gb.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); } catch {}
+              try { gb.click(); } catch {}
+              setTimeout(() => waitForMaps(16), 300);
+            } else {
+              onFail('Starter confirm button not found');
+            }
+          }, 340);
+          return;
+        }
+        onFail('No unlocked starter found');
+      };
+
+      // 1) Already on Choose Map screen
+      if (state.harvestVisibleMaps?.()) { onReady(); return; }
+      // 2) Already on Classic Starter Select screen (has .ls-go, NOT browse-only The League)
+      if (hasClassicStarterSelect()) { clickStarterAndGo(); return; }
+      // 3) Navigate from Main Menu -> Play -> Classic -> Choose Starter -> Choose Map (with polling for mobile transitions)
+      navigateToMainMenu(alive, () => {
+        if (!alive()) return;
+        if (state.harvestVisibleMaps?.()) { onReady(); return; }
+        if (hasClassicStarterSelect()) { clickStarterAndGo(); return; }
+        const playBtn = document.querySelector('button.mm-item.play') || findMenuNavBtn(/^(?:play|jugar|开始|start)$/i);
+        if (!playBtn || !isVisMenuBtn(playBtn)) { onFail('Main Menu Play button not found'); return; }
+        try { playBtn.click(); } catch {}
+        const waitModeHub = (tries = 16) => {
+          if (!alive()) return;
+          if (state.harvestVisibleMaps?.()) { onReady(); return; }
+          if (hasClassicStarterSelect()) { clickStarterAndGo(); return; }
+          const cls = [...document.querySelectorAll('.mh-pill, button')].find((b) =>
+            isVisMenuBtn(b) && /经典模式|cl[aá]sico|classic/i.test((b.innerText || '').replace(/\n/g, ' '))
+            && !/ranked|clasificatoria|排位|co-?op|duel/i.test(b.innerText || '')
+          );
+          if (cls) {
+            try { cls.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); } catch {}
+            try { cls.click(); } catch {}
+            const waitAfterClassic = (ctries = 16) => {
+              if (!alive()) return;
+              if (state.harvestVisibleMaps?.()) { onReady(); return; }
+              if (hasClassicStarterSelect()) { setTimeout(clickStarterAndGo, 220); return; }
+              if (ctries === 12) {
+                const stillCls = [...document.querySelectorAll('.mh-pill, button')].find((b) =>
+                  isVisMenuBtn(b) && /经典模式|cl[aá]sico|classic/i.test((b.innerText || '').replace(/\n/g, ' '))
+                  && !/ranked|clasificatoria|排位|co-?op|duel/i.test(b.innerText || '')
+                );
+                if (stillCls) { try { stillCls.click(); } catch {} }
+              }
+              if (ctries > 0) { setTimeout(() => waitAfterClassic(ctries - 1), 250); return; }
+              onFail('Starter Select did not open after Classic');
+            };
+            setTimeout(() => waitAfterClassic(16), 300);
+            return;
+          }
+          if (tries > 0) { setTimeout(() => waitModeHub(tries - 1), 250); return; }
+          onFail('Classic mode button not found after Play');
+        };
+        setTimeout(() => waitModeHub(16), 350);
+      });
+    };
+    const harvestAllMapsAndRegions = (alive, onStage, onDone) => {
+      if (!alive()) return;
+      const first = state.harvestVisibleMaps?.();
+      if (!first) { onDone('Choose Map screen not found'); return; }
+      const tabs = first.regionTabs || [];
+      const origKey = first.activeRegion?.key || tabs[0]?.key || '';
+      const toVisit = tabs.length ? tabs.map((t) => t.key) : [origKey || 'kanto'];
+      let idx = 0;
+      const stepReg = () => {
+        if (!alive() || idx >= toVisit.length) {
+          if (origKey) {
+            const cur = state.harvestVisibleMaps?.();
+            const origTab = cur?.regionTabs?.find((t) => t.key === origKey && !t.active);
+            if (origTab?.el?.isConnected) { try { origTab.el.click(); } catch {} }
+          }
+          onDone('');
+          return;
+        }
+        const wantKey = toVisit[idx++];
+        if (typeof onStage === 'function') onStage(`Maps (${titleCase(wantKey)})`);
+        const cur = state.harvestVisibleMaps?.();
+        const tb = cur?.regionTabs?.find((t) => t.key === wantKey);
+        if (tb?.el?.isConnected && !tb.active) {
+          try { tb.el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); } catch {}
+          try { tb.el.click(); } catch {}
+        }
+        setTimeout(() => {
+          if (!alive()) return;
+          const hReg = state.harvestVisibleMaps?.(wantKey);
+          const pills = (hReg?.mapList || []).filter((x) => x.el?.isConnected);
+          let pi = 0;
+          const stepPill = () => {
+            if (!alive() || pi >= pills.length) {
+              saveLeagueCache(cache); render();
+              setTimeout(stepReg, 140);
+              return;
+            }
+            const mp = pills[pi++];
+            try { mp.el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); } catch {}
+            try { mp.el.click(); } catch {}
+            setTimeout(() => {
+              if (!alive()) return;
+              const getUnlockedTiers = () => [...document.querySelectorAll('.rg-tier')].filter((t) => isVisMenuBtn(t) && !t.classList?.contains('locked') && !t.disabled);
+              const initTiers = getUnlockedTiers();
+              const origTierIdx = initTiers.findIndex((t) => t.classList?.contains('on'));
+              const totalTiers = initTiers.length;
+              let ti = 0;
+              const stepTier = () => {
+                if (!alive() || ti >= totalTiers) {
+                  const endTiers = getUnlockedTiers();
+                  if (origTierIdx >= 0 && endTiers[origTierIdx] && !endTiers[origTierIdx].classList?.contains('on')) {
+                    try { endTiers[origTierIdx].click(); } catch {}
+                  }
+                  stepPill();
+                  return;
+                }
+                const curTiers = getUnlockedTiers();
+                const tr = curTiers[ti++];
+                if (tr?.isConnected && !tr.classList?.contains('on')) {
+                  try { tr.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); } catch {}
+                  try { tr.click(); } catch {}
+                }
+                setTimeout(() => {
+                  if (!alive()) return;
+                  state.harvestVisibleMaps?.(wantKey);
+                  stepTier();
+                }, 140);
+              };
+              if (totalTiers) stepTier();
+              else { state.harvestVisibleMaps?.(wantKey); stepPill(); }
+            }, 160);
+          };
+          if (pills.length) stepPill();
+          else { saveLeagueCache(cache); render(); setTimeout(stepReg, 140); }
+        }, 300);
+      };
+      if (toVisit.length) setTimeout(stepReg, 140);
+      else onDone('');
     };
 
     // Full automated multi-screen scanner in exact 4-tab order:
@@ -1629,7 +1804,7 @@
         });
       };
 
-      // Stage 1b: 🗺️ Maps right after League (select an unlocked Pokémon -> "I choose you!" -> Map Select -> cycle Gen 1/2/3 region tabs -> nextStage; never starts a run!)
+      // Stage 1b: 🗺️ Maps right after League (uses shared openChooseMapScreen so browse-only League cleanly routes via Main Menu -> Play -> Classic -> Choose Map!)
       const stageMapsFromLeague = (nextStage) => {
         if (!alive()) return;
         selectScanTab('league', 'Maps');
@@ -1638,116 +1813,21 @@
           saveLeagueCache(cache); render();
           toMainMenu(nextStage);
         };
-        const harvestAllRegionTabs = () => {
-          if (!alive()) return;
-          const first = state.harvestVisibleMaps?.();
-          if (!first) { doneMaps(); return; }
-          const tabs = first.regionTabs || [];
-          const origKey = first.activeRegion?.key || tabs[0]?.key || '';
-          const toVisit = tabs.length ? tabs.map((t) => t.key) : [origKey || 'kanto']; // Fallback to current visible maps if region tabs aren't shown (e.g. mobile / 1 region)
-          let idx = 0;
-          const stepReg = () => {
-            if (!alive() || idx >= toVisit.length) {
-              if (origKey) {
-                const cur = state.harvestVisibleMaps?.();
-                const origTab = cur?.regionTabs?.find((t) => t.key === origKey && !t.active);
-                if (origTab?.el?.isConnected) { try { origTab.el.click(); } catch {} }
-              }
+        openChooseMapScreen(
+          alive,
+          () => harvestAllMapsAndRegions(
+            alive,
+            (lbl) => { scanStage = lbl; render(); },
+            () => {
               log(`Map scan: ${Object.keys(cache.maps || {}).length} maps (${Object.keys(cache.regions || {}).length} regions)`);
               doneMaps();
-              return;
             }
-            const wantKey = toVisit[idx++];
-            scanStage = `Maps (${titleCase(wantKey)})`; render();
-            const cur = state.harvestVisibleMaps?.();
-            const tb = cur?.regionTabs?.find((t) => t.key === wantKey);
-            if (tb?.el?.isConnected && !tb.active) { try { tb.el.click(); } catch {} }
-            setTimeout(() => {
-              if (!alive()) return;
-              const hReg = state.harvestVisibleMaps?.(wantKey);
-              const pills = (hReg?.mapList || []).filter((x) => x.el?.isConnected);
-              let pi = 0;
-              const stepPill = () => {
-                if (!alive() || pi >= pills.length) {
-                  saveLeagueCache(cache); render();
-                  setTimeout(stepReg, 120);
-                  return;
-                }
-                const mp = pills[pi++];
-                try { mp.el.click(); } catch {}
-                setTimeout(() => {
-                  if (!alive()) return;
-                  const getUnlockedTiers = () => [...document.querySelectorAll('.rg-tier')].filter((t) => isVisBtn(t) && !t.classList?.contains('locked') && !t.disabled);
-                  const initTiers = getUnlockedTiers();
-                  const origTierIdx = initTiers.findIndex((t) => t.classList?.contains('on'));
-                  const totalTiers = initTiers.length;
-                  let ti = 0;
-                  const stepTier = () => {
-                    if (!alive() || ti >= totalTiers) {
-                      const endTiers = getUnlockedTiers();
-                      if (origTierIdx >= 0 && endTiers[origTierIdx] && !endTiers[origTierIdx].classList?.contains('on')) {
-                        try { endTiers[origTierIdx].click(); } catch {}
-                      }
-                      stepPill();
-                      return;
-                    }
-                    const curTiers = getUnlockedTiers();
-                    const tr = curTiers[ti++];
-                    if (tr?.isConnected && !tr.classList?.contains('on')) { try { tr.click(); } catch {} }
-                    setTimeout(() => {
-                      if (!alive()) return;
-                      state.harvestVisibleMaps?.(wantKey);
-                      stepTier();
-                    }, 110);
-                  };
-                  if (totalTiers) stepTier();
-                  else { state.harvestVisibleMaps?.(wantKey); stepPill(); }
-                }, 140);
-              };
-              if (pills.length) stepPill();
-              else { saveLeagueCache(cache); render(); setTimeout(stepReg, 120); }
-            }, 280);
-          };
-          if (toVisit.length) setTimeout(stepReg, 120);
-          else {
-            log(`Map scan: ${Object.keys(cache.maps || {}).length} maps (${Object.keys(cache.regions || {}).length} regions)`);
+          ),
+          (reason) => {
+            log(`Map scan skipped: ${reason}`);
             doneMaps();
           }
-        };
-        const waitForMaps = (tries = 12) => {
-          if (!alive()) return;
-          if (state.harvestVisibleMaps?.()) { harvestAllRegionTabs(); return; }
-          if (tries <= 0) { doneMaps(); return; }
-          setTimeout(() => waitForMaps(tries - 1), 220);
-        };
-        const findChooseBtn = () => [...document.querySelectorAll('button.ls-go, button')].find((b) =>
-          isVisBtn(b) && !b.disabled && !b.closest('#pb-bot, #pb-league')
-          && (b.classList.contains('ls-go') || /i\s+choose|choose\s+you|elegir|te\s+elijo|就决定是你|选择伙伴/i.test((b.innerText || '').trim()))
         );
-        const clickChooseAndWait = () => {
-          if (!alive()) return;
-          if (state.harvestVisibleMaps?.()) { harvestAllRegionTabs(); return; }
-          const goBtn = findChooseBtn();
-          if (goBtn) {
-            try { goBtn.click(); } catch {}
-            setTimeout(() => waitForMaps(12), 280);
-            return;
-          }
-          doneMaps();
-        };
-        // Ensure an unlocked Pokémon is selected so "I choose you!" is enabled, then advance to Map Select
-        if (findChooseBtn()) {
-          clickChooseAndWait();
-          return;
-        }
-        const cards = findLeagueCardsDOM();
-        const unlockedCard = cards.find((c) => !isLeagueCardElLocked(c) && !isLeagueCardElEligible(c, false));
-        if (unlockedCard) {
-          try { unlockedCard.click(); } catch {}
-          setTimeout(clickChooseAndWait, 260);
-        } else {
-          doneMaps();
-        }
       };
 
       // Helper: navigate to Tasks screen, auto-claim any claimable Daily/Weekly tasks & prizes (when allowClaim), harvest Tasks, then call cb()
@@ -1893,140 +1973,21 @@
       scanStage = 'Maps';
       render();
       const alive = () => scanning === 'maps' && myId === scanRunId && el.style.display !== 'none';
-      const isVisBtn = isVisMenuBtn;
       const finishMaps = (msg) => {
         if (myId !== scanRunId) return;
         scanning = null; scanStage = '';
         saveLeagueCache(cache); render();
         log(msg || `Map scan done: ${Object.keys(cache.maps || {}).length} maps · ${Object.keys(cache.regions || {}).length} regions`);
       };
-      const harvestAllRegionTabs = () => {
-        if (!alive()) return;
-        const first = state.harvestVisibleMaps?.();
-        if (!first) { finishMaps('Map scan: Choose Map screen not found'); return; }
-        const tabs = first.regionTabs || [];
-        const origKey = first.activeRegion?.key || tabs[0]?.key || '';
-        const toVisit = tabs.length ? tabs.map((t) => t.key) : [origKey || 'kanto']; // Fallback to current visible maps if region tabs aren't shown (e.g. mobile / 1 region)
-        let idx = 0;
-        const stepReg = () => {
-          if (!alive() || idx >= toVisit.length) {
-            if (origKey) {
-              const cur = state.harvestVisibleMaps?.();
-              const origTab = cur?.regionTabs?.find((t) => t.key === origKey && !t.active);
-              if (origTab?.el?.isConnected) { try { origTab.el.click(); } catch {} }
-            }
-            finishMaps();
-            return;
-          }
-          const wantKey = toVisit[idx++];
-          scanStage = `Maps (${titleCase(wantKey)})`; render();
-          const cur = state.harvestVisibleMaps?.();
-          const tb = cur?.regionTabs?.find((t) => t.key === wantKey);
-          if (tb?.el?.isConnected && !tb.active) { try { tb.el.click(); } catch {} }
-          setTimeout(() => {
-            if (!alive()) return;
-            const hReg = state.harvestVisibleMaps?.(wantKey);
-            const pills = (hReg?.mapList || []).filter((x) => x.el?.isConnected);
-            let pi = 0;
-            const stepPill = () => {
-              if (!alive() || pi >= pills.length) {
-                saveLeagueCache(cache); render();
-                setTimeout(stepReg, 120);
-                return;
-              }
-              const mp = pills[pi++];
-              try { mp.el.click(); } catch {}
-              setTimeout(() => {
-                if (!alive()) return;
-                const getUnlockedTiers = () => [...document.querySelectorAll('.rg-tier')].filter((t) => isVisBtn(t) && !t.classList?.contains('locked') && !t.disabled);
-                const initTiers = getUnlockedTiers();
-                const origTierIdx = initTiers.findIndex((t) => t.classList?.contains('on'));
-                const totalTiers = initTiers.length;
-                let ti = 0;
-                const stepTier = () => {
-                  if (!alive() || ti >= totalTiers) {
-                    const endTiers = getUnlockedTiers();
-                    if (origTierIdx >= 0 && endTiers[origTierIdx] && !endTiers[origTierIdx].classList?.contains('on')) {
-                      try { endTiers[origTierIdx].click(); } catch {}
-                    }
-                    stepPill();
-                    return;
-                  }
-                  const curTiers = getUnlockedTiers();
-                  const tr = curTiers[ti++];
-                  if (tr?.isConnected && !tr.classList?.contains('on')) { try { tr.click(); } catch {} }
-                  setTimeout(() => {
-                    if (!alive()) return;
-                    state.harvestVisibleMaps?.(wantKey);
-                    stepTier();
-                  }, 110);
-                };
-                if (totalTiers) stepTier();
-                else { state.harvestVisibleMaps?.(wantKey); stepPill(); }
-              }, 140);
-            };
-            if (pills.length) stepPill();
-            else { saveLeagueCache(cache); render(); setTimeout(stepReg, 120); }
-          }, 280);
-        };
-        if (toVisit.length) setTimeout(stepReg, 120);
-        else finishMaps();
-      };
-      const waitForMaps = (tries = 12) => {
-        if (!alive()) return;
-        if (state.harvestVisibleMaps?.()) { harvestAllRegionTabs(); return; }
-        if (tries <= 0) { finishMaps('Map scan: could not open Choose Map screen'); return; }
-        setTimeout(() => waitForMaps(tries - 1), 220);
-      };
-      const findChooseBtn = () => [...document.querySelectorAll('button.ls-go, button')].find((b) =>
-        isVisBtn(b) && !b.disabled && !b.closest('#pb-bot, #pb-league')
-        && (b.classList.contains('ls-go') || /i\s+choose|choose\s+you|elegir|te\s+elijo|就决定是你|选择伙伴/i.test((b.innerText || '').trim()))
+      openChooseMapScreen(
+        alive,
+        () => harvestAllMapsAndRegions(
+          alive,
+          (lbl) => { scanStage = lbl; render(); },
+          (err) => finishMaps(err ? `Map scan: ${err}` : '')
+        ),
+        (reason) => finishMaps(`Map scan: ${reason}`)
       );
-      const fromLeagueToMaps = () => {
-        if (!alive()) return;
-        if (state.harvestVisibleMaps?.()) { harvestAllRegionTabs(); return; }
-        const goBtn = findChooseBtn();
-        if (goBtn) { try { goBtn.click(); } catch {} setTimeout(() => waitForMaps(12), 280); return; }
-        const cards = findLeagueCardsDOM();
-        const unl = cards.find((c) => !isLeagueCardElLocked(c) && !isLeagueCardElEligible(c, false));
-        if (unl) {
-          try { unl.click(); } catch {}
-          setTimeout(() => {
-            if (!alive()) return;
-            const gb = findChooseBtn();
-            if (gb) { try { gb.click(); } catch {} setTimeout(() => waitForMaps(12), 280); }
-            else waitForMaps(8);
-          }, 260);
-        } else {
-          waitForMaps(8);
-        }
-      };
-      // 1) Already on Choose Map screen
-      if (state.harvestVisibleMaps?.()) { harvestAllRegionTabs(); return; }
-      // 2) Already on The League screen
-      if (findLeagueCardsDOM().length >= 3) { fromLeagueToMaps(); return; }
-      // 3) Navigate from Main Menu -> Play -> Classic -> Choose Map (works reliably on both Desktop & Mobile!)
-      navigateToMainMenu(alive, () => {
-        if (!alive()) return;
-        const playBtn = document.querySelector('button.mm-item.play') || findMenuNavBtn(/^(?:play|jugar|开始|start)$/i);
-        if (playBtn && isVisBtn(playBtn)) {
-          try { playBtn.click(); } catch {}
-          setTimeout(() => {
-            if (!alive()) return;
-            const cls = [...document.querySelectorAll('.mh-pill, button')].find((b) => isVisBtn(b) && /classic|cl[aá]sico|经典/i.test(b.innerText || '') && !/ranked|co-?op|duel/i.test(b.innerText || ''));
-            if (cls) { try { cls.click(); } catch {} }
-            setTimeout(fromLeagueToMaps, 650);
-          }, 550);
-          return;
-        }
-        const leagueBtn = findMenuNavBtn(/the\s*league|\bleague\b|\bliga\b|联盟/i);
-        if (leagueBtn) {
-          try { leagueBtn.click(); } catch {}
-          setTimeout(fromLeagueToMaps, 650);
-          return;
-        }
-        finishMaps('Map scan: open Choose Map or Main Menu and retry');
-      });
     };
 
     const runLeagueAutoScan = () => {
@@ -5041,74 +5002,88 @@
           const [lbl, cls] = mapB[g] || ['— Unranked', ''];
           return `<span class="ltag ${cls}">${lbl}</span>`;
         };
+        const finishRank = srGoalGrade === 'any' ? 4 : srGoalRank;
+        const isMapFinished = (m) => (GRADE_RANK[mapDispGrade(m)] || 0) >= finishRank;
+        const metaOrder = new Map((cache.meta?.maps || []).map((nm, i) => [normId(nm), i]));
+        const mapOrd = (m) => (Number.isFinite(m.order) ? m.order : (metaOrder.has(m.id) ? 1000 + metaOrder.get(m.id) : 9999));
+        const renderMapCard = (m, isDone = false) => {
+          const c = document.createElement('div');
+          const isTuned = cfg.goalMode === 'speedrun' && normId(cfg.leagueTarget?.map || '') === m.id;
+          const isPinnedRun = srAutoOn && state.autoPlanPinSig === `map:${m.id}`;
+          const isNextAuto = !isDone && !!(nextSrMap && nextSrMap.id === m.id);
+          c.className = 'lcard' + (isTuned || isPinnedRun ? ' tuned' : isNextAuto ? ' hi' : '');
+          if (isDone && !isTuned && !isPinnedRun) c.style.opacity = '0.78';
+          const srPick = pickSpeedrunMon(m, data);
+          const diffOrder = ['normal', 'hard', 'nightmare'];
+          const normCleared = (GRADE_RANK[gradeOfDiff(m, 'normal')] || 0) >= 1;
+          const hardCleared = (GRADE_RANK[gradeOfDiff(m, 'hard')] || 0) >= 1;
+          const diffRows = diffOrder.map((dk) => {
+            const dv = m.byDiff?.[dk];
+            if (!dv) {
+              const isLocked = (dk === 'hard' && !normCleared) || (dk === 'nightmare' && !hardCleared);
+              return `<div class="lsub" style="opacity:.68"><b>${escHtml(titleCase(dk))}:</b> ${isLocked ? '🔒 Locked' : 'Unranked (not scanned)'}</div>`;
+            }
+            const gLbl = dv.grade && dv.grade !== 'none' ? titleCase(dv.grade) : 'Unranked';
+            const needTxt = dv.nextGrade ? ` → Need ${titleCase(dv.nextGrade)}${dv.nextNeed ? ` (${dv.nextNeed === 'any win' ? 'any win' : `< ${dv.nextNeed}`})` : ''}` : ' · ✓ MAX';
+            return `<div class="lsub"><b>${escHtml(titleCase(dk))}:</b> ${escHtml(gLbl)}${dv.bestTimeText ? ` (⏱ ${escHtml(dv.bestTimeText)})` : ''}${escHtml(needTxt)}</div>`;
+          }).join('');
+          const cardG = mapDispGrade(m);
+          const cardT = mapDispTime(m);
+          const cardDk = mapDiffKey(m) || 'normal';
+          const cardBudget = computeSpeedrunWaitBudget(m, cardDk, srGoalGrade);
+          const delayKey = `${m.id}|${cardDk}`;
+          const srWMode = cfg.speedrunWaitMode ?? 'auto';
+          const activeWait = (srWMode !== 'auto' && Number.isFinite(Number(srWMode)))
+            ? Math.max(0, Math.min(360, Number(srWMode)))
+            : ((cfg.speedrunDelays && Object.prototype.hasOwnProperty.call(cfg.speedrunDelays, delayKey))
+              ? Math.min(360, Math.max(0, Number(cfg.speedrunDelays[delayKey]) || 0))
+              : cardBudget.suggestedSec);
+          const unownBadge = m.unown
+            ? (m.unown.masterRank
+                ? `<span class="ltag dust" title="Earned Unown Master Rank on this map">🔮 ${escHtml(m.unown.masterRank)}</span>`
+                : (m.unown.masterRankNeed ? `<span class="ltag" title="Win with Unown Glyphs at Danger ${m.unown.masterRankNeed.danger} for ${escHtml(m.unown.masterRankNeed.rank)}">🔮 Danger ${m.unown.masterRankNeed.danger} → ${escHtml(m.unown.masterRankNeed.rank.replace(/^Master\s+Rank\s+/i, 'MR '))}</span>` : ''))
+            : '';
+          const regTag = isDone && m.region ? `<span class="ltag">${escHtml(titleCase(m.region))}</span>` : '';
+          c.innerHTML = `<div class="lcard-top"><b>${isDone ? '✓ ' : '🗺️ '}${escHtml(m.name)}</b><span class="lacts">` +
+            `<button type="button" class="lbtn sm ${isTuned ? 'act' : ''}" data-a="tune">${isTuned ? 'Tuned ✓' : '⚡ Tune'}</button>` +
+            `<button type="button" class="lbtn sm ${isPinnedRun ? 'stop' : 'run'}" data-a="run">${isPinnedRun ? '⏹ Stop' : '▶ Run'}</button></span></div>` +
+            `<div class="ltags">${isNextAuto ? '<span class="ltag ok" style="background:linear-gradient(90deg,#f59e0b,#eab308);color:#141720;font-weight:700">★ Next</span>' : ''}${regTag}${gradeBadge(cardG)}${cardT ? `<span class="ltag ok">⏱ ${escHtml(cardT)}</span>` : ''}${unownBadge}<span class="ltag" title="Suggested Stage-1 Boss summon wait (Stage 2: 65%, Stage 3: 50%; max ${cardBudget.maxWaitSec}s for ${titleCase(srGoalGrade)} assuming ≤2m/boss)">⏳ Wait ${activeWait}s</span>${srPick.name ? `<span class="ltag ok">Play: ${escHtml(srPick.name)}${srPick.reason ? ` (${escHtml(srPick.reason)})` : ''}</span>` : ''}</div>` +
+            diffRows;
+          c.querySelector('[data-a="tune"]').onclick = () => {
+            if (isTuned) { applyLeagueTune(null, syncBot); render(); return; }
+            applyLeagueTune({ name: m.name, partner: srPick.name || '', map: m.name, diff: activeSrDiff ? titleCase(activeSrDiff) : '', goalMode: 'speedrun', speedrunWaitSec: cardBudget.suggestedSec, speedrunMaxWaitSec: cardBudget.maxWaitSec, goalLabel: `⚡ Speedrun: ${m.name}`, reqText: `Time Attack Speedrun on ${m.name} (Boss wait ${cardBudget.suggestedSec}s, max ${cardBudget.maxWaitSec}s)`, tags: ['boss', 'clear'], types: [] }, syncBot);
+            render();
+          };
+          c.querySelector('[data-a="run"]').onclick = () => {
+            if (isPinnedRun) { toggleAutoPlan('speedrun'); return; }
+            state.autoPlanPinSig = `map:${m.id}`;
+            if (cfg.autoPlan === 'speedrun') recomputeAutoPlan();
+            else toggleAutoPlan('speedrun', { pinSig: `map:${m.id}` });
+          };
+          return c;
+        };
+        const unfinishedMaps = unlockedMapList.filter((m) => !isMapFinished(m));
+        const finishedMaps = unlockedMapList.filter((m) => isMapFinished(m))
+          .sort((a, b) => (srRegIdx(a.region) - srRegIdx(b.region)) || (mapOrd(a) - mapOrd(b)) || (a.name || '').localeCompare(b.name || ''));
         const byReg = new Map();
-        for (const m of unlockedMapList) {
+        for (const m of unfinishedMaps) {
           const rk = m.region || 'other';
           if (!byReg.has(rk)) byReg.set(rk, []);
           byReg.get(rk).push(m);
         }
         const sortedRegs = [...byReg.keys()].sort((a, b) => (regOrder.indexOf(a) - regOrder.indexOf(b)) || a.localeCompare(b));
-        const metaOrder = new Map((cache.meta?.maps || []).map((nm, i) => [normId(nm), i]));
-        const mapOrd = (m) => (Number.isFinite(m.order) ? m.order : (metaOrder.has(m.id) ? 1000 + metaOrder.get(m.id) : 9999));
         for (const rk of sortedRegs) {
           const list = byReg.get(rk).sort((a, b) => (mapOrd(a) - mapOrd(b)) || (a.name || '').localeCompare(b.name || ''));
           const hdr = document.createElement('div'); hdr.className = 'bsec';
           hdr.innerHTML = `<span>${escHtml(titleCase(rk))} Maps (${list.length})</span>`;
           wrap.appendChild(hdr);
-          for (const m of list) {
-            const c = document.createElement('div');
-            const isTuned = cfg.goalMode === 'speedrun' && normId(cfg.leagueTarget?.map || '') === m.id;
-            const isPinnedRun = srAutoOn && state.autoPlanPinSig === `map:${m.id}`;
-            const isNextAuto = !!(nextSrMap && nextSrMap.id === m.id);
-            c.className = 'lcard' + (isTuned || isPinnedRun ? ' tuned' : isNextAuto ? ' hi' : '');
-            const srPick = pickSpeedrunMon(m, data);
-            const diffOrder = ['normal', 'hard', 'nightmare'];
-            const normCleared = (GRADE_RANK[gradeOfDiff(m, 'normal')] || 0) >= 1;
-            const hardCleared = (GRADE_RANK[gradeOfDiff(m, 'hard')] || 0) >= 1;
-            const diffRows = diffOrder.map((dk) => {
-              const dv = m.byDiff?.[dk];
-              if (!dv) {
-                const isLocked = (dk === 'hard' && !normCleared) || (dk === 'nightmare' && !hardCleared);
-                return `<div class="lsub" style="opacity:.68"><b>${escHtml(titleCase(dk))}:</b> ${isLocked ? '🔒 Locked' : 'Unranked (not scanned)'}</div>`;
-              }
-              const gLbl = dv.grade && dv.grade !== 'none' ? titleCase(dv.grade) : 'Unranked';
-              const needTxt = dv.nextGrade ? ` → Need ${titleCase(dv.nextGrade)}${dv.nextNeed ? ` (${dv.nextNeed === 'any win' ? 'any win' : `< ${dv.nextNeed}`})` : ''}` : ' · ✓ MAX';
-              return `<div class="lsub"><b>${escHtml(titleCase(dk))}:</b> ${escHtml(gLbl)}${dv.bestTimeText ? ` (⏱ ${escHtml(dv.bestTimeText)})` : ''}${escHtml(needTxt)}</div>`;
-            }).join('');
-            const cardG = mapDispGrade(m);
-            const cardT = mapDispTime(m);
-            const cardDk = mapDiffKey(m) || 'normal';
-            const cardBudget = computeSpeedrunWaitBudget(m, cardDk, srGoalGrade);
-            const delayKey = `${m.id}|${cardDk}`;
-            const srWMode = cfg.speedrunWaitMode ?? 'auto';
-            const activeWait = (srWMode !== 'auto' && Number.isFinite(Number(srWMode)))
-              ? Math.max(0, Math.min(360, Number(srWMode)))
-              : ((cfg.speedrunDelays && Object.prototype.hasOwnProperty.call(cfg.speedrunDelays, delayKey))
-                ? Math.min(360, Math.max(0, Number(cfg.speedrunDelays[delayKey]) || 0))
-                : cardBudget.suggestedSec);
-            const unownBadge = m.unown
-              ? (m.unown.masterRank
-                  ? `<span class="ltag dust" title="Earned Unown Master Rank on this map">🔮 ${escHtml(m.unown.masterRank)}</span>`
-                  : (m.unown.masterRankNeed ? `<span class="ltag" title="Win with Unown Glyphs at Danger ${m.unown.masterRankNeed.danger} for ${escHtml(m.unown.masterRankNeed.rank)}">🔮 Danger ${m.unown.masterRankNeed.danger} → ${escHtml(m.unown.masterRankNeed.rank.replace(/^Master\s+Rank\s+/i, 'MR '))}</span>` : ''))
-              : '';
-            c.innerHTML = `<div class="lcard-top"><b>🗺️ ${escHtml(m.name)}</b><span class="lacts">` +
-              `<button type="button" class="lbtn sm ${isTuned ? 'act' : ''}" data-a="tune">${isTuned ? 'Tuned ✓' : '⚡ Tune'}</button>` +
-              `<button type="button" class="lbtn sm ${isPinnedRun ? 'stop' : 'run'}" data-a="run">${isPinnedRun ? '⏹ Stop' : '▶ Run'}</button></span></div>` +
-              `<div class="ltags">${isNextAuto ? '<span class="ltag ok" style="background:linear-gradient(90deg,#f59e0b,#eab308);color:#141720;font-weight:700">★ Next</span>' : ''}${gradeBadge(cardG)}${cardT ? `<span class="ltag ok">⏱ ${escHtml(cardT)}</span>` : ''}${unownBadge}<span class="ltag" title="Suggested Stage-1 Boss summon wait (Stage 2: 65%, Stage 3: 50%; max ${cardBudget.maxWaitSec}s for ${titleCase(srGoalGrade)} assuming ≤2m/boss)">⏳ Wait ${activeWait}s</span>${srPick.name ? `<span class="ltag ok">Play: ${escHtml(srPick.name)}${srPick.reason ? ` (${escHtml(srPick.reason)})` : ''}</span>` : ''}</div>` +
-              diffRows;
-            c.querySelector('[data-a="tune"]').onclick = () => {
-              if (isTuned) { applyLeagueTune(null, syncBot); render(); return; }
-              applyLeagueTune({ name: m.name, partner: srPick.name || '', map: m.name, diff: activeSrDiff ? titleCase(activeSrDiff) : '', goalMode: 'speedrun', speedrunWaitSec: cardBudget.suggestedSec, speedrunMaxWaitSec: cardBudget.maxWaitSec, goalLabel: `⚡ Speedrun: ${m.name}`, reqText: `Time Attack Speedrun on ${m.name} (Boss wait ${cardBudget.suggestedSec}s, max ${cardBudget.maxWaitSec}s)`, tags: ['boss', 'clear'], types: [] }, syncBot);
-              render();
-            };
-            c.querySelector('[data-a="run"]').onclick = () => {
-              if (isPinnedRun) { toggleAutoPlan('speedrun'); return; }
-              state.autoPlanPinSig = `map:${m.id}`;
-              if (cfg.autoPlan === 'speedrun') recomputeAutoPlan();
-              else toggleAutoPlan('speedrun', { pinSig: `map:${m.id}` });
-            };
-            wrap.appendChild(c);
-          }
+          for (const m of list) wrap.appendChild(renderMapCard(m, false));
+        }
+        if (finishedMaps.length) {
+          const doneHdr = document.createElement('div'); doneHdr.className = 'bsec';
+          doneHdr.innerHTML = `<span>✓ Finished Maps (${finishedMaps.length})</span>`;
+          wrap.appendChild(doneHdr);
+          for (const m of finishedMaps) wrap.appendChild(renderMapCard(m, true));
         }
         if (lockedMapNames.length) {
           const lkCard = document.createElement('div'); lkCard.className = 'lcard';
