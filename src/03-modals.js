@@ -1693,7 +1693,9 @@
     });
     const normMapId = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     // Guard: never harvest League Pokémon cards/buttons ("Filters", "Random", "Mew", "Moltres", ...) as maps!
-    if (typeof findLeagueCardsDOM === 'function' && findLeagueCardsDOM().length >= 6) return null;
+    // Never trigger this guard when PokéBonk's native Choose Map container (.rg-regions / .rg-item) is visible.
+    const hasNativeChooseMap = [...document.querySelectorAll('.rg-item, .rg-regions')].some((el) => isVis(el));
+    if (!hasNativeChooseMap && typeof findLeagueCardsDOM === 'function' && findLeagueCardsDOM().length >= 6) return null;
     const isElActive = (el) => !!(el && (
       el.classList?.contains('on') || el.classList?.contains('active') || el.classList?.contains('selected') || el.classList?.contains('sel') || el.classList?.contains('current')
       || /\b(?:on|active|selected|sel|current|checked)\b/i.test(String(el.className || ''))
@@ -1766,7 +1768,8 @@
     const nativeRealms = [...document.querySelectorAll('.rg-realm')].filter((el) => isVisRegion(el) && !el.closest?.('#pb-bot, #pb-league'));
     for (const el of nativeRealms) {
       const lockedReg = isElLocked(el);
-      const txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+      const bTxt = (el.querySelector?.('.rg-rn b, b')?.textContent || '').replace(/\s+/g, ' ').trim();
+      const txt = (bTxt || el.textContent || el.innerText || '').replace(/\s+/g, ' ').trim();
       const rk = canonRegionKey(txt);
       if (!rk || seenRegKeys.has(rk)) continue;
       seenRegKeys.add(rk);
@@ -1803,9 +1806,9 @@
     const activeRegion = regionTabs.find((t) => t.active) || (fallbackRegionKey ? { key: fallbackRegionKey, label: fallbackRegionKey, active: true } : null);
     const MAP_BADGE_SKIP_RE = /^(?:new|locked|unlocked|ranked|filters?|random|search|all|in\s+my\s+league|shiny|wardrobe|gen\s*\d+|kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea|normal|hard|nightmare|classic|best|cleared|\d+%|\d+\/\d+|★+|stage\s*\d+)$/i;
     const getMapLabel = (m) => {
-      const h = m.querySelector('h1, h2, h3, h4, .name, .title, [class*="name" i], [class*="title" i]');
-      const hTxt = (h?.innerText || h?.textContent || '').replace(/\s+/g, ' ').trim();
-      const lines = (m.innerText || m.textContent || '').split(/\n/).map((s) => s.replace(/\s+/g, ' ').trim()).filter((s) => s && !MAP_BADGE_SKIP_RE.test(s));
+      const h = m.querySelector('.rg-tx b, b, h1, h2, h3, h4, .name, .title, [class*="name" i], [class*="title" i]');
+      const hTxt = (h?.textContent || h?.innerText || '').replace(/\s+/g, ' ').trim();
+      const lines = (m.textContent || m.innerText || '').split(/\n/).map((s) => s.replace(/\s+/g, ' ').trim()).filter((s) => s && !MAP_BADGE_SKIP_RE.test(s));
       const raw = (hTxt && !MAP_BADGE_SKIP_RE.test(hTxt) ? hTxt : (lines[0] || m.dataset?.name || m.dataset?.id || '')).replace(/\s+/g, ' ').trim();
       return raw.replace(/^(?:stage|zone|map)\s*\d+\s*[:·-]?\s*/i, '').trim();
     };
@@ -1863,8 +1866,9 @@
         const nextGrade = nextIdx < GRADE_ORDER.length ? GRADE_ORDER[nextIdx] : '';
         const nextNeed = nextGrade ? (thresholds[nextGrade] || (nextGrade === 'bronze' ? 'any win' : '')) : '';
         const activeM = mapList.find((x) => isElActive(x.el)) || null;
-        const regTitleM = /\bregion\s*\n([^\n]{3,36})/i.exec(bodyTxt);
-        const mapName = activeM?.name || (regTitleM ? regTitleM[1].trim() : '');
+        const rgH1 = (document.querySelector('.rg-name h1, .rg-side-head span')?.textContent || '').replace(/\s+/g, ' ').trim();
+        const regTitleM = /\b(?:region|regi[óo]n)\s*\n([^\n]{3,36})/i.exec(bodyTxt);
+        const mapName = rgH1 || activeM?.name || (regTitleM ? regTitleM[1].trim() : '');
         const activeTierEl = [...document.querySelectorAll('.rg-tier.on')].find((el) => isVis(el));
         const activeTierTxt = String(activeTierEl?.textContent || '').toLowerCase();
         const activeTierDiff = /nightmare|pesadilla|噩梦/.test(activeTierTxt) ? 'nightmare' : /hard|dif[íi]cil|困难/.test(activeTierTxt) ? 'hard' : /normal|普通/.test(activeTierTxt) ? 'normal' : '';

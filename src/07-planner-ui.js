@@ -1977,7 +1977,17 @@
         if (myId !== scanRunId) return;
         scanning = null; scanStage = '';
         saveLeagueCache(cache); render();
-        log(msg || `Map scan done: ${Object.keys(cache.maps || {}).length} maps · ${Object.keys(cache.regions || {}).length} regions`);
+        const nMaps = Object.keys(cache.maps || {}).length;
+        log(msg || `Map scan done: ${nMaps} maps · ${Object.keys(cache.regions || {}).length} regions`);
+        if (!nMaps) {
+          const nRg = document.querySelectorAll('.rg-item').length;
+          const nUnl = [...document.querySelectorAll('.rg-item')].filter((x) => !x.classList.contains('locked') && !x.classList.contains('soon')).length;
+          const nRl = document.querySelectorAll('.rg-realm').length;
+          const nTr = document.querySelectorAll('.rg-tier').length;
+          const h1 = (document.querySelector('.rg-name h1, .rg-side-head span, h1')?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 28);
+          const sample = [...document.querySelectorAll('.rg-item')].slice(0, 2).map((x) => (x.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 18)).join('|');
+          log(`Map scan diag: rg-item=${nRg}(unl=${nUnl}) realm=${nRl} tier=${nTr} h1="${h1}" sample="${sample}"`);
+        }
       };
       openChooseMapScreen(
         alive,
