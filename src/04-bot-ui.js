@@ -817,7 +817,7 @@
         #pb-notifs[data-stack="left"] .pbn-list{flex-direction:row-reverse;flex-wrap:nowrap;align-items:flex-start}
         #pb-notifs[data-stack="down"],#pb-notifs[data-stack="right"]{flex-direction:column}
         #pb-notifs[data-stack="up"],#pb-notifs[data-stack="left"]{flex-direction:column-reverse}
-        #pb-notifs .pbn-item{pointer-events:auto;cursor:grab;display:flex;align-items:center;gap:8px;width:248px;padding:6px 9px;border-radius:9px;
+        #pb-notifs .pbn-item{pointer-events:auto;cursor:grab;touch-action:none;display:flex;align-items:center;gap:8px;width:248px;padding:6px 9px;border-radius:9px;
           background:rgba(16,19,30,.93);color:#eef1fb;border:1px solid rgba(255,255,255,.11);border-left:3px solid #5aa9ff;
           box-shadow:0 6px 20px rgba(0,0,0,.48);font:12px/1.3 system-ui,"Segoe UI",sans-serif;position:relative;overflow:hidden;
           animation:pbnIn .18s ease-out}
@@ -859,9 +859,12 @@
     let goalNotifEl = null;
     let goalNotifSig = '';
     let notifEditTimer = 0;
+    let notifDragging = false;
+    let notifDragEnd = null;
 
-    const placeNotifs = () => {
+    const placeNotifs = (fromDrag = false) => {
       if (!notifWrap || !notifWrap.isConnected) return;
+      if (notifDragging && !fromDrag) return;
       const goalVisNow = !!(cfg.notifGoalPermanent && state.run && performance.now() - (state.lastFrame || 0) < 4000);
       notifWrap.style.display = (cfg.notifEnabled || goalVisNow || notifWrap.classList.contains('editing')) ? '' : 'none';
       const stack = ['down', 'up', 'right', 'left'].includes(cfg.notifStack) ? cfg.notifStack : 'down';
@@ -897,26 +900,41 @@
         if (notifEditTimer) { clearTimeout(notifEditTimer); notifEditTimer = 0; }
         return;
       }
+      if (notifDragEnd) { try { notifDragEnd(); } catch {} }
+      const pid = e.pointerId;
       const r = notifWrap.getBoundingClientRect();
       const ox = e.clientX - r.left, oy = e.clientY - r.top;
       notifDragged = false;
+      notifDragging = true;
+      try { if (pid != null) notifWrap.setPointerCapture?.(pid); } catch {}
       const mv = (ev) => {
+        if (pid != null && ev.pointerId != null && ev.pointerId !== pid) return;
         if (ev.pointerType === 'mouse' && !(ev.buttons & 1)) { end(); return; }
         if (Math.hypot(ev.clientX - ox - r.left, ev.clientY - oy - r.top) > 4) notifDragged = true;
         if (!notifDragged) return;
         cfg.notifX = Math.round(ev.clientX - ox);
         cfg.notifY = Math.round(ev.clientY - oy);
-        placeNotifs();
+        placeNotifs(true);
       };
-      const end = () => {
-        removeEventListener('pointermove', mv);
-        removeEventListener('pointerup', end);
-        removeEventListener('pointercancel', end);
+      const end = (ev) => {
+        if (ev && ev.type !== 'blur' && ev.type !== 'lostpointercapture' && pid != null && ev.pointerId != null && ev.pointerId !== pid) return;
+        notifDragging = false;
+        notifDragEnd = null;
+        try { if (pid != null) notifWrap.releasePointerCapture?.(pid); } catch {}
+        removeEventListener('pointermove', mv, true);
+        removeEventListener('pointerup', end, true);
+        removeEventListener('pointercancel', end, true);
+        removeEventListener('blur', end);
+        notifWrap.removeEventListener('lostpointercapture', end);
         if (notifDragged) save();
+        if (cfg.notifGoalPermanent) updateGoalNotif();
       };
-      addEventListener('pointermove', mv);
-      addEventListener('pointerup', end);
-      addEventListener('pointercancel', end);
+      notifDragEnd = end;
+      addEventListener('pointermove', mv, true);
+      addEventListener('pointerup', end, true);
+      addEventListener('pointercancel', end, true);
+      addEventListener('blur', end);
+      notifWrap.addEventListener('lostpointercapture', end);
     });
 
     const escN = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -996,6 +1014,7 @@
     // Permanent live Goals notification card pinned at firstChild (anchored at the top/start of .pbn-list)
     const updateGoalNotif = () => {
       if (!notifListEl || !notifWrap?.isConnected) return null;
+      if (notifDragging) return goalNotifEl;
       const inRunG = !!(state.run && performance.now() - (state.lastFrame || 0) < 4000);
       if (!cfg.notifGoalPermanent || !inRunG) {
         if (goalNotifEl) {
